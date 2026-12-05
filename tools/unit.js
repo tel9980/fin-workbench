@@ -1,0 +1,353 @@
+#!/usr/bin/env node
+/* 财务工作台 · 数据层单元测试
+ * 用法：node tools/unit.js
+ * 直接 eval src/core.js（数据层不依赖 DOM），用假 localStorage 跑真实逻辑。 */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const store = Object.create(null);
+const localStorage = {
+  getItem: k => (k in store ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: k => { delete store[k]; },
+  key: i => Object.keys(store)[i],
+  get length() { return Object.keys(store).length; }
+};
+const ctx = {
+  console, Date, Math, JSON, parseInt, parseFloat, isNaN, isFinite,
+  Object, Array, String, Number, Boolean, RegExp, Error,
+  setTimeout, clearTimeout, TextEncoder, TextDecoder,
+  atob: s => Buffer.from(s, 'base64').toString('binary'),
+  localStorage
+};
+ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
+ctx.document = {
+  addEventListener() { }, createElement: () => ({ style: {}, setAttribute() { }, appendChild() { } }),
+  body: { appendChild() { } }, querySelector: () => null, querySelectorAll: () => []
+};
+ctx.navigator = { userAgent: 'node' };
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8'), ctx, { filename: 'core.js' });
+const FB = ctx.window.FB;
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(name, cond, extra) {
+  if (cond) { pass++; }
+  else { fail++; fails.push(name + (extra ? '  → ' + extra : '')); }
+}
+function eq(name, a, b) { ok(name, a === b, 'got ' + JSON.stringify(a) + ' want ' + JSON.stringify(b)); }
+function near(name, a, b, tol) { ok(name, Math.abs(a - b) <= (tol == null ? 0.01 : tol), 'got ' + a + ' want ' + b); }
+function group(t) { console.log('\n— ' + t); }
+
+FB.init();
+const db = FB.db;
+const recCount = () => Object.keys(db.records).reduce((n, k) => n + db.records[k].length, 0);
+
+group('初始化与结构');
+eq('版本号', FB.version, 12);
+ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
+ok('种子记录数 > 1500', recCount() > 1500, recCount());
+ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
+ok('有审计日志', FB.auditLog(5).length > 0);
+
+group('勾稽 / 三大报表（全月份）');
+let bad = [];
+FB.MONTHS.forEach(m => { const r = FB.reconcile(m); if (!r.ok) bad.push(m + ':' + r.failed); });
+eq('勾稽 24 个月全部通过', bad.length, 0);
+let unbalanced = [], cfBad = [];
+FB.MONTHS.forEach(m => {
+  const bs = FB.balanceSheet(m);
+  if (!bs.balanced) unbalanced.push(m);
+  const cf = FB.cashFlow(m);
+  if (Math.abs((cf.opNet + cf.invNet + cf.finNet) - cf.net) > 0.01) cfBad.push(m);
+});
+eq('资产负债表每月平衡', unbalanced.length, 0);
+eq('现金流量表恒等式', cfBad.length, 0);
+
+group('金额精度');
+eq('round2 浮点收敛', FB.round2(86451.00000000006), 86451);
+let s10 = 0; for (let i = 0; i < 10; i++) s10 = FB.round2(s10 + 0.1);
+eq('10 次 0.1 累加 = 1', s10, 1);
+
+group('累计口径（P0-1）');
+const arBefore = FB.balanceOf('receivable', '2026-08');
+const oldRec = FB.addRecord('receivable', { date: '2025-01-15', title: '跨年老账', party: '华东商贸', amount: 100000, openAmt: 100000, status: '已完成', dueDate: '2025-02-20' });
+near('2025 年老账出现在 2026-08 余额里', FB.balanceOf('receivable', '2026-08') - arBefore, 100000);
+ok('老账在「截至本月未结清」清单里', FB.openBook('receivable', '2026-08').some(r => r.id === oldRec.id));
+ok('账龄按日期实时算（>500 天）', FB.ageDays(oldRec, '2026-08') > 500, FB.ageDays(oldRec, '2026-08'));
+ok('逾期天数按 dueDate 算', FB.overdueDays(oldRec, '2026-08') > 500);
+FB.deleteRecord('receivable', oldRec.id);
+near('删除后余额复原', FB.balanceOf('receivable', '2026-08'), arBefore);
+
+group('关账拦截（P0-3）');
+FB.closeMonth('2026-08');
+eq('关账后新增被拦', FB.addRecord('receivable', { date: '2026-08-20', title: 'x', amount: 1, status: '已完成' }), null);
+ok('拦截原因可读', !!FB.lastClosedBlock());
+FB.clearClosedBlock();
+FB.setSettings({ allowClosedEdit: true });
+ok('允许强制修改后放行', !!FB.addRecord('receivable', { date: '2026-08-21', title: '强制', amount: 1000, status: '已完成' }));
+FB.setSettings({ allowClosedEdit: false });
+FB.reopenMonth('2026-08');
+
+group('收款冲销（收款单 → 应收）');
+const target = FB.openBook('receivable', '2026-08')[0];
+const openBefore = target.openAmt;
+const cRec = FB.addRecord('collect', { date: '2026-08-25', title: '测试回款', party: target.party, amount: 5000, recovered: 5000, status: '已完成' });
+ok('收款单已生成', !!cRec);
+ok('冲销记录写进应收单', (target.settledBy || []).length > 0);
+near('应收未结额减少 5000', openBefore - target.openAmt, 5000);
+ok('勾稽仍然通过', FB.reconcile('2026-08').ok);
+FB.deleteRecord('collect', cRec.id);
+near('删收款单后应收复原', target.openAmt, openBefore);
+
+group('往来单位档案（P1-1）');
+const book = FB.partyBook();
+ok('档案有客户', book.length >= 5, book.length);
+ok('不再把银行账户当往来单位', !book.some(x => x.name === '基本户'));
+const sug = FB.partySuggest();
+ok('相似名提示只认包含关系', sug.every(x => x.why.indexOf('包含') >= 0));
+const before = FB.addRecord('income', { date: '2026-08-05', title: '改名测试', party: '华东商贸有限公司', amount: 1000, status: '已完成' });
+const merged = FB.partyMerge('华东商贸有限公司', '华东商贸');
+ok('合并改名生效', merged.changed >= 1, merged.changed);
+ok('合并后没有残留', !FB.partyBook().some(x => x.name === '华东商贸有限公司'));
+FB.deleteRecord('income', before.id);
+
+group('全局搜索（P1-4）');
+ok('普通关键词', FB.searchAll('华东').total > 0);
+ok('@模块限定', FB.searchAll('@收入 华东').rows.every(r => r.k === 'income'));
+ok('金额过滤 >10万', FB.searchAll('>10万').rows.every(r => Math.abs(r.rec.amount) > 100000));
+ok('多词同时包含', FB.searchAll('华东 产品销售').total >= 0);
+
+group('现金预测推算（P1-5）');
+const fc = FB.cashForecast('2026-08', 30);
+ok('有期初余额', fc.begin > 0);
+ok('有到期事件', fc.events.length > 0);
+ok('逐周滚动有 5 行', fc.weeks.length === 5, fc.weeks.length);
+const ap1 = FB.applyForecast('2026-08', 30);
+const n1 = db.records.forecast.length;
+const ap2 = FB.applyForecast('2026-08', 30);
+eq('重复推算不重复生成', db.records.forecast.length, n1);
+
+group('单据追溯（P1-2）');
+const t = FB.traceOf('receivable', FB.openBook('receivable', '2026-08')[0].id);
+ok('追溯返回事件', t && t.events.length >= 1);
+ok('第一条是录入', t.events[0].type === 'create');
+
+group('多账套（P2-2）');
+const mainId = FB.bookId();
+const beforeMain = FB.total('income', '2026-08');
+FB.newBook('测试账套');
+eq('新账套为空', FB.total('income', '2026-08'), 0);
+FB.addRecord('income', { date: '2026-08-10', title: '新账套', party: 'A', amount: 8888, status: '已完成' });
+eq('新账套写入成功', FB.total('income', '2026-08'), 8888);
+FB.switchBook(mainId);
+eq('切回主账套数据完好', FB.total('income', '2026-08'), beforeMain);
+const bid = FB.books().find(b => b.name === '测试账套').id;
+FB.switchBook(bid);
+eq('再切回测试账套', FB.total('income', '2026-08'), 8888);
+FB.deleteBook(bid);
+eq('删除后回到主账套', FB.bookId(), mainId);
+
+group('按年归档（P3-3）');
+const y25 = FB.yearSlice('2025');
+ok('2025 切片有记录', y25.count > 0, y25.count);
+eq('切片记录数 = yearCount', y25.count, FB.yearCount('2025'));
+const usage = FB.storageUsage();
+ok('存储用量可读', usage.kb > 0, usage.kb + 'KB');
+ok('用量百分比 0~1', usage.pct > 0 && usage.pct <= 1);
+
+group('期初对账批量导入导出（v8）');
+const opRows = FB.openingRows();
+eq('期初表 9 行（1 表头 + 8 项）', opRows.length, 9);
+eq('表头第一列', opRows[0][0], '项目');
+const opNow = FB.opening();
+eq('导出「期初货币资金」= opening.cash', opRows[1][1], opNow.cash);
+const opTry = opRows.map(r => r.slice());
+opTry[1][1] = 300000;
+const opRes = FB.importOpening(opTry);
+ok('期初导入成功', opRes.ok > 0, opRes.ok);
+eq('期初货币资金已写入', FB.opening().cash, 300000);
+eq('银行存款自动镜像', FB.opening().bank, 300000);
+ok('无法识别的项目进 errors', FB.importOpening([['项目', '金额'], ['乱七八糟', 1]]).errors.length === 1);
+FB.importOpening(opRows); // 还原
+
+group('应收应付按对账金额导入导出（v8）');
+const arRows = FB.arApRows('receivable', '2026-08');
+eq('表头 8 列', arRows[0].length, 8);
+const sumOpenAR = Math.round(arRows.slice(1).reduce((a, r) => a + (+r[5] || 0), 0) * 100) / 100;
+eq('导出未收合计 = 应收余额', sumOpenAR, FB.balanceOf('receivable', '2026-08'));
+const arBack = FB.importArAp('receivable', arRows, { month: '2026-08' });
+eq('原样回导，全部匹配', arBack.matched, arRows.length - 1);
+eq('原样回导余额不变', FB.balanceOf('receivable', '2026-08'), sumOpenAR);
+// 改一条的余额
+const arAdj = arRows.map(r => r.slice());
+let hitIdx = -1;
+for (let i = 1; i < arAdj.length; i++) { if ((+arAdj[i][5] || 0) > 0) { hitIdx = i; break; } }
+const delta = 1000;
+arAdj[hitIdx][5] = (+arAdj[hitIdx][5] || 0) - delta;
+FB.importArAp('receivable', arAdj, { month: '2026-08' });
+eq('对账差额写入后余额减少', Math.round(FB.balanceOf('receivable', '2026-08') * 100) / 100, Math.round((sumOpenAR - delta) * 100) / 100);
+ok('对账后勾稽仍通过', FB.reconcile('2026-08').ok);
+FB.importArAp('receivable', arRows, { month: '2026-08' }); // 还原
+const apRows = FB.arApRows('payable', '2026-08');
+const sumOpenAP = Math.round(apRows.slice(1).reduce((a, r) => a + (+r[5] || 0), 0) * 100) / 100;
+eq('应付导出未付合计 = 应付余额', sumOpenAP, FB.balanceOf('payable', '2026-08'));
+
+group('收入支出按实际收付录入（v8）');
+const incRec = FB.monthly('income', '2026-08')[0];
+const fundBefore = FB.balanceOf('fund', '2026-08');
+FB.updateRecord('income', incRec.id, { actualIn: 88000 });
+eq('实际到账 → 资金余额增加', FB.balanceOf('fund', '2026-08'), Math.round((fundBefore + 88000) * 100) / 100);
+eq('生成一条资金流入', FB.actualFlowOf('income', incRec.id).length, 1);
+ok('对账后勾稽仍通过', FB.reconcile('2026-08').ok);
+FB.updateRecord('income', incRec.id, { actualIn: 0 });
+eq('清零后流水删除', FB.actualFlowOf('income', incRec.id).length, 0);
+eq('资金余额复原', FB.balanceOf('fund', '2026-08'), fundBefore);
+const expRec = FB.monthly('expense', '2026-08')[0];
+FB.updateRecord('expense', expRec.id, { actualOut: 5000 });
+eq('实际付款 → 资金流出', FB.balanceOf('fund', '2026-08'), Math.round((fundBefore - 5000) * 100) / 100);
+FB.updateRecord('expense', expRec.id, { actualOut: 0 });
+eq('付款清零复原', FB.balanceOf('fund', '2026-08'), fundBefore);
+
+group('应收应付管理（v11）');
+// 前面的 v8 用例会改动对账余额，这里重新播种回演示数据，保证数值可预期
+FB.resetAll();
+// A1 统一账龄口径
+const ab = FB.agingBuckets('receivable', '2026-08');
+eq('账龄合计 = 应收余额', ab.total, FB.balanceOf('receivable', '2026-08'));
+eq('账龄 5 个区间', ab.items.length, 5);
+eq('逾期 90 天以上 = 76,500', ab.items[4].amount, 76500);
+eq('账龄与结构图同口径', FB.structure('receivable', '2026-08').items[4].value, ab.items[4].amount);
+const dd = FB.dueDistribution('receivable', '2026-08');
+eq('到期分布合计 = 应收余额', dd.total, FB.balanceOf('receivable', '2026-08'));
+eq('已逾期 842,600', dd.past, 842600);
+const abp = FB.agingBuckets('payable', '2026-08');
+eq('应付账龄合计 = 应付余额', abp.total, FB.balanceOf('payable', '2026-08'));
+
+// A2 DSO / DPO
+const dsoM = FB.turnover('receivable', '2026-08', '2026-08');
+eq('DSO 单月 20.1 天', dsoM.ratio, 20.1);
+const q3 = FB.periodOf('2026-08', 'quarter');
+eq('DSO 本季 28.7 天', FB.turnover('receivable', q3.from, q3.to).ratio, 28.7);
+eq('DPO 本季 47.1 天', FB.turnover('payable', q3.from, q3.to).ratio, 47.1);
+
+// A3 坏账准备
+const bd = FB.badDebtProvision('2026-08');
+eq('坏账准备 56,610', bd.total, 56610);
+eq('坏账覆盖率 6.7%', Math.round(bd.pct * 1000) / 10, 6.7);
+eq('坏账备查不改资产负债表', FB.balanceSheet('2026-08').totalAssets, 7807000);
+
+// B1 账龄迁徙
+const mig = FB.agingMigration('2026-07', '2026-08');
+eq('迁徙表 5 行', mig.rows.length, 5);
+eq('迁徙合计 = 本月应收', mig.total, FB.balanceOf('receivable', '2026-08'));
+ok('迁徙列含已收回', mig.cols[0] === '已收回');
+
+// C1 客户对账单
+const pst = FB.partyStatement('恒信商贸', '2026-01', '2026-08');
+eq('对账单期末 = 该客户应收余额', pst.closing, pst.ar);
+eq('对账单期末 174,300', pst.closing, 174300);
+ok('对账单流水非空', pst.rows.length > 0);
+const pst2 = FB.partyStatement('恒信商贸', '2026-06', '2026-08');
+eq('跨期对账单期初 = 上月余额', pst2.opening, 168100);
+eq('跨期对账单期末仍等于 AR', pst2.closing, pst2.ar);
+ok('对账单 期初+本期应收-本期收回 = 期末',
+  Math.abs((pst2.opening + pst2.sales - pst2.collected) - pst2.closing) < 0.51);
+
+// C2 催收日历
+const cc = FB.collectCalendar('2026-08', 30);
+eq('催收日历已逾期合计 = 应收余额', cc.overdueTotal, FB.balanceOf('receivable', '2026-08'));
+
+// D2 净头寸
+const np = FB.netPosition(null, '2026-08', 12);
+eq('净头寸序列 12 期', np.months.length, 12);
+eq('净头寸 = 应收 - 应付', np.net[11], Math.round((np.ar[11] - np.ap[11]) * 100) / 100);
+
+// A3b 应付 KPI 口径
+const pk = FB.kpi('payable', '2026-08');
+eq('应付 KPI 4 张卡', pk.length, 4);
+const dOpen = FB.dueOpenInMonth('payable', '2026-08');
+eq('本月到期未付 386,800', dOpen.amount, 386800);
+eq('本月实付 279,800', FB.paidInMonth('payable', '2026-08'), 279800);
+
+// B1b 报表期间
+const bsR = FB.balanceSheetRange('2026-01', '2026-12');
+eq('年报资产负债表取期末有数据月', bsR.asOf, '2026-08');
+ok('未走完的年度标记 isStale', bsR.isStale === true);
+eq('期末资产合计 7,807,000', bsR.totalAssets, 7807000);
+const cfQ3 = FB.cashFlowRange(q3.from, q3.to);
+eq('Q3 现金净增加', cfQ3.net, 519200);
+eq('Q3 三段合计 = 净增加', Math.round((cfQ3.opNet + cfQ3.invNet + cfQ3.finNet) * 100) / 100, cfQ3.net);
+
+group('报表口径（v12 · 小企业会计准则）');
+(function () {
+  FB.resetAll();
+  const is08 = FB.incomeStatement('2026-08');
+  eq('营业收入', is08.rev, 1255000);
+  eq('营业成本', is08.cost, 426800);
+  eq('营业毛利', is08.grossProfit, 828200);
+  eq('销售费用', is08.sell, 52300);
+  eq('管理费用', is08.admin, 34150);
+  eq('研发费用', is08.rd, 0);
+  eq('期间费用合计', is08.expense, 86450);
+  eq('税金及附加（不含增值税与所得税）', is08.taxSurcharge, 17000);
+  eq('所得税费用取企业所得税计提', is08.incomeTax, 42600);
+  eq('营业利润', is08.opProfit, 197950);
+  eq('净利润', is08.netProfit, 155350);
+  eq('增值税不进利润表', is08.vat, 126800);
+  const tx = FB.taxSplit('2026-08');
+  eq('增值税单列', tx.vat, 126800);
+  eq('企业所得税单列', tx.cit, 42600);
+  eq('税金及附加 = 附加 + 印花', tx.sur, 17000);
+  eq('期间费用拆分等于合计', is08.sell + is08.admin + is08.rd, is08.expense);
+
+  const bs = FB.balanceSheet('2026-08');
+  eq('应交税费（累计未缴）', bs.taxPayable, 45400);
+  eq('负债合计 = 应付 + 应交税费', bs.totalLiab, 511200);
+  eq('资产负债表仍平衡', bs.balanced, true);
+  const labels = bs.equity.map((r) => r.label);
+  ok('权益列示资本公积', labels.some((x) => x.indexOf('资本公积') >= 0), labels.join('/'));
+  ok('权益列示盈余公积', labels.some((x) => x.indexOf('盈余公积') >= 0), labels.join('/'));
+  ok('权益列示未分配利润', labels.some((x) => x.indexOf('未分配利润') >= 0), labels.join('/'));
+
+  const cf = FB.cashFlow('2026-08');
+  ok('现金流量表按准则列示销售商品收到的现金', cf.salesIn === 999600, cf.salesIn);
+  ok('现金流量表列示支付给职工的现金', cf.wageOut === 286000, cf.wageOut);
+  ok('现金流量表列示支付的各项税费', cf.taxOut === 76800, cf.taxOut);
+  ok('现金流量表列示购买商品支付的现金', cf.purchaseOut === 254400, cf.purchaseOut);
+  ok('经营流入 = 销售 + 其他', cf.opIn === cf.salesIn + cf.otherIn, cf.opIn);
+  ok('经营流出 = 采购 + 工资 + 税费 + 其他', cf.opOut === cf.purchaseOut + cf.wageOut + cf.taxOut + cf.otherOut, cf.opOut);
+  ok('三段净额 = 净增加额', Math.abs(cf.opNet + cf.invNet + cf.finNet - cf.net) < 0.01);
+  const cfq = FB.cashFlowRange('2026-07', '2026-09');
+  ok('季度现金流三段恒等', Math.abs(cfq.opNet + cfq.invNet + cfq.finNet - cfq.net) < 0.01);
+  ok('季度净增加 519,200', cfq.net === 519200, cfq.net);
+
+  const bd = FB.badDebtProvision('2026-08');
+  eq('坏账备查 = 56,610', bd.total, 56610);
+  eq('坏账方法 = 直接转销法', bd.method, 'directWriteOff');
+  ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
+
+  const rc = FB.reconcile('2026-08');
+  ok('勾稽项目数 = 18', rc.total === 18, rc.total);
+  ok('勾稽全部通过', rc.ok === true && rc.failed === 0, rc.failed);
+  let badM = 0;
+  FB.MONTHS.forEach((m) => { if (!FB.reconcile(m).ok) badM++; });
+  eq('全部月份勾稽通过', badM, 0);
+})();
+
+group('存储与恢复');
+const dump = JSON.parse(JSON.stringify(FB.exportData()));
+const total0 = recCount();
+FB.resetAll();
+ok('重置后仍有演示数据', recCount() > 0);
+FB.importData(dump);
+eq('导入备份后记录数一致', recCount(), total0);
+ok('导入后勾稽仍通过', FB.reconcile('2026-08').ok);
+
+console.log('\n' + '='.repeat(46));
+console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
+if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

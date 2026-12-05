@@ -1,0 +1,11 @@
+# Cloudflare Workers（静态资源模式）—— 现在是**回退通道**
+# 主站 cw.1211.cc.cd 已切到 Cloudflare Pages（见 tools/deploy-pages.sh），
+# 这个 Worker 只保留在 https://fin-workbench.tel9980.workers.dev 作为应急备份，
+# 所以这里**不再声明 routes**：一旦声明就会把 cw.1211.cc.cd 抢回去，和 Pages 冲突。
+# 用法：bash tools/deploy-cf.sh
+name = "fin-workbench"
+compatibility_date = "2026-01-01"
+
+[assets]
+directory = "./public"
+not_found_handling = "404-page"

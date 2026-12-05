@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <meta name="theme-color" content="#0f3d2e">
+  <meta name="color-scheme" content="light dark">
+<title>财务工作台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f6b4f'/%3E%3Ctext x='32' y='44' font-size='34' font-family='sans-serif' text-anchor='middle' fill='%23fff'%3E%E8%B4%A2%3C/text%3E%3C/svg%3E">
+<meta name="description" content="单文件财务工作台：15 个财务模块，1–12 月数据联动，自动计算环比同比，支持 Excel 导入导出与全量备份。">
+<style>
+/*__CSS__*/
+</style>
+<!-- SheetJS 约 880KB：raw-deflate 压缩后再 base64（约 420KB），首次用到 Excel 功能时同步解压执行。
+     放在 head 是因为 shell() 会重建 body，body 里的模板会被清掉。 -->
+<script type="text/plain" id="xlsx-gz">/*__XLSX_GZ_B64__*/</script>
+</head>
+<body>
+<noscript><div style="padding:40px;font-family:sans-serif">请启用 JavaScript 后使用本工作台。</div></noscript>
+
+<script>
+/*__CHART__*/
+</script>
+<script>
+/*__INFLATE__*/
+</script>
+<script>
+/*__CORE__*/
+</script>
+<script>
+/*__PPTX__*/
+</script>
+<script>
+/*__SHAREHOLDER__*/
+</script>
+<script>
+/*__APP__*/
+</script>
+</body>
+</html>
