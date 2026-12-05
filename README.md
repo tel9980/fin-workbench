@@ -2,7 +2,11 @@
 
 单文件、离线、双击即用的中小企业财务经营工作台。15 个财务模块、月份联动、三大报表、模块间自动冲销、Excel 导入导出、数据勾稽校验，全部数据存在本机浏览器里。
 
-![总览](shots/v5-overview.png)
+![v13 总览](shots/v13-overview.jpg)
+
+![v13 三大财务报表 · 利润表](shots/v13-report-income.jpg)
+
+![v13 数据勾稽校验（22 项分三组）](shots/v13-reconcile.jpg)
 
 从 factory-accounting 转换进来的真账（2026年1月，22 项勾稽全绿）：
 
