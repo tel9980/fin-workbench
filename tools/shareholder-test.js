@@ -77,6 +77,10 @@ ok('应收 = 842,600', c.ar === 842600, c.ar);
 ok('应付 = 465,800', c.ap === 465800, c.ap);
 ok('账龄分桶合计 = 应收', Math.abs(c.ageBuckets.reduce((a, b) => a + b.value, 0) - c.ar) < 1);
 ok('成本费用四项相加', Math.abs(c.costAll - (c.cost + c.expense + c.payroll + c.taxSurcharge)) < 1);
+ok('成本费用七项相加（含财务费用）', Math.abs(c.costAll - (c.cost + c.sell + c.admin + c.rd + c.fin + c.payroll + c.taxSurcharge)) < 1,
+  c.cost + '+' + c.sell + '+' + c.admin + '+' + c.rd + '+' + c.fin + '+' + c.payroll + '+' + c.taxSurcharge);
+ok('财务费用单独成行（演示账套为 0）', c.fin === 0, c.fin);
+ok('期间费用 = 销售 + 管理 + 研发 + 财务', Math.abs(c.expense - (c.sell + c.admin + c.rd + c.fin)) < 1);
 ok('预算实际 ≤ 预算总额或有超支项', c.bgTotalActual > 0 && c.bgCount === 4);
 ok('30 天预测有 5 个周区间', c.fcWeeks.length === 5, c.fcWeeks.length);
 

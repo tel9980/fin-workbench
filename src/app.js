@@ -1403,11 +1403,11 @@
     },
     {
       t: '数字对不上怎么办',
-      b: '<p class="gd-p">最怕的是「账不对但不知道哪不对」。「数据勾稽校验」一屏列 14 项，逐项告诉你对不对：</p>' +
-        '<ul class="gd-list"><li>应收余额 ↔ 应收明细未收合计</li><li>资金余额 ↔ 上月余额 + 本月净流量</li>' +
-        '<li>资产 = 负债 + 权益</li><li>现金三段净额 = 净增加</li><li>开票额 ≤ 发票金额</li><li>收入回款 ↔ 收款单分摊</li>' +
-        '<li>结转记录 ↔ 该年利润表净利润</li></ul>' +
-        '<div class="gd-tip">红的点进去看那行右侧的说明，通常一句话就指出该去哪个模块改。全绿说明这套账内部自洽。</div>' +
+      b: '<p class="gd-p">最怕的是「账不对但不知道哪不对」。「数据勾稽校验」一屏列 22 项，分三组逐项告诉你对不对：</p>' +
+        '<ul class="gd-list"><li><b>跨模块核对 11 项</b>：应收余额 ↔ 明细未收合计、资金余额 ↔ 上月余额 + 本月净流量、开票额 ≤ 发票金额、收入回款 ↔ 收款单分摊、收款冲销两头是否一致、税种能否归类、自动生成的资金流水是否还有对应单据…</li>' +
+        '<li><b>提示项 2 项</b>：权益可推导性（差额来自「损益没和往来/资金联动」，属管理口径）、间接法核对（经营现金净额 ↔ 净利润 + 折旧 − 应收增加 + 应付增加）</li>' +
+        '<li><b>定义性恒等 9 项</b>：资产 = 负债 + 权益、现金三段净额 = 净增加这类表内算术，永远成立，列出来只是让你确认口径</li></ul>' +
+        '<div class="gd-tip">红的点进去看那行右侧的说明，通常一句话就指出该去哪个模块改；「处理：」那行给的是具体操作。跨模块核对全绿说明这套账内部自洽。</div>' +
         '<div class="gd-foot"><span class="gd-pos">看看当前月份</span><button class="btn ghost" data-goto="reconcile">打开勾稽校验</button></div>'
     },
     {
@@ -2570,7 +2570,8 @@
   function reportTable(rows, cols) {
     var h = '<table class="rpt"><tbody>';
     rows.forEach(function (r) {
-      h += '<tr' + (r.total ? ' class="rpt-total"' : '') + '>' +
+      var cls = [r.total ? 'rpt-total' : '', r.aux ? 'rpt-aux' : ''].filter(Boolean).join(' ');
+      h += '<tr' + (cls ? ' class="' + cls + '"' : '') + '>' +
         '<td class="rpt-label" style="padding-left:' + (8 + (r.level || 0) * 16) + 'px">' + esc(r.label) + '</td>' +
         '<td class="rpt-num' + (r.strong ? ' strong' : '') + '">' + rptVal(r.value) + '</td></tr>';
     });
@@ -3304,32 +3305,50 @@
   function openReconcile() {
     var month = ST.month;
     var r = FB.reconcile(month);
-    var rowsHTML = r.items.map(function (it) {
-      var cls = it.ok ? 'ok' : 'bad';
-      var icon = it.ok ? '✓' : '!';
+    var rowHTML = function (it) {
+      var cls = it.ok ? 'ok' : (it.kind === 'warn' ? 'warn' : 'bad');
+      var icon = it.ok ? '✓' : (it.kind === 'warn' ? 'i' : '!');
+      var tag = it.ok ? (it.kind === 'identity' ? '恒成立' : '对得上')
+        : (it.kind === 'warn' ? '提示' : '差 ' + moneyFmt(it.diff));
       return '<div class="rec-row ' + cls + '">' +
         '<span class="rec-icon">' + icon + '</span>' +
         '<span class="rec-no">' + it.no + '</span>' +
         '<span class="rec-name">' + esc(it.name) + '</span>' +
         '<span class="rec-num">' + moneyFmt(it.actual) + '</span>' +
-        '<span class="rec-tag">' + (it.ok ? '对得上' : '差 ' + moneyFmt(it.diff)) + '</span>' +
+        '<span class="rec-tag">' + tag + '</span>' +
         (it.note ? '<span class="rec-note">' + esc(it.note) + '</span>' : '') +
         (it.hint ? '<span class="rec-hint">' + esc(it.hint) + '</span>' : '') +
+        (it.fix ? '<span class="rec-fix">处理：' + esc(it.fix) + '</span>' : '') +
         '</div>';
-    }).join('');
+    };
+    var crossRows = r.cross.map(rowHTML).join('');
+    var warnRows = r.warns.map(rowHTML).join('');
+    var idRows = r.identity.map(rowHTML).join('');
     var head = r.ok
-      ? '<div class="rec-banner ok"><span class="rec-badge">✓</span><div><b>' + U.mLabel(month) + ' 全部 ' + r.total + ' 项勾稽通过</b><p>' + (r.noData
+      ? '<div class="rec-banner ok"><span class="rec-badge">✓</span><div><b>' + U.mLabel(month) + ' 跨模块核对 ' + r.cross.length + ' 项全部通过</b><p>' + (r.noData
         ? '本月还没有录业务，各项余额按上月结转，勾稽天然成立。'
-        : '应收、应付、资金、三大报表之间完全对得上，数据可以直接对外用。') + '</p></div></div>'
-      : '<div class="rec-banner bad"><span class="rec-badge">!</span><div><b>' + U.mLabel(month) + ' 有 ' + r.failed + ' 项对不上</b><p>下面标红的条目需要先核对再出报表。</p></div></div>';
+        : '应收、应付、资金、三大报表之间完全对得上，数据可以直接对外用。') +
+        (r.warns.length ? '另有 ' + r.warns.length + ' 条提示项（口径差异，不阻断出报表）。' : '') + '</p></div></div>'
+      : '<div class="rec-banner bad"><span class="rec-badge">!</span><div><b>' + U.mLabel(month) + ' 有 ' + r.failedCross + ' 项对不上</b><p>下面标红的条目需要先核对再出报表。</p></div></div>';
+    var body = head +
+      '<div class="rec-group"><div class="rec-gtitle">跨模块核对 ' + r.cross.length + ' 项（不通过就要处理）</div>' +
+      '<div class="rec-list">' + crossRows + '</div></div>' +
+      (r.warns.length ? '<div class="rec-group"><div class="rec-gtitle">提示项 ' + r.warns.length + ' 项（口径差异，看明白即可）</div>' +
+        '<div class="rec-list">' + warnRows + '</div></div>' : '') +
+      '<div class="rec-group"><div class="rec-gtitle">定义性恒等 ' + r.identity.length + ' 项（表内算术，永远成立，列出来是为了确认口径）</div>' +
+      '<div class="rec-list compact">' + idRows + '</div></div>' +
+      '<p class="rec-foot">勾稽项说明：1–3 核对模块余额是否由明细推导，9–13 是单条记录的口径校验，15 核对收款冲销两头是否一致，' +
+      '20 核对税种能否归类，22 核对自动生成的资金流水是否还有对应单据；4–8、16–18 是表内算术恒等，' +
+      '不构成数据校验 —— 本工具不是复式记账，所有者权益取「资产 − 负债」的平衡数，' +
+      '所以第 6 项永远成立，真正看数据对不对的是第 19 项「权益可推导性」与第 21 项「间接法核对」。</p>' +
+      qualityHTML();
     var mask = modal({
       eyebrow: '账实相符',
       title: '数据勾稽校验',
-      sub: '校验日期：' + U.mLabel(month) + '　|　把「明细记录」和「余额 / 报表」逐项对账，共 ' + r.total + ' 项',
+      sub: '校验日期：' + U.mLabel(month) + '　|　共 ' + r.total + ' 项：跨模块核对 ' + r.cross.length +
+        ' + 提示 ' + (r.warns.length || 0) + ' + 定义性恒等 ' + r.identity.length,
       size: 'wide',
-      body: head + '<div class="rec-list">' + rowsHTML + '</div>' +
-        '<p class="rec-foot">勾稽项说明：1–2 核对模块余额是否由明细推导，3 与 8 核对资金台账与现金流量表，4–7 核对报表内部恒等式，9–10 为量级口径提示。</p>' +
-        qualityHTML(),
+      body: body,
       footer: '<button class="btn ghost" data-act="rec-month" id="recPrev">上个月</button>' +
         '<button class="btn ghost" data-act="rec-month" id="recNext">下个月</button>' +
         '<button class="btn primary" data-close>知道了</button>'
@@ -3912,8 +3931,9 @@
         hint.className = 'pp-hint ' + (rc.ok ? 'ok' : 'bad');
         hint.innerHTML = '<span class="pp-dot"></span>' +
           (rc.ok
-            ? '截至 ' + U.mLabel(chk) + '，数据勾稽 ' + rc.total + ' 项全部通过' + (closed ? '，该月已关账' : '，该月尚未关账') + '。'
-            : '截至 ' + U.mLabel(chk) + '，有 ' + rc.failed + ' 项勾稽未通过，导出前建议先到「数据勾稽校验」处理。');
+            ? '截至 ' + U.mLabel(chk) + '，跨模块核对 ' + rc.cross.length + ' 项全部通过' + (closed ? '，该月已关账' : '，该月尚未关账') +
+              (rc.warns.length ? '（另有 ' + rc.warns.length + ' 条口径提示）' : '') + '。'
+            : '截至 ' + U.mLabel(chk) + '，有 ' + rc.failedCross + ' 项跨模块核对未通过，导出前建议先到「数据勾稽校验」处理。');
       } catch (e) {
         hint.className = 'pp-hint'; hint.textContent = '预检不可用，仍可直接生成。';
       }

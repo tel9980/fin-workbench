@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 12;                  // v12：三大报表按《小企业会计准则》口径修正（功能分类/税金拆分/应交税费/资本公积盈余公积/现金流量表按准则单列），无数据结构变更
+  var VERSION = 13;                  // v13：利润表补财务费用/投资收益/营业外收支；现金流量表筹资不再轧差；勾稽拆成「真核对/提示/定义性恒等」；无数据结构变更（资金台账新增可选「现金流项目」列）
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -208,7 +208,7 @@ window.FB = (function () {
       trendMode: 'sum',
       fields: [
         { k: 'applicant', label: '报销人', type: 'text', show: 0, req: 0 },
-        { k: 'budgetItem', label: '预算科目', type: 'text', show: 0, req: 0 },
+        { k: 'budgetItem', label: '预算科目', type: 'select', show: 0, req: 0, options: ['销售费用', '管理费用', '研发费用', '财务费用', '营业外支出'] },
         { k: 'invoiceNo', label: '发票张数', type: 'number', show: 0, req: 0 },
         { k: 'actualOut', label: '实际付款金额', type: 'money', show: 1, req: 0 }
       ]
@@ -221,6 +221,8 @@ window.FB = (function () {
       trendMode: 'balance',
       fields: [
         { k: 'direction', label: '收支方向', type: 'select', show: 0, req: 1, options: ['流入', '流出'] },
+        // 显式现金流分类：填了就以它为准，不填才回落到按 title 关键词猜（见 cashClass）
+        { k: 'cashFlow', label: '现金流项目', type: 'select', show: 0, req: 0, options: ['经营', '投资', '筹资'] },
         { k: 'account', label: '账户', type: 'text', show: 0, req: 0 }
       ]
     },
@@ -340,7 +342,9 @@ window.FB = (function () {
 
   /* ---------- 各模块业务维度选项 ---------- */
   var DIMS = {
-    income: ['产品销售', '加工服务', '项目服务', '其他业务'],
+    // 投资收益、营业外收入不是营业收入：它们分别落在营业利润之上 / 之下，
+    // 由 incomeSplit() 从收入合计里剔出来，避免把「卖设备赚的钱」算成主营收入。
+    income: ['产品销售', '加工服务', '项目服务', '其他业务', '投资收益', '营业外收入'],
     receivable: ['产品销售', '加工服务', '项目服务', '设备销售'],
     collect: ['产品销售', '加工服务', '项目服务', '设备销售'],
     payable: ['采购货款', '服务费', '工程款', '其他应付'],
@@ -549,6 +553,12 @@ window.FB = (function () {
 
   function pick(rnd, arr) { return arr[Math.floor(rnd() * arr.length)]; }
 
+  // 演示账套生成器专用的维度池：DIMS 里新加的「投资收益 / 营业外收入」只给用户录单时用，
+  // 不参与随机生成，否则整个演示账套的金额会跟着变（截图、文档数字全部失效）。
+  var GEN_DIMS = {
+    income: ['产品销售', '加工服务', '项目服务', '其他业务']
+  };
+
   function makeRecord(mk, month, amount, seq) {
     var cfg = SEED[mk];
     var rnd = rng(hash(mk + month + seq));
@@ -559,7 +569,7 @@ window.FB = (function () {
       date: month + '-' + pad2(day),
       title: pick(rnd, cfg.titles || ['业务记录']),
       party: pick(rnd, cfg.parties || ['内部']),
-      dim: pick(rnd, DIMS[mk] || ['其他']),
+      dim: pick(rnd, GEN_DIMS[mk] || DIMS[mk] || ['其他']),
       amount: amount,
       status: '已完成'
     };
@@ -2793,79 +2803,123 @@ window.FB = (function () {
        2) 企业所得税是「所得税费用」，必须单列在营业利润之下；
        3) 个人所得税是代扣代缴，既不是企业的费用，也不是企业的收入。
      拆完之后，进利润表的只有「税金及附加」＝ 附加税费 + 印花税 + 房产税等。 */
-  var TAX_NOT_SURCHARGE = { '增值税': 1, '企业所得税': 1, '个人所得税': 1 };
+  /* 税种归类：按关键词而不是全等。
+     以前用 `t === '增值税'` 全等匹配，一旦写成「销项税额」「增值税（简易计税）」
+     就落进税金及附加，增值税这个价外税直接进了利润表；而 else 分支因为
+     TAX_NOT_SURCHARGE 已经把三种税都列了，永远走不到（死代码）。
+     现在：认不出来的税种进 other，由勾稽第 20 项提示，不再静默改利润。 */
+  function taxKind(t) {
+    var s = String(t || '');
+    if (/增值/.test(s)) return 'vat';
+    if (/个人所得税|个税/.test(s)) return 'iit';   // 必须排在「所得税」前面
+    if (/所得税/.test(s)) return 'cit';
+    if (/附加|城建|教育费|地方教育|印花|房产税|土地使用|车船|水利|资源税/.test(s)) return 'sur';
+    return 'other';
+  }
   function taxSplit(month) {
-    var sur = 0, cit = 0, vat = 0, iit = 0, other = 0;
+    var sur = 0, cit = 0, vat = 0, iit = 0, other = 0, unknown = [];
     monthly('tax', month).forEach(function (r) {
       if (r.status === '已作废') return;
       var t = String(r.taxType || r.dim || '');
       var a = Math.abs(+r.amount || 0);
-      if (t === '增值税') vat += a;
-      else if (t === '企业所得税') cit += a;
-      else if (t === '个人所得税') iit += a;
-      else if (!TAX_NOT_SURCHARGE[t]) sur += a;
-      else other += a;
+      switch (taxKind(t)) {
+        case 'vat': vat += a; break;
+        case 'cit': cit += a; break;
+        case 'iit': iit += a; break;
+        case 'sur': sur += a; break;
+        default: other += a; if (unknown.indexOf(t) < 0) unknown.push(t);
+      }
     });
-    return { sur: r2(sur), cit: r2(cit), vat: r2(vat), iit: r2(iit), other: r2(other) };
+    return { sur: r2(sur), cit: r2(cit), vat: r2(vat), iit: r2(iit), other: r2(other), unknown: unknown };
   }
 
-  // 费用按功能分类（准则要求按营业成本 / 销售费用 / 管理费用 / 财务费用列报）
+  // 费用按功能分类（准则第八十一条：营业成本 / 销售费用 / 管理费用 / 研发费用 / 财务费用）
+  // 财务费用与营业外支出以前都被算进管理费用：利息支出跑进管理费用会让营业利润虚高，
+  // 营业外支出跑进营业利润则让「营业利润」混入非经营损益。
   function expenseBreak(month) {
-    var sell = 0, admin = 0, rd = 0;
+    var sell = 0, admin = 0, rd = 0, fin = 0, nonOpOut = 0;
     monthly('expense', month).forEach(function (r) {
       if (r.status === '已作废') return;
       var a = +r.amount || 0;
       var b = String(r.budgetItem || '');
-      if (b.indexOf('销售') >= 0) sell += a;
+      if (b.indexOf('财务') >= 0) fin += a;
+      else if (b.indexOf('营业外') >= 0) nonOpOut += a;
+      else if (b.indexOf('销售') >= 0) sell += a;
       else if (b.indexOf('研发') >= 0) rd += a;
       else admin += a;
     });
-    return { sell: r2(sell), admin: r2(admin), rd: r2(rd) };
+    return { sell: r2(sell), admin: r2(admin), rd: r2(rd), fin: r2(fin), nonOpOut: r2(nonOpOut) };
+  }
+
+  // 收入里不属于「营业收入」的部分：投资收益（营业利润之上）、营业外收入（营业利润之下）
+  function incomeSplit(month) {
+    var invest = 0, nonOp = 0;
+    monthly('income', month).forEach(function (r) {
+      if (r.status === '已作废') return;
+      var d = String(r.dim || '');
+      var a = +r.amount || 0;
+      if (d === '投资收益') invest += a;
+      else if (d === '营业外收入') nonOp += a;
+    });
+    return { invest: r2(invest), nonOp: r2(nonOp) };
   }
 
   // 单月各科目金额（不含排版），供单月表与区间累计共用
   function monthFigures(month) {
-    var rev = total('income', month);
+    var inc = incomeSplit(month);
+    var rev = r2(total('income', month) - inc.invest - inc.nonOp);
     var cost = total('cost', month);
-    var expense = total('expense', month);
     var payroll = total('payroll', month);
     var tx = taxSplit(month);
     var eb = expenseBreak(month);
     var taxSurcharge = tx.sur;          // 只含附加税费 / 印花税等，不含增值税与所得税
     var incomeTax = tx.cit;             // 直接取税务模块「企业所得税计提」，不再按 25% 估算
+    var periodExpense = r2(eb.sell + eb.admin + eb.rd + eb.fin);   // 期间费用合计（含财务费用）
     var grossProfit = r2(rev - cost);
-    var opProfit = r2(grossProfit - expense - payroll - taxSurcharge);
-    var netProfit = r2(opProfit - incomeTax);
+    // 营业利润 = 毛利 − 期间费用 − 职工薪酬 − 税金及附加 + 投资收益
+    var opProfit = r2(grossProfit - periodExpense - payroll - taxSurcharge + inc.invest);
+    // 利润总额 = 营业利润 + 营业外收入 − 营业外支出
+    var profitTotal = r2(opProfit + inc.nonOp - eb.nonOpOut);
+    var netProfit = r2(profitTotal - incomeTax);
     var rate = (db.reports && db.reports.taxRate) || 0.25;
     return {
-      rev: r2(rev), cost: r2(cost), expense: r2(expense), payroll: r2(payroll),
+      rev: rev, cost: r2(cost), expense: periodExpense, payroll: r2(payroll),
       taxSurcharge: r2(taxSurcharge), rate: rate,
-      sell: eb.sell, admin: eb.admin, rd: eb.rd,
-      vat: tx.vat, iit: tx.iit,
-      grossProfit: grossProfit, opProfit: opProfit, incomeTax: r2(incomeTax), netProfit: netProfit
+      sell: eb.sell, admin: eb.admin, rd: eb.rd, fin: eb.fin,
+      investIncome: inc.invest, nonOpIn: inc.nonOp, nonOpOut: eb.nonOpOut,
+      vat: tx.vat, iit: tx.iit, taxOther: tx.other,
+      grossProfit: grossProfit, opProfit: opProfit, profitTotal: profitTotal,
+      incomeTax: r2(incomeTax), netProfit: netProfit
     };
   }
 
   /* 利润表行（按《小企业会计准则》第八十一条的功能分类列报）
-     说明：本项目职工薪酬单独成模块、没有分摊到销售/管理费用里，
-     所以单列一行「职工薪酬」。严格准则下它应含在营业成本与期间费用科目内，
-     这里单独列示并在界面注明，避免与营业成本里的「直接人工」重复理解。 */
+     以前只到「营业毛利 / 营业利润 / 利润总额 / 净利润」四行，缺财务费用、
+     投资收益、营业外收支，且营业外收入/支出被硬编码成 0 —— 准则要求的行次
+     列不全，会计拿去对外报是过不了关的。现在按第八十一条补全：
+       一、营业收入 − 营业成本 − 税金及附加 − 销售/管理/研发/财务费用 + 投资收益 = 营业利润
+       二、营业利润 + 营业外收入 − 营业外支出 = 利润总额
+       三、利润总额 − 所得税费用 = 净利润
+     「营业毛利」与「职工薪酬」保留为辅助行（aux），不参与准则行次编号：
+     本项目职工薪酬单独成模块、没有分摊进成本费用，单列是为了不让人误以为重复计算。 */
   function statementRows(f) {
     return [
       { label: '一、营业收入', value: f.rev, level: 0, strong: true },
       { label: '减：营业成本', value: f.cost, level: 1 },
-      { label: '二、营业毛利', value: f.grossProfit, level: 0, strong: true },
+      { label: '营业毛利（辅助）', value: f.grossProfit, level: 0, aux: true },
       { label: '减：税金及附加', value: f.taxSurcharge, level: 1 },
       { label: '减：销售费用', value: f.sell, level: 1 },
       { label: '减：管理费用', value: f.admin, level: 1 },
       { label: '减：研发费用', value: f.rd, level: 1 },
-      { label: '减：职工薪酬', value: f.payroll, level: 1 },
-      { label: '三、营业利润', value: f.opProfit, level: 0, strong: true },
-      { label: '加：营业外收入', value: 0, level: 1 },
-      { label: '减：营业外支出', value: 0, level: 1 },
-      { label: '四、利润总额', value: f.opProfit, level: 0, strong: true },
+      { label: '减：财务费用', value: f.fin, level: 1 },
+      { label: '加：投资收益', value: f.investIncome, level: 1 },
+      { label: '职工薪酬（辅助，已含于成本费用）', value: f.payroll, level: 1, aux: true },
+      { label: '二、营业利润', value: f.opProfit, level: 0, strong: true },
+      { label: '加：营业外收入', value: f.nonOpIn, level: 1 },
+      { label: '减：营业外支出', value: f.nonOpOut, level: 1 },
+      { label: '三、利润总额', value: f.profitTotal, level: 0, strong: true },
       { label: '减：所得税费用', value: f.incomeTax, level: 1 },
-      { label: '五、净利润', value: f.netProfit, level: 0, strong: true, total: true }
+      { label: '四、净利润', value: f.netProfit, level: 0, strong: true, total: true }
     ];
   }
 
@@ -2885,27 +2939,33 @@ window.FB = (function () {
     if (hi < lo) { var t = lo; lo = hi; hi = t; }
     var acc = {
       rev: 0, cost: 0, expense: 0, payroll: 0, taxSurcharge: 0, incomeTax: 0,
-      sell: 0, admin: 0, rd: 0, vat: 0, iit: 0, months: 0
+      sell: 0, admin: 0, rd: 0, fin: 0, investIncome: 0, nonOpIn: 0, nonOpOut: 0,
+      vat: 0, iit: 0, taxOther: 0, months: 0
     };
     MONTHS.forEach(function (m) {
       if (m < lo || m > hi) return;
       var f = monthFigures(m);
       acc.rev += f.rev; acc.cost += f.cost; acc.expense += f.expense;
       acc.payroll += f.payroll; acc.taxSurcharge += f.taxSurcharge; acc.incomeTax += f.incomeTax;
-      acc.sell += f.sell; acc.admin += f.admin; acc.rd += f.rd;
-      acc.vat += f.vat; acc.iit += f.iit;
+      acc.sell += f.sell; acc.admin += f.admin; acc.rd += f.rd; acc.fin += f.fin;
+      acc.investIncome += f.investIncome; acc.nonOpIn += f.nonOpIn; acc.nonOpOut += f.nonOpOut;
+      acc.vat += f.vat; acc.iit += f.iit; acc.taxOther += f.taxOther;
       acc.months++;
     });
     var rate = (db.reports && db.reports.taxRate) || 0.25;
     var grossProfit = r2(acc.rev - acc.cost);
-    var opProfit = r2(grossProfit - acc.expense - acc.payroll - acc.taxSurcharge);
-    var netProfit = r2(opProfit - acc.incomeTax);
+    var periodExpense = r2(acc.sell + acc.admin + acc.rd + acc.fin);
+    var opProfit = r2(grossProfit - periodExpense - acc.payroll - acc.taxSurcharge + acc.investIncome);
+    var profitTotal = r2(opProfit + acc.nonOpIn - acc.nonOpOut);
+    var netProfit = r2(profitTotal - acc.incomeTax);
     var f2 = {
-      rev: r2(acc.rev), cost: r2(acc.cost), expense: r2(acc.expense), payroll: r2(acc.payroll),
+      rev: r2(acc.rev), cost: r2(acc.cost), expense: periodExpense, payroll: r2(acc.payroll),
       taxSurcharge: r2(acc.taxSurcharge), rate: rate, grossProfit: grossProfit,
-      sell: r2(acc.sell), admin: r2(acc.admin), rd: r2(acc.rd),
-      vat: r2(acc.vat), iit: r2(acc.iit),
-      opProfit: opProfit, incomeTax: r2(acc.incomeTax), netProfit: netProfit
+      sell: r2(acc.sell), admin: r2(acc.admin), rd: r2(acc.rd), fin: r2(acc.fin),
+      investIncome: r2(acc.investIncome), nonOpIn: r2(acc.nonOpIn), nonOpOut: r2(acc.nonOpOut),
+      vat: r2(acc.vat), iit: r2(acc.iit), taxOther: r2(acc.taxOther),
+      opProfit: opProfit, profitTotal: profitTotal,
+      incomeTax: r2(acc.incomeTax), netProfit: netProfit
     };
     var label = lo === hi ? mLabel(lo) : (lo.slice(0, 4) + '年' + (+lo.slice(5)) + '月—' + mLabel(hi));
     return Object.assign({
@@ -2959,11 +3019,21 @@ window.FB = (function () {
     var capReserve = r2((db.reports && db.reports.capitalReserve) || 0);
     var surplusReserve = r2((db.reports && db.reports.surplusReserve) || 0);
     var y = String(month).slice(0, 4);
-    // 权益拆成三块：实收资本 / 本年利润（未结转的当年累计净利润）/ 以前年度未分配利润。
-    // 权益合计仍是「资产 − 负债」倒挤，所以报表恒平；拆出来的两块用来回答
-    // 「今年的利润是多少、以前年度还剩多少」—— 年末结转就是把这年的本年利润推进以前年度。
+    /* 权益拆解改成「业务推导 + 显式差额」：
+       以前 equity = 资产 − 负债 直接倒挤，再拆成本年利润 + 以前年度（两个数都由倒挤反推），
+       于是「资产 = 负债 + 权益」这条勾稽永远成立 —— 它根本不可能失败，是个假校验。
+       现在：
+         建账日权益 = 期初资产 − 期初负债（期初只有实收资本和留存收益两项）
+         推导权益 = 实收资本 + 资本公积 + 盈余公积 + 本年利润 + 以前年度未分配利润
+         平衡差额 = 报表权益 − 推导权益
+       差额为 0 说明每笔损益都能在资金/往来上找到落点；不为 0 说明有损益没联动
+       （本工作台不是复式记账，这是管理口径的正常现象，所以差额单列一行、明示金额）。 */
+    var openingEquity = r2((op.cash || 0) + (op.receivable || 0) - (op.payable || 0) +
+      ((op.assetOrig || 0) - (op.assetDep || 0)));
     var curProfit = yearProfit(y, month);
-    var priorRetained = r2(equity - paidIn - capReserve - surplusReserve - curProfit);
+    var priorRetained = r2(openingEquity - paidIn - capReserve - surplusReserve + closedProfitBefore(y));
+    var equityDerived = r2(paidIn + capReserve + surplusReserve + curProfit + priorRetained);
+    var equityAdjust = r2(equity - equityDerived);
     var retained = r2(equity - paidIn);
     return {
       month: month,
@@ -2986,11 +3056,13 @@ window.FB = (function () {
         { label: '盈余公积', value: surplusReserve },
         { label: '本年利润' + (yearClosed(y) ? '（已结转）' : ''), value: curProfit },
         { label: '未分配利润（以前年度）', value: priorRetained },
+        { label: '平衡差额（未联动损益）', value: equityAdjust, aux: true },
         { label: '所有者权益合计', value: equity, strong: true, total: true }
       ],
       paidIn: r2(paidIn), capReserve: capReserve, surplusReserve: surplusReserve,
       taxPayable: taxPayable,
       curProfit: curProfit, priorRetained: priorRetained,
+      openingEquity: openingEquity, equityDerived: equityDerived, equityAdjust: equityAdjust,
       retained: retained, yearClosed: yearClosed(y),
       totalAssets: totalAssets, totalLiab: totalLiab, totalEquity: equity,
       balanced: Math.abs(totalAssets - (totalLiab + equity)) < 0.01
@@ -3022,6 +3094,14 @@ window.FB = (function () {
     var y = String(year), s = 0;
     MONTHS.forEach(function (m) {
       if (m.slice(0, 4) === y) s += monthFigures(m).netProfit;
+    });
+    return r2(s);
+  }
+  // 早于 year 的已结转年度净利润合计 —— 进「以前年度未分配利润」
+  function closedProfitBefore(year) {
+    var y = String(year), s = 0, yc = db.yearClose || {};
+    Object.keys(yc).forEach(function (k) {
+      if (String(k) < y) s += (+(yc[k] && yc[k].netProfit) || 0);
     });
     return r2(s);
   }
@@ -3060,12 +3140,29 @@ window.FB = (function () {
   //   投资：购建固定资产、无形资产和其他长期资产支付的现金
   // 分类依据是台账的 title（业务事项），因为台账没有专门的现金流项目字段。
   // 判断顺序很重要：「设备采购」必须先于「采购付款」，「费用报销」不能算进采购。
+  /* 现金流三段归属（第八十二条～第八十五条）：
+     优先用台账的「现金流项目」显式字段（cashFlow），没填才按 title 关键词猜。
+     以前筹资净额是 `net - opNet - invNet` 轧差出来的 —— 台账里一笔借款都没有，
+     筹资却每月冒出几十万，报表看不出任何异常。现在筹资是真实分类，
+     没筹资流水就是 0；分类覆盖不到的钱会落在「未分类」，由勾稽提示。 */
+  function cashSection(r) {
+    var f = String(r.cashFlow || r.flowType || '');
+    if (/投资/.test(f)) return 'invest';
+    if (/筹资|融资/.test(f)) return 'fin';
+    if (/经营/.test(f)) return 'op';
+    var t = String(r.title || '');
+    if (/借款|还款|贷款|利息|手续费|分红|股利|增资|实收资本|股东|融资|租赁费/.test(t)) return 'fin';
+    if (/设备采购|购置|购建|工程款|固定资产|无形资产|长期资产/.test(t)) return 'invest';
+    return 'op';
+  }
+
+  // 经营活动的细项（只在 cashSection === 'op' 时有意义）
+  // 判断顺序很重要：「设备采购」已由 cashSection 归到投资，「费用报销」不能算进采购。
   function cashClass(r) {
     var t = String(r.title || '');
     var dir = String(r.direction || r.dim || '');
     var out = /流出|支出|付款/.test(dir);
     if (out) {
-      if (/设备采购|购置|购建|工程款|固定资产/.test(t)) return 'investOut';
       if (/工资|薪酬|奖金|社保|公积金/.test(t)) return 'wageOut';
       if (/税费|纳税|缴税|税款/.test(t)) return 'taxOut';
       if (/供应商|采购|货款|原料|材料/.test(t)) return 'purchaseOut';
@@ -3078,19 +3175,23 @@ window.FB = (function () {
   function fundFlowOf(month) {
     var inSum = 0, outSum = 0;
     var salesIn = 0, otherIn = 0;
-    var purchaseOut = 0, wageOut = 0, taxOut = 0, investOut = 0, otherOut = 0;
+    var purchaseOut = 0, wageOut = 0, taxOut = 0, otherOut = 0;
+    var investIn = 0, investOut = 0, finIn = 0, finOut = 0;
     records('fund').forEach(function (r) {
       if (String(r.date || '').slice(0, 7) !== month) return;
       var dir = String(r.direction || r.dim || '');
+      var isOut = /流出|支出|付款/.test(dir);
       var a = Math.abs(+r.amount || 0);
-      if (/流出|支出|付款/.test(dir)) outSum += a; else inSum += a;
+      if (isOut) outSum += a; else inSum += a;
+      var sec = cashSection(r);
+      if (sec === 'fin') { if (isOut) finOut += a; else finIn += a; return; }
+      if (sec === 'invest') { if (isOut) investOut += a; else investIn += a; return; }
       switch (cashClass(r)) {
         case 'salesIn': salesIn += a; break;
         case 'otherIn': otherIn += a; break;
         case 'purchaseOut': purchaseOut += a; break;
         case 'wageOut': wageOut += a; break;
         case 'taxOut': taxOut += a; break;
-        case 'investOut': investOut += a; break;
         default: otherOut += a;
       }
     });
@@ -3098,7 +3199,8 @@ window.FB = (function () {
       inSum: r2(inSum), outSum: r2(outSum),
       salesIn: r2(salesIn), otherIn: r2(otherIn),
       purchaseOut: r2(purchaseOut), wageOut: r2(wageOut), taxOut: r2(taxOut),
-      investOut: r2(investOut), otherOut: r2(otherOut)
+      investIn: r2(investIn), investOut: r2(investOut), otherOut: r2(otherOut),
+      finIn: r2(finIn), finOut: r2(finOut)
     };
   }
 
@@ -3113,14 +3215,19 @@ window.FB = (function () {
     var opOut = r2(purchaseOut + wageOut + taxOut + otherOut);
     var opNet = r2(opIn - opOut);
     // 投资活动：直接用台账里「设备采购」这类支出，比用 asset 模块的应计原值更贴近现金口径
-    var invOut = r2(ff.investOut);
-    var invNet = r2(-invOut);
+    var invIn = r2(ff.investIn), invOut = r2(ff.investOut);
+    var invNet = r2(invIn - invOut);
+    // 筹资活动：真实分类（借款/还款/增资/分红/利息），不再是轧差项
+    var finIn = r2(ff.finIn), finOut = r2(ff.finOut);
+    var finNet = r2(finIn - finOut);
     // 期初：上一个月的余额（balanceOf 会向前找最近有值的月，实现余额承前）；1 月用期初货币资金
     var ci = mIdx(month) - 1;
     var begin = r2(ci >= 0 ? balanceOf('fund', MONTHS[ci]) : ((db.opening || {}).cash || 0));
     var end = r2(balanceOf('fund', month));
     var net = r2(end - begin);                 // 以资金台账余额为准，保证与资产负债表勾稽
-    var finNet = r2(net - opNet - invNet);     // 筹资及其他作为轧差项，使三段净额合计等于净增加额
+    // 三段没覆盖到的钱：正常情况下恒为 0（每条流水必然归入某一段），
+    // 一旦非 0 说明分类逻辑漏了记录，单列一行比藏进筹资里强
+    var unfiled = r2(net - opNet - invNet - finNet);
     return {
       month: month,
       rows: [
@@ -3135,26 +3242,35 @@ window.FB = (function () {
         { label: '经营活动现金流出小计', value: '-' + num(opOut), level: 1, strong: true },
         { label: '经营活动产生的现金流量净额', value: opNet, level: 0, strong: true },
         { label: '二、投资活动产生的现金流量', value: '', level: 0, strong: true },
+        { label: '收回投资收到的现金', value: invIn, level: 1 },
         { label: '购建固定资产、无形资产和其他长期资产支付的现金', value: '-' + num(invOut), level: 1 },
         { label: '投资活动产生的现金流量净额', value: invNet, level: 0, strong: true },
         { label: '三、筹资活动产生的现金流量', value: '', level: 0, strong: true },
-        { label: '筹资及其他活动净额（轧差）', value: finNet, level: 1 },
+        { label: '吸收投资收到的现金', value: finIn, level: 1 },
+        { label: '偿还债务、分配利润支付的现金', value: '-' + num(finOut), level: 1 },
         { label: '筹资活动产生的现金流量净额', value: finNet, level: 0, strong: true },
         { label: '四、现金及现金等价物净增加额', value: net, level: 0, strong: true, total: true }
-      ],
+      ].concat(Math.abs(unfiled) > 0.005 ? [
+        { label: '未分类现金流（核对项）', value: unfiled, level: 0, aux: true }
+      ] : []),
       opNet: opNet, invNet: invNet, finNet: finNet, net: net, begin: begin, end: end,
-      opIn: opIn, opOut: opOut,
+      opIn: opIn, opOut: opOut, unfiled: unfiled,
       salesIn: salesIn, otherIn: otherIn,
-      purchaseOut: purchaseOut, wageOut: wageOut, taxOut: taxOut, otherOut: otherOut
+      purchaseOut: purchaseOut, wageOut: wageOut, taxOut: taxOut, otherOut: otherOut,
+      investIn: invIn, investOut: invOut, finIn: finIn, finOut: finOut
     };
   }
 
-  /* ---------- 数据勾稽校验（P1-5） ----------
-     把「跨模块应当对得上」的关系逐条实测，返回 {ok, items[], issues[]}
-     条目 kind: pass / warn / fail。fail = 硬性不成立；warn = 口径正常但与直觉值不同 */
+  /* ---------- 数据勾稽校验（P1-5 / v13 重构） ----------
+     把「跨模块应当对得上」的关系逐条实测，返回 {ok, items[], issues[], warns[]}
+     条目 kind：
+       fail     = 真核对，不成立就是数据有错，必须处理
+       warn     = 提示项，不成立只是「口径差异」，看一眼即可
+       identity = 定义性恒等（表内算术、平衡数），恒真，不算校验，只在界面单列展示
+     18 项里原本有 8 项是 identity 冒充校验（4/5/7/8/14/16/17/18），现已分开计数。 */
   function reconcile(month) {
     month = month || DATA_END;
-    var items = [], issues = [];
+    var items = [], issues = [], warns = [];
     // 该月是否有任何业务发生；没有业务时余额一律「承前」，不做差额校验
     var anyRec = false;
     Object.keys(db.records || {}).forEach(function (k) {
@@ -3169,16 +3285,21 @@ window.FB = (function () {
       if (i < 0) return (db.opening || {})[kind === 'fund' ? 'cash' : kind] || 0;
       return balanceOf(kind, MONTHS[i]);
     }
-    function add(no, name, expect, actual, tol, hint) {
+    // kind: 'fail' 真核对（不通过要处理）｜'warn' 提示项（不通过只提示）｜'identity' 定义性恒等（恒真，仅展示）
+    function add(no, name, expect, actual, tol, hint, fix, kind) {
       var finite = isFinite(expect) && isFinite(actual);
       var diff = finite ? r2(actual - expect) : NaN;
       var ok = finite && Math.abs(diff) <= (tol == null ? 0.01 : tol);
+      var kd = kind || 'fail';
       var it = {
         no: no, name: name, expect: r2(expect), actual: r2(actual),
-        diff: diff, ok: ok, hint: hint || ''
+        diff: diff, ok: ok, hint: hint || '', fix: fix || '', kind: kd
       };
       items.push(it);
-      if (!ok) issues.push(it);
+      if (!ok) {
+        if (kd === 'fail') issues.push(it);
+        else if (kd === 'warn') warns.push(it);
+      }
       return it;
     }
 
@@ -3209,26 +3330,29 @@ window.FB = (function () {
 
     // 4. 利润表：收入 - 成本 - 费用 - 薪酬 - 税金及附加 = 营业利润
     var is = incomeStatement(month);
-    add('4', '利润表：营业毛利 = 收入 - 营业成本', is.rev - is.cost, is.grossProfit, 0.01,
-      '利润表内部算术恒等式');
-    add('5', '利润表：营业利润 = 毛利 - 销售费用 - 管理费用 - 研发费用 - 职工薪酬 - 税金及附加',
-      is.grossProfit - is.expense - is.payroll - is.taxSurcharge, is.opProfit, 0.01,
-      '利润表内部算术恒等式');
+    add('4', '利润表：营业毛利 = 营业收入 - 营业成本', is.rev - is.cost, is.grossProfit, 0.01,
+      '表内算术恒等，不会不成立（列出来是为了让读者确认口径）', '', 'identity');
+    add('5', '利润表：营业利润 = 毛利 - 期间费用 - 职工薪酬 - 税金及附加 + 投资收益',
+      is.grossProfit - is.expense - is.payroll - is.taxSurcharge + (is.investIncome || 0), is.opProfit, 0.01,
+      '表内算术恒等。期间费用已含财务费用；投资收益单列在营业利润之上（准则第八十一条）', '', 'identity');
 
     // 6. 资产负债表平衡
     var bs = balanceSheet(month);
     add('6', '资产负债表：资产合计 = 负债合计 + 所有者权益合计',
       bs.totalLiab + bs.totalEquity, bs.totalAssets, 0.01,
-      '资产负债表必须平衡（差额进未分配利润）');
+      '表内算术恒等：所有者权益本身是「资产 - 负债」的平衡数，所以这条永远成立，' +
+      '它证明不了数据对不对。真正该看的是第 19 项「权益可推导性」', '', 'identity');
 
     // 7. 现金流量表：三段净额合计 = 现金净增加额
     var cf = cashFlow(month);
     add('7', '现金流量表：经营 + 投资 + 筹资净额 = 现金净增加额',
-      cf.opNet + cf.invNet + cf.finNet, cf.net, 0.01, '现金流量表内部恒等式');
+      cf.opNet + cf.invNet + cf.finNet, cf.net, 0.01,
+      '表内算术恒等：每条资金流水必然归入某一段，所以三段之和就是净增加额。' +
+      '如果这里不成立，说明有流水没被分类，会同时出现在「未分类现金流」行', '', 'identity');
 
     // 8. 现金流量表净增加额 = 资金台账本月变动
     add('8', '现金流量表净增加额 ↔ 资金台账本月变动', cf.net, r2(fundBal - prevBal), 0.01,
-      '两张表对同一笔钱的表述必须一致');
+      '两张表对同一笔钱的表述必须一致（同一数据源，属恒等）', '', 'identity');
 
     // 9. 发票金额 ≥ 已开票金额（口径校验，非恒等式）
     var invAmt = total('invoice', month);
@@ -3280,7 +3404,8 @@ window.FB = (function () {
     } else {
       var yp14 = yearProfit(cy, month);
       var it14 = add('14', '年末结转：' + cy + ' 年尚未结转', yp14, yp14, 0.01,
-        '不结转不影响报表（权益倒挤，表仍然平），只是「本年利润」和「以前年度未分配利润」混在一起；在「月结与期初」里可一键结转');
+        '不结转不影响报表（权益取平衡数，表仍然平），只是「本年利润」和「以前年度未分配利润」混在一起；在「月结与期初」里可一键结转',
+        '', 'identity');
       it14.note = '本年利润 ' + num(yp14) + '，尚未结转到以前年度';
     }
 
@@ -3296,21 +3421,80 @@ window.FB = (function () {
       '两边是同一件事的两面：收款单记「这笔钱冲了哪几张应收」，应收单记「被哪几笔收款冲过」。合计不等说明有一边没回滚干净（多为直接删了应收单）');
 
     // 16~18：《小企业会计准则》口径自检（2026-12 新增）
-    add('16', '利润表：期间费用 = 销售费用 + 管理费用 + 研发费用',
-      is.sell + is.admin + is.rd, is.expense, 0.01,
-      '准则第八十一条要求费用按功能分类列报');
+    add('16', '利润表：期间费用 = 销售费用 + 管理费用 + 研发费用 + 财务费用',
+      r2(is.sell + is.admin + is.rd + (is.fin || 0)), is.expense, 0.01,
+      '准则第八十一条要求费用按功能分类列报；财务费用（利息、手续费）单列，不再并进管理费用', '', 'identity');
     var tx16 = taxSplit(month);
     add('17', '利润表：税金及附加 = 附加税费 + 印花税等（不含增值税/企业所得税/个人所得税）',
       tx16.sur, is.taxSurcharge, 0.01,
-      '增值税是价外税不进利润表；企业所得税在营业利润之下单独列为「所得税费用」；个人所得税属代扣代缴');
+      '增值税是价外税不进利润表；企业所得税在营业利润之下单独列为「所得税费用」；个人所得税属代扣代缴', '', 'identity');
     add('18', '利润表：所得税费用 = 税务模块「企业所得税计提」',
       tx16.cit, is.incomeTax, 0.01,
-      '不再按营业利润×税率估算，改为取实际计提数');
+      '不再按营业利润×税率估算，改为取实际计提数', '', 'identity');
+
+    /* ---- 以下 4 项是 v13 新增的真核对 ---- */
+
+    // 19. 权益可推导性：报表权益应当 = 实收资本 + 资本公积 + 盈余公积 + 本年利润 + 以前年度未分配利润
+    //     不成立 = 损益记录没和往来/资金联动（非复式记账的必然结果），是提示不是错误
+    add('19', '权益可推导性：报表权益 ↔ 按业务推导的权益',
+      bs.equityDerived, bs.totalEquity, 0.01,
+      '本工具不是复式记账：收入/费用记录不会自动生成应收应付或资金流水，权益只能取「资产 - 负债」的平衡数。' +
+      '差额 = ' + num(bs.equityAdjust) + '，即资产负债表里「平衡差额（未联动损益）」那一行。' +
+      '想让权益完全可推导，需要把每笔收入挂到应收单、每笔费用挂到应付单或资金流水',
+      '看「资产负债表」权益区的平衡差额行；差额为 0 时该项自动通过', 'warn');
+
+    // 20. 未识别税种：税种名称无法归入 增值税/企业所得税/个人所得税/附加税费 的，会被当成「税金及附加」或漏计
+    add('20', '税务模块：所有税种均可归类（无未识别税种）',
+      0, tx16.other, 0.005,
+      '税务模块里有税种名称没被识别：' + (tx16.unknown.length ? tx16.unknown.join('、') : '无') +
+      '。它们既不算增值税也不算所得税，只能落进税金及附加，会让利润表口径失真',
+      '把税种改成标准名称（增值税 / 企业所得税 / 个人所得税 / 城建税 / 教育费附加 / 印花税 等），或在 core.js 的 taxKind() 里补关键词',
+      'fail');
+
+    // 21. 间接法核对：经营活动现金净额 ≈ 净利润 + 折旧 - 应收增加 + 应付增加 + 应交税费增加
+    //     这是现金流量表「补充资料（间接法）」的标准勾稽，差额能直接看出损益与现金脱钩多少
+    var depM = r2(sum(monthly('asset', month), function (r) { return r.dep || 0; }));
+    var dAR = r2(recvBal - prevBalOf('receivable'));
+    var dAP = r2(payBal - prevBalOf('payable'));
+    var taxBal = balanceOf('tax', month);
+    var dTax = r2(taxBal - prevBalOf('tax'));
+    var indirect = r2(is.netProfit + depM - dAR + dAP + dTax);
+    add('21', '间接法核对：经营现金净额 ↔ 净利润 + 折旧 - 应收增加 + 应付增加 + 应交税费增加',
+      indirect, cf.opNet, 0.01,
+      '现金流量表补充资料的标准勾稽。差额 = ' + num(r2(cf.opNet - indirect)) +
+      '，说明损益和现金两套账没有完全联动（折旧 ' + num(depM) + '，应收变动 ' + num(dAR) +
+      '，应付变动 ' + num(dAP) + '，应交税费变动 ' + num(dTax) + '）',
+      '差额长期存在时，检查是否有收入未开应收单、费用未走应付单、或资金流水手工录入未挂单据',
+      'warn');
+
+    // 22. 资金流水来源完整性：由「实际收付」自动生成的流水，必须还能找到对应的收入/支出单，且金额一致
+    var orphan = [], mismatch = [];
+    (db.records.fund || []).forEach(function (r) {
+      if (!r.source) return;                       // 手工录入的流水没有来源，属正常
+      var pool = db.records[r.source] || [];
+      var hit = null;
+      for (var i = 0; i < pool.length; i++) { if (pool[i].id === r.sourceId) { hit = pool[i]; break; } }
+      if (!hit) { orphan.push(r.id); return; }
+      var want = r2(r.source === 'income' ? (hit.actualIn || 0) : (hit.actualOut || 0));
+      if (Math.abs(r2(r.amount) - want) > 0.01) mismatch.push(r.id);
+    });
+    add('22', '资金流水来源完整性：自动生成的流水 ↔ 对应收入/支出单',
+      0, r2(orphan.length + mismatch.length), 0.005,
+      '有 ' + orphan.length + ' 条流水指向已删除的单据，' + mismatch.length + ' 条金额与单据不一致。' +
+      '典型场景：直接删了收入单但没删自动流水，或手工改了流水金额',
+      '到「资金管理」按来源筛选这几条流水，删掉或重新保存对应单据即可自动重算',
+      'fail');
 
     return {
-      month: month, ok: issues.length === 0, items: items, issues: issues,
+      month: month, ok: issues.length === 0, items: items, issues: issues, warns: warns,
+      identity: items.filter(function (it) { return it.kind === 'identity'; }),
+      cross: items.filter(function (it) { return it.kind === 'fail'; }),
       noData: !anyRec,
-      checkedAt: new Date().toISOString(), total: items.length, failed: issues.length
+      checkedAt: new Date().toISOString(),
+      total: items.length,
+      failed: issues.length,
+      failedCross: items.filter(function (it) { return it.kind === 'fail' && !it.ok; }).length,
+      warnCount: warns.length
     };
   }
 
@@ -3817,27 +4001,29 @@ window.FB = (function () {
   // 区间现金流量表：逐月经营/投资流水相加；净增加以「期末余额 − 期初余额」为准（与资产负债表恒等）
   function cashFlowRange(from, to) {
     var ms = periodMonths(from, to);
-    var salesIn = 0, otherIn = 0, purchaseOut = 0, wageOut = 0, taxOut = 0, otherOut = 0, invOut = 0;
+    var salesIn = 0, otherIn = 0, purchaseOut = 0, wageOut = 0, taxOut = 0, otherOut = 0;
+    var investIn = 0, investOut = 0, finIn = 0, finOut = 0;
     ms.forEach(function (m) {
       var ff = fundFlowOf(m);
       salesIn += ff.salesIn; otherIn += ff.otherIn;
       purchaseOut += ff.purchaseOut; wageOut += ff.wageOut; taxOut += ff.taxOut; otherOut += ff.otherOut;
-      invOut += ff.investOut;
+      investIn += ff.investIn; investOut += ff.investOut; finIn += ff.finIn; finOut += ff.finOut;
     });
     salesIn = r2(salesIn); otherIn = r2(otherIn);
     purchaseOut = r2(purchaseOut); wageOut = r2(wageOut); taxOut = r2(taxOut); otherOut = r2(otherOut);
-    invOut = r2(invOut);
+    investIn = r2(investIn); investOut = r2(investOut); finIn = r2(finIn); finOut = r2(finOut);
     var opIn = r2(salesIn + otherIn);
     var opOut = r2(purchaseOut + wageOut + taxOut + otherOut);
     var opNet = r2(opIn - opOut);
-    var invNet = r2(-invOut);
+    var invNet = r2(investIn - investOut);
+    var finNet = r2(finIn - finOut);
     var head = ms.length ? ms[0] : from;
     var tail = ms.length ? ms[ms.length - 1] : to;
     var ci = mIdx(head) - 1;
     var begin = r2(ci >= 0 ? balanceOf('fund', MONTHS[ci]) : ((db.opening || {}).cash || 0));
     var end = r2(balanceOf('fund', tail));
     var net = r2(end - begin);
-    var finNet = r2(net - opNet - invNet);
+    var unfiled = r2(net - opNet - invNet - finNet);
     return {
       from: from, to: to, months: ms.length,
       rows: [
@@ -3852,17 +4038,22 @@ window.FB = (function () {
         { label: '经营活动现金流出小计', value: '-' + num(opOut), level: 1, strong: true },
         { label: '经营活动产生的现金流量净额', value: opNet, level: 0, strong: true },
         { label: '二、投资活动产生的现金流量', value: '', level: 0, strong: true },
-        { label: '购建固定资产、无形资产和其他长期资产支付的现金', value: '-' + num(invOut), level: 1 },
+        { label: '收回投资收到的现金', value: investIn, level: 1 },
+        { label: '购建固定资产、无形资产和其他长期资产支付的现金', value: '-' + num(investOut), level: 1 },
         { label: '投资活动产生的现金流量净额', value: invNet, level: 0, strong: true },
         { label: '三、筹资活动产生的现金流量', value: '', level: 0, strong: true },
-        { label: '筹资及其他活动净额（轧差）', value: finNet, level: 1 },
+        { label: '吸收投资收到的现金', value: finIn, level: 1 },
+        { label: '偿还债务、分配利润支付的现金', value: '-' + num(finOut), level: 1 },
         { label: '筹资活动产生的现金流量净额', value: finNet, level: 0, strong: true },
         { label: '四、现金及现金等价物净增加额', value: net, level: 0, strong: true, total: true }
-      ],
+      ].concat(Math.abs(unfiled) > 0.005 ? [
+        { label: '未分类现金流（核对项）', value: unfiled, level: 0, aux: true }
+      ] : []),
       opNet: opNet, invNet: invNet, finNet: finNet, net: net, begin: begin, end: end,
-      opIn: opIn, opOut: opOut,
+      opIn: opIn, opOut: opOut, unfiled: unfiled,
       salesIn: salesIn, otherIn: otherIn,
-      purchaseOut: purchaseOut, wageOut: wageOut, taxOut: taxOut, otherOut: otherOut
+      purchaseOut: purchaseOut, wageOut: wageOut, taxOut: taxOut, otherOut: otherOut,
+      investIn: investIn, investOut: investOut, finIn: finIn, finOut: finOut
     };
   }
 
@@ -5024,7 +5215,8 @@ window.FB = (function () {
     auditLog: auditLog, undo: undo, canUndo: canUndo, undoLabel: undoLabel, clearUndo: function () { undoStack.length = 0; },
     incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
     incomeStatementRange: incomeStatementRange,
-    taxSplit: taxSplit, expenseBreak: expenseBreak, cashClass: cashClass, fundFlowOf: fundFlowOf,
+    taxSplit: taxSplit, expenseBreak: expenseBreak, cashClass: cashClass, cashSection: cashSection,
+    fundFlowOf: fundFlowOf, incomeSplit: incomeSplit,
     periodOf: periodOf, periodMonths: periodMonths, prevPeriodOf: prevPeriodOf,
     samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,
     cashFlowRange: cashFlowRange, structureRange: structureRange,

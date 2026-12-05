@@ -2,3 +2,5 @@ node_modules/
 .DS_Store
 *.log
 .wrangler/
+# 构建产物：由 CI 的「准备发布目录」步骤每次重新生成，不要提交
+deploy/public/

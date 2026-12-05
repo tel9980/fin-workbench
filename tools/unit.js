@@ -48,7 +48,7 @@ const db = FB.db;
 const recCount = () => Object.keys(db.records).reduce((n, k) => n + db.records[k].length, 0);
 
 group('初始化与结构');
-eq('版本号', FB.version, 12);
+eq('版本号', FB.version, 13);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -332,11 +332,97 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
   const rc = FB.reconcile('2026-08');
-  ok('勾稽项目数 = 18', rc.total === 18, rc.total);
-  ok('勾稽全部通过', rc.ok === true && rc.failed === 0, rc.failed);
+  ok('勾稽项目数 = 22', rc.total === 22, rc.total);
+  eq('跨模块真核对 11 项', rc.cross.length, 11);
+  eq('定义性恒等 9 项', rc.identity.length, 9);
+  eq('提示项 2 项', rc.warns.length, 2);
+  ok('定义性恒等全部成立', rc.identity.every((it) => it.ok));
+  ok('勾稽全部通过（真核对无失败）', rc.ok === true && rc.failedCross === 0, rc.failedCross);
+  ok('第 19 项权益可推导性为提示项', rc.items.find((it) => it.no === '19').kind === 'warn');
+  ok('第 22 项资金来源完整性通过', rc.items.find((it) => it.no === '22').ok === true);
   let badM = 0;
   FB.MONTHS.forEach((m) => { if (!FB.reconcile(m).ok) badM++; });
   eq('全部月份勾稽通过', badM, 0);
+})();
+
+group('报表口径修正（v13）');
+(function () {
+  const is0 = FB.incomeStatement('2026-08');
+  eq('利润表 16 行', is0.rows.length, 16);
+  ok('含「减：财务费用」', is0.rows.some((r) => r.label === '减：财务费用'));
+  ok('含「加：投资收益」', is0.rows.some((r) => r.label === '加：投资收益'));
+  ok('含「三、利润总额」', is0.rows.some((r) => r.label === '三、利润总额'));
+  eq('演示账套财务费用为 0', is0.fin, 0);
+  eq('演示账套投资收益为 0', is0.investIncome, 0);
+  eq('演示账套净利润仍为 155,350', is0.netProfit, 155350);
+  eq('利润总额 = 营业利润（无营业外收支）', is0.profitTotal, is0.opProfit);
+
+  // 税种模糊匹配（原来只认全等「增值税」，销项税额/附加税全落进税金及附加）
+  const t1 = FB.addRecord('tax', { date: '2026-08-05', title: '城建税', dim: '增值税', taxType: '城建税', amount: 3000, status: '已完成' });
+  ok('城建税归附加税费', FB.taxSplit('2026-08').sur >= 3000);
+  FB.deleteRecord('tax', t1.id);
+  const t2 = FB.addRecord('tax', { date: '2026-08-05', title: '销项', dim: '增值税', taxType: '销项税额', amount: 13000, status: '已完成' });
+  ok('销项税额归增值税', FB.taxSplit('2026-08').vat >= 13000);
+  FB.deleteRecord('tax', t2.id);
+  const t3 = FB.addRecord('tax', { date: '2026-08-05', title: '奇税', dim: '增值税', taxType: '环境保护税', amount: 800, status: '已完成' });
+  ok('未识别税种进 other', FB.taxSplit('2026-08').other >= 800);
+  ok('未识别税种名被记录', FB.taxSplit('2026-08').unknown.indexOf('环境保护税') >= 0);
+  const rc20 = FB.reconcile('2026-08');
+  ok('勾稽第 20 项报未识别税种', rc20.items.find((it) => it.no === '20').ok === false);
+  ok('未识别税种让勾稽失败', rc20.ok === false);
+  FB.deleteRecord('tax', t3.id);
+  ok('删除后勾稽恢复通过', FB.reconcile('2026-08').ok);
+
+  // 财务费用单列（不再被算成管理费用）
+  const e1 = FB.addRecord('expense', { date: '2026-08-10', title: '银行手续费', dim: '办公费', budgetItem: '财务费用', amount: 2000, status: '已完成' });
+  const is1 = FB.incomeStatement('2026-08');
+  eq('财务费用单列 2,000', is1.fin, 2000);
+  near('营业利润减少 2,000', is0.opProfit - is1.opProfit, 2000);
+  eq('管理费用不背财务费用', is1.admin, is0.admin);
+  FB.deleteRecord('expense', e1.id);
+
+  // 投资收益单列，且不进营业收入
+  const i1 = FB.addRecord('income', { date: '2026-08-11', title: '理财收益', dim: '投资收益', amount: 5000, status: '已完成' });
+  const is2 = FB.incomeStatement('2026-08');
+  eq('投资收益单列 5,000', is2.investIncome, 5000);
+  eq('营业收入不含投资收益', is2.rev, is0.rev);
+  near('营业利润 +5,000', is2.opProfit - is0.opProfit, 5000);
+  FB.deleteRecord('income', i1.id);
+
+  // 营业外收入/支出不再硬编码 0
+  const i2 = FB.addRecord('income', { date: '2026-08-12', title: '罚款收入', dim: '营业外收入', amount: 1000, status: '已完成' });
+  const e2 = FB.addRecord('expense', { date: '2026-08-12', title: '捐赠支出', dim: '办公费', budgetItem: '营业外支出', amount: 400, status: '已完成' });
+  const is3 = FB.incomeStatement('2026-08');
+  eq('营业外收入 1,000', is3.nonOpIn, 1000);
+  eq('营业外支出 400', is3.nonOpOut, 400);
+  near('利润总额 = 营业利润 + 1,000 - 400', is3.profitTotal, is3.opProfit + 600);
+  near('净利润随利润总额走', is3.netProfit, is3.profitTotal - is3.incomeTax);
+  FB.deleteRecord('income', i2.id); FB.deleteRecord('expense', e2.id);
+
+  // 现金流量表：筹资不再轧差
+  const cf0 = FB.cashFlow('2026-08');
+  eq('筹资净额 = 0（无筹资流水）', cf0.finNet, 0);
+  eq('未分类现金流 = 0', cf0.unfiled, 0);
+  ok('三段之和仍等于净增加额', Math.abs(cf0.opNet + cf0.invNet + cf0.finNet - cf0.net) < 0.01);
+  const f1 = FB.addRecord('fund', { date: '2026-08-15', title: '银行借款', dim: '流入', cashFlow: '筹资', amount: 200000, status: '已完成' });
+  const cf1 = FB.cashFlow('2026-08');
+  eq('显式「筹资」归筹资', cf1.finNet, 200000);
+  near('净增加额同步 +200,000', cf1.net - cf0.net, 200000);
+  eq('现金流量表多出「吸收投资收到的现金」行', cf1.rows.filter((r) => r.label === '吸收投资收到的现金').length, 1);
+  FB.deleteRecord('fund', f1.id);
+  near('删除后筹资归零', FB.cashFlow('2026-08').finNet, 0);
+
+  // 权益：平衡差额显式化
+  const bs8 = FB.balanceSheet('2026-08');
+  ok('权益差额字段存在', typeof bs8.equityAdjust === 'number');
+  near('报表权益 = 推导权益 + 平衡差额', bs8.equityDerived + bs8.equityAdjust, bs8.totalEquity);
+  ok('表仍然平衡', bs8.balanced === true);
+  ok('权益区有「平衡差额」行', bs8.equity.some((r) => r.label === '平衡差额（未联动损益）'));
+
+  // 区间口径与单月一致
+  const cfq2 = FB.cashFlowRange('2026-08', '2026-08');
+  eq('区间筹资净额与单月一致', cfq2.finNet, cf0.finNet);
+  eq('区间未分类为 0', cfq2.unfiled, 0);
 })();
 
 group('存储与恢复');

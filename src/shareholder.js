@@ -194,7 +194,8 @@ window.SHAREHOLDER = (function () {
     header(s, '收入与成本费用结构', ctx.periodCn);
     var colW = (W - M * 2 - 0.4) / 2;
 
-    function structTable(x, title, sub, items, totalV, tone, note) {
+    function structTable(x, title, sub, items, totalV, tone, note, dense) {
+      var rh = dense ? 0.315 : 0.36, step = dense ? 0.24 : 0.29;
       h2(s, x, 1.2, colW, title, sub);
       var rows = [{ head: true, cells: [{ t: '项目' }, { t: '金额', algn: 'r' }, { t: '占比', algn: 'r' }] }];
       for (var i = 0; i < items.length; i++) {
@@ -205,27 +206,27 @@ window.SHAREHOLDER = (function () {
 
             { t: money(items[i].value), sz: 10 },
             { t: pct(items[i].value / (totalV || 1)), sz: 10 }
-          ], h: 0.36
+          ], h: rh
         });
       }
       rows.push({
         head: false, h: 0.38, fill: C.soft2,
         cells: [{ t: '合计', b: 1, sz: 10.5, c: C.dark }, { t: money(totalV), b: 1, sz: 10.5, c: C.dark }, { t: '100.0%', b: 1, sz: 10.5, c: C.dark }]
       });
-      s.table(x, 1.86, colW, rows, { cols: [0.46, 0.3, 0.24], sz: 10, rowH: 0.36 });
+      s.table(x, 1.86, colW, rows, { cols: [0.46, 0.3, 0.24], sz: 10, rowH: rh });
 
       // 占比条（让股东一眼看出集中度）
-      var by = 1.86 + rows.length * 0.365 + 0.2;
+      var by = 1.86 + rows.length * (rh + 0.005) + 0.2;
       var lblW = 0.72;
       var barW = colW - lblW - 0.04, maxV = 0;
       for (var j = 0; j < items.length; j++) maxV = Math.max(maxV, items[j].value);
       for (var k = 0; k < items.length; k++) {
-        var y = by + k * 0.29;
+        var y = by + k * step;
         s.rect(x, y, barW, 0.15, { fill: '#F1F6F3' });
         s.rect(x, y, Math.max(0.02, barW * items[k].value / (maxV || 1)), 0.15, { fill: tone });
         s.text(x + barW + 0.07, y - 0.035, lblW, 0.22, [{ t: pct(items[k].value / (totalV || 1)), sz: 8.5, c: C.ink3 }]);
       }
-      if (note) s.text(x, by + items.length * 0.29 + 0.06, colW, 0.3, [{ t: note, sz: 8.8, c: C.ink3 }]);
+      if (note) s.text(x, by + items.length * step + 0.06, colW, 0.3, [{ t: note, sz: 8.8, c: C.ink3 }]);
     }
 
     structTable(M, '营业收入构成', '按业务维度', ctx.incomeStruct, ctx.rev, C.green);
@@ -235,11 +236,12 @@ window.SHAREHOLDER = (function () {
       { label: '销售费用', value: ctx.sell },
       { label: '管理费用', value: ctx.admin },
       { label: '研发费用', value: ctx.rd },
+      { label: '财务费用', value: ctx.fin },
       { label: '职工薪酬', value: ctx.payroll },
       { label: '税金及附加', value: ctx.taxSurcharge }
     ];
-    structTable(M + colW + 0.4, '成本费用构成', '按功能分类：成本 + 销售 / 管理 / 研发 + 薪酬 + 税金', costItems, ctx.costAll, C.gold,
-      '职工薪酬单列（生产人工已含在营业成本中）');
+    structTable(M + colW + 0.4, '成本费用构成', '按功能分类：成本 + 销售 / 管理 / 研发 / 财务 + 薪酬 + 税金', costItems, ctx.costAll, C.gold,
+      '职工薪酬单列（生产人工已含在营业成本中）', true);
 
     s.text(M, 6.55, W - M * 2, 0.36, [{
       t: '毛利率 ' + pct(ctx.grossProfit / (ctx.rev || 1)) + '，净利率 ' + pct(ctx.netProfit / (ctx.rev || 1), 2) +
@@ -570,7 +572,7 @@ window.SHAREHOLDER = (function () {
       generatedAt: nowCn(),
       records: book.records, months: book.months,
       rev: st.rev, cost: st.cost, expense: st.expense, payroll: st.payroll, taxSurcharge: st.taxSurcharge,
-      sell: num(st.sell), admin: num(st.admin), rd: num(st.rd),
+      sell: num(st.sell), admin: num(st.admin), rd: num(st.rd), fin: num(st.fin),
       grossProfit: st.grossProfit, opProfit: st.opProfit, netProfit: st.netProfit,
       costAll: costAll,
       ytdNetProfit: cmpSt.netProfit, ytdRev: cmpSt.rev, cmpName: cmpName,
