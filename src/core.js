@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 20;                  // v20：侧栏分组折叠 / 待办计数 / 命令面板
+  var VERSION = 21;                  // v21：护眼配色主题（纯显示层，无结构变更）
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1584,6 +1584,10 @@ window.FB = (function () {
     if (from < 20) {
       // v20：侧栏分组与折叠状态（settings.navOpen）；纯 UI 状态，旧库无损
       d.version = 20;
+    }
+    if (from < 21) {
+      // v21：外观配色主题（存本机 FIN_WORKBENCH_THEME，不进账套数据）；无字段变更，旧库无损
+      d.version = 21;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
