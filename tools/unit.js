@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 23);
+eq('版本号', FB.version, 24);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 23', FB.db.version, 23);
+  eq('迁移后数据版本 = 24', FB.db.version, 24);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1170,6 +1170,88 @@ group('v23 · 重复录入提醒 / 漏录检查 / 单家对账单 / 对账差异
   eq('对账导入后勾稽仍通过', FB.reconcile('2026-03').failedCross, 0);
   FB.undo();
   eq('撤销月度对账：3 月的应收单据清零', FB.records('receivable').filter(function (x) { return String(x.date).slice(0, 7) === '2026-03'; }).length, 0);
+})();
+
+group('v24 · 批量导入提速 / 批量付款 / 对账单五段式（受控账套）');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v24 受控账套' });
+  FB.setOpening({ cash: 800000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 800000 });
+
+  // 1) P1：批量导入不再逐条重建序列（syncSeriesFor 认 opt.batch）
+  var rows = [['客户', '本期应收', '本期实收']];
+  for (var i = 1; i <= 40; i++) rows.push(['客户' + i, String(i * 1000), String(i % 3 === 0 ? i * 500 : 0)]);
+  var t0 = Date.now();
+  var mr = FB.importMonthlyRecon('receivable', rows, { month: '2026-02' });
+  var ms = Date.now() - t0;
+  eq('批量对账：40 行全部建单', mr.lines, 40);
+  eq('批量对账：应收合计 820000', mr.arTotal, 820000);
+  eq('批量对账：实收合计 136500', mr.cashTotal, 136500);
+  eq('批量对账：差额 683500', mr.gap, 683500);
+  eq('批量对账：2 月末应收余额 = 820000-136500', FB.balanceOf('receivable', '2026-02'), 683500);
+  eq('批量对账：勾稽通过', FB.reconcile('2026-02').failedCross, 0);
+  ok('批量对账：40 行耗时 < 1500ms（v23 约 1100ms/50 行）', ms < 1500, ms + 'ms');
+
+  // 2) 批量付款：按供应商 FIFO 冲应付 + 同时登记资金流出 + 可撤销
+  FB.addRecord('payable', { date: '2026-02-05', title: '采购A', supplier: '供应商甲', party: '供应商甲', amount: 10000, openAmt: 10000, status: '处理中' });
+  FB.addRecord('payable', { date: '2026-02-06', title: '采购B', supplier: '供应商乙', party: '供应商乙', amount: 20000, openAmt: 20000, status: '处理中' });
+  var beforeFund = FB.records('fund').length;
+  var pay = FB.doPayMany([{ party: '供应商甲', amount: 6000 }, { party: '供应商乙', amount: 20000 }, { party: '不存在', amount: 500 }], '2026-02');
+  eq('批量付款：冲销 2 笔（甲1+乙1）', pay.applied.length, 2);
+  eq('批量付款：付款总额 26000', pay.total, 26000);
+  eq('批量付款：覆盖 2 个供应商', pay.suppliers, 2);
+  eq('批量付款：不存在的供应商计入 missed', pay.missed.length, 1);
+  eq('批量付款：生成 2 条资金流出', pay.funds, 2);
+  eq('批量付款：资金流水 +2', FB.records('fund').length, beforeFund + 2);
+  var apA = FB.records('payable').filter(function (r) { return r.supplier === '供应商甲'; })[0];
+  eq('批量付款：甲还欠 4000', apA.openAmt, 4000);
+  eq('批量付款：乙已结清', FB.records('payable').filter(function (r) { return r.supplier === '供应商乙'; })[0].openAmt, 0);
+  FB.undo();
+  eq('撤销批量付款：资金流水回到原数', FB.records('fund').length, beforeFund);
+  eq('撤销批量付款：甲恢复欠 10000', FB.records('payable').filter(function (r) { return r.supplier === '供应商甲'; })[0].openAmt, 10000);
+
+  // 3) 对账单五段式：期初 + 本期新增 − 本期已收 = 期末，且账龄合计 = 期末
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v24 对账单账套' });
+  FB.setOpening({ cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 0 });
+  var P = '对账客户';
+  FB.addRecord('receivable', { date: '2026-05-10', title: '5月货款', party: P, customer: P, amount: 10000, openAmt: 10000, status: '处理中' });
+  FB.addRecord('receivable', { date: '2026-06-10', title: '6月货款', party: P, customer: P, amount: 20000, openAmt: 20000, status: '处理中' });
+  FB.addRecord('collect', { date: '2026-07-15', title: '7月回款', party: P, amount: 15000, recovered: 15000, status: '已完成' });
+  FB.addRecord('receivable', { date: '2026-08-10', title: '8月货款', party: P, customer: P, amount: 30000, openAmt: 30000, status: '处理中', dueDate: '2026-08-31' });
+  FB.addRecord('collect', { date: '2026-08-25', title: '8月回款', party: P, amount: 20000, recovered: 20000, status: '已完成' });
+
+  var s8 = FB.stmtSections('receivable', P, '2026-08', '2026-08');
+  eq('对账单：8 月期初 15000', s8.opening, 15000);
+  eq('对账单：8 月新增 30000', s8.added, 30000);
+  eq('对账单：8 月已收 20000', s8.cash, 20000);
+  eq('对账单：8 月期末 25000', s8.closing, 25000);
+  eq('对账单：8 月单据 3 笔', s8.count, 3);
+  var ag8 = s8.aging;
+  eq('对账单：账龄合计 = 期末', Math.round((ag8.notDue + ag8.d30 + ag8.d60 + ag8.d90 + ag8.over90) * 100) / 100, s8.closing);
+  eq('对账单：8 月那张单还欠 10000（未到期桶）', ag8.notDue, 10000);
+  eq('对账单：6 月那张单还欠 15000（逾期 61–90 天桶）', ag8.d90, 15000);
+  var s78 = FB.stmtSections('receivable', P, '2026-07', '2026-08');
+  eq('对账单：7–8 月期初 30000', s78.opening, 30000);
+  eq('对账单：7–8 月已收 35000', s78.cash, 35000);
+  eq('对账单：7–8 月期末仍 25000', s78.closing, 25000);
+  var sAll = FB.stmtSections('receivable', P, '', '2026-08');
+  eq('对账单：全部期间新增 60000', sAll.added, 60000);
+  eq('对账单：全部期间已收 35000', sAll.cash, 35000);
+  eq('对账单：全部期间期末 25000', sAll.closing, 25000);
+  eq('对账单：期末 = 账面未收', sAll.closing, FB.balanceOf('receivable', '2026-08'));
+
+  // 4) 老数据：settledBy 里没有 at，靠 collect 单号反推月份
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v24 老数据账套' });
+  FB.setOpening({ cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 0 });
+  var c1 = FB.addRecord('collect', { date: '2026-03-20', title: '老回款', party: '老客户', amount: 4000, recovered: 4000, status: '已完成' });
+  var r1 = FB.addRecord('receivable', { date: '2026-02-01', title: '老货款', party: '老客户', customer: '老客户', amount: 10000, openAmt: 6000, status: '处理中' });
+  // 手工抹掉 at，模拟 v16 之前的数据形态
+  FB.db.records.receivable.filter(function (x) { return x.id === r1.id; })[0].settledBy = [{ collect: c1.id, amt: 4000 }];
+  var so = FB.stmtSections('receivable', '老客户', '2026-03', '2026-03');
+  eq('老数据：3 月期初 10000（当时还没收）', so.opening, 10000);
+  eq('老数据：3 月已收 4000（按收款单日期归月）', so.cash, 4000);
+  eq('老数据：3 月期末 6000', so.closing, 6000);
+  var agO = so.aging;
+  eq('老数据：账龄合计 = 期末', Math.round((agO.notDue + agO.d30 + agO.d60 + agO.d90 + agO.over90) * 100) / 100, 6000);
 })();
 
 console.log('\n' + '='.repeat(46));

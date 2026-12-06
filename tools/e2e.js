@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 23', await page.evaluate(() => window.FB && FB.version === 23));
+    ok('版本号 24', await page.evaluate(() => window.FB && FB.version === 24));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -504,9 +504,17 @@ function loadPlaywright() {
     const stmtBtn = await page.$('#tableCard [data-act="stmt"]');
     ok('应收明细行有「导出对账单」', !!stmtBtn);
     if (stmtBtn) {
+      // v24：点「导出对账单」先开期间选择弹窗，确认后才下载
+      await stmtBtn.click();
+      await page.waitForTimeout(400);
+      const stmtModalOk = await page.evaluate(() => {
+        const m = [...document.querySelectorAll('.modal')].pop();
+        return !!(m && m.querySelector('#stmtOk'));
+      });
+      ok('v24 · 对账单先选期间再导出', stmtModalOk === true);
       const [dl] = await Promise.all([
         page.waitForEvent('download', { timeout: 15000 }),
-        stmtBtn.click()
+        page.evaluate(() => { const m = [...document.querySelectorAll('.modal')].pop(); m.querySelector('#stmtOk').click(); })
       ]);
       const fn = dl.suggestedFilename();
       ok('对账单文件名带客户名', /对账单/.test(fn) && /\.xlsx$/.test(fn), fn);
@@ -518,7 +526,7 @@ function loadPlaywright() {
         const wb = XL.read(fs.readFileSync(savePath), { type: 'buffer' });
         sheets = wb.SheetNames;
       } catch (e) { sheets = ['读取失败：' + e.message]; }
-      ok('对账单含数据 + 说明两页', sheets.length === 2, sheets.join('|'));
+      ok('对账单含 对账单/明细/说明 三页', sheets.length === 3, sheets.join('|'));
       try { fs.unlinkSync(savePath); } catch (e) { }
     }
 
@@ -546,7 +554,158 @@ function loadPlaywright() {
     });
     await page.waitForTimeout(200);
 
-    console.log('\n— 13. 运行期无 JS 报错');
+    // 上一步可能留着弹窗，先全部关掉
+    for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(150); }
+    await page.evaluate(() => { document.querySelectorAll('.mask').forEach((m) => m.remove()); document.body.classList.remove('modal-open'); });
+    await page.waitForTimeout(200);
+
+    console.log('\n— 13. 批量付款（应付侧对称）');
+    await page.evaluate(() => { document.querySelector('#nav [data-mod="payable"]').click(); });
+    await page.waitForTimeout(400);
+    const payBefore = await page.evaluate(() => ({
+      bal: FB.balanceOf('payable', FBApp.state.month),
+      fund: FB.records('fund').length
+    }));
+    await page.click('[data-act="batchPay"]');
+    await page.waitForTimeout(300);
+    const payModal = await page.evaluate(() => {
+      const m = [...document.querySelectorAll('.modal')].pop();
+      return { open: !!m, rows: m ? m.querySelectorAll('.bc-row').length : 0, hasFundChk: !!(m && m.querySelector('#bcFund')) };
+    });
+    ok('批量付款弹窗打开', payModal.open === true);
+    ok('批量付款列出供应商', payModal.rows > 0, String(payModal.rows));
+    ok('批量付款可勾选「同时登记资金流出」', payModal.hasFundChk === true);
+    await page.evaluate(() => {
+      const m = [...document.querySelectorAll('.modal')].pop();
+      const rows = [...m.querySelectorAll('.bc-row')].slice(0, 2);
+      rows.forEach((r, i) => {
+        const inp = r.querySelector('.bc-amt');
+        const amt = Math.round((+r.getAttribute('data-open') || 1000) * (i === 0 ? 1 : 0.5));
+        inp.value = String(amt || 100);
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      m.querySelector('#bcSave').click();
+    });
+    await page.waitForTimeout(700);
+    const payAfter = await page.evaluate(() => ({
+      bal: FB.balanceOf('payable', FBApp.state.month),
+      fund: FB.records('fund').length
+    }));
+    ok('批量付款后应付余额下降', payAfter.bal < payBefore.bal, payBefore.bal + ' → ' + payAfter.bal);
+    ok('批量付款生成资金流出', payAfter.fund > payBefore.fund, payBefore.fund + ' → ' + payAfter.fund);
+    await page.evaluate(() => { FB.undo(); FB.reload(); });
+    await page.waitForTimeout(400);
+    const payUndone = await page.evaluate(() => ({ bal: FB.balanceOf('payable', FBApp.state.month), fund: FB.records('fund').length }));
+    ok('撤销批量付款后复原', payUndone.bal === payBefore.bal && payUndone.fund === payBefore.fund, JSON.stringify(payUndone));
+
+    console.log('\n— 14. 对账单五段式');
+    await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
+    await page.waitForTimeout(400);
+    await page.evaluate(() => { const b = document.querySelector('[data-act="stmt"]'); b.scrollIntoView(); b.click(); });
+    await page.waitForTimeout(400);
+    const stmt = await page.evaluate(() => {
+      const m = [...document.querySelectorAll('.modal')].pop();
+      if (!m) return null;
+      return {
+        title: (m.querySelector('h3') || {}).textContent || '',
+        tabs: [...m.querySelectorAll('.stmt-r')].map((x) => x.textContent.trim()),
+        cells: [...m.querySelectorAll('.rc-cell')].map((x) => x.textContent.trim()),
+        aging: [...m.querySelectorAll('.rc-scroll tbody tr')].length
+      };
+    });
+    ok('对账单弹窗打开', !!stmt && /对账单/.test(stmt.title), stmt && stmt.title);
+    ok('四个期间可选', stmt && stmt.tabs.length === 4, stmt && stmt.tabs.join('/'));
+    ok('五段式汇总四张卡', stmt && stmt.cells.length === 4, stmt && stmt.cells.join(' '));
+    ok('账龄五档', stmt && stmt.aging === 5, String(stmt && stmt.aging));
+    const stmtYear = await page.evaluate(async () => {
+      const m = [...document.querySelectorAll('.modal')].pop();
+      [...m.querySelectorAll('.stmt-r')].find((x) => x.textContent.trim() === '本年').click();
+      await new Promise((r) => setTimeout(r, 250));
+      const m2 = [...document.querySelectorAll('.modal')].pop();
+      return { cells: [...m2.querySelectorAll('.rc-cell')].map((x) => x.textContent.trim()), hint: m2.querySelector('.me-hint').textContent };
+    });
+    ok('切到「本年」汇总会重算', stmtYear.hint.indexOf('本年') >= 0 || /年累计/.test(stmtYear.hint), stmtYear.hint);
+    const stmtDlPromise = page.waitForEvent('download', { timeout: 8000 }).catch(() => null);
+    await page.evaluate(() => { const m = [...document.querySelectorAll('.modal')].pop(); m.querySelector('#stmtOk').click(); });
+    const stmtDl = await stmtDlPromise;
+    ok('对账单导出 xlsx', !!stmtDl && /对账单_.*\.xlsx$/.test(stmtDl.suggestedFilename()), stmtDl && stmtDl.suggestedFilename());
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+
+    console.log('\n— 15. 月度对账粘贴');
+    await page.evaluate(() => { const b = document.querySelector('[data-act="arap"]'); if (b) b.click(); });
+    await page.waitForTimeout(400);
+    const pasteUi = await page.evaluate(() => {
+      const m = [...document.querySelectorAll('.modal')].pop();
+      return { hasBtn: !!(m && m.querySelector('#arapMpaste')), hasTa: !!(m && m.querySelector('#arapMta')) };
+    });
+    ok('对账表里有「从 Excel 粘贴」', pasteUi.hasBtn === true);
+    ok('粘贴区存在', pasteUi.hasTa === true);
+    const recBefore = await page.evaluate(() => FB.records('receivable').length);
+    await page.evaluate(() => {
+      const m = [...document.querySelectorAll('.modal')].pop();
+      m.querySelector('#arapMpaste').click();
+      const ta = m.querySelector('#arapMta');
+      ta.value = '客户\t本期应收\t本期实收\nE2E粘贴客户\t5000\t0';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      m.querySelector('#arapMgo').click();
+    });
+    await page.waitForTimeout(800);
+    const recAfter = await page.evaluate(() => FB.records('receivable').length);
+    ok('粘贴导入新增 1 张应收单', recAfter === recBefore + 1, recBefore + ' → ' + recAfter);
+    await page.evaluate(() => {
+      FB.records('receivable').filter((r) => r.customer === 'E2E粘贴客户' || r.party === 'E2E粘贴客户')
+        .forEach((r) => FB.deleteRecord('receivable', r.id));
+      FB.flush();
+    });
+    await page.waitForTimeout(200);
+
+    console.log('\n— 16. 手机端：卡片精简 / 工具栏收拢');
+    const mp = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    mp.on('pageerror', (e) => errors.push('mobile: ' + String(e)));
+    await mp.goto(url, { waitUntil: 'load' });
+    await mp.waitForTimeout(700);
+    await mp.evaluate(() => { document.querySelector('#nav [data-mod="income"]').click(); });
+    await mp.waitForTimeout(500);
+    const mob = await mp.evaluate(() => {
+      const tr = document.querySelector('#content table.data tbody tr');
+      const minorTd = tr && tr.querySelector('td.minor');
+      const more = tr && tr.querySelector('.row-more');
+      const tbSec = document.querySelector('#toolbar .tb-sec');
+      const tbMore = document.querySelector('[data-act="tbMore"]');
+      return {
+        rowH: tr ? Math.round(tr.getBoundingClientRect().height) : 0,
+        minorHidden: minorTd ? getComputedStyle(minorTd).display === 'none' : null,
+        moreShown: more ? more.offsetParent !== null : false,
+        tbSecHidden: tbSec ? getComputedStyle(tbSec).display === 'none' : null,
+        tbMoreShown: tbMore ? tbMore.offsetParent !== null : false,
+        kpiCols: getComputedStyle(document.querySelector('.kpis')).gridTemplateColumns.split(' ').length
+      };
+    });
+    ok('手机上非关键字段默认收起', mob.minorHidden === true);
+    ok('行内有「展开」按钮', mob.moreShown === true);
+    ok('卡片高度 < 300px', mob.rowH > 0 && mob.rowH < 300, String(mob.rowH));
+    ok('工具栏次要按钮默认收起', mob.tbSecHidden === true);
+    ok('工具栏有「更多」', mob.tbMoreShown === true);
+    ok('手机 KPI 两列', mob.kpiCols === 2, String(mob.kpiCols));
+    await mp.evaluate(() => { document.querySelector('#content table.data tbody tr .row-more').click(); });
+    await mp.waitForTimeout(200);
+    const mobOpen = await mp.evaluate(() => {
+      const tr = document.querySelector('#content table.data tbody tr');
+      const minorTd = tr.querySelector('td.minor');
+      return { expanded: tr.classList.contains('expanded'), shown: getComputedStyle(minorTd).display !== 'none' };
+    });
+    ok('点展开后其余字段出现', mobOpen.expanded === true && mobOpen.shown === true);
+    await mp.evaluate(() => { document.querySelector('[data-act="tbMore"]').click(); });
+    await mp.waitForTimeout(200);
+    const mobTb = await mp.evaluate(() => {
+      const sec = document.querySelector('#toolbar .tb-sec');
+      return { open: document.querySelector('#toolbar').classList.contains('open'), shown: sec ? getComputedStyle(sec).display !== 'none' : false };
+    });
+    ok('点「更多」展开全部按钮', mobTb.open === true && mobTb.shown === true);
+    await mp.close();
+
+    console.log('\n— 17. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

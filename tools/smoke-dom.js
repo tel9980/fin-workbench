@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 23', /VERSION\s*=\s*23\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 24', /VERSION\s*=\s*24\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -187,6 +187,23 @@ ok('v23 · 搜索结果落页高亮', /ST\.hl = p\[1\]/.test(html) && /tr\.hl/.t
 ok('v23 · 手机表格卡片化', /@media \(max-width: 760px\)/.test(html) && /data-label="' \+ esc\(f\.label\)/.test(html));
 ok('v23 · 多表导出helper', /function saveSheets\(/.test(html));
 ok('v23 · 新样式', /\.pg-size\s*\{/.test(html) && /\.cov-sec\s*\{/.test(html) && /\.rc-sum\s*\{/.test(html) && /\.rc-tag\s*\{/.test(html));
+
+// —— v24：批量提速 / 批量付款 / 对账粘贴 / 手机卡片精简 / 对账单五段式 ——
+ok('v24 · 批量导入跳过逐条重建', /function syncSeriesFor\(k, opt\)/.test(html) && /if \(opt && opt\.batch\) return;/.test(html) && /syncSeriesFor\(k, opt\)/.test(html));
+ok('v24 · 收款不再逐条重建序列', /if \(!opt\.batch\) rebuildRecvPaySeries\(\);/.test(html));
+ok('v24 · 批量付款', /function doPayMany\(/.test(html) && /function openBatchPay\(/.test(html) && /data-act="batchPay"/.test(html));
+ok('v24 · 批量付款可撤销', /e\.funds/.test(html) && /type: 'pay'/.test(html));
+ok('v24 · 月度对账可粘贴', /function textToAoa\(/.test(html) && /id="arapMpaste"/.test(html) && /id="arapMta"/.test(html) && /function applyMonthly\(/.test(html));
+ok('v24 · 手机卡片只留关键字段', /var ROW_KEY = \{/.test(html) && /class="minor"/.test(html) && /td\.minor\s*\{\s*display:\s*none/.test(html));
+ok('v24 · 行内展开全部字段', /data-act="rowMore"/.test(html) && /classList\.toggle\('expanded'\)/.test(html));
+ok('v24 · 工具栏收进「更多」', /data-act="tbMore"/.test(html) && /tb-sec/.test(html) && /#toolbar\.open \.tb-sec/.test(html));
+ok('v24 · 手机 KPI 两列', /\.kpis\s*\{\s*grid-template-columns:\s*repeat\(2,\s*1fr\);\s*gap:\s*9px/.test(html));
+ok('v24 · Ctrl+S 存当前表单', /document\.querySelector\('\.mask\.on \.modal'\)/.test(html) && /fm\.querySelector\('#saveNext'\)/.test(html));
+ok('v24 · 斜杠聚焦搜索', /e\.key !== '\/'/.test(html) && /si\.focus\(\);\s*si\.select\(\)/.test(html));
+ok('v24 · 对账单五段式', /function stmtSections\(/.test(html) && /function openStatement\(/.test(html) && /期初余额/.test(html) && /账龄段（期末未结清）/.test(html));
+ok('v24 · 对账单可选期间', /function stmtRange\(/.test(html) && /data-r="/.test(html) && /'q3'/.test(html) && /近三个月/.test(html));
+ok('v24 · 对账单三页导出', /name: '对账单'/.test(html) && /name: '明细'/.test(html) && /openAsOf/.test(html));
+ok('v24 · 新样式', /\.stmt-tabs\s*\{/.test(html) && /\.row-more\s*\{/.test(html) && /\.tb-more\s*\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

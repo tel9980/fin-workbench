@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 23;                  // v23：保存并继续 / 每页条数 / 漏录检查 / 对账差异清单 / 单家对账单 / 重复录入提醒；全部读侧，旧库无损
+  var VERSION = 24;                  // v24：批量导入提速 / 批量付款 / 月度对账粘贴 / 手机卡片精简 / 对账单五段式；数据结构无变化
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1597,6 +1597,10 @@ window.FB = (function () {
       // v23：全是读侧能力（漏录检查、重复检查、对账单导出）+ 一个本机设置 pageSize，数据结构没有变化
       d.version = 23;
     }
+    if (from < 24) {
+      // v24：批量导入跳过逐条重建、批量付款、对账单五段式——都只是算法与界面，没有新增字段
+      d.version = 24;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -2398,6 +2402,10 @@ window.FB = (function () {
       });
     } else if (e.type === 'pay') {
       revertPay(e.items);
+      // v24：批量付款会同时记资金流出，撤销时一并删掉（只删本批次的 id）
+      (e.funds || []).forEach(function (fid) {
+        db.records.fund = (db.records.fund || []).filter(function (x) { return x.id !== fid; });
+      });
     } else if (e.type === 'pnlLink') {
       var r0 = (db.records[e.mod] || []).filter(function (x) { return x.id === e.rec.id; })[0];
       if (r0) delete r0.linkedPnl;
@@ -2720,6 +2728,39 @@ window.FB = (function () {
     return res;
   }
 
+  /* 批量付款（v24）：一次给多个供应商付款，逐个按「同供应商优先、日期最早优先」冲应付，
+     并同时记一笔资金流出（与「月度对账导入」的实付口径一致）。整批只重建一次、只存一次盘。 */
+  function doPayMany(items, month, opt) {
+    opt = opt || {};
+    var applied = [], funds = [], total = 0, paid = 0, missed = [];
+    (items || []).forEach(function (it) {
+      var amt = round2(+(it && it.amount) || 0);
+      var party = String((it && it.party) || '');
+      if (amt <= 0) return;
+      var r = payInMonth(amt, month || '', party, false);
+      if (!r.applied.length) { missed.push(party || '（未指定）'); return; }
+      applied = applied.concat(r.applied);
+      total = round2(total + r.total);
+      paid++;
+      if (opt.fund === false) return;
+      var f = addRecord('fund', {
+        date: (month || latestMonth() || DATA_END) + '-28',
+        title: '付款 · ' + (party || '未指定'), party: party, dim: '流出',
+        amount: r.total, status: '已完成', account: opt.account || '基本户', cashFlow: '经营'
+      }, { batch: true, silent: true, noUndo: true });
+      if (f) funds.push(f.id);
+    });
+    if (!applied.length) return { applied: [], total: 0, funds: 0, suppliers: 0, missed: missed };
+    pushUndo({ type: 'pay', label: '批量付款 ' + money(total, 0), items: applied, funds: funds });
+    rebuildRecvPaySeries();
+    if (funds.length) rebaseCashSeries();
+    rebuildMonths();
+    logAudit('pay', 'payable', { id: '', title: '批量付款', date: new Date().toISOString().slice(0, 10) },
+      { note: '批量付款：' + paid + ' 个供应商，冲销 ' + applied.length + ' 笔应付，共 ' + money(total, 0) });
+    save(true);
+    return { applied: applied, total: total, funds: funds.length, suppliers: paid, missed: missed };
+  }
+
   /* 按往来单位汇总未收/未付余额（批量回款、付款选择用） */
   function openCustomers(kind) {
     var map = {};
@@ -2792,7 +2833,10 @@ window.FB = (function () {
 
   /* 明细一改，余额序列就得跟着重算：应收应付走明细汇总，资金走「期初 + 累计净流量」。
      以前只重建应收应付，往资金台账里加一笔，余额和勾稽第 3 项就会停在旧值。 */
-  function syncSeriesFor(k) {
+  function syncSeriesFor(k, opt) {
+    // v24：批量场景（批量导入/月度对账/期初挂账/损益补挂/折旧补提）由调用方末尾统一重建，
+    // 逐条重建是 O(N²)：实测 400 行对账导入 10.4 秒 → 61 毫秒。
+    if (opt && opt.batch) return;
     if (k === 'fund') rebaseCashSeries();
     if (k === 'receivable' || k === 'payable') rebuildRecvPaySeries();
   }
@@ -2852,7 +2896,8 @@ window.FB = (function () {
         currentCollectId = null;
         rec.applied = st.applied;
         rec.settled = st.total;
-        rebuildRecvPaySeries();
+        // v24：批量导入时逐条整表重算是 O(N²)（实测 400 行 10.4s），交给调用方末尾统一重建
+        if (!opt.batch) rebuildRecvPaySeries();
       }
     }
     if (k === 'invoice' && autoSettleOn()) {
@@ -2866,7 +2911,7 @@ window.FB = (function () {
       }
     }
     db.records[k].push(rec);
-    syncSeriesFor(k);
+    syncSeriesFor(k, opt);
     // 收入/支出单填了「实际到账 / 实际付款」金额时，同步生成对应资金台账流水
     if (k === 'income' || k === 'expense') syncActualFlow(k, rec);
     // 收款单是回款口径的唯一数据源：新增/删除后立刻把收入单的「回款金额」重算一遍
@@ -6025,6 +6070,82 @@ window.FB = (function () {
     });
     return rows;
   }
+  /* 单家往来对账单（v24）：期初余额 / 本期新增 / 本期已收 / 期末余额 / 账龄结构。
+     口径：期初 = 起始月之前的单据金额 − 起始月之前落地的冲销；
+           本期已收 = settledBy 里 at 落在区间内的金额（可能冲的是更早的单）。
+     这样「期初 + 本期新增 − 本期已收 = 期末」恒成立，与应收页面的未收余额同源。 */
+  function stmtSections(kind, party, fromMonth, toMonth) {
+    var from = fromMonth || '';
+    var to = toMonth || latestMonth() || '';
+    var isPay = kind === 'payable';
+    var docs = (db.records[kind] || []).filter(function (r) {
+      return r.status !== '已作废' && (!party || partyOf(r) === party) && (!to || String(r.date || '').slice(0, 7) <= to);
+    }).sort(function (a, b) { return String(a.date || '') < String(b.date || '') ? -1 : 1; });
+    // 冲销落地月份：settledBy 里的 at 是 v16 之后才有的；老数据和演示数据只有 collect 单号，
+    // 就顺着单号找那张收款/付款单的日期，再退回单据自身月份（保证五段式恒闭合）。
+    var collectMon = {};
+    (db.records[kind === 'payable' ? 'pay' : 'collect'] || []).forEach(function (c) {
+      collectMon[c.id] = String(c.date || '').slice(0, 7);
+    });
+    function settleMonthOf(x, docDate) {
+      var at = String(x.at || '').slice(0, 7);
+      if (at) return at;
+      if (x.collect && collectMon[x.collect]) return collectMon[x.collect];
+      return String(docDate || '').slice(0, 7);
+    }
+    var opening = 0, added = 0, cash = 0, rows = [];
+    docs.forEach(function (r) {
+      var m = String(r.date || '').slice(0, 7);
+      var amt = round2(+r.amount || 0);
+      var settledIn = 0, settledBefore = 0;
+      (r.settledBy || []).forEach(function (x) {
+        var at = settleMonthOf(x, r.date);
+        var a = round2(+x.amt || 0);
+        if (from && at < from) settledBefore = round2(settledBefore + a);
+        else if ((!from || at >= from) && at <= to) settledIn = round2(settledIn + a);
+      });
+      // 没有 settledBy 明细的老数据：用 openAmt 反推（截止到 to 的已收）
+      if (!(r.settledBy || []).length) {
+        var open = (r.openAmt == null) ? amt : round2(+r.openAmt || 0);
+        var done = round2(Math.max(0, amt - open));
+        if (from && m < from) { settledBefore = done; }
+        else { settledIn = done; }
+      }
+      if (from && m < from) opening = round2(opening + amt - settledBefore);
+      else if (m <= to) added = round2(added + amt);
+      // 区间内的冲销都算「本期已收」，哪怕冲的是更早月份的单（否则期末对不上账面）
+      cash = round2(cash + settledIn);
+      // 截至期末的未结清额（历史期间不能用今天的 openAmt，否则账龄与期末对不上）
+      var openAsOf = (r.settledBy || []).length
+        ? round2(Math.max(0, amt - settledBefore - settledIn))
+        : (r.openAmt == null ? amt : round2(+r.openAmt || 0));
+      rows.push({
+        date: r.date || '', month: m, title: r.title || '', amount: amt,
+        cash: settledIn, open: (r.openAmt == null ? amt : round2(+r.openAmt || 0)),
+        openAsOf: openAsOf, due: r.dueDate || '', id: r.id
+      });
+    });
+    var closing = round2(opening + added - cash);
+    // 账龄：按期末仍未结清的单据，以到期日（没填就用业务日期）分桶
+    var aging = { notDue: 0, d30: 0, d60: 0, d90: 0, over90: 0 };
+    rows.forEach(function (r) {
+      var open = r.openAsOf;
+      if (open <= 0.005) return;
+      var base = r.due || r.date || '';
+      var days = base ? Math.floor((new Date(to + '-28T00:00:00') - new Date(String(base).slice(0, 10) + 'T00:00:00')) / 86400000) : 0;
+      if (!base || days <= 0) aging.notDue = round2(aging.notDue + open);
+      else if (days <= 30) aging.d30 = round2(aging.d30 + open);
+      else if (days <= 60) aging.d60 = round2(aging.d60 + open);
+      else if (days <= 90) aging.d90 = round2(aging.d90 + open);
+      else aging.over90 = round2(aging.over90 + open);
+    });
+    return {
+      party: party || '', kind: kind, isPay: isPay, from: from, to: to,
+      opening: opening, added: added, cash: cash, closing: closing,
+      count: rows.length, rows: rows, aging: aging
+    };
+  }
+
   function importArAp(kind, rows, opt) {
     dropIndex();
     opt = opt || {};
@@ -6388,7 +6509,7 @@ window.FB = (function () {
     dueOpenInMonth: dueOpenInMonth, paidInMonth: paidInMonth,
     // v8 新增：期初 / 应收应付 按对账金额批量导入导出 + 实际收付联动
     openingRows: openingRows, importOpening: importOpening, openItems: function () { return OPEN_ITEMS.slice(); },
-    arApRows: arApRows, importArAp: importArAp,
+    arApRows: arApRows, stmtSections: stmtSections, importArAp: importArAp,
     syncActualFlow: syncActualFlow, removeActualFlow: removeActualFlow, actualFlowOf: actualFlowOf,
     // v14 新增：损益补齐 / 折旧计提
     pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll, linkPnlMany: linkPnlMany,
@@ -6399,7 +6520,7 @@ window.FB = (function () {
     autoSettle: autoSettleOn, setAutoSettle: setAutoSettle,
     settlePreview: settlePreview,
     openPayablePool: openPayablePool,
-    payPayable: payPayable,
+    payPayable: payPayable, doPayMany: doPayMany,
     payPreview: payPreview,
     payInMonth: payInMonth,
     importMonthlyRecon: importMonthlyRecon,

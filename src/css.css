@@ -605,6 +605,9 @@ select.inp{cursor:pointer;appearance:none;background-image:url("data:image/svg+x
 .preview-table th.unmatched{color:#b8730f;background:#fdf7ee}
 .preview-table td{padding:6px 9px;border-bottom:1px solid var(--line-2);white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
 .preview-more{font-size:11px;color:var(--ink-3);padding:7px 9px}
+/* v24：手机卡片只显示关键字段，其余点「展开」再看 */
+.row-more{display:none}
+.tb-more{display:none}
 .preview-actions{display:flex;justify-content:flex-end;margin-top:10px}
 
 /* 月份选择 */
@@ -691,7 +694,10 @@ body.modal-open{overflow:hidden}
   .search{min-width:0;flex:1}
 }
 @media (max-width:560px){
-  .kpis{grid-template-columns:1fr}
+  /* v24：6 张 KPI 卡竖排要 490px，滑两屏才见到明细 → 手机也排两列 */
+  .kpis{grid-template-columns:repeat(2,1fr);gap:9px}
+  .kpi{padding:11px 12px 10px}
+  .kpi-value{font-size:18px}
   .flow-node{flex-basis:calc(33.33% - 4px);min-width:82px}
   .month-grid{grid-template-columns:repeat(3,1fr)}
   .topbar{flex-direction:column;gap:10px}
@@ -828,6 +834,20 @@ html[data-theme="night"] .rec-row.bad .rec-tag{background:rgba(217,83,79,.2);col
 :focus-visible{outline:2px solid var(--green-500);outline-offset:2px;border-radius:6px}
 /* 移动端点击区放大到 44px 触控友好 */
 @media (max-width:760px){
+  /* v24：一条记录 12 个字段铺开要 320px，一屏只看得下两条 → 只留关键字段 */
+  .table-scroll table.data tbody td.minor{display:none}
+  .table-scroll table.data tbody tr.expanded td.minor{display:flex}
+  /* 卡片里的字段行是纯展示（点按钮才操作），压到 22px 左右，一屏能多看两条 */
+  .table-scroll table.data tbody td{padding:2px 0;font-size:12.5px;line-height:1.5}
+  .table-scroll table.data tbody tr{padding:8px 11px}
+  .row-more{display:inline-flex}
+  /* v24：多列表格横向滚动时首列固定，滚到右边也知道在看哪一行 */
+  .preview-table th:first-child,.preview-table td:first-child{position:sticky;left:0;background:var(--surface);z-index:1;box-shadow:1px 0 0 var(--line)}
+  .preview-table th:first-child{background:var(--surface-2);z-index:2}
+  /* v24：工具栏按钮收进「更多」，默认只留「新增数据」 */
+  #toolbar .tb-sec{display:none}
+  #toolbar.open .tb-sec{display:inline-flex}
+  .tb-more{display:inline-flex!important}
   /* P3：触控点击区不小于 44×44（iOS/Android 人机指南），视觉尺寸仍可用 padding 撑 */
   .period-arrow{min-width:44px;min-height:44px}
   .chip{min-height:44px;padding-top:8px;padding-bottom:8px;display:inline-flex;align-items:center}
@@ -999,6 +1019,11 @@ html[data-theme="night"] .settle-hint .sh-warn{color:#f0b26a}
 .link-btn:focus-visible{outline:2px solid var(--green-600);outline-offset:2px;border-radius:3px}
 
 .bc-tip{font-size:12.5px;line-height:1.65;color:var(--ink-3);margin:0 0 12px}
+/* v24：批量付款页脚里的「同时登记资金流出」开关 */
+.modal-foot .bc-chk{display:flex;align-items:center;gap:6px;margin-right:auto;font-size:12.5px;color:var(--ink-2);cursor:pointer}
+.modal-foot .bc-chk input{width:15px;height:15px;accent-color:var(--accent)}
+@media (max-width:760px){.modal-foot .bc-chk{width:100%;margin:0 0 6px;justify-content:flex-start}}
+
 .bc-list{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;padding-right:2px}
 .bc-row{display:grid;grid-template-columns:1fr 200px auto;gap:10px;align-items:center;
   padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)}
@@ -1872,6 +1897,8 @@ table.rpt.cmp td.num{white-space:nowrap}
 .rc-tag.open { background: rgba(196, 92, 58, .12); color: #a8471f; }
 .rc-tag.over { background: rgba(45, 106, 79, .12); color: #245c44; }
 .rc-tag.ok { background: var(--soft); color: var(--ink-3); }
-.rc-err { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(196, 92, 58, .07); border: 1px solid rgba(196, 92, 58, .2); }
+
+.stmt-tabs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:11px}
+.stmt-tabs .chip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink);font-weight:600}.rc-err { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(196, 92, 58, .07); border: 1px solid rgba(196, 92, 58, .2); }
 .rc-err b { font-size: 12.5px; color: #a8471f; }
 .rc-err ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-2); line-height: 1.7; }
