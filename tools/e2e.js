@@ -190,7 +190,18 @@ function loadPlaywright() {
     ok('批量导入模板能下载', /收付款批量导入模板\.xlsx$/.test(dl2.suggestedFilename()), dl2.suggestedFilename());
     await page.keyboard.press('Escape');
 
-    console.log('\n— 9. 运行期无 JS 报错');
+    console.log('\n— 9. 月度对账（对账金额 / 实际收付）');
+    await page.click('#nav [data-mod="receivable"]');
+    await page.click('[data-act="arap"]');
+    await page.waitForSelector('#arapMtpl', { timeout: 8000 });
+    ok('对账表有月度对账两个入口', !!(await page.$('#arapMtpl')) && !!(await page.$('#arapMimport')));
+    const [dl3] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.click('#arapMtpl')]);
+    ok('月度对账模板能下载', /月度对账模板\.xlsx$/.test(dl3.suggestedFilename()), dl3.suggestedFilename());
+    const mtpl = await page.evaluate(() => !!document.querySelector('.adj-bar2'));
+    ok('月度对账入口与单笔对账分开一行', mtpl);
+    await page.keyboard.press('Escape');
+
+    console.log('\n— 10. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

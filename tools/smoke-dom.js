@@ -74,6 +74,11 @@ console.log('\n— 关键函数进产物');
   'applyModulePreset', 'modulePresets', 'disposalSplit'].forEach((fn) => {
   ok('含 ' + fn, new RegExp('function\\s+' + fn + '\\b|' + fn + '\\s*:').test(html));
 });
+ok('月度对账导入函数存在', html.indexOf('importMonthlyRecon') > 0);
+ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 && html.indexOf('下载月度对账模板') > 0);
+ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
+ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
+ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
 ok('版本号 = 19', /VERSION\s*=\s*19\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');

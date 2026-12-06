@@ -2284,6 +2284,16 @@ window.FB = (function () {
         if (it.mod === 'income' || it.mod === 'expense') removeActualFlow(it.mod, it.rec.id);
         db.records[it.mod] = (db.records[it.mod] || []).filter(function (r) { return r.id !== it.rec.id; });
       });
+    } else if (e.type === 'monthlyRecon') {
+      // 月度对账导入要连副作用一起退：回款冲掉的应收、付款冲掉的应付都得还回去
+      if (e.pays && e.pays.length) revertPay(e.pays);
+      (e.created || []).forEach(function (it) {
+        var r = (db.records[it.mod] || []).filter(function (x) { return x.id === it.rec.id; })[0];
+        if (r && it.mod === 'collect') revertSettlement(r);
+      });
+      (e.created || []).forEach(function (it) {
+        db.records[it.mod] = (db.records[it.mod] || []).filter(function (x) { return x.id !== it.rec.id; });
+      });
     } else if (e.type === 'pay') {
       revertPay(e.items);
     } else if (e.type === 'pnlLink') {
@@ -2309,7 +2319,7 @@ window.FB = (function () {
     }
     // v14：损益补齐会增删应收/应付或资金流水，折旧会改资产/利润；撤销后必须重算全部序列，
     // 否则 balanceOf() 仍读旧 series，界面显示的钱和记录对不上。
-    if (e.type === 'pnlLink' || e.type === 'depreciation') rebuildAllSeries();
+    if (e.type === 'pnlLink' || e.type === 'depreciation' || e.type === 'monthlyRecon') rebuildAllSeries();
     save(true);
     return e;
   }
@@ -5726,6 +5736,92 @@ window.FB = (function () {
     return res;
   }
 
+
+  /* 月度对账：一行一个客户/供应商，两列金额 ——
+     「本期应收/应付」按对账金额建单据，「本期实收/实付」按实际收付金额建收款/付款并自动冲销，
+     两者之差自然留在未结余额里（客户少付、暂未付都看得见）。 */
+  function importMonthlyRecon(kind, rows, opt) {
+    dropIndex();
+    opt = opt || {};
+    var isPay = kind === 'payable';
+    var res = { lines: 0, ar: 0, cash: 0, arTotal: 0, cashTotal: 0, gap: 0, created: [], pays: [], errors: [] };
+    var head = (rows && rows[0] ? rows[0] : []).map(function (h) { return String(h == null ? '' : h).replace(/\s/g, ''); });
+    function findCol(names) {
+      for (var i = 0; i < names.length; i++) {
+        for (var j = 0; j < head.length; j++) if (head[j] === names[i]) return j;
+      }
+      for (var q = 0; q < names.length; q++) {
+        for (var h = 0; h < head.length; h++) if (head[h] && head[h].indexOf(names[q]) === 0) return h;
+      }
+      return -1;
+    }
+    var cName = findCol(isPay ? ['供应商', '往来单位', '单位名称', '客户'] : ['客户', '往来单位', '单位名称', '供应商']);
+    var cAr = findCol(isPay ? ['本期应付', '应付金额', '本期金额', '对账金额', '金额'] : ['本期应收', '应收金额', '本期金额', '对账金额', '金额']);
+    var cCash = findCol(isPay ? ['本期实付', '实付金额', '实际付款', '实际支付', '已付金额'] : ['本期实收', '实收金额', '实际收款', '实际收到', '已收金额']);
+    var cDate = findCol(['业务日期', '日期']);
+    var cDue = findCol(['约定回款日', '约定付款日', '到期日']);
+    if (cName < 0) return { errors: ['表头里找不到「' + (isPay ? '供应商' : '客户') + '」列'], lines: 0, ar: 0, cash: 0, arTotal: 0, cashTotal: 0, gap: 0, created: [], pays: [] };
+    if (cAr < 0 && cCash < 0) return { errors: ['表头里找不到「本期应收/应付」或「本期实收/实付」列'], lines: 0, ar: 0, cash: 0, arTotal: 0, cashTotal: 0, gap: 0, created: [], pays: [] };
+    var month = opt.month || latestMonth() || '';
+    var baseDate = opt.date || (month ? month + '-28' : (DATA_END + '-28'));
+    (rows || []).slice(1).forEach(function (row, i) {
+      if (!row || !row.length) return;
+      var ln = i + 2;
+      var name = String(row[cName] == null ? '' : row[cName]).trim();
+      if (!name) { res.errors.push('第 ' + ln + ' 行：缺' + (isPay ? '供应商' : '客户') + '名称'); return; }
+      var arAmt = cAr >= 0 ? numOf(row[cAr]) : 0;
+      var cashAmt = cCash >= 0 ? numOf(row[cCash]) : 0;
+      if (!isFinite(arAmt)) arAmt = 0;
+      if (!isFinite(cashAmt)) cashAmt = 0;
+      if (arAmt <= 0 && cashAmt <= 0) { res.errors.push('第 ' + ln + ' 行：应收和实收都为空，跳过'); return; }
+      var date = (cDate >= 0 ? normDate(row[cDate]) : '') || baseDate;
+      var due = cDue >= 0 ? normDate(row[cDue]) : '';
+      res.lines++;
+      if (arAmt > 0) {
+        var doc = {
+          date: date, title: '月度对账 · ' + month + ' · ' + name, party: name,
+          dim: (db.dims[kind] || ['其他'])[0], amount: round2(arAmt), openAmt: round2(arAmt), status: '处理中'
+        };
+        if (isPay) { doc.supplier = name; doc.paid = 0; } else { doc.customer = name; }
+        if (due) doc.dueDate = due;
+        var saved = addRecord(kind, doc, { batch: true, silent: true, noUndo: true });
+        if (!saved) res.errors.push('第 ' + ln + ' 行：' + date.slice(0, 7) + ' 已关账，' + (isPay ? '应付' : '应收') + '未建');
+        else { res.created.push({ mod: kind, rec: JSON.parse(JSON.stringify(saved)) }); res.ar++; res.arTotal = round2(res.arTotal + arAmt); }
+      }
+      if (cashAmt > 0) {
+        if (isPay) {
+          var pr = payPayable(cashAmt, name);
+          if (pr && pr.applied && pr.applied.length) res.pays = res.pays.concat(pr.applied);
+          res.cash++; res.cashTotal = round2(res.cashTotal + cashAmt);
+        } else {
+          var c = addRecord('collect', {
+            date: date, title: '回款 · ' + month + ' · ' + name, party: name,
+            amount: round2(cashAmt), recovered: round2(cashAmt), status: '已完成'
+          }, { batch: true, silent: true, noUndo: true });
+          if (!c) res.errors.push('第 ' + ln + ' 行：' + date.slice(0, 7) + ' 已关账，回款未记');
+          else { res.created.push({ mod: 'collect', rec: JSON.parse(JSON.stringify(c)) }); res.cash++; res.cashTotal = round2(res.cashTotal + cashAmt); }
+        }
+        var f = addRecord('fund', {
+          date: date, title: (isPay ? '付款 · ' : '回款 · ') + month + ' · ' + name, party: name,
+          dim: isPay ? '流出' : '流入', amount: round2(cashAmt), status: '已完成', account: '基本户', cashFlow: '经营'
+        }, { batch: true, silent: true, noUndo: true });
+        if (f) res.created.push({ mod: 'fund', rec: JSON.parse(JSON.stringify(f)) });
+      }
+    });
+    res.gap = round2(res.arTotal - res.cashTotal);
+    if (res.created.length || res.pays.length) {
+      pushUndo({ type: 'monthlyRecon', created: res.created, pays: res.pays, label: '月度对账导入' });
+      rebuildRecvPaySeries();
+      rebuildMonths();
+      rebaseCashSeries();
+      logAudit('arap', kind, null, {
+        note: '月度对账导入：' + res.lines + ' 行，' + (isPay ? '应付' : '应收') + ' ' + num(res.arTotal) + '，' + (isPay ? '实付' : '实收') + ' ' + num(res.cashTotal)
+      });
+      save(true);
+    }
+    return res;
+  }
+
   /* 期初挂账：一行一个客户/供应商（客户 / 金额 / 约定回款日），直接生成 init 挂账单。
      期初应收应付的真身就是这些 init 单据（见 openingLegacy），所以按客户导入才是正路。 */
   function importPartyOpening(kind, rows, opt) {
@@ -5904,6 +6000,7 @@ window.FB = (function () {
     payPayable: payPayable,
     payPreview: payPreview,
     payInMonth: payInMonth,
+    importMonthlyRecon: importMonthlyRecon,
     settleInMonth: settleInMonth,
     doPay: doPay,
     revertPay: revertPay,

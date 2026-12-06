@@ -4399,6 +4399,12 @@
       '<span class="adj-hint">对账差额从当前账期（' + U.mLabel(ST.month) + '）起生效</span>' +
       '<input type="file" id="arapFile" accept=".xlsx,.xls" hidden>' +
       '</div>' +
+      '<div class="adj-bar adj-bar2">' +
+      '<button class="btn ghost sm" id="arapMtpl"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>下载月度对账模板</button>' +
+      '<button class="btn ghost sm" id="arapMimport"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M8 12V4m0 0L5 7m3-3l3 3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>导入月度对账</button>' +
+      '<span class="adj-hint">一行一个' + who + '：本期' + (isPay ? '应付' : '应收') + '按对账金额建单，本期' + (isPay ? '实付' : '实收') + '按实际' + (isPay ? '付款' : '到账') + '冲销，差额自动留作未' + (isPay ? '付' : '收') + '</span>' +
+      '<input type="file" id="arapMfile" accept=".xlsx,.xls" hidden>' +
+      '</div>' +
       '<div class="arap-sum"><div><span>' + who + '数</span><b>' + (rows.length - 1) + '</b></div>' +
       '<div><span>表内未' + (isPay ? '付' : '收') + '合计</span><b>' + moneyFmt(totalOpen) + '</b></div>' +
       '<div><span>账面余额</span><b' + (Math.abs(totalOpen - bal) > 0.51 ? ' class="bad"' : '') + '>' + moneyFmt(bal) + '</b></div>' +
@@ -4435,6 +4441,50 @@
 
     mask.querySelector('#arapImport').addEventListener('click', function () {
       mask.querySelector('#arapFile').click();
+    });
+
+    mask.querySelector('#arapMtpl').addEventListener('click', function () {
+      var aoa = [
+        [who, '本期' + (isPay ? '应付' : '应收'), '本期' + (isPay ? '实付' : '实收'), '业务日期', '约定' + (isPay ? '付款' : '回款') + '日', '备注'],
+        ['示例' + who + 'A', 10000, 8000, ST.month + '-05', ST.month + '-31', '本月对账 10000，实' + (isPay ? '付' : '收') + ' 8000'],
+        ['示例' + who + 'B', 25000, 25000, ST.month + '-10', '', '款已收齐']
+      ];
+      saveTemplate((isPay ? '应付' : '应收') + '月度对账模板.xlsx', '月度对账', aoa, [18, 14, 14, 12, 14, 30], [
+        '一行填一个' + who + '，' + who + '名称要和系统里完全一致（这是匹配键）。',
+        '「本期' + (isPay ? '应付' : '应收') + '」填会计对账单上的本期对账金额，会生成一张' + (isPay ? '应付' : '应收') + '单据；',
+        '「本期' + (isPay ? '实付' : '实收') + '」填银行实际' + (isPay ? '付出' : '到账') + '的金额，会自动冲销该' + who + '最早的未' + (isPay ? '付' : '收') + '单据；',
+        '两个数不一样很正常：差额就是还没' + (isPay ? '付' : '收') + '的钱，会留在余额里，账龄照样算。',
+        '「业务日期」留空默认取本月 28 日；「约定' + (isPay ? '付款' : '回款') + '日」留空则按单据日期算账龄。'
+      ]);
+      toast('月度对账模板已下载');
+    });
+
+    mask.querySelector('#arapMimport').addEventListener('click', function () {
+      mask.querySelector('#arapMfile').click();
+    });
+
+    mask.querySelector('#arapMfile').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        try {
+          var wb = XL().read(new Uint8Array(rd.result), { type: 'array' });
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          var aoa = XL().utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
+          if (!aoa.length) { alert('文件是空的'); return; }
+          var r = FB.importMonthlyRecon(kind, aoa, { month: ST.month });
+          var msg = '读了 ' + r.lines + ' 行：' +
+            '\n本期' + (isPay ? '应付' : '应收') + ' ' + r.ar + ' 笔，合计 ' + moneyFmt(r.arTotal) +
+            '\n本期' + (isPay ? '实付' : '实收') + ' ' + r.cash + ' 笔，合计 ' + moneyFmt(r.cashTotal) +
+            '\n差额（未' + (isPay ? '付' : '收') + '）' + moneyFmt(r.gap);
+          if (r.errors && r.errors.length) msg += '\n\n以下行有问题：\n' + r.errors.slice(0, 20).join('\n');
+          alert(msg);
+          closeModal(mask); render();
+          toast('月度对账已导入：' + r.lines + ' 行，实' + (isPay ? '付' : '收') + ' ' + moneyFmt(r.cashTotal));
+        } catch (err) { alert('导入失败：' + err.message); }
+      };
+      rd.readAsArrayBuffer(f);
     });
 
     mask.querySelector('#arapFile').addEventListener('change', function (e) {

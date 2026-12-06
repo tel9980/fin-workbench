@@ -856,6 +856,52 @@ group('v18 · 账套复制与半截写保护');
   eq('撤销后回款记录清空', (FB.records('collect') || []).length, 0);
 })();
 
+group('v19.2 · 月度对账：应收按对账金额、收款按实际金额');
+(function () {
+  FB.newBook('月度对账测试');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  var aoa = [['客户', '本期应收', '本期实收', '业务日期', '约定回款日', '备注'],
+    ['客户A', 10000, 8000, '2026-08-05', '2026-08-31', '差 2000 没付'],
+    ['客户B', 20000, 20000, '2026-08-06', '', '款已收齐'],
+    ['客户C', 30000, 0, '2026-08-07', '2026-09-30', '本月没回']];
+  var r = FB.importMonthlyRecon('receivable', aoa, { month: '2026-08' });
+  eq('读了 3 行', r.lines, 3);
+  eq('建 3 张应收单', r.ar, 3);
+  eq('记 2 笔收款', r.cash, 2);
+  eq('应收合计 60000', r.arTotal, 60000);
+  eq('实收合计 28000', r.cashTotal, 28000);
+  eq('差额 32000', r.gap, 32000);
+  eq('应收余额等于差额', FB.balanceOf('receivable', '2026-08'), 32000);
+  var byName = {};
+  (FB.records('receivable') || []).forEach(function (x) { byName[x.customer || x.party] = x; });
+  eq('客户A 未收 2000', byName['客户A'].openAmt, 2000);
+  eq('客户B 已结清', byName['客户B'].openAmt, 0);
+  eq('客户C 未收 30000', byName['客户C'].openAmt, 30000);
+  eq('约定回款日写进单据', String(byName['客户C'].dueDate || ''), '2026-09-30');
+  eq('资金流水 2 条', (FB.records('fund') || []).filter(function (x) { return x.cashFlow === '经营'; }).length, 2);
+  eq('月度对账后勾稽无失败', FB.reconcile('2026-08').failedCross, 0);
+  FB.undo();
+  eq('撤销后应收单清空', (FB.records('receivable') || []).length, 0);
+  eq('撤销后应收余额归零', FB.balanceOf('receivable', '2026-08'), 0);
+  eq('撤销后资金流水清空', (FB.records('fund') || []).length, 0);
+
+  // 应付侧：本期应付按对账金额、实付按实际付款
+  FB.newBook('月度对账测试-应付');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  var paoa = [['供应商', '本期应付', '本期实付', '业务日期', '约定付款日', '备注'],
+    ['供应商A', 10000, 8000, '2026-08-05', '2026-08-31', ''],
+    ['供应商B', 20000, 20000, '2026-08-06', '', ''],
+    ['供应商C', 30000, 0, '2026-08-07', '', '未付']];
+  var pr = FB.importMonthlyRecon('payable', paoa, { month: '2026-08' });
+  eq('应付 3 张单', pr.ar, 3);
+  eq('应付合计 60000', pr.arTotal, 60000);
+  eq('实付 28000', pr.cashTotal, 28000);
+  eq('应付余额 32000', FB.balanceOf('payable', '2026-08'), 32000);
+  eq('付款冲销后勾稽无失败', FB.reconcile('2026-08').failedCross, 0);
+  FB.undo();
+  eq('撤销后应付余额归零', FB.balanceOf('payable', '2026-08'), 0);
+})();
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }
