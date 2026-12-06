@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 13;                  // v13：利润表补财务费用/投资收益/营业外收支；现金流量表筹资不再轧差；勾稽拆成「真核对/提示/定义性恒等」；无数据结构变更（资金台账新增可选「现金流项目」列）
+  var VERSION = 14;                  // v14：新增损益补齐（收入/费用 ↔ 资金/往来）与直线法折旧计提引擎；纯增量可选字段，无强制数据结构变更
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1480,6 +1480,17 @@ window.FB = (function () {
       }
       d.version = 12;
     }
+    if (from < 13) {
+      // v12→v13：利润表补财务费用/投资收益/营业外收支；现金流量表筹资不再轧差；
+      // 勾稽拆成「真核对/提示/定义性恒等」；资金台账新增可选「现金流项目」列。
+      // 以上均为纯计算层/可选字段，无数据结构变更，此处仅把版本号抬到 13 保持迁移链完整。
+      d.version = 13;
+    }
+    if (from < 14) {
+      // v13→v14：新增损益补齐（linkedPnl 标记）与折旧计提（source='depreciation'），
+      // 均为纯增量可选字段，老数据没有这些字段时视作未补挂/未计提，无需补值。
+      d.version = 14;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -2177,6 +2188,19 @@ window.FB = (function () {
       });
     } else if (e.type === 'pay') {
       revertPay(e.items);
+    } else if (e.type === 'pnlLink') {
+      var r0 = (db.records[e.mod] || []).filter(function (x) { return x.id === e.rec.id; })[0];
+      if (r0) delete r0.linkedPnl;
+      (e.created || []).forEach(function (c) {
+        if (c.mod === 'fund') removeActualFlow(e.mod, e.rec.id);
+        else db.records[c.mod] = (db.records[c.mod] || []).filter(function (x) { return x.id !== c.rec.id; });
+      });
+      updateRecordRaw(e.mod, e.rec.id, e.rec);
+    } else if (e.type === 'depreciation') {
+      // 只删当月计提记录；累计折旧由剩余 source='depreciation' 记录的 dep 之和重算，母资产不回写。
+      (e.created || []).forEach(function (c) {
+        db.records[c.mod] = (db.records[c.mod] || []).filter(function (x) { return x.id !== c.rec.id; });
+      });
     }
     persistUndo();
     rebuildMonths();
@@ -2185,6 +2209,9 @@ window.FB = (function () {
       rebuildRecvPaySeries();
       if ((e.recs || []).some(function (it) { return it.mod === 'fund'; })) rebaseCashSeries();
     }
+    // v14：损益补齐会增删应收/应付或资金流水，折旧会改资产/利润；撤销后必须重算全部序列，
+    // 否则 balanceOf() 仍读旧 series，界面显示的钱和记录对不上。
+    if (e.type === 'pnlLink' || e.type === 'depreciation') rebuildAllSeries();
     save(true);
     return e;
   }
@@ -2836,6 +2863,22 @@ window.FB = (function () {
   // 费用按功能分类（准则第八十一条：营业成本 / 销售费用 / 管理费用 / 研发费用 / 财务费用）
   // 财务费用与营业外支出以前都被算进管理费用：利息支出跑进管理费用会让营业利润虚高，
   // 营业外支出跑进营业利润则让「营业利润」混入非经营损益。
+  // 折旧按功能归属分摊到管理费用/营业成本（管理口径默认管理费用；母资产 budgetItem 可指定「营业成本/销售/研发」）。
+  // 这是 v14 折旧引擎接入利润表的关键：否则折旧只进资产负债表累计折旧，间接法核对的 depM 无利润表对应项。
+  function depreciationBreak(month) {
+    var admin = 0, cost = 0, sell = 0, rd = 0;
+    (db.records.asset || []).forEach(function (r) {
+      if (!live(r) || r.source !== 'depreciation' || r.depMonth !== month) return;
+      var a = (db.records.asset || []).filter(function (x) { return x.id === r.assetId; })[0];
+      var b = String((a && a.budgetItem) || '');
+      var amt = +r.dep || 0;
+      if (b.indexOf('营业成本') >= 0) cost += amt;
+      else if (b.indexOf('销售') >= 0) sell += amt;
+      else if (b.indexOf('研发') >= 0) rd += amt;
+      else admin += amt;
+    });
+    return { admin: r2(admin), cost: r2(cost), sell: r2(sell), rd: r2(rd) };
+  }
   function expenseBreak(month) {
     var sell = 0, admin = 0, rd = 0, fin = 0, nonOpOut = 0;
     monthly('expense', month).forEach(function (r) {
@@ -2868,10 +2911,16 @@ window.FB = (function () {
   function monthFigures(month) {
     var inc = incomeSplit(month);
     var rev = r2(total('income', month) - inc.invest - inc.nonOp);
-    var cost = total('cost', month);
+    var dbk = depreciationBreak(month);
+    var cost = r2(total('cost', month) + dbk.cost);
     var payroll = total('payroll', month);
     var tx = taxSplit(month);
     var eb = expenseBreak(month);
+    // 折旧按功能并入三项费用 + 营业成本。保留 expenseBreak 原义（仅 expense 模块），
+    // 利润表口径 = expenseBreak + depreciationBreak，两边分别可追溯。
+    eb.sell = r2(eb.sell + dbk.sell);
+    eb.admin = r2(eb.admin + dbk.admin);
+    eb.rd = r2(eb.rd + dbk.rd);
     var taxSurcharge = tx.sur;          // 只含附加税费 / 印花税等，不含增值税与所得税
     var incomeTax = tx.cit;             // 直接取税务模块「企业所得税计提」，不再按 25% 估算
     var periodExpense = r2(eb.sell + eb.admin + eb.rd + eb.fin);   // 期间费用合计（含财务费用）
@@ -3905,6 +3954,182 @@ window.FB = (function () {
   var currentCollectId = null;   // 当前正在写入的收款单 id，供 settleInMonth 回填 settledBy
   var currentPayId = null;       // 付款侧同理
 
+  /* ---------- E-8 损益补齐（v14）：让「权益可推导性」差额收敛 ----------
+     根因：本工具不是复式记账，收入/费用记录只进利润表，不会自动生成应收应付或资金流水，
+     于是资产负债表权益只能取「资产−负债」的平衡数，与「实收资本+利润+留存」推导数之间
+     出现差额。补齐策略（按用户口径二选一，纯增量、可撤销）：
+       · 资金口径：收入→资金流入(actualIn)、费用→资金流出(actualOut)
+       · 往来口径：收入→应收单(openAmt=未收)、费用→应付单(openAmt=未付)
+     已挂过的记录打 `linkedPnl` 标记，不会重复补；再次调用返回 skipped。 */
+  function pnlGap(month) {
+    var bs = balanceSheet(month);
+    return r2(bs.equityAdjust || 0);
+  }
+  function pnlLinkStatus(month) {
+    var rows = [];
+    (['income', 'expense']).forEach(function (k) {
+      monthly(k, month).forEach(function (r) {
+        if (!live(r)) return;
+        rows.push({
+          id: r.id, mod: k, title: r.title || '', amount: +r.amount || 0,
+          linked: !!r.linkedPnl,
+          mode: r.linkedPnl || ''
+        });
+      });
+    });
+    return rows;
+  }
+  function linkPnl(k, id, mode, opt) {
+    if (k !== 'income' && k !== 'expense') return null;
+    var arr = db.records[k] || [];
+    var r = null;
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) { r = arr[i]; break; }
+    if (!r || !live(r)) return null;
+    if (r.linkedPnl) return null;
+    mode = mode === 'arap' ? 'arap' : 'fund';
+    opt = opt || {};
+    if (!guardClosed(k, r.date, opt)) return null;
+    var amt = round2(+r.amount || 0);
+    var beforeM = String(r.date || '').slice(0, 7);
+    var created = [];
+    if (mode === 'fund') {
+      var field = k === 'income' ? 'actualIn' : 'actualOut';
+      // 已填过实际收付的：沿用该金额，syncActualFlow 会更新已有流水；
+      // 没填的：按全额生成一条资金流水，同时回填实际收付字段保持口径统一。
+      var useAmt = round2(+r[field] || amt);
+      var existingFlow = actualFlowOf(k, id);
+      // 已经手工登记过资金流水（含演示账套的「经营回款」）的单据，一键补齐时只打标记，
+      // 不再生成第二条流水 —— 否则同一笔业务资金被计两次，平衡差额反而扩大。
+      if (useAmt > 0.005 && !existingFlow.length) {
+        r[field] = useAmt;
+        var fl = syncActualFlow(k, r);
+        if (fl) created.push({ mod: 'fund', rec: fl });
+      }
+    } else {
+      var targetK = k === 'income' ? 'receivable' : 'payable';
+      var rec2 = {
+        date: r.date, title: (k === 'income' ? '补齐应收 · ' : '补齐应付 · ') + (r.title || ''),
+        party: r.party || '', amount: amt, openAmt: amt, status: '待审核',
+        source: 'pnlLink', sourceId: r.id, sourceMod: k
+      };
+      var ar = addRecord(targetK, rec2, { noUndo: true });
+      if (ar) created.push({ mod: targetK, rec: ar });
+    }
+    r.linkedPnl = mode;
+    pushUndo({ type: 'pnlLink', mod: k, rec: Object.assign({}, r), created: created, label: '损益补齐「' + (r.title || r.id) + '」' });
+    logAudit('pnlLink', k, r, { mode: mode, created: created.length });
+    rebuildMonths(); rebuildAllSeries();
+    save(true);
+    return { mod: k, id: id, mode: mode, created: created };
+  }
+  function unlinkPnl(mod, id) {
+    var arr = db.records[mod] || [];
+    var r = null;
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) { r = arr[i]; break; }
+    if (!r || !r.linkedPnl) return null;
+    var mode = r.linkedPnl;
+    var created = [];
+    if (mode === 'arap') {
+      created = (db.records[mod === 'income' ? 'receivable' : 'payable'] || []).filter(function (x) { return x.source === 'pnlLink' && x.sourceId === id; });
+      created.forEach(function (x) { db.records[mod === 'income' ? 'receivable' : 'payable'] = (db.records[mod === 'income' ? 'receivable' : 'payable'] || []).filter(function (y) { return y.id !== x.id; }); });
+    } else {
+      removeActualFlow(mod, id);
+      r[mod === 'income' ? 'actualIn' : 'actualOut'] = 0;
+    }
+    delete r.linkedPnl;
+    logAudit('pnlUnlink', mod, r, { mode: mode });
+    rebuildMonths(); rebuildAllSeries(); save(true);
+    return { mod: mod, id: id, mode: mode, removed: created.length };
+  }
+  function linkPnlAll(month, mode) {
+    var gapBefore = pnlGap(month);              // 必须在循环前捕获，否则 before/after 恒等
+    var rows = pnlLinkStatus(month).filter(function (x) { return !x.linked; });
+    var done = 0, skipped = 0;
+    rows.forEach(function (x) {
+      var res = linkPnl(x.mod, x.id, mode, { force: true });
+      if (res) done++; else skipped++;
+    });
+    return {
+      month: month, mode: mode, total: rows.length, done: done, skipped: skipped,
+      gapBefore: gapBefore, gapAfter: pnlGap(month),
+      warning: '批量补挂只适用于「新录入、尚未手工登记资金/往来」的单据。演示账套或已手工录过资金流水的账套补挂会重复计算资产，使平衡差额扩大而非收敛。'
+    };
+  }
+
+  /* ---------- E-9 折旧计提引擎（v14）----------
+     固定资产模块已有「原值 / 累计折旧 / 折旧年限」字段，但只会手填，不会自动按月计提。
+     本引擎按 直线法（原值 ÷ 年限 ÷ 12）逐月计提，额度封顶在「原值 − 累计折旧」，
+     每条资产按 assetId 去重，已提过的月份跳过。生成的计提记录进 asset 模块，
+     dep=月折旧、original=0，因此自动进入资产负债表的累计折旧与间接法核对；
+     折旧按功能分摊进营业成本/管理/销售/研发费用，同步进入利润表（见 depreciationBreak）。
+     折旧非付现，不生成资金流水；现金流量表只在间接法补充资料中体现。 */
+  function depreciationPlan(assetId, month) {
+    var a = (db.records.asset || []).filter(function (r) { return r.id === assetId; })[0];
+    if (!a || !live(a)) return null;
+    var orig = round2(+a.original || 0);
+    var life = +a.life || 0;
+    if (orig <= 0 || life <= 0) return null;
+    var monthlyAmt = round2(orig / (life * 12));
+    if (monthlyAmt <= 0) return null;
+    // 已提累计 = 本引擎生成、且指向同一台母资产的全部计提记录之和。
+    // 注意：不读母资产的 dep 字段 —— 本系统 asset 模块是「每条记录独立计原值/折旧」，
+    // 母资产 dep 通常保持 0，把累计写回它会让资产负债表累计折旧被重复加一遍。
+    var depBefore = 0;
+    (db.records.asset || []).forEach(function (r) {
+      if (r.source === 'depreciation' && r.assetId === assetId) depBefore += (+r.dep || 0);
+    });
+    depBefore = round2(depBefore);
+    var remain = round2(Math.max(0, orig - depBefore));
+    var amt = round2(Math.min(monthlyAmt, remain));
+    if (amt <= 0) return null;
+    return {
+      assetId: a.id, title: a.title || '', month: month, original: orig,
+      depBefore: depBefore, life: life, monthly: monthlyAmt,
+      amount: amt, remainAfter: round2(remain - amt)
+    };
+  }
+  function depreciationDone(assetId, month) {
+    return (db.records.asset || []).some(function (r) {
+      return r.source === 'depreciation' && r.assetId === assetId && r.depMonth === month;
+    });
+  }
+  function runDepreciation(month, opt) {
+    month = month || DATA_END;
+    opt = opt || {};
+    var done = [], skipped = [], created = [];
+    (db.records.asset || []).slice().forEach(function (a) {
+      if (!live(a) || a.source === 'depreciation') return;
+      if (depreciationDone(a.id, month)) { skipped.push(a.id); return; }
+      var p = depreciationPlan(a.id, month);
+      if (!p) { skipped.push(a.id); return; }
+      var depRec = addRecord('asset', {
+        date: month + '-28', title: '折旧计提 · ' + p.title, category: a.category || '',
+        original: 0, dep: p.amount, life: a.life || 0, status: '已完成',
+        source: 'depreciation', assetId: a.id, depMonth: month
+      }, { noUndo: true, silent: true });
+      if (!depRec) return;
+      // 不回写母资产的 dep：本系统 asset 模块每条记录独立计原值/折旧，
+      // 累计折旧由所有 source='depreciation' 记录的 dep 求和得出（见 depreciationPlan）。
+      done.push({ assetId: a.id, amount: p.amount });
+      created.push({ mod: 'asset', rec: depRec });
+    });
+    if (created.length) {
+      pushUndo({ type: 'depreciation', month: month, created: created, label: month + ' 折旧计提 ' + created.length + ' 条' });
+      logAudit('depreciation', 'asset', null, { month: month, count: created.length });
+      rebuildMonths(); rebuildAllSeries(); save(true);
+    }
+    return { month: month, done: done, skipped: skipped, total: done.length, amount: round2(done.reduce(function (s, d) { return s + d.amount; }, 0)) };
+  }
+  function undoDepreciation(month) {
+    var created = (db.records.asset || []).filter(function (r) { return r.source === 'depreciation' && r.depMonth === month; });
+    if (!created.length) return null;
+    // 直接删除当月全部计提记录；累计折旧由剩余记录的 dep 之和自动重算，母资产无需回写。
+    db.records.asset = (db.records.asset || []).filter(function (r) { return !(r.source === 'depreciation' && r.depMonth === month); });
+    logAudit('depreciationUndo', 'asset', null, { month: month, count: created.length });
+    rebuildMonths(); rebuildAllSeries(); save(true);
+    return { month: month, removed: created.length };
+  }
+
   /* ---------- 模块联动三：报销付款 → 资金流出 ----------
      报销单点「付款」，自动生成一条资金台账的流出记录，
      资金余额、现金流量表、勾稽三处同时跟着动。 */
@@ -4190,7 +4415,7 @@ window.FB = (function () {
     var isBal = !!bs.balanced;
     var isMath = Math.abs(r2(is2.rev - is2.cost - is2.grossProfit)) < 0.02 &&
       Math.abs(r2(is2.grossProfit - is2.expense - is2.payroll - is2.taxSurcharge - is2.opProfit)) < 0.02 &&
-      Math.abs(r2(is2.sell + is2.admin + is2.rd - is2.expense)) < 0.02 &&
+      Math.abs(r2(is2.sell + is2.admin + is2.rd + is2.fin - is2.expense)) < 0.02 &&
       Math.abs(r2(is2.opProfit - is2.incomeTax - is2.netProfit)) < 0.02;
     push('reports', isBal && isMath ? 'ok' : 'bad',
       isBal ? '资产 ' + money(bs.totalAssets, 0) + ' = 负债 + 权益' + (isMath ? '，利润表自洽' : '，利润表算术不符')
@@ -5215,7 +5440,7 @@ window.FB = (function () {
     auditLog: auditLog, undo: undo, canUndo: canUndo, undoLabel: undoLabel, clearUndo: function () { undoStack.length = 0; },
     incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
     incomeStatementRange: incomeStatementRange,
-    taxSplit: taxSplit, expenseBreak: expenseBreak, cashClass: cashClass, cashSection: cashSection,
+    taxSplit: taxSplit, expenseBreak: expenseBreak, depreciationBreak: depreciationBreak, cashClass: cashClass, cashSection: cashSection,
     fundFlowOf: fundFlowOf, incomeSplit: incomeSplit,
     periodOf: periodOf, periodMonths: periodMonths, prevPeriodOf: prevPeriodOf,
     samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,
@@ -5241,6 +5466,10 @@ window.FB = (function () {
     openingRows: openingRows, importOpening: importOpening, openItems: function () { return OPEN_ITEMS.slice(); },
     arApRows: arApRows, importArAp: importArAp,
     syncActualFlow: syncActualFlow, removeActualFlow: removeActualFlow, actualFlowOf: actualFlowOf,
+    // v14 新增：损益补齐 / 折旧计提
+    pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll,
+    depreciationPlan: depreciationPlan, depreciationDone: depreciationDone,
+    runDepreciation: runDepreciation, undoDepreciation: undoDepreciation,
     // v3.1 新增：收款自动冲销应收
     autoSettle: autoSettleOn, setAutoSettle: setAutoSettle,
     settlePreview: settlePreview,

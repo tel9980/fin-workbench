@@ -42,4 +42,4 @@ let html = tpl
 
 const out = path.join(__dirname, '财务系统.html');
 fs.writeFileSync(out, html, 'utf8');
-console.log('built', out, (html.length / 1024 / 1024).toFixed(2) + ' MB');
+console.log('built', out, (Buffer.byteLength(html, 'utf8') / 1024 / 1024).toFixed(2) + ' MB');

@@ -30,6 +30,12 @@ jobs:
         with:
           node-version: '20'
 
+      - name: 回归测试（失败即阻断发布）
+        if: env.CF_TOKEN != ''
+        run: |
+          node tools/unit.js
+          node tools/shareholder-test.js
+
       - name: 构建单文件
         if: env.CF_TOKEN != ''
         run: node build.js

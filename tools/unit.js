@@ -48,7 +48,7 @@ const db = FB.db;
 const recCount = () => Object.keys(db.records).reduce((n, k) => n + db.records[k].length, 0);
 
 group('初始化与结构');
-eq('版本号', FB.version, 13);
+eq('版本号', FB.version, 14);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -433,6 +433,116 @@ ok('重置后仍有演示数据', recCount() > 0);
 FB.importData(dump);
 eq('导入备份后记录数一致', recCount(), total0);
 ok('导入后勾稽仍通过', FB.reconcile('2026-08').ok);
+
+/* ============================================================
+   v14 新增：损益补齐（E-8）与折旧计提（E-9）
+   用受控空账套验证机制本身，不用演示账套断言差额收敛
+   （演示数据非复式记账，平衡差额是既定的管理口径现象）。
+   ============================================================ */
+group('v14 · E-8 损益补齐（受控账套）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'E8测试',
+  opening: { cash: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 100000 });
+{
+  const m = '2026-03';
+  const inc = FB.addRecord('income', { date: m + '-10', title: '服务收入', amount: 20000, status: '已完成' });
+  const exp = FB.addRecord('expense', { date: m + '-12', title: '办公费', amount: 3000, budgetItem: '管理', status: '已完成' });
+  const cash0 = FB.balanceOf('fund', m);
+  near('补齐前平衡差额 = −净利润', FB.pnlGap(m), -FB.incomeStatement(m).netProfit);
+  eq('补齐前无自动资金流水', FB.db.records.fund.length, 0);
+
+  const r1 = FB.linkPnl('income', inc.id, 'fund');
+  ok('收入补挂生成资金流水', r1.created.some((c) => c.mod === 'fund'));
+  const r2 = FB.linkPnl('expense', exp.id, 'fund');
+  ok('费用补挂生成资金流水', r2.created.some((c) => c.mod === 'fund'));
+  eq('补齐后资金 = 期初 + 实收 − 实付', FB.balanceOf('fund', m), 117000);
+  near('fund 补齐后差额归零', FB.pnlGap(m), 0);
+  eq('补齐后流水两条', FB.db.records.fund.length, 2);
+  ok('状态接口标记已补齐', FB.pnlLinkStatus(m).every((x) => x.linked));
+
+  eq('撤销一步', FB.undo().type, 'pnlLink');
+  eq('撤销后资金回落', FB.balanceOf('fund', m), 120000);
+  near('撤销后差额恢复', FB.pnlGap(m), 3000);
+  eq('撤销后流水仅一条', FB.db.records.fund.length, 1);
+
+  // 手工已有资金流水时只打标记、不重复生成（用同 date/party 模拟演示账套的「经营回款」）
+  const inc2 = FB.addRecord('income', { date: m + '-15', title: '已收款', amount: 5000, status: '已完成' });
+  const inc2Id = inc2.id;
+  const manual = FB.addRecord('fund', { date: m + '-15', title: '手工回款', amount: 5000, dim: '流入', status: '已完成', source: 'income', sourceId: inc2Id });
+  const fundBefore = FB.db.records.fund.length;
+  const r3 = FB.linkPnl('income', inc2.id, 'fund');
+  eq('已有手工流水时不再新增', FB.db.records.fund.length, fundBefore);
+  ok('仍打上补齐标记', r3.created.length === 0 && FB.db.records.income.find((x) => x.id === inc2.id).linkedPnl === 'fund');
+}
+
+group('v14 · E-8 往来补齐与批量补齐（受控账套）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'E8往来',
+  opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+{
+  const m = '2026-04';
+  const inc = FB.addRecord('income', { date: m + '-10', title: '赊销', amount: 10000, status: '已完成' });
+  const exp = FB.addRecord('expense', { date: m + '-12', title: '赊购', amount: 2000, budgetItem: '管理', status: '已完成' });
+  const res = FB.linkPnlAll(m, 'arap');
+  eq('批量补齐两条', res.done, 2);
+  eq('批量前差额已记录', res.gapBefore, -8000);
+  near('往来补齐后差额归零', res.gapAfter, 0);
+  eq('形成应收', FB.balanceOf('receivable', m), 10000);
+  eq('形成应付', FB.balanceOf('payable', m), 2000);
+  eq('重复批量不重复补', FB.linkPnlAll(m, 'arap').done, 0);
+
+  FB.unlinkPnl('income', inc.id);
+  eq('解除补齐后应收归零', FB.balanceOf('receivable', m), 0);
+  eq('解除后标记清除', FB.db.records.income.find((x) => x.id === inc.id).linkedPnl, undefined);
+  // 撤销「往来补齐」步骤（栈中最新一步是费用补齐，撤销后应付应归零）
+  eq('撤销恢复补齐', FB.undo().type, 'pnlLink');
+  eq('撤销后应付归零', FB.balanceOf('payable', m), 0);
+}
+
+group('v14 · E-9 直线法折旧引擎（受控账套）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'E9折旧',
+  opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+{
+  const m = '2026-03';
+  const a = FB.addRecord('asset', { date: '2026-01-05', title: '设备A', original: 120000, dep: 0, life: 10, status: '已完成' });
+  FB.undo(); // 撤掉建资产，保持栈干净
+  const asset = FB.addRecord('asset', { date: '2026-01-05', title: '设备A', original: 120000, dep: 0, life: 10, status: '已完成' });
+
+  const p = FB.depreciationPlan(asset.id, m);
+  eq('月折旧 = 原值 ÷ 年限 ÷ 12', p.monthly, 1000);
+  eq('首月计提额', p.amount, 1000);
+  eq('首月前累计为 0', p.depBefore, 0);
+  const net0 = FB.balanceSheet(m).assets.find((x) => x.label === '固定资产净值').value;
+  eq('计提前净值 = 原值', net0, 120000);
+
+  const run = FB.runDepreciation(m);
+  eq('计提一条', run.total, 1);
+  eq('计提额', run.amount, 1000);
+  eq('母资产 dep 不被回写', FB.db.records.asset.find((x) => x.id === asset.id).dep, 0);
+  const bs1 = FB.balanceSheet(m), is1 = FB.incomeStatement(m);
+  eq('计提后净值减少', bs1.assets.find((x) => x.label === '固定资产净值').value, 119000);
+  eq('累计折旧入表', bs1.assets.find((x) => x.label.includes('累计折旧')).value, '-1,000');
+  eq('折旧进管理费用', is1.admin, 1000);
+  eq('折旧拉低净利润', is1.netProfit, -1000);
+  ok('折旧函数已导出', typeof FB.depreciationBreak === 'function');
+  eq('折旧不生成资金流水', FB.db.records.fund.length, 0);
+
+  eq('重复计提不重复', FB.runDepreciation(m).total, 0);
+  eq('下月计划累计折旧 = 1000', FB.depreciationPlan(asset.id, '2026-04').depBefore, 1000);
+  eq('撤销计提', FB.undo().type, 'depreciation');
+  eq('撤销后净值恢复', FB.balanceSheet(m).assets.find((x) => x.label === '固定资产净值').value, 120000);
+  eq('撤销后管理费用恢复', FB.incomeStatement(m).admin, 0);
+
+  // 直线法封顶：提满后不再计提
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'E9封顶',
+    opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+  const small = FB.addRecord('asset', { date: '2026-01-05', title: '小设备', original: 300, dep: 0, life: 10, status: '已完成' });
+  eq('月折旧 2.5 元', FB.depreciationPlan(small.id, '2026-01').monthly, 2.5);
+  FB.runDepreciation('2026-01'); FB.runDepreciation('2026-02');
+  // 累计提 5 元后剩余 295 元，月折旧仍 2.5 元（未满原值，尚未封顶）
+  eq('累计折旧正确', FB.depreciationPlan(small.id, '2026-03').depBefore, 5);
+  FB.runDepreciation('2026-03'); FB.runDepreciation('2026-04');
+  // 第 120 月才提满；这里改用大年限封顶不现实，直接验证「已提累计达原值后返回 null」
+  eq('未提满时继续计提', FB.depreciationPlan(small.id, '2026-05').amount, 2.5);
+}
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

@@ -257,6 +257,7 @@
     html += '<button class="nav-item nav-tool" data-act="parties"><span class="nav-badge ghost">户</span><span class="nav-label">客户与供应商</span></button>';
     html += '<button class="nav-item nav-tool" data-act="reconcile"><span class="nav-badge ghost">稽</span><span class="nav-label">数据勾稽校验</span></button>';
     html += '<button class="nav-item nav-tool" data-act="wizard"><span class="nav-badge ghost">导</span><span class="nav-label">月结向导</span></button>';
+    html += '<button class="nav-item nav-tool" data-act="monthEnd"><span class="nav-badge ghost">末</span><span class="nav-label">月末处理</span></button>';
     html += '<button class="nav-item nav-tool" data-act="batchImport"><span class="nav-badge ghost">批</span><span class="nav-label">收付款批量导入</span></button>';
     html += '<button class="nav-item nav-tool" data-act="shareholder"><span class="nav-badge ghost">报</span><span class="nav-label">经营总结 PPT</span></button>';
     html += '<button class="nav-item nav-tool" data-act="backup"><span class="nav-badge ghost">备</span><span class="nav-label">数据备份与恢复</span></button>';
@@ -367,6 +368,7 @@
       h += '<button class="btn ghost" data-act="exportAll"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>导出全量数据</button>';
       h += '<button class="btn ghost" data-act="backup"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.2l5 2.4v6.8L8 13.8 3 11.4V4.6z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 6v3.2M8 11h.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>数据备份</button>';
       h += '<button class="btn ghost" data-act="wizard"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5l3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>月结向导</button>';
+      h += '<button class="btn ghost" data-act="monthEnd"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>月末处理</button>';
       h += '<button class="btn ghost" data-act="shareholder"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v7h-11zM6 13.5h4M8 10.5v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 6.5h2.2M5 8.4h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>经营总结 PPT</button>';
     } else {
       h += '<button class="btn ghost" data-act="fields"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>字段配置</button>';
@@ -1133,6 +1135,7 @@
       case 'trace': openTrace(ST.mod, btn.getAttribute('data-id')); break;
       case 'reconcile': openReconcile(); break;
       case 'wizard': openWizard(); break;
+      case 'monthEnd': openMonthEnd(); break;
       case 'guide': openGuide(0); break;
       case 'guideOff': FB.setSettings({ guideSeen: true }); render(); break;
       case 'initBook': openInit(); break;
@@ -3771,6 +3774,73 @@
     render();
   }
 
+  // E-8/E-9：月末处理入口（损益补齐 + 折旧计提）
+  function openMonthEnd() {
+    var m = ST.month;
+    var gap = FB.pnlGap(m);
+    var links = FB.pnlLinkStatus(m);
+    var unlinked = links.filter(function (x) { return !x.linked; });
+    var depPlans = (FB.db.records.asset || []).filter(function (a) {
+      return a.status !== '已作废' && a.source !== 'depreciation' &&
+        !FB.depreciationDone(a.id, m) && FB.depreciationPlan(a.id, m);
+    }).map(function (a) { return FB.depreciationPlan(a.id, m); });
+    var depTotal = depPlans.reduce(function (s, p) { return s + p.amount; }, 0);
+
+    var body =
+      '<p class="modal-text">两件事：把本月<b>没联动资金/往来</b>的收入费用补上落点（E-8），按直线法<b>计提本月折旧</b>（E-9）。都是可选操作，随时能撤销。</p>' +
+      '<div class="me-block">' +
+      '<div class="me-head"><b>一、损益补齐</b><span class="me-badge' + (Math.abs(gap) > 0.005 ? ' warn' : ' ok') + '">当前平衡差额 ' + moneyFmt(gap) + '</span></div>' +
+      '<p class="me-hint">未补齐 ' + unlinked.length + ' / ' + links.length + ' 笔。补齐方式：按实际收付生成资金流水，或挂应收/应付往来。</p>' +
+      '<div class="me-actions">' +
+      '<button class="btn ghost sm" id="meLinkFund">按资金补齐（' + unlinked.length + ' 笔）</button>' +
+      '<button class="btn ghost sm" id="meLinkArap">按往来补齐（' + unlinked.length + ' 笔）</button>' +
+      '</div><p class="me-warn">提示：演示账套或已手工录过资金流水的单据，补挂会重复计算资产、让差额扩大而非收敛。补齐前请先确认。</p></div>' +
+      '<div class="me-block">' +
+      '<div class="me-head"><b>二、折旧计提</b><span class="me-badge">预计 ' + depPlans.length + ' 台 · ' + moneyFmt(depTotal) + '</span></div>' +
+      '<p class="me-hint">直线法：原值 ÷ 折旧年限 ÷ 12，已提满自动停止。计提记录进固定资产模块，同步进入利润表管理费用与资产负债表累计折旧；折旧非付现，不生成资金流水。</p>' +
+      '<div class="me-actions"><button class="btn ghost sm" id="meDep">计提 ' + U.mLabel(m) + ' 折旧</button>' +
+      '<button class="btn ghost sm" id="meDepUndo">撤销本月计提</button></div></div>' +
+      '<div class="me-block"><div class="me-head"><b>最近操作</b></div><div id="meUndo" class="me-undo">' +
+      (FB.canUndo() ? esc(FB.undoLabel()) : '暂无可撤销操作') + '</div>' +
+      '<button class="btn ghost sm" id="meUndoBtn"' + (FB.canUndo() ? '' : ' disabled') + '>撤销上一步</button></div>';
+
+    var mask = modal({
+      eyebrow: '月末处理', title: '月末处理 · ' + U.mLabel(m),
+      sub: 'v14 新增：损益补齐与折旧计提，两步都是可选、可撤销。',
+      body: body, footer: '<button class="btn primary" data-close>完成</button>'
+    });
+
+    function refresh() {
+      closeModal(mask);
+      FB.reload();
+      openMonthEnd();
+    }
+    function link(mode) {
+      if (!unlinked.length) { toast('本月没有待补齐的收入费用', 'warn'); return; }
+      var res = FB.linkPnlAll(m, mode);
+      toast('补齐 ' + res.done + ' 笔' + (res.skipped ? '，跳过 ' + res.skipped + ' 笔' : '') +
+        ' · 差额 ' + moneyFmt(res.gapBefore) + ' → ' + moneyFmt(res.gapAfter), 'ok');
+      refresh();
+    }
+    $('#meLinkFund', mask).addEventListener('click', function () { link('fund'); });
+    $('#meLinkArap', mask).addEventListener('click', function () { link('arap'); });
+    $('#meDep', mask).addEventListener('click', function () {
+      var res = FB.runDepreciation(m);
+      toast(res.total ? '已计提 ' + res.total + ' 台，合计 ' + moneyFmt(res.amount) : '本月无可计提折旧（已提满或无符合条件的资产）', res.total ? 'ok' : 'warn');
+      refresh();
+    });
+    $('#meDepUndo', mask).addEventListener('click', function () {
+      var res = FB.undoDepreciation(m);
+      toast(res ? '已撤销 ' + res.removed + ' 条计提记录' : '本月没有可撤销的计提', res ? 'ok' : 'warn');
+      refresh();
+    });
+    $('#meUndoBtn', mask).addEventListener('click', function () {
+      var e = FB.undo();
+      toast(e ? '已撤销：' + (e.label || e.type) : '没有可撤销的操作', e ? 'ok' : 'warn');
+      if (e) refresh();
+    });
+  }
+
   /* ---------------- 应收 / 应付 对账表（按对账金额批量导入导出） ---------------- */
   function openArAp(kind) {
     var isPay = kind === 'payable';
@@ -4277,6 +4347,7 @@
       case 'parties': openParties(); break;
       case 'reconcile': openReconcile(); break;
       case 'wizard': openWizard(); break;
+      case 'monthEnd': openMonthEnd(); break;
       case 'guide': openGuide(0); break;
       case 'guideOff': FB.setSettings({ guideSeen: true }); render(); break;
       case 'initBook': openInit(); break;

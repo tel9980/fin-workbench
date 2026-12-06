@@ -406,6 +406,18 @@ input[type=checkbox]{
 .modal-text{margin:0 0 12px;font-size:12.5px;color:var(--ink-2);line-height:1.65}
 .danger-text{color:var(--red)}
 
+/* 月末处理（E-8 损益补齐 + E-9 折旧计提） */
+.me-block{padding:13px 14px;border:1px solid var(--line-2);border-radius:11px;background:var(--surface-2,#fcfdfc);margin-bottom:12px}
+.me-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}
+.me-badge{font-size:11px;font-weight:600;color:var(--ink-2);background:#eef2f0;border-radius:999px;padding:4px 10px;white-space:nowrap}
+.me-badge.warn{color:#9c6a12;background:#fff4dd}
+.me-badge.ok{color:#1d8052;background:#e7f7ef}
+.me-hint{margin:8px 0 10px;font-size:11.5px;color:var(--ink-3);line-height:1.6}
+.me-warn{margin:9px 0 0;font-size:11px;color:#9c6a12;line-height:1.6}
+.me-actions{display:flex;gap:8px;flex-wrap:wrap}
+.me-undo{font-size:11.5px;color:var(--ink-2);padding:7px 10px;background:var(--surface,#fff);border:1px solid var(--line-2);border-radius:8px;margin:8px 0}
+.me-undo:empty::after{content:'暂无可撤销操作';color:var(--ink-3)}
+
 /* 表单 */
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:13px 16px}
 .form-grid .field.span2{grid-column:1 / -1}
