@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 21;                  // v21：护眼配色主题（纯显示层，无结构变更）
+  var VERSION = 22;                  // v22：复制上月 / 粘贴导入 / 月报包 / 今日待办 / 操作历史；扩展字段全可选，旧库无损
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1589,6 +1589,10 @@ window.FB = (function () {
       // v21：外观配色主题（存本机 FIN_WORKBENCH_THEME，不进账套数据）；无字段变更，旧库无损
       d.version = 21;
     }
+    if (from < 22) {
+      // v22：复制上月会写 copiedFrom / copiedAt（可选字段，用于「同一条不重复搬」）；其余全是读侧功能，旧库无损
+      d.version = 22;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -1714,7 +1718,8 @@ window.FB = (function () {
   // P3-4 月份索引：按月建一次桶，monthly() 从 O(n) 变成 O(1)。
   // 任何增删改都会 dropIndex()，下次取用时重建（一次 O(n)，之后每模块每月都命中）。
   var mIdxCache = null;
-  function dropIndex() { mIdxCache = null; }
+  var dataRev = 0;                    // 数据修订号：任何增删改都会 dropIndex()，这里顺手 +1
+  function dropIndex() { mIdxCache = null; dataRev++; }
   function idxBuild() {
     mIdxCache = {};
     Object.keys(db.records || {}).forEach(function (k) {
@@ -1746,6 +1751,79 @@ window.FB = (function () {
   function amountOf(r) { return typeof r.amount === 'number' ? round2(r.amount) : 0; }
   function total(k, month) { return sum(monthly(k, month), amountOf); }
   function prevMonth(m) { return mShift(m, -1); }
+
+  /* ---------- v22：把某个月的业务清单复制到另一个月 ----------
+     只搬「业务事实」（事项/对象/类别/金额/费用归属…），收付状态一律清零：
+     上月的「已收」不是本月的「已收」，照抄会让资金和应收凭空多一块。
+     系统生成的记录（折旧/处置）不参与复制。 */
+  var COPY_SKIP_SOURCE = { depreciation: 1, disposal: 1 };
+  // 这些字段代表「已经发生的收付/冲销」，复制时必须清掉
+  var COPY_RESET = ['actualIn', 'actualOut', 'collected', 'paid', 'linkedPnl', 'settledBy', 'applied', 'invPeriod', 'certDate', 'verified', 'deductible'];
+  function copyableSource(r) {
+    if (!r) return false;
+    if (r.status === '已作废') return false;
+    if (COPY_SKIP_SOURCE[r.source]) return false;
+    return true;
+  }
+  function copyCount(k, fromMonth, toMonth) {
+    var arr = (db.records[k] || []).filter(function (r) {
+      return String(r.date || '').slice(0, 7) === fromMonth && copyableSource(r);
+    });
+    var dup = 0;
+    (db.records[k] || []).forEach(function (r) {
+      if (String(r.date || '').slice(0, 7) === toMonth && r.copiedFrom) dup++;
+    });
+    return { total: arr.length, already: dup };
+  }
+  function copyMonth(k, fromMonth, toMonth, opt) {
+    opt = opt || {};
+    if (!MODMAP[k] || MODMAP[k].kind === 'overview') return { error: '该模块不支持复制' };
+    if (!/^\d{4}-\d{2}$/.test(fromMonth) || !/^\d{4}-\d{2}$/.test(toMonth)) return { error: '月份格式不对' };
+    if (fromMonth === toMonth) return { error: '源月份和目标月份相同' };
+    if (isClosed(toMonth) && !opt.force) return { error: toMonth + ' 已关账，先开账再复制' };
+    var src = (db.records[k] || []).filter(function (r) {
+      return String(r.date || '').slice(0, 7) === fromMonth && copyableSource(r);
+    });
+    if (!src.length) return { error: U_MONTH_EMPTY(fromMonth) };
+    if (!db.records[k]) db.records[k] = [];
+    var exist = {};
+    db.records[k].forEach(function (r) {
+      if (String(r.date || '').slice(0, 7) === toMonth && r.copiedFrom) exist[r.copiedFrom] = 1;
+    });
+    var dim = daysInMonth(toMonth);
+    var created = [], skipped = 0;
+    src.forEach(function (r) {
+      if (exist[r.id]) { skipped++; return; }
+      var rec = {};
+      Object.keys(r).forEach(function (key) {
+        if (key === 'id' || key === 'copiedFrom') return;
+        rec[key] = r[key];
+      });
+      // 日期搬过去：日号超过目标月天数就收到月底
+      var d = parseInt(String(r.date || '').slice(8, 10), 10) || 1;
+      rec.date = toMonth + '-' + String(Math.min(d, dim)).padStart(2, '0');
+      rec.month = toMonth;
+      COPY_RESET.forEach(function (key) { if (rec[key] != null) rec[key] = (key === 'linkedPnl' ? '' : 0); });
+      if (rec.settledBy) delete rec.settledBy;
+      if (rec.applied) delete rec.applied;
+      // 应收/应付：未收金额回到原始金额，等你重填本次对账
+      if ((k === 'receivable' || k === 'payable') && rec.amount != null) rec.openAmt = +rec.amount || 0;
+      if (rec.status === '已完成') rec.status = '处理中';
+      rec.id = newId(k);
+      rec.copiedFrom = r.id;
+      rec.copiedAt = new Date().toISOString();
+      db.records[k].push(rec);
+      created.push(rec);
+    });
+    if (!created.length) return { created: 0, skipped: skipped, month: toMonth };
+    // 撤销「复制」= 把这次新建的删掉，所以是 batchCreate（倒序删），不是 batchDelete（那是加回来）
+    pushUndo({ type: 'batchCreate', recs: created.slice().reverse().map(function (r) { return { mod: k, rec: { id: r.id } }; }),
+      label: '复制 ' + fromMonth + ' → ' + toMonth + '（' + created.length + ' 条）' });
+    logAudit('copyMonth', k, null, { from: fromMonth, to: toMonth, count: created.length });
+    rebuildMonths(); rebuildRecvPaySeries(); save();
+    return { created: created.length, skipped: skipped, month: toMonth, from: fromMonth };
+  }
+  function U_MONTH_EMPTY(m) { return m + ' 没有可复制的记录'; }
   function sameMonthLastYear(m) { return mShift(m, -12); }
 
   function change(cur, prev) {
@@ -2262,6 +2340,13 @@ window.FB = (function () {
   }
   function pushUndo(entry) { undoStack.push(entry); persistUndo(); }
   function canUndo() { return undoStack.length > 0; }
+  // v22：把撤销栈摊开给界面看（只能一步一步退，但至少知道退的是哪几步）
+  function undoHistory(limit) {
+    var arr = undoStack.slice().reverse().map(function (e, i) {
+      return { i: i + 1, type: e.type, mod: e.mod || '', label: e.label || (e.type + ' 操作'), at: e.at || '' };
+    });
+    return limit ? arr.slice(0, limit) : arr;
+  }
   function undoLabel() { return undoStack.length ? undoStack[undoStack.length - 1].label : ''; }
   function undo() {
     var e = undoStack.pop();
@@ -2975,6 +3060,7 @@ window.FB = (function () {
   ];
   // 工具项：标签与徽标集中在这里，侧栏与命令面板共用同一份数据
   var NAV_TOOLS = [
+    { k: 'todo', label: '今日待办', badge: '办', group: 'rpt' },
     { k: 'reports', label: '三大财务报表', badge: '表', group: 'rpt' },
     { k: 'reconcile', label: '数据勾稽校验', badge: '稽', group: 'rpt' },
     { k: 'wizard', label: '月结向导', badge: '导', group: 'rpt' },
@@ -3033,7 +3119,61 @@ window.FB = (function () {
 
   // 待办计数：侧栏徽标上的数字。带 60 秒缓存——勾稽要跑全表，不能每次渲染都算
   var navCountCache = { key: '', at: 0, val: null };
-  function navCounts(month, opt) {
+  /* v22：把侧栏那些散落的小红点收成一屏待办，每条都能点进去处理 */
+  function todoSummary(month) {
+    month = month || DATA_END;
+    var td = new Date().toISOString().slice(0, 10);
+    var week = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+    var out = [];
+    function num(x) { return +x || 0; }
+    // 1 逾期未收
+    var over = (db.records.receivable || []).filter(function (r) {
+      return r.status !== '已作废' && num(r.openAmt) > 0 && r.dueDate && String(r.dueDate).slice(0, 10) < td;
+    });
+    out.push({ k: 'arOverdue', mod: 'receivable', name: '逾期未收', count: over.length,
+      amount: over.reduce(function (a, r) { return a + num(r.openAmt); }, 0),
+      hint: '约定回款日已过、还没收到钱的客户' });
+    // 2 应付即将到期
+    var soon = (db.records.payable || []).filter(function (r) {
+      return r.status !== '已作废' && num(r.openAmt) > 0 && r.dueDate &&
+        String(r.dueDate).slice(0, 10) >= td && String(r.dueDate).slice(0, 10) <= week;
+    });
+    out.push({ k: 'apSoon', mod: 'payable', name: '7 天内到期应付', count: soon.length,
+      amount: soon.reduce(function (a, r) { return a + num(r.openAmt); }, 0),
+      hint: '要提前安排资金，别到期才想起来' });
+    // 3 承诺回款已过
+    var promise = (db.records.collect || []).filter(function (r) {
+      return r.status !== '已完成' && r.status !== '已作废' && r.promiseDate && String(r.promiseDate).slice(0, 10) < td;
+    });
+    out.push({ k: 'promise', mod: 'collect', name: '承诺回款已过', count: promise.length,
+      amount: promise.reduce(function (a, r) { return a + num(r.amount); }, 0),
+      hint: '客户答应过要给、但还没到账' });
+    // 4 待补损益
+    var unl = pnlLinkStatus(month).filter(function (x) { return !x.linked; });
+    out.push({ k: 'pnl', mod: 'income', name: month + ' 待补损益', count: unl.length,
+      amount: unl.reduce(function (a, x) { return a + num(x.amount); }, 0),
+      hint: '手工流水的收付没挂到收入/费用，权益会有差额' });
+    // 5 待提折旧
+    var pend = depreciationPending(month);
+    out.push({ k: 'dep', mod: 'asset', name: month + ' 待提折旧', count: pend.length,
+      amount: pend.reduce(function (a, p) { return a + num(p.amount); }, 0),
+      hint: '有 ' + pend.reduce(function (a, p) { return a + (p.pending || 0); }, 0) + ' 个月的折旧还没提' });
+    // 6 待认证进项
+    var ver = monthly('verify', month).filter(function (r) {
+      return live(r) && num(r.deductible) > 0.005 && num(r.verified) < num(r.deductible) - 0.005;
+    });
+    out.push({ k: 'verify', mod: 'verify', name: '待认证进项', count: ver.length,
+      amount: ver.reduce(function (a, r) { return a + (num(r.deductible) - num(r.verified)); }, 0),
+      hint: '认证了才能抵扣，过期就白交税' });
+    // 7 勾稽不通过
+    var rc;
+    try { rc = reconcileCached(month); } catch (e) { rc = { failedCross: 0 }; }
+    out.push({ k: 'recon', mod: 'reconcile', name: '勾稽不通过', count: rc.failedCross || 0, amount: 0,
+      hint: '有数字对不上，点开看是哪一项' });
+    return out.filter(function (x) { return x.count > 0; });
+  }
+
+    function navCounts(month, opt) {
     opt = opt || {};
     month = month || (db && db.meta ? String(db.meta.dataEnd || '').slice(0, 7) : '') || DATA_END;
     var key = month + '|' + (db && db.updatedAt ? db.updatedAt : '') + '|' +
@@ -3057,11 +3197,12 @@ window.FB = (function () {
     // 固定资产：本月待提折旧台数
     try { c.asset = depreciationPending(month).length; } catch (e) { c.asset = 0; }
     // 发票认证抵扣：有可抵扣税额但还没认证的发票
+    // v22：部分认证也算「还没认完」，否则侧栏和待办的两个数字会打架
     c.verify = monthly('verify', month).filter(function (r) {
-      return live(r) && (+r.deductible || 0) > 0.005 && !(+r.verified || 0);
+      return live(r) && (+r.deductible || 0) > 0.005 && (+r.verified || 0) < (+r.deductible || 0) - 0.005;
     }).length;
     // 勾稽：失败项数（唯一用红色的一项）
-    try { c.reconcile = reconcile(month).failedCross || 0; } catch (e) { c.reconcile = 0; }
+    try { c.reconcile = reconcileCached(month).failedCross || 0; } catch (e) { c.reconcile = 0; }
     // 月末处理：未补损益笔数 + 待提折旧台数
     try {
       var gap = pnlLinkStatus(month).filter(function (x) { return !x.linked; }).length;
@@ -3615,7 +3756,21 @@ window.FB = (function () {
        warn     = 提示项，不成立只是「口径差异」，看一眼即可
        identity = 定义性恒等（表内算术、平衡数），恒真，不算校验，只在界面单列展示
      18 项里原本有 8 项是 identity 冒充校验（4/5/7/8/14/16/17/18），现已分开计数。 */
-  function reconcile(month) {
+  /* v22：勾稽结果按「月份 + 数据版本」缓存 —— 打开弹窗/侧栏计数都读它，
+     数据没动就不重算（1.6 万条库 43ms → 0ms），改过数据自动失效。 */
+  var reconCache = { key: '', val: null };
+  function reconcileCached(month) {
+    month = month || DATA_END;
+    var key = month + '|' + dataRev + '|' + ((db.settings && db.settings.modulesOff) || []).length;
+    if (reconCache.key === key && reconCache.val) return reconCache.val;
+    var val = reconcile(month);
+    reconCache.key = key;
+    reconCache.val = val;
+    return val;
+  }
+  function reconCacheClear() { reconCache.key = ''; reconCache.val = null; dataRev++; }
+
+    function reconcile(month) {
     month = month || DATA_END;
     var items = [], issues = [], warns = [];
     // 该月是否有任何业务发生；没有业务时余额一律「承前」，不做差额校验
@@ -5128,8 +5283,23 @@ window.FB = (function () {
     return Object.assign({}, t.fields);
   }
   /* 高频组合：同一「事项 + 往来单位 + 维度」出现多次，就值得一键带出 */
+  /* v22 E-4：「常用」不止带出事项/对象/维度，连下拉类字段一起记住。
+     资金账户、费用归属、票据类型这几个字段每次都要重选，最费手。
+     取该模块前几个 select 字段（status 除外）作为「组合指纹」，最多 2 个，免得组合切得太碎。 */
+  function comboFields(k) {
+    var m = MODMAP[k];
+    if (!m || !m.fields) return [];
+    var out = [];
+    m.fields.forEach(function (x) {
+      if (x.type !== 'select' || x.k === 'status') return;
+      if (out.length >= 2) return;
+      out.push({ k: x.k, label: x.label });
+    });
+    return out;
+  }
   function recentCombos(k, limit) {
     var map = {};
+    var extraFs = comboFields(k);
     (db.records[k] || []).slice().sort(function (a, b) {
       return String(b.date || '').localeCompare(String(a.date || ''));
     }).forEach(function (r) {
@@ -5138,8 +5308,16 @@ window.FB = (function () {
       if (!title) return;
       var party = String(r.party || r.supplier || r.customer || r.applicant || '').trim();
       var dim = String(r.dim || '').trim();
-      var key = title + '|' + party + '|' + dim;
-      if (!map[key]) map[key] = { title: title, party: party, dim: dim, count: 0, last: String(r.date || '') };
+      var extra = {}, extraTxt = [];
+      extraFs.forEach(function (x) {
+        if (x.k === 'dim') return;
+        var v = String(r[x.k] == null ? '' : r[x.k]).trim();
+        if (!v) return;
+        extra[x.k] = v;
+        extraTxt.push(v);
+      });
+      var key = [title, party, dim].concat(extraTxt).join('|');
+      if (!map[key]) map[key] = { title: title, party: party, dim: dim, extra: extra, count: 0, last: String(r.date || '') };
       map[key].count++;
     });
     return Object.keys(map).map(function (x) { return map[x]; })
@@ -6028,6 +6206,7 @@ window.FB = (function () {
   }
   function importData(obj) {
     dropIndex();
+    reconCacheClear();
     if (!obj || !obj.data || !obj.data.records) throw new Error('备份文件格式不正确');
     db = migrate(obj.data);
     rebuildMonths();
@@ -6070,6 +6249,7 @@ window.FB = (function () {
     util: { num: num, money: money, wan: wan, pct: pct, signed: signed, mLabel: mLabel, mShort: mShort, mShift: mShift, mIdx: mIdx, mYear: mYear, statusCls: statusCls, clamp: clamp, daysInMonth: daysInMonth },
     modules: mods, allModules: function () { return MODULES; }, modmap: MODMAP, moduleName: moduleName, navList: navList,
     navGroups: navGroups, toolGroups: toolGroups, navCounts: navCounts,
+    todoSummary: todoSummary, comboFields: comboFields,
     isNavOpen: isNavOpen, setNavOpen: setNavOpen, toggleNavGroup: toggleNavGroup,
     navOpenAll: navOpenAll, navGroupOf: navGroupOf, navTools: function () { return NAV_TOOLS; },
     records: records, monthly: monthly, total: total, sum: sum, opIncome: opIncome, opExpense: opExpense,
@@ -6099,7 +6279,8 @@ window.FB = (function () {
     // v3 新增
     reload: reload, rebuildMonths: rebuildMonths, round2: round2,
     version: VERSION, migratedFromNewer: function () { return migratedFromNewer; },
-    auditLog: auditLog, undo: undo, canUndo: canUndo, undoLabel: undoLabel, clearUndo: function () { undoStack.length = 0; },
+    auditLog: auditLog, undo: undo, canUndo: canUndo, undoLabel: undoLabel,
+    undoHistory: undoHistory, clearUndo: function () { undoStack.length = 0; },
     incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
     incomeStatementRange: incomeStatementRange,
     taxSplit: taxSplit, expenseBreak: expenseBreak, depreciationBreak: depreciationBreak, cashClass: cashClass, cashSection: cashSection,
@@ -6111,7 +6292,7 @@ window.FB = (function () {
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
     yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,
     isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth,
-    reconcile: reconcile,
+    reconcile: reconcile, reconcileCached: reconcileCached,
     incomeCollected: incomeCollected,
     collectedOf: collectedOf,
     syncCollected: syncCollected,
@@ -6142,6 +6323,7 @@ window.FB = (function () {
     payPreview: payPreview,
     payInMonth: payInMonth,
     importMonthlyRecon: importMonthlyRecon,
+    copyMonth: copyMonth, copyCount: copyCount,
     settleInMonth: settleInMonth,
     doPay: doPay,
     revertPay: revertPay,

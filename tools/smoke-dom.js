@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 21', /VERSION\s*=\s*21\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 22', /VERSION\s*=\s*22\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -151,6 +151,23 @@ ok('v21 · 交互边框变量（WCAG 1.4.11）', /--line-input:/.test(html) && /
 ok('v21 · 语义文字色与块色分离', /--red-text:/.test(html) && /--amber-text:/.test(html) && /--blue-text:/.test(html));
 ok('v21 · 侧栏色变量化', /--side-a:/.test(html) && /linear-gradient\(178deg,var\(--side-a\)/.test(html));
 ok('v21 · 暗色旧 @media 已并入主题', !/prefers-color-scheme:dark/.test(html) || /@media \(prefers-color-scheme\) already/.test(html));
+
+// —— v23：复制上月 / 粘贴导入 / 月报包 / 待办 / 操作历史 ——
+ok('v22 · 复制上月核心函数', /function copyMonth\(/.test(html) && /function copyCount\(/.test(html));
+ok('v22 · 复制上月入口', /data-act="copyMonth"/.test(html) && /function openCopyMonth\(/.test(html));
+ok('v22 · 复制不搬收付状态', /COPY_RESET/.test(html) && /copiedFrom/.test(html));
+ok('v22 · 今日待办', /function todoSummary\(/.test(html) && /function openTodo\(/.test(html) && /label: '今日待办', badge: '办'/.test(html));
+ok('v22 · 待办七类口径', /'arOverdue'/.test(html) && /'apSoon'/.test(html) && /'promise'/.test(html) && /'pnl'/.test(html) && /'dep'/.test(html) && /'verify'/.test(html) && /'recon'/.test(html));
+ok('v22 · 操作历史', /function undoHistory\(/.test(html) && /function openUndoHistory\(/.test(html) && /id="auHist"/.test(html));
+ok('v22 · 勾稽缓存', /function reconcileCached\(/.test(html) && /reconCache/.test(html));
+ok('v22 · 粘贴导入', /id="pasteTa"/.test(html) && /function parsePasted\(/.test(html) && /pasteGo/.test(html));
+ok('v22 · 表头模糊匹配', /function matchField\(/.test(html));
+ok('v22 · 完整月报包', /function exportMonthPack\(/.test(html) && /id="rptPack"/.test(html) && /'固定资产折旧'/.test(html) && /'勾稽校验'/.test(html));
+ok('v22 · 常用组合带下拉字段', /function comboFields\(/.test(html) && /c\.extra/.test(html));
+ok('v22 · 图表延后绘制', /requestAnimationFrame\(paint\)/.test(html) && /_chartTok/.test(html));
+ok('v22 · 手机端 44px 触摸目标', /min-height:44px/.test(html));
+ok('v22 · 待办样式', /\.td-row\{/.test(html) && /\.uh-row\{/.test(html) && /\.cp-row\{/.test(html));
+ok('v22 · 粘贴区样式', /\.paste-ta\{/.test(html) && /\.paste-box\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

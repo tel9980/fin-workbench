@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 21);
+eq('版本号', FB.version, 22);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 21', FB.db.version, 21);
+  eq('迁移后数据版本 = 22', FB.db.version, 22);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -930,7 +930,7 @@ eq('每组带 open 标记', ng.every(function (g) { return typeof g.open === 'bo
 var tg = FB.toolGroups('2026-08');
 eq('工具分成 3 组', tg.length, 3);
 eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
-eq('填报与核对 5 项', tg[0].items.length, 5);
+eq('填报与核对 6 项', tg[0].items.length, 6);
 eq('查找与往来 4 项', tg[1].items.length, 4);
 eq('账套与设置 8 项', tg[2].items.length, 8);
 var tgKeys = [];
@@ -938,9 +938,9 @@ var tgBadges = '';
 tg.forEach(function (g) {
   g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
 });
-eq('17 个工具都在', tgKeys.length, 17);
-eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 17);
-eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 17);
+eq('18 个工具都在', tgKeys.length, 18);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 18);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 18);
 eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
 
 var nc = FB.navCounts('2026-08', { fresh: true });
@@ -984,6 +984,116 @@ eq('计划组不再出现', ngOff.map(function (g) { return g.k; }).indexOf('pla
 FB.setModuleEnabled('budget', true);
 eq('恢复后计划组回来', FB.navGroups('2026-08').length, 5);
 FB.navOpenAll(true);
+
+// ============================================================
+// v23：复制上月 / 今日待办 / 操作历史 / 勾稽缓存 / 常用组合
+// ============================================================
+group('v22 · 复制上月（受控账套）');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v23 复制上月', opening: { cash: 500000, equity: 500000 } });
+  FB.setOpening({ cash: 500000, equity: 500000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 });
+  // 1 月放 3 条收入 + 1 条 31 号（跨到大月看日期是否会被收拢）
+  FB.addRecord('income', { date: '2026-01-05', title: '一月服务费', party: '客户甲', dim: '服务收入', amount: 10000, actualIn: 10000, status: '已完成' });
+  FB.addRecord('income', { date: '2026-01-20', title: '一月货物', party: '客户乙', dim: '产品销售', amount: 20000, status: '已完成' });
+  FB.addRecord('income', { date: '2026-01-31', title: '月末补记', party: '客户丙', dim: '产品销售', amount: 3000, status: '处理中' });
+  // 应收：未收金额 + 已收一部分
+  var ap = FB.addRecord('receivable', { date: '2026-01-10', title: '一月挂账', party: '客户甲', amount: 50000, openAmt: 20000, dueDate: '2026-02-10', status: '处理中' });
+  // 系统生成记录不参与复制
+  FB.runDepreciation('2026-01');
+
+  var c1 = FB.copyCount('income', '2026-01', '2026-02');
+  eq('1 月可复制 3 条收入', c1.total, 3);
+  eq('2 月还没有复制来的', c1.already, 0);
+
+  var r1 = FB.copyMonth('income', '2026-01', '2026-02');
+  eq('复制 3 条', r1.created, 3);
+  var feb = FB.monthly('income', '2026-02');
+  eq('2 月收入 3 条', feb.length, 3);
+  ok('2 月每条都带 copiedFrom', feb.every(function (r) { return !!r.copiedFrom; }));
+  ok('收付状态清零：actualIn 归 0', feb.every(function (r) { return !r.actualIn; }));
+  ok('已完成降级为处理中', feb.every(function (r) { return r.status === '处理中'; }));
+  ok('日期落在 2 月', feb.every(function (r) { return String(r.date).slice(0, 7) === '2026-02'; }));
+  eq('月底日期被收拢到 2-28', feb.filter(function (r) { return /月末补记/.test(r.title); })[0].date, '2026-02-28');
+  eq('标题原文保留', feb.filter(function (r) { return /月末补记/.test(r.title); }).length, 1);
+
+  var r2 = FB.copyMonth('income', '2026-01', '2026-02');
+  eq('重复复制 0 条', r2.created, 0);
+  eq('跳过 3 条', r2.skipped, 3);
+  eq('2 月还是 3 条', FB.monthly('income', '2026-02').length, 3);
+
+  // 应收：未收金额回到原始金额，等你重填本次对账
+  var rc1 = FB.copyMonth('receivable', '2026-01', '2026-02');
+  eq('应收复制 1 条', rc1.created, 1);
+  var febAr = FB.monthly('receivable', '2026-02')[0];
+  eq('未收余额回到原始金额', febAr.openAmt, 50000);
+
+  // 折旧记录不参与复制
+  eq('折旧记录不可复制', FB.copyCount('asset', '2026-01', '2026-02').total, 0);
+
+  eq('同月复制被拒', FB.copyMonth('income', '2026-02', '2026-02').error, '源月份和目标月份相同');
+  ok('空月份给提示', /没有可复制/.test(FB.copyMonth('income', '2026-03', '2026-04').error || ''));
+
+  // 撤销：一次退回全部 3 条
+  // 撤销栈是「后进先出」：最近一次是应收复制，所以先退应收、再退收入
+  var undone = FB.undo();
+  eq('撤销的是最近一次复制', undone.type, 'batchCreate');
+  eq('撤销后 2 月应收回到 0 条', FB.monthly('receivable', '2026-02').length, 0);
+  FB.undo();
+  eq('再退一步：2 月收入回到 0 条', FB.monthly('income', '2026-02').length, 0);
+
+  // 关账后不许再复制
+  FB.closeMonth('2026-03');
+  ok('关账月拒绝复制', /已关账/.test(FB.copyMonth('income', '2026-02', '2026-03').error || ''));
+})();
+
+group('v22 · 今日待办 / 操作历史 / 勾稽缓存');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v23 待办', opening: { cash: 800000, equity: 800000 } });
+  FB.setOpening({ cash: 800000, equity: 800000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 });
+  var today = new Date().toISOString().slice(0, 10);
+  var past = new Date(Date.now() - 20 * 864e5).toISOString().slice(0, 10);
+  var soon = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+  FB.addRecord('receivable', { date: '2026-01-05', title: '逾期单', party: '甲', amount: 9000, openAmt: 9000, dueDate: past, status: '处理中' });
+  FB.addRecord('payable', { date: '2026-01-06', title: '快到期', party: '乙', amount: 4000, openAmt: 4000, dueDate: soon, status: '处理中' });
+  // 注意：收款单还会按同一往来单位 FIFO 冲销应收，所以这里换个对象，免得把逾期单冲掉
+  FB.addRecord('collect', { date: '2026-01-07', title: '催收记录', party: '丙', amount: 5000, promiseDate: past, status: '处理中' });
+  FB.addRecord('asset', { date: '2025-12-01', title: '设备', original: 12000, life: 10, budgetItem: '管理费用', assetState: '正常' });
+
+  var td = FB.todoSummary('2026-01');
+  ok('待办是数组', Array.isArray(td));
+  ok('每条都有 module/count/name', td.every(function (x) { return x.mod && typeof x.count === 'number' && !!x.name; }));
+  ok('逾期被算出来', td.some(function (x) { return x.k === 'arOverdue' && x.count === 1; }));
+  ok('7 天内到期应付被算出来', td.some(function (x) { return x.k === 'apSoon' && x.count === 1; }));
+  ok('折旧待提被算出来', td.some(function (x) { return x.k === 'dep' && x.count >= 1; }));
+  ok('待办只列有内容的项', td.every(function (x) { return x.count > 0; }));
+  var nc = FB.navCounts('2026-01', { fresh: true });
+  var tdDep = td.filter(function (x) { return x.k === 'dep'; })[0];
+  eq('待办里的待提台数 = 侧栏计数', tdDep ? tdDep.count : 0, nc.asset);
+
+  // 勾稽缓存：同一数据状态返回同一个对象，改数据后失效
+  var a1 = FB.reconcileCached('2026-01');
+  var a2 = FB.reconcileCached('2026-01');
+  ok('缓存命中返回同一对象', a1 === a2);
+  FB.addRecord('income', { date: '2026-01-20', title: '缓存失效用', amount: 100, dim: '服务收入' });
+  var a3 = FB.reconcileCached('2026-01');
+  ok('数据变了就重算', a3 !== a1);
+  ok('勾稽结构没变', typeof a3.failedCross === 'number' && Array.isArray(a3.items));
+
+  // 操作历史
+  var uh = FB.undoHistory();
+  ok('操作历史非空', uh.length > 0);
+  ok('每条都有 label', uh.every(function (x) { return typeof x.label === 'string' && x.label.length > 0; }));
+  ok('最近的在最前', /缓存失效|新增|设备/.test(uh[0].label));
+
+  // 常用组合带上下拉字段
+  FB.addRecord('expense', { date: '2026-01-08', title: '买打印纸', party: '某办公', dim: '管理费用', budgetItem: '管理费用', amount: 300 });
+  FB.addRecord('expense', { date: '2026-01-09', title: '买打印纸', party: '某办公', dim: '管理费用', budgetItem: '管理费用', amount: 320 });
+  var cf = FB.comboFields('expense').map(function (x) { return x.k; });
+  ok('费用模块组合字段含 budgetItem', cf.indexOf('budgetItem') >= 0);
+  var cb = FB.recentCombos('expense', 3);
+  ok('常用组合带出下拉项', cb.some(function (c) { return c.extra && c.extra.budgetItem === '管理费用'; }));
+  eq('同一组合合并计数', cb.filter(function (c) { return /打印纸/.test(c.title); })[0].count, 2);
+})();
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

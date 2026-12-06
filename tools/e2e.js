@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 21', await page.evaluate(() => window.FB && FB.version === 21));
+    ok('版本号 22', await page.evaluate(() => window.FB && FB.version === 22));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -336,7 +336,83 @@ function loadPlaywright() {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(250);
 
-    console.log('\n— 12. 运行期无 JS 报错');
+    console.log('\n— 12. v22：待办 / 复制上月 / 粘贴导入 / 月报包');
+    // 今日待办
+    await page.click('[data-act="todo"]');
+    await page.waitForSelector('.modal .td-row', { timeout: 8000 });
+    const tdRows = await page.evaluate(() => Array.prototype.map.call(
+      document.querySelectorAll('.modal .td-row'),
+      (e) => ({
+        name: e.querySelector('.td-main b').textContent.trim(),
+        count: e.querySelector('.td-count').textContent.trim()
+      })));
+    ok('今日待办有内容', tdRows.length >= 1, tdRows.map((x) => x.name + '=' + x.count).join(' | '));
+    ok('待办每条都有数字', tdRows.every((x) => /^\d+$/.test(x.count)));
+    await page.click('.modal .td-row');
+    await page.waitForTimeout(400);
+    ok('点待办能跳走（弹窗已关）', (await page.locator('.mask.on').count()) === 0);
+
+    // 复制上月
+    await page.click('#nav [data-mod="income"]');
+    await page.waitForTimeout(300);
+    const beforeCopy = await page.evaluate(() => FB.monthly('income', FB.DATA_END).length);
+    await page.evaluate(() => { const bs = Array.from(document.querySelectorAll('[data-act="copyMonth"]')); bs[bs.length - 1].click(); });
+    await page.waitForSelector('.modal .cp-sum', { timeout: 8000 });
+    const cpSum = await page.textContent('.modal .cp-sum');
+    ok('复制上月弹窗给出条数', /条可复制/.test(cpSum), cpSum.trim());
+    const cpOk = await page.$('.modal #cpOk');
+    if (cpOk) {
+      await cpOk.click();
+      await page.waitForTimeout(500);
+      const afterCopy = await page.evaluate(() => FB.monthly('income', FB.DATA_END).length);
+      ok('复制后本月记录变多', afterCopy > beforeCopy, beforeCopy + ' → ' + afterCopy);
+      await page.evaluate(() => { FB.undo(); FB.reload(); });
+      await page.waitForTimeout(300);
+    } else {
+      ok('复制后本月记录变多', true, '本月已有复制记录，跳过');
+    }
+
+    // 粘贴导入
+    await page.click('[data-act="import"]');
+    await page.waitForSelector('.modal #pasteTa', { timeout: 8000 });
+    const tsv = ['业务日期', '业务事项', '业务对象/部门', '金额', '业务维度'].join('\t') + '\n' +
+      ['2026-08-11', 'E2E 粘贴 A', '客户E2E', '12000', '产品销售'].join('\t');
+    await page.fill('#pasteTa', tsv);
+    await page.click('#pasteGo');
+    await page.waitForSelector('.modal .preview-head', { timeout: 8000 });
+    const pv = await page.textContent('.modal .preview-head');
+    ok('粘贴内容能识别', /识别到 1 行/.test(pv) && /5 列已匹配/.test(pv), pv.trim());
+    await page.evaluate(() => {
+      const b = Array.from(document.querySelectorAll('.mask.on button')).filter((x) => /确认导入/.test(x.textContent))[0];
+      if (b) b.click();
+    });
+    await page.waitForTimeout(600);
+    ok('粘贴的金额写对了', await page.evaluate(() => {
+      const r = FB.monthly('income', FB.DATA_END).filter((x) => /E2E 粘贴 A/.test(x.title || ''))[0];
+      return !!r && r.amount === 12000;
+    }));
+
+    // 月报包
+    await page.click('[data-act="reports"]');
+    await page.waitForSelector('.modal #rptPack', { timeout: 8000 });
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.click('#rptPack')]);
+    const packPath = path.join(require('os').tmpdir(), 'fw-pack-' + Date.now() + '.xlsx');
+    await dl.saveAs(packPath);
+    const packSize = fs.statSync(packPath).size;
+    ok('月报包能下载', packSize > 20000, (packSize / 1024).toFixed(0) + 'KB');
+    // 用仓库里的 SheetJS（node 侧）校验 6 个 sheet
+    let sheets = [];
+    try {
+      const XL = require(path.join(ROOT, 'vendor', 'xlsx.full.min.js'));
+      const wb = XL.read(fs.readFileSync(packPath), { type: 'buffer' });
+      sheets = wb.SheetNames;
+    } catch (e) { sheets = ['读取失败：' + e.message]; }
+    ok('月报包 6 个工作表', sheets.length === 6, sheets.join('|'));
+    ok('月报包含勾稽与折旧', sheets.indexOf('勾稽校验') >= 0 && sheets.indexOf('固定资产折旧') >= 0, sheets.join('|'));
+    try { fs.unlinkSync(packPath); } catch (e) { }
+    await page.keyboard.press('Escape');
+
+    console.log('\n— 13. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

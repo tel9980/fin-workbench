@@ -587,6 +587,10 @@ select.inp{cursor:pointer;appearance:none;background-image:url("data:image/svg+x
 .import-box{display:flex;flex-direction:column;gap:12px}
 .switch-line{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-2);cursor:pointer}
 .switch-line input{accent-color:var(--green-600)}
+.paste-box{margin-top:13px;border-top:1px dashed var(--line);padding-top:12px}
+.paste-head{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;margin-bottom:7px;font-size:13px}
+.paste-ta{width:100%;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.6;white-space:pre;overflow:auto}
+.paste-foot{display:flex;align-items:center;gap:10px;margin-top:7px;flex-wrap:wrap}
 .drop-zone{
   border:1.7px dashed #cfe0d8;border-radius:12px;padding:26px;text-align:center;
   color:var(--ink-3);cursor:pointer;transition:.16s;background:var(--green-050);
@@ -835,6 +839,12 @@ html[data-theme="night"] .rec-row.bad .rec-tag{background:rgba(217,83,79,.2);col
   .pg{min-width:40px;min-height:40px}
   .period-value{min-height:44px}
   input[type=checkbox]{width:18px;height:18px}
+  /* v23：表单控件也要够高——手机上填一张单子要连点 12 个框，34px 太细容易点偏 */
+  .inp,.form-grid input,.form-grid select,.form-grid textarea,
+  .modal input:not([type=checkbox]):not([type=radio]),.modal select,.modal textarea{min-height:44px}
+  .modal .field label{font-size:13px}
+  .td-row{padding:13px}
+  .paste-ta{min-height:120px}
 }
 /* 尊重「减少动效」偏好 */
 @media (prefers-reduced-motion:reduce){
@@ -1698,6 +1708,40 @@ table.rpt.cmp td.num{white-space:nowrap}
 .imp-tpl .field-hint{margin:0}
 
 /* v20：命令面板（Ctrl+K） */
+
+/* ===== v22：复制上月 / 操作历史 / 今日待办 ===== */
+.cp-sum{margin:13px 0 9px;font-size:13px;color:var(--ink-2)}
+.cp-sum b{color:var(--ink);font-size:15px;font-variant-numeric:tabular-nums}
+.cp-list{border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;margin-bottom:9px}
+.cp-row{display:flex;align-items:center;gap:10px;padding:6px 11px;font-size:12.5px;border-bottom:1px solid var(--line-2)}
+.cp-row:last-child{border-bottom:0}
+.cp-row:nth-child(odd){background:var(--surface-2)}
+.cp-date{color:var(--ink-3);font-variant-numeric:tabular-nums;flex:0 0 44px}
+.cp-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-party{color:var(--ink-3);flex:0 0 auto;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-amt{font-variant-numeric:tabular-nums;font-weight:600;flex:0 0 auto}
+
+.uh-list{border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden}
+.uh-row{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:13px;border-bottom:1px solid var(--line-2)}
+.uh-row:last-child{border-bottom:0}
+.uh-row.on{background:rgba(var(--brand-rgb),.09)}
+.uh-step{flex:0 0 54px;font-size:11px;color:var(--ink-3);letter-spacing:.3px}
+.uh-row.on .uh-step{color:var(--brand-text);font-weight:600}
+.uh-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.td-list{display:flex;flex-direction:column;gap:7px}
+.td-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:11px 13px;
+  border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--card);cursor:pointer;transition:border-color .15s,background .15s}
+.td-row:hover{border-color:var(--line-input);background:var(--surface-2)}
+.td-count{flex:0 0 34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+  font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;
+  background:rgba(214,168,58,.18);color:var(--amber-text);border:1px solid rgba(214,168,58,.26)}
+.td-main{flex:1;min-width:0;display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+.td-main b{font-size:13.5px}
+.td-amt{font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.td-hint{flex:1 0 100%;font-size:11.5px;color:var(--ink-3);line-height:1.45}
+.td-go{flex:0 0 auto;font-size:12px;color:var(--brand-text)}
+
 .pal-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
 .pal-head .inp{flex:1 1 auto;min-width:0}
 .pal-tabs{display:flex;gap:4px;flex:0 0 auto}
