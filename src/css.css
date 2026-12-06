@@ -1721,10 +1721,13 @@ table.rpt.cmp td.num{white-space:nowrap}
 .lv-now{font-size:11.5px;color:var(--ink-3);flex:1 1 auto;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lv-range{width:100%;height:20px;accent-color:var(--green-600);cursor:pointer;display:block}
 .lv-ticks{display:flex;justify-content:space-between;margin-top:1px}
-.lv-tick{font-size:11px;color:var(--ink-3);cursor:pointer;padding:1px 3px;border-radius:5px;line-height:1.5}
+.lv-tick{font:inherit;font-size:11px;color:var(--ink-3);cursor:pointer;padding:1px 3px;border:0;background:none;border-radius:5px;line-height:1.5}
 .lv-tick.on{color:var(--brand-text);font-weight:700}
 .lv-tick:hover{color:var(--ink)}
 .lv-sep{margin:15px 0 8px}
+.lv-range:focus-visible{outline:2px solid var(--green-600);outline-offset:3px;border-radius:6px}
+.lv-tick:focus-visible{outline:2px solid var(--green-600);outline-offset:1px}
+.theme-card:focus-visible{outline:2px solid var(--green-600);outline-offset:2px}
 .theme-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0 4px}
 .theme-card{display:flex;flex-direction:column;align-items:stretch;gap:7px;text-align:left;padding:11px 12px;border:1px solid var(--line);
   border-radius:var(--r-md);background:var(--card);cursor:pointer;transition:border-color .15s,box-shadow .15s}

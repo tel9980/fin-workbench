@@ -269,6 +269,22 @@ function loadPlaywright() {
     await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '1'; r.dispatchEvent(new Event('input', { bubbles: true })); });
     await page.waitForTimeout(280);
     ok('滑杆拖到偏浅 = paper-lite', (await themeAttr()) === 'paper-lite' && (await bgOf()) === 'rgb(242, 242, 236)', await bgOf());
+    // v21.4：键盘可用（打开弹窗后焦点已在滑杆上）
+    await page.keyboard.press('4');
+    await page.waitForTimeout(260);
+    ok('键盘 4 = 偏暖', (await themeAttr()) === 'paper-warm');
+    const vt = await page.evaluate(() => document.querySelector('#lvRange').getAttribute('aria-valuetext'));
+    ok('读屏能念出档位名', /偏暖/.test(vt || ''), vt);
+    await page.keyboard.press('Home');
+    await page.waitForTimeout(260);
+    ok('键盘 Home = 最浅', (await themeAttr()) === 'day');
+    await page.keyboard.press('End');
+    await page.waitForTimeout(260);
+    ok('键盘 End = 最暖', (await themeAttr()) === 'parchment');
+    await page.focus('.lv-tick:nth-child(3)');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(260);
+    ok('刻度回车 = 护眼米纸', (await themeAttr()) === 'paper');
     await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '2'; r.dispatchEvent(new Event('input', { bubbles: true })); });
     await page.waitForTimeout(250);
     await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '0'; r.dispatchEvent(new Event('input', { bubbles: true })); });

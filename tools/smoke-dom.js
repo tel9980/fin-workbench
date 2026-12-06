@@ -139,6 +139,9 @@ ok('v21.3 · 两套插值变量组', /html\[data-theme="paper-lite"\]\{/.test(ht
 ok('v21.3 · 滑杆样式', /\.lv-range\{/.test(html) && /\.lv-tick\.on\{/.test(html));
 ok('v21.3 · 主题合法值由 THEMES 决定（防再写死）', /if \(themeOf\(t\)\) return t;/.test(html) && !/t === 'day' \|\| t === 'paper'/.test(html));
 ok('v21.3 · 防闪脚本认两个插值档', /'paper-lite', 'paper', 'paper-warm'/.test(html));
+ok('v21.4 · 滑杆键盘可用（1-5 / Home / End）', /aria-valuetext/.test(html) && /rangeEl\.addEventListener\('keydown'/.test(html) && /e\.key === 'End'/.test(html));
+ok('v21.4 · 刻度是真实 button（可 Tab 可回车）', /<button type="button" class="lv-tick/.test(html));
+ok('v21.4 · 焦点环样式', /\.lv-range:focus-visible\{/.test(html) && /\.theme-card:focus-visible\{/.test(html));
 ok('v21.2 · 羊皮纸变量组', /html\[data-theme="parchment"\]\{/.test(html));
 ok('v21.2 · 夜间时段可设（含跨零点）', /FIN_WORKBENCH_NIGHT/.test(html) && /function nightWindow\(/.test(html) && /cur >= a \|\| cur < b/.test(html));
 ok('v21.2 · 按时间自动重算', /setInterval\(function \(\) \{ if \(themePref\(\) === 'time'\)/.test(html));

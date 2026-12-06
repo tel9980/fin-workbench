@@ -4369,7 +4369,7 @@
     }).join('');
     var lvIdx = lv < 0 ? 2 : lv;
     var ticks = LIGHT_LEVELS.map(function (k, i) {
-      return '<span class="lv-tick' + (i === lv ? ' on' : '') + '" data-lvk="' + i + '">' + esc(themeOf(k).name) + '</span>';
+      return '<button type="button" class="lv-tick' + (i === lv ? ' on' : '') + '" data-lvk="' + i + '">' + esc(themeOf(k).name) + '</button>';
     }).join('');
     var nowTxt = curT ? (lv < 0 ? '当前：' + curT.name : curT.name + ' · ' + (curT.sub || '')) : '';
     var w = nightWindow();
@@ -4401,10 +4401,20 @@
       var t = themeOf(k) || { name: k, sub: '' };
       $('#lvNow', mask).textContent = t.name + ' · ' + t.sub;
       $('#lvRange', mask).value = String(i);
+      $('#lvRange', mask).setAttribute('aria-valuetext', t.name + ' · ' + t.sub);
       $$('.lv-tick', mask).forEach(function (x) { x.classList.toggle('on', +x.getAttribute('data-lvk') === i); });
       $$('[data-theme-k]', mask).forEach(function (x) { x.classList.remove('on'); });
     }
-    $('#lvRange', mask).addEventListener('input', function () { pickLevel(+this.value); });
+    var rangeEl = $('#lvRange', mask);
+    rangeEl.setAttribute('aria-valuetext', lvIdx >= 0 ? (themeOf(LIGHT_LEVELS[lvIdx]) || {}).name || '' : '自定义');
+    rangeEl.addEventListener('input', function () { pickLevel(+this.value); });
+    // 键盘：← → 原生微调；1-5 直选；弹窗打开时把焦点放在滑杆上（鼠标点开时不会出现焦点环）
+    rangeEl.addEventListener('keydown', function (e) {
+      if (/^[1-5]$/.test(e.key)) { e.preventDefault(); pickLevel(+e.key - 1); }
+      else if (e.key === 'Home') { e.preventDefault(); pickLevel(0); }
+      else if (e.key === 'End') { e.preventDefault(); pickLevel(LIGHT_LEVELS.length - 1); }
+    });
+    setTimeout(function () { try { rangeEl.focus({ preventScroll: true }); } catch (e) { rangeEl.focus(); } }, 30);
     $$('.lv-tick', mask).forEach(function (x) {
       x.addEventListener('click', function () { pickLevel(+x.getAttribute('data-lvk')); });
     });
