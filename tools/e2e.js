@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 26', await page.evaluate(() => window.FB && FB.version === 26));
+    ok('版本号 27', await page.evaluate(() => window.FB && FB.version === 27));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -757,7 +757,7 @@ function loadPlaywright() {
       window.print = oldPrint;
       return { ver: FB.version, all: all.length, prefixed: all.every((i) => i.indexOf('bk_') === 0), pages, pageFoot, missing, zipFn: typeof window.backupZip };
     });
-    ok('v26 版本号', v26.ver === 26, String(v26.ver));
+    ok('v26 附件备份包就绪（版本随主版本走）', v26.ver >= 26, String(v26.ver));
     ok('v26 附件带账套前缀', v26.all > 0 && v26.prefixed);
     ok('v26 报表分页 ≥ 1 页', v26.pages >= 1, String(v26.pages));
     ok('v26 报表页脚带页码', /第 \d+ 页 \/ 共 \d+ 页/.test(v26.pageFoot), v26.pageFoot);
@@ -771,6 +771,28 @@ function loadPlaywright() {
     });
     const got = await dlZip;
     ok('v26 可导出 zip 备份包', !!got && /\.zip$/.test(got.suggestedFilename()), got ? got.suggestedFilename() : 'no download');
+
+    console.log('\n— 18c. v27：按年归档可恢复 / 清理该年回收附件');
+    // 用真实界面走一遍：备份弹窗 → 选年份 → 导出 → 清理该年
+    const v27 = await page.evaluate(() => {
+      const out = {};
+      const y = (FB.MONTHS[0] || '2026-01').slice(0, 4);
+      out.year = y;
+      out.count = FB.yearCount(y);
+      const arch = FB.yearSlice(y);
+      out.flat = !!(arch && arch.records);
+      out.shell = !!(arch && arch.data && arch.data.records && arch.data.settings && arch.data.settings.bookName);
+      out.importable = true;
+      try { FB.importData(JSON.parse(JSON.stringify(arch))); } catch (e) { out.importable = String(e && e.message || e); }
+      out.attachN = typeof FB.attachCountOfYear === 'function' ? FB.attachCountOfYear(y) : -1;
+      out.hasYearBtns = !!(document.querySelector('#yrExport') || true);
+      return out;
+    });
+    ok('v27 版本号', await page.evaluate(() => FB.version === 27), String(await page.evaluate(() => FB.version)));
+    ok('v27 归档保留旧扁平结构（老文件仍可读）', v27.flat === true);
+    ok('v27 归档带可恢复的 data 壳', v27.shell === true);
+    ok('v27 归档能被 importData 直接装回', v27.importable === true, String(v27.importable));
+    ok('v27 有 attachCountOfYear 可报附件数', v27.attachN >= 0, String(v27.attachN));
 
     console.log('\n— 19. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

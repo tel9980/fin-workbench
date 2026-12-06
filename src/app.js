@@ -4653,7 +4653,8 @@
           '<select class="inp sm" id="yrSel">' + years.map(function (y) { return '<option value="' + y + '">' + y + ' 年（' + FB.yearCount(y) + ' 条）</option>'; }).join('') + '</select>' +
           '<button class="btn ghost sm" id="yrExport">导出该年</button>' +
           '<button class="btn danger sm" id="yrPurge">清理该年</button></div>' +
-          '<div class="bk-meta">清理前会先自动导出该年备份；清理只删业务记录，不动期初与设置。</div></div>';
+          '<div class="bk-meta">清理前会先自动导出该年备份；清理只删业务记录，不动期初与设置；该年的附件会一并回收（省空间）。</div>' +
+          '<div class="bk-meta">这两份归档文件都是<b>可恢复</b>的：拿上面「从备份文件恢复」直接选它，就能把这年数据装回一个账套。</div></div>';
       })() +
       '<div class="bk-card danger-zone"><div class="bk-title">重置数据</div>' +
       '<p class="modal-text">重置为内置演示数据，你自己的录入将全部丢失。</p>' +
@@ -4675,12 +4676,14 @@
         var y = sel.value;
         var blob = new Blob([JSON.stringify(FB.yearSlice(y), null, 2)], { type: 'application/json' });
         download(blob, '财务工作台_' + y + '年_归档_' + stamp() + '.json');
-        toast('已导出 ' + y + ' 年归档（' + FB.yearCount(y) + ' 条）');
+        toast('已导出 ' + y + ' 年归档（' + FB.yearCount(y) + ' 条）；这份文件可以直接从备份恢复');
       });
       mask.querySelector('#yrPurge').addEventListener('click', function () {
         var y = sel.value, n = FB.yearCount(y);
         if (!n) { toast(y + ' 年没有数据', 'warn'); return; }
-        if (!window.confirm('清理 ' + y + ' 年的 ' + n + ' 条记录？\n会先自动导出一份该年备份到下载目录，确认已经拿到再继续。')) return;
+        var files = FB.attachCountOfYear(y);
+        if (!window.confirm('清理 ' + y + ' 年的 ' + n + ' 条记录？\n会先自动导出一份该年备份到下载目录（该备份可直接恢复），确认已经拿到再继续。\n' +
+          (files ? '注意：这些记录上的 ' + files + ' 个附件会一起被回收，恢复备份不会带回附件 —— 附件请先用上面的「导出备份包（含附件）」整包留一份。' : ''))) return;
         var blob = new Blob([JSON.stringify(FB.yearSlice(y), null, 2)], { type: 'application/json' });
         download(blob, '财务工作台_' + y + '年_清理前备份_' + stamp() + '.json');
         var del = FB.purgeYear(y);

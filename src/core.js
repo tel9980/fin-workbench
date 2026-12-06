@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 26;                  // v26：附件单独打包（zip）备份与恢复 + 报表长表分页打印；数据结构无变化
+  var VERSION = 27;                  // v27：按年归档的文件可直接恢复 + 归档清掉的附件一并回收；数据结构无变化
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1205,7 +1205,33 @@ window.FB = (function () {
       var rows = (db.records[k] || []).filter(function (r) { return String(r.date || '').slice(0, 4) === y; });
       if (rows.length) { out[k] = rows; n += rows.length; }
     });
-    return { kind: 'fin-workbench-year', v: VERSION, year: y, at: new Date().toISOString(), book: (db.settings && db.settings.bookName) || '', records: out, count: n };
+    // v27：这个文件以前「只能看不能装」——导出的是 {records} 扁平结构，
+    // 而 restore 认的是备份格式 {data:{records}}，直接拿去恢复必定报「格式不正确」。
+    // 现在补一个 data 壳，导出的文件本身就能当备份恢复进另一个账套。
+    var bkName = (db.settings && db.settings.bookName) || (y + ' 年归档');
+    return {
+      kind: 'fin-workbench-year', v: VERSION, year: y, at: new Date().toISOString(), book: bkName,
+      count: n, records: out,
+      data: {
+        version: VERSION,
+        exportedAt: new Date().toISOString(),
+        meta: { bookStart: db.meta && db.meta.bookStart || '', bookName: bkName, importedFor: 'year-archive' },
+        settings: Object.assign({}, db.settings || {}, { bookName: bkName }),
+        opening: JSON.parse(JSON.stringify(db.opening || {})),
+        records: out
+      }
+    };
+  }
+  // v27：某一年份的记录上挂着多少个附件 —— 「清理该年」前要如实告诉用户会丢多少文件
+  function attachCountOfYear(year) {
+    var y = String(year || '').slice(0, 4), n = 0;
+    Object.keys(db.records || {}).forEach(function (k) {
+      (db.records[k] || []).forEach(function (r) {
+        if (String(r.date || '').slice(0, 4) !== y) return;
+        n += (r && r.files || []).length;
+      });
+    });
+    return n;
   }
   function yearCount(year) {
     var y = String(year || '').slice(0, 4), n = 0;
@@ -1215,18 +1241,21 @@ window.FB = (function () {
     return n;
   }
   // 清理某一年（调用前务必先导出该年备份）
+  // v27：清掉的记录如果带附件，附件也一并回收 —— 否则按年归档清完，
+  // 文件库里那些 blob 会一直占着几个 GB，而界面上已经看不到任何入口。
   function purgeYear(year) {
     var y = String(year || '').slice(0, 4);
     if (!/^\d{4}$/.test(y)) return 0;
-    var n = 0;
+    var n = 0, goneRecs = [];
     Object.keys(db.records || {}).forEach(function (k) {
       var keep = [];
       (db.records[k] || []).forEach(function (r) {
-        if (String(r.date || '').slice(0, 4) === y) n++; else keep.push(r);
+        if (String(r.date || '').slice(0, 4) === y) { n++; goneRecs.push(r); } else keep.push(r);
       });
       db.records[k] = keep;
     });
     if (n) {
+      fireFileHook(attachIdsOf(goneRecs));
       logAudit('purge', null, null, { note: '清理 ' + y + ' 年数据 ' + n + ' 条' });
       dropIndex();
       rebuildMonths();
@@ -1654,6 +1683,10 @@ window.FB = (function () {
     if (from < 26) {
       // v26：附件包 zip / 报表分页都只在 app 与界面层，没有新增或改动字段
       d.version = 26;
+    }
+    if (from < 27) {
+      // v27：按年归档可恢复、归档清理连带回收附件 —— 老库无需改字段
+      d.version = 27;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -6529,7 +6562,7 @@ window.FB = (function () {
     addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds,
     attachPrefix: attachPrefix, newAttachId: newAttachId, attachIdsOf: attachIdsOf, trashedAttachIds: trashedAttachIds,
     setFileHook: setFileHook, remapAttachIds: remapAttachIds, takeImportFiles: takeImportFiles,
-    storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount, purgeYear: purgeYear, dropIndex: dropIndex,
+    storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, dropIndex: dropIndex,
     books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
     saveInterrupted: function () { return saveInterrupted; },
     cashForecast: cashForecast, applyForecast: applyForecast,

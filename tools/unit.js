@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 26);
+eq('版本号', FB.version, 27);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 26', FB.db.version, 26);
+  eq('迁移后数据版本 = 27', FB.db.version, 27);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1285,6 +1285,45 @@ group('v25 · 附件按账套隔离 + 删记录连带删附件');
   eq('exportData 带 files', (payload.files || []).length, 1);
   var plain = FB.exportData();
   ok('exportData 默认不带 files', !plain.files);
+})();
+
+group('v27 · 按年归档可恢复 / 归档清理回收附件（受控账套）');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v27 归档账套' });
+  // 造跨两年数据
+  FB.addRecord('income', { date: '2026-03-05', title: '26 年收入', party: 'A', amount: 1000, status: '已完成' });
+  FB.addRecord('income', { date: '2025-05-05', title: '25 年收入', party: 'A', amount: 2000, status: '已完成' });
+  var r26 = FB.addRecord('receivable', { date: '2026-04-01', title: '26 年应收', party: 'B', amount: 5000, openAmt: 5000, status: '处理中' });
+  FB.addAttach('receivable', r26.id, { id: FB.newAttachId(), name: '发票.pdf', size: 512, type: 'application/pdf' });
+
+  eq('attachCountOfYear 统计本账套该年附件', FB.attachCountOfYear('2026'), 1);
+  eq('attachCountOfYear 2025 无附件', FB.attachCountOfYear('2025'), 0);
+
+  var arch = JSON.parse(JSON.stringify(FB.yearSlice('2026')));
+  ok('归档保留旧扁平结构 kind', arch.kind === 'fin-workbench-year');
+  ok('归档保留旧扁平 records', !!arch.records && Object.keys(arch.records).length > 0);
+  eq('归档条数 = 该年条数', arch.count, FB.yearCount('2026'));
+  ok('归档新增 data 壳（可直接恢复）', !!arch.data && !!arch.data.records);
+  eq('data.records 与扁平 records 一致', Object.keys(arch.data.records).length, Object.keys(arch.records).length);
+  eq('data 壳带本账套名', arch.data.settings.bookName, 'v27 归档账套');
+
+  // 装回一个新账套
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v27 恢复目标' });
+  eq('目标账套一开始没有收入', FB.records('income').length, 0);
+  var res = FB.importData(arch);
+  ok('归档可以被 importData 直接恢复', !!(res && res.ok !== false), JSON.stringify(res).slice(0, 80));
+  eq('恢复后 26 年收入装进来了', FB.records('income').filter(function (x) { return x.title === '26 年收入'; }).length, 1);
+  eq('恢复后 25 年记录未被带入', FB.records('income').filter(function (x) { return x.title === '25 年收入'; }).length, 0);
+  eq('恢复后账套名取自归档', FB.db.settings.bookName, 'v27 归档账套');
+
+  // 清理该年 → 附件回收钩子被调用
+  var purged = [];
+  FB.setFileHook(function (ids) { purged = purged.concat(ids); });
+  var delN = FB.purgeYear('2026');
+  ok('清理该年删掉了记录', delN >= 2, String(delN));
+  eq('清理时把该年附件 id 交给了钩子', purged.length, 1);
+  eq('清理后该年记录为 0', FB.yearCount('2026'), 0);
+  FB.setFileHook(null);
 })();
 
 console.log('\n' + '='.repeat(46));

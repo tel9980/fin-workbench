@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 26', /VERSION\s*=\s*26\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 27', /VERSION\s*=\s*27\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -226,6 +226,15 @@ ok('v26 · 超阈值给 zip 快捷动作', /改用 zip 全量备份/.test(html) 
 ok('v26 · 报表分页带续页与页码', /function sliceBody\(title, n, render\)/.test(html) && /Math\.max\(bs\.assets\.length, bsRight\.length\)/.test(html) && /function tblHTML\(rs\)/.test(html) && /title \+ \(first \? '' : '（续）'\)/.test(html) && /' 页 \/ 共 ' \+ total \+ ' 页/.test(html));
 ok('v26 · 备份卡按钮并排样式', /\.bk-btn-row\s*\{/.test(html));
 ok('v26 · 迁移到 26', /if \(from < 26\)/.test(html));
+
+// —— v27：按年归档可恢复 / 归档清理回收附件 ——
+ok('v27 · 归档带可恢复的 data 壳', /importedFor: 'year-archive'/.test(html) && /data: \{\s*\n?\s*version: VERSION,/.test(html));
+ok('v27 · 归档保留旧扁平结构', /kind: 'fin-workbench-year'/.test(html));
+ok('v27 · 归档写入本账套名', /settings: Object\.assign\(\{\}, db\.settings \|\| \{\}, \{ bookName: bkName \}\)/.test(html));
+ok('v27 · 归档清理回收附件', /function attachCountOfYear\(/.test(html) && /fireFileHook\(attachIdsOf\(goneRecs\)\)/.test(html));
+ok('v27 · 清理确认里报附件数', /这些记录上的 ' \+ files \+ ' 个附件会一起被回收/.test(html));
+ok('v27 · 归档导出提示可直接恢复', /这份文件可以直接从备份恢复/.test(html));
+ok('v27 · 迁移到 27', /if \(from < 27\)/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
