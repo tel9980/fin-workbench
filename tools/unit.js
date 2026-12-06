@@ -48,7 +48,7 @@ const db = FB.db;
 const recCount = () => Object.keys(db.records).reduce((n, k) => n + db.records[k].length, 0);
 
 group('初始化与结构');
-eq('版本号', FB.version, 15);
+eq('版本号', FB.version, 16);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -332,8 +332,8 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
   const rc = FB.reconcile('2026-08');
-  ok('勾稽项目数 = 22', rc.total === 22, rc.total);
-  eq('跨模块真核对 11 项', rc.cross.length, 11);
+  ok('勾稽项目数 = 23', rc.total === 23, rc.total);
+  eq('跨模块真核对 12 项', rc.cross.length, 12);
   eq('定义性恒等 9 项', rc.identity.length, 9);
   eq('提示项 2 项', rc.warns.length, 2);
   ok('定义性恒等全部成立', rc.identity.every((it) => it.ok));
@@ -627,6 +627,94 @@ group('v15 · 折旧费用归属与模块开关（受控账套）');
   eq('启用后侧栏恢复', FB.navList().some(x => x.k === 'tax'), true);
   eq('启用后流程卡恢复', FB.flowNodes('2026-02').some(x => x.k === 'tax'), true);
   eq('不会误停总览', FB.setModuleEnabled('overview', false), false);
+}
+
+group('v16 · 资产名称 / 折旧瘦身 / 折旧表 / 处置（受控账套）');
+{
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v16处置',
+    opening: { cash: 500000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 500000 });
+  ok('资产模块有资产名称字段', FB.fields('asset').some(x => x.k === 'assetName'));
+  const a = FB.addRecord('asset', { date: '2026-01-10', title: '设备购置', assetName: '数控车床', original: 120000, dep: 0, life: 10, category: '机器设备', status: '已完成', budgetItem: '营业成本' });
+  FB.runDepreciation('2026-03');
+  const dep = FB.db.records.asset.filter(r => r.source === 'depreciation');
+  eq('计提 2 个月（2、3 月）', dep.length, 2);
+  ok('折旧记录标题用资产名', dep[0].title.indexOf('数控车床') >= 0, dep[0].title);
+  eq('折旧记录不再写 original', dep[0].original, undefined);
+  eq('折旧记录不再写 life', dep[0].life, undefined);
+  eq('折旧记录不再写 status', dep[0].status, undefined);
+  eq('累计折旧 2000', FB.assetAccum(a.id, '2026-03'), 2000);
+  const sch = FB.depreciationSchedule('2026-03');
+  eq('折旧表 1 台', sch.length, 1);
+  eq('折旧表净值 118000', sch[0].net, 118000);
+  eq('折旧表剩余月数 118', sch[0].remainMonths, 118);
+  eq('折旧表名称取资产名', sch[0].name, '数控车床');
+  // 处置：先把 4 月折旧补上，再按 收入 130000 − 费用 1000 − 净值 117000 算利得
+  const res = FB.disposeAsset(a.id, { date: '2026-04-15', income: 130000, fee: 1000 });
+  ok('处置成功', !res.error, res.error);
+  eq('处置时补提 4 月折旧 → 累计 3000', res.acc, 3000);
+  eq('账面净值 117000', res.net, 117000);
+  eq('处置利得 12000', res.gain, 12000);
+  const is4 = FB.incomeStatement('2026-04');
+  eq('处置利得进营业外收入', is4.nonOpIn, 12000);
+  // 4 月还有 1,000 折旧进营业成本 → 净利润 = 12,000 − 1,000
+  eq('净利润 = 处置利得 − 当月折旧', is4.netProfit, 11000);
+  const bs4 = FB.balanceSheet('2026-04');
+  // 资产负债表把「减：累计折旧」渲染成字符串，这里统一取数值
+  const bsVal = (bs, label) => {
+    const all = [].concat(bs.assets || [], bs.liabs || [], bs.equity || []);
+    const row = all.filter(x => x.label === label)[0];
+    if (!row) return undefined;
+    return typeof row.value === 'number' ? row.value : (parseFloat(String(row.value).replace(/[^\d.\-]/g, '')) || 0);
+  };
+  eq('资产负债表：固定资产原值冲回为 0', bsVal(bs4, '固定资产原值'), 0);
+  eq('资产负债表：累计折旧冲回为 0', bsVal(bs4, '减：累计折旧'), 0);
+  const rc4 = FB.reconcile('2026-04');
+  ok('勾稽 23 项全部通过', rc4.failedCross === 0, rc4.failedCross);
+  ok('勾稽含第 23 项', rc4.items.some(x => x.no === '23'));
+  eq('处置后不再待提', FB.depreciationPending('2026-05').length, 0);
+  const again = FB.runDepreciation('2026-05');
+  eq('处置后不再计提', again.total, 0);
+  eq('重复处置被拒', FB.disposeAsset(a.id, { date: '2026-05-10', income: 1 }).error, '该资产已处置过，先撤销原处置');
+  // 撤销处置
+  const un = FB.undispose(a.id);
+  ok('撤销处置', !!un);
+  eq('撤销后处置记录消失', FB.db.records.asset.filter(r => r.source === 'disposal').length, 0);
+  eq('撤销后资产状态恢复', FB.db.records.asset.filter(r => r.id === a.id)[0].assetState, '正常');
+  ok('撤销后重新可计提', !!FB.depreciationPlan(a.id, '2026-05'));
+  // 处置损失走营业外支出
+  const a2 = FB.addRecord('asset', { date: '2026-01-10', title: '旧车', assetName: '旧货车', original: 60000, dep: 0, life: 5, status: '已完成' });
+  const res2 = FB.disposeAsset(a2.id, { date: '2026-06-20', income: 1000, fee: 0 });
+  ok('亏损处置成功', !res2.error, res2.error);
+  ok('亏损为负', res2.gain < 0, res2.gain);
+  const is6 = FB.incomeStatement('2026-06');
+  eq('处置损失进营业外支出', is6.nonOpOut, Math.abs(res2.gain));
+}
+
+group('v16 · 模块预设与搜索过滤（受控账套）');
+{
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v16预设',
+    opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+  eq('预设 5 套', FB.modulePresets().length, 5);
+  FB.applyModulePreset('small');
+  eq('小账套 3 个模块', FB.enabledModules().length, 3);
+  ok('小账套含收入', FB.moduleEnabled('income'));
+  ok('小账套不含税务', !FB.moduleEnabled('tax'));
+  FB.applyModulePreset('mfg');
+  eq('制造 11 个模块', FB.enabledModules().length, 11);
+  FB.applyModulePreset('none');
+  eq('全部关闭 0 个', FB.enabledModules().length, 0);
+  eq('总览不受影响', FB.moduleEnabled('overview'), true);
+  FB.applyModulePreset('all');
+  eq('全部打开 15 个', FB.enabledModules().length, 15);
+  eq('无效预设返回 null', FB.applyModulePreset('nope'), null);
+
+  FB.addRecord('tax', { date: '2026-02-10', title: '增值税申报', amount: 1000, status: '已完成', taxType: '增值税' });
+  FB.setModuleEnabled('tax', false);
+  eq('停用模块默认搜不到', FB.searchAll('增值税').total, 0);
+  ok('隐藏模块数被记录', FB.searchAll('增值税').hiddenMods >= 1);
+  ok('@全部 能翻到停用模块', FB.searchAll('@全部 增值税').total > 0);
+  FB.setModuleEnabled('tax', true);
+  ok('启用后能搜到', FB.searchAll('增值税').total > 0);
 }
 
 console.log('\n' + '='.repeat(46));

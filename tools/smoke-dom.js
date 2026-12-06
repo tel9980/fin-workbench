@@ -7,7 +7,7 @@
  *   1. 文件存在、体积合理、不含裸 </script
  *   2. 每个可执行 <script> 块都能被 JS 解析（首个 text/plain 的 xlsx 数据块跳过）
  *   3. 关键 DOM 节点 id 存在
- *   4. 关键入口 data-act 存在（v15 新增 modules）
+ *   4. 关键入口 data-act 存在（v16 新增 nav / assetCard / undispose）
  *   5. 关键函数已进产物（折旧生命周期 / 批量补挂 / 模块开关）
  *   6. 关键样式类存在
  *
@@ -62,19 +62,22 @@ console.log('\n— 关键 DOM 节点');
 });
 
 console.log('\n— 关键入口');
-['data-act="monthEnd"', 'data-act="modules"', 'data-act="reconcile"', 'data-act="reports"', 'data-act="backup"'].forEach((t) => {
+['data-act="monthEnd"', 'data-act="modules"', 'data-act="reconcile"', 'data-act="reports"', 'data-act="backup"',
+  'data-act="nav"', 'data-act="assetCard"', 'data-act="undispose"'].forEach((t) => {
   ok('存在 ' + t, html.indexOf(t) >= 0);
 });
 
 console.log('\n— 关键函数进产物');
 ['depreciationPlan', 'depreciationPending', 'runDepreciation', 'undoDepreciation',
-  'linkPnlMany', 'moduleEnabled', 'setModuleEnabled', 'enabledModules'].forEach((fn) => {
+  'linkPnlMany', 'moduleEnabled', 'setModuleEnabled', 'enabledModules',
+  'depreciationSchedule', 'disposeAsset', 'undispose', 'assetAccum', 'assetLabel',
+  'applyModulePreset', 'modulePresets', 'disposalSplit'].forEach((fn) => {
   ok('含 ' + fn, new RegExp('function\\s+' + fn + '\\b|' + fn + '\\s*:').test(html));
 });
-ok('版本号 = 15', /VERSION\s*=\s*15\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 16', /VERSION\s*=\s*16\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
-['.me-list', '.mod-list', '.me-row', '.me-chk'].forEach((cls) => {
+['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
   ok('含样式 ' + cls, html.indexOf(cls) >= 0);
 });
 

@@ -144,16 +144,26 @@
 
   /* ---------------- 消息 ---------------- */
   var toastTimer;
-  function toast(msg, type) {
+  function toast(msg, type, opt) {
     var host = $('#toasts');
     if (!host) return;
     var el = document.createElement('div');
     el.className = 'toast ' + (type || '');
     el.setAttribute('role', type === 'err' ? 'alert' : 'status');
-    el.innerHTML = '<span class="toast-dot"></span><span>' + esc(msg) + '</span>';
+    var html = '<span class="toast-dot"></span><span>' + esc(msg) + '</span>';
+    // v16：大额操作（一次补提几百条折旧）在提示条上给一个「撤销」，不用再回头找弹窗按钮
+    if (opt && opt.action) html += '<button class="toast-act" type="button">' + esc(opt.action) + '</button>';
+    el.innerHTML = html;
     host.appendChild(el);
-    setTimeout(function () { el.classList.add('out'); }, 2400);
-    setTimeout(function () { el.remove(); }, 2900);
+    var life = (opt && opt.action) ? 8000 : 2400;
+    if (opt && opt.action) {
+      el.querySelector('.toast-act').addEventListener('click', function () {
+        el.remove();
+        try { if (opt.onAction) opt.onAction(); } catch (e) { /* 撤销失败不阻塞界面 */ }
+      });
+    }
+    setTimeout(function () { el.classList.add('out'); }, life);
+    setTimeout(function () { el.remove(); }, life + 500);
   }
 
   var dirty = false;
@@ -195,6 +205,7 @@
       '<div class="scrim" id="scrim"></div>' +
       '<main class="main">' +
       '<header class="topbar">' +
+      '<button class="nav-toggle" type="button" data-act="nav" aria-label="展开模块列表" aria-controls="sidebar"><span></span><span></span><span></span></button>' +
       '<div class="topbar-left">' +
       '<div class="eyebrow">FINANCIAL OPERATING SYSTEM</div>' +
       '<h1 class="page-title" id="pageTitle">财务总览</h1>' +
@@ -633,6 +644,12 @@
         h += '<td class="col-act"><div class="row-actions">' +
           '<button class="icon-btn" data-act="edit" data-id="' + esc(r.id) + '" title="编辑">' +
           '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M11.3 2.4l2.3 2.3-8.4 8.4-3 .7.7-3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>' +
+          (ST.mod === 'asset' && r.source !== 'depreciation' && r.source !== 'disposal' && (+r.original || 0) > 0
+            ? '<button class="icon-btn" data-act="assetCard" data-id="' + esc(r.id) + '" title="资产卡片：累计折旧、净值、剩余月数">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13"><rect x="2.5" y="3.5" width="11" height="9" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 6.5h11M5 9.5h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>' : '') +
+          (ST.mod === 'asset' && r.source === 'disposal'
+            ? '<button class="icon-btn" data-act="undispose" data-id="' + esc(r.assetId) + '" title="撤销这笔处置">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 8a4 4 0 104-4H6.5M6.5 1.5L4.5 4l2 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '') +
           (ST.mod === 'expense' ? '<button class="icon-btn" data-act="payExp" data-id="' + esc(r.id) + '" title="标记付款并生成资金流出">' +
             '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M2.5 5.5h11v6h-11zM2.5 5.5l5.5-2 5.5 2M5.5 9h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>' : '') +
           '<button class="icon-btn" data-act="trace" data-id="' + esc(r.id) + '" title="追溯这张单子的来龙去脉">' +
@@ -1146,6 +1163,14 @@
       case 'wizard': openWizard(); break;
       case 'monthEnd': openMonthEnd(); break;
       case 'modules': openModules(); break;
+      case 'nav': document.body.classList.contains('nav-open') ? closeNav() : openNav(); break;
+      case 'assetCard': openAssetCard(id); break;
+      case 'dispose': openDispose(id); break;
+      case 'undispose': (function () {
+        var u = FB.undispose(id);
+        toast(u ? '已撤销处置' : '没有找到处置记录', u ? 'ok' : 'warn');
+        FB.reload(); render();
+      })(); break;
       case 'guide': openGuide(0); break;
       case 'guideOff': FB.setSettings({ guideSeen: true }); render(); break;
       case 'initBook': openInit(); break;
@@ -2693,7 +2718,8 @@
     var body = '<div class="tabs" id="rptTabs">' +
       '<button class="tab on" data-tab="income">利润表</button>' +
       '<button class="tab" data-tab="balance">资产负债表</button>' +
-      '<button class="tab" data-tab="cash">现金流量表</button></div>' +
+      '<button class="tab" data-tab="cash">现金流量表</button>' +
+      '<button class="tab" data-tab="dep">折旧表</button></div>' +
       '<div class="rpt-range" id="rptRange">' +
       '<button class="seg-btn on" data-r="month">本月</button>' +
       '<button class="seg-btn" data-r="quarter">本季</button>' +
@@ -2733,13 +2759,42 @@
           '<div class="rpt-check ' + (bs.balanced ? 'ok' : 'bad') + '">' + (bs.balanced ? '✔ 资产 = 负债 + 所有者权益，报表平衡' : '⚠ 报表未平衡，请检查期初余额与该月数据') + '</div>' +
           (bs.isStale ? '<div class="rpt-note warn">该期间最后有数据的月份是 ' + esc(U.mLabel(bs.asOf)) + '，' + esc(U.mLabel(bs.periodTo)) + ' 还没有业务发生，余额按上月结转，所以期末数取自 ' + esc(U.mLabel(bs.asOf)) + '。</div>' : '') +
           '<div class="rpt-note">货币资金与应收账款取各模块月末余额；固定资产按期初原值/折旧 + 截至本月资产模块新增计算；「应交税费」取税务模块截至本月的未缴税额（计提 − 已缴）；所有者权益按第五十三条列示实收资本、资本公积、盈余公积、本年利润、未分配利润，合计为倒挤值（资产 − 负债），实收资本等可在「月结与期初」中维护。资产负债表是时点数，季度/年度口径取「期末月」，不累加。</div>';
-      } else {
+      } else if (tab === 'cash') {
         var pc = rptPeriod(range);
         var cf = reportData(pc).cf;
         box.innerHTML = '<div class="rpt-head"><h3>现金流量表</h3><span>' + esc(cf.label) + ' · 单位：元</span></div>' + reportTable(cf.rows) +
           '<div class="rpt-head rpt-head-2"><h3>现金余额</h3></div>' +
           '<div class="rpt-cash"><div><span>期初现金</span><b>' + moneyFmt(cf.begin) + '</b></div><div><span>本期净增加</span><b>' + moneyFmt(cf.net) + '</b></div><div><span>期末现金</span><b>' + moneyFmt(cf.end) + '</b></div></div>' +
           '<div class="rpt-note">经营收支直接取「资金管理」台账（台账就是现金日记账），不再叠加收款、费用等模块，避免重复计算。按《小企业会计准则》第八十二条～八十五条分三类列报，经营类单列「销售商品、提供劳务收到的现金」「购买商品、接受劳务支付的现金」「支付给职工以及为职工支付的现金」「支付的各项税费」，分类依据是台账里的事项名称（如「工资发放」「税费划转」「供应商付款」「设备采购」）。净增加额以资金台账月末余额与上月末余额之差为准，筹资及其他为轧差项，所以三段净额合计恒等于净增加额。</div>';
+      } else {
+        // v16：折旧表 —— 每台资产的月折旧、已提累计、净值、剩余月数
+        var pd = rptPeriod(range);
+        var dm = pd.to;
+        var rows2 = FB.depreciationSchedule(dm);
+        var totOrig = rows2.reduce(function (a, r) { return a + r.original; }, 0);
+        var totAcc = rows2.reduce(function (a, r) { return a + r.acc; }, 0);
+        var totMonth = rows2.reduce(function (a, r) { return a + (r.done ? 0 : r.plan); }, 0);
+        var body2 = rows2.length ? rows2.map(function (r) {
+          return '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.category || '—') + '</td>' +
+            '<td class="num">' + moneyFmt(r.original) + '</td><td class="num">' + r.life + '</td>' +
+            '<td class="num">' + moneyFmt(r.monthly) + '</td>' +
+            '<td class="num">' + (r.done ? '已提' : moneyFmt(r.plan)) + '</td>' +
+            '<td class="num">' + moneyFmt(r.acc) + '</td>' +
+            '<td class="num strong">' + moneyFmt(r.net) + '</td>' +
+            '<td class="num">' + r.remainMonths + '</td>' +
+            '<td>' + esc(r.state) + (r.disposedAt ? '<i class="pst-note">' + esc(r.disposedAt) + '</i>' : '') + '</td></tr>';
+        }).join('') : '<tr><td colspan="10" class="dim">还没有录入固定资产</td></tr>';
+        box.innerHTML = '<div class="rpt-head"><h3>折旧表</h3><span>' + esc(U.mLabel(dm)) + ' · 单位：元</span></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>资产</th><th>类别</th><th class="num">原值</th><th class="num">年限</th>' +
+          '<th class="num">月折旧</th><th class="num">本月</th><th class="num">累计折旧</th><th class="num">净值</th>' +
+          '<th class="num">剩余月数</th><th>状态</th></tr></thead><tbody>' + body2 + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td></td><td class="num">' + moneyFmt(totOrig) + '</td><td></td><td></td>' +
+          '<td class="num">' + moneyFmt(totMonth) + '</td><td class="num">' + moneyFmt(totAcc) + '</td>' +
+          '<td class="num">' + moneyFmt(totOrig - totAcc) + '</td><td></td><td></td></tr></tfoot></table></div>' +
+          '<div class="rpt-cash rpt-cash-3"><div><span>原值合计</span><b>' + moneyFmt(totOrig) + '</b></div>' +
+          '<div><span>累计折旧</span><b>' + moneyFmt(totAcc) + '</b></div>' +
+          '<div><span>净值</span><b>' + moneyFmt(totOrig - totAcc) + '</b></div></div>' +
+          '<div class="rpt-note">按直线法：月折旧 = 原值 ÷ 折旧年限 ÷ 12。当月增加的资产下月起提，处置当月照提、次月停提；「本月」列显示本月计划额或「已提」。净值 = 原值 − 累计折旧，与资产负债表固定资产净值口径一致；单台明细到「固定资产」列表点卡片图标看。</div>';
       }
     }
     pane();
@@ -3149,13 +3204,16 @@
           '<code>&gt;10万</code> 金额大于十万<span class="gs-sep">·</span><code>未收</code> 多个词同时包含</div></div>';
         return;
       }
-      if (!r.total) { box.innerHTML = '<div class="empty small"><p>没有找到包含「' + esc(q) + '」的记录。</p></div>'; return; }
+      var hiddenTip = r.hiddenMods
+        ? '<div class="gs-hidden">已隐藏 ' + r.hiddenMods + ' 个停用模块的记录，用 <code>@全部 ' + esc(q.split(/\s+/)[0]) + '</code> 可以一起搜。</div>'
+        : '';
+      if (!r.total) { box.innerHTML = '<div class="empty small"><p>没有找到包含「' + esc(q) + '」的记录。</p>' + hiddenTip + '</div>'; return; }
       var groups = {}, order = [];
       r.rows.forEach(function (x) {
         if (!groups[x.k]) { groups[x.k] = []; order.push(x.k); }
         groups[x.k].push(x);
       });
-      box.innerHTML = '<div class="gs-count">共 <b>' + r.total + '</b> 条' + (r.total > r.rows.length ? '，显示前 ' + r.rows.length + ' 条' : '') + '</div>' +
+      box.innerHTML = '<div class="gs-count">共 <b>' + r.total + '</b> 条' + (r.total > r.rows.length ? '，显示前 ' + r.rows.length + ' 条' : '') + '</div>' + hiddenTip +
         order.map(function (k) {
           return '<div class="gs-group"><div class="gs-gtitle">' + esc(FB.moduleName(k)) + ' <i>' + groups[k].length + '</i></div>' +
             groups[k].map(function (x) {
@@ -3797,14 +3855,33 @@
         '<span class="me-title">' + esc(FB.moduleName(m.k)) + '</span>' +
         '<span class="me-gap">' + n + ' 条</span></label>';
     }).join('');
+    // v16：按业务形态一键配 —— 小公司不该一上来面对 15 个模块
+    var presetBtns = FB.modulePresets().map(function (p) {
+      return '<button class="btn ghost sm mod-preset" data-preset="' + esc(p.k) + '" title="' + esc(p.sub) + '">' + esc(p.name) + '</button>';
+    }).join('');
     var body =
       '<p class="modal-text">关掉暂时不用的模块，侧栏和总览流程卡就不再显示它。<b>数据不会删除</b>，报表照常按已有数据计算；要用的时候勾回来即可。</p>' +
+      '<div class="mod-presets"><span class="mod-presets-label">一键预设</span>' + presetBtns + '</div>' +
       '<div class="me-list mod-list">' + rows + '</div>' +
-      '<p class="me-hint">「财务总览」固定保留。关掉模块只影响入口与展示，不影响利润表、资产负债表、勾稽校验的口径。</p>';
+      '<p class="me-hint">「财务总览」固定保留。关掉模块只影响入口与展示，不影响利润表、资产负债表、勾稽校验的口径；搜索默认也只搜启用的模块（想翻历史单据搜「@全部 关键词」）。</p>';
     var mask = modal({
       eyebrow: '模块开关', title: '模块开关',
       sub: 'v15 新增：15 个模块可单独启用 / 停用',
       body: body, footer: '<button class="btn primary" data-close>完成</button>'
+    });
+    $$('.mod-preset', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var res = FB.applyModulePreset(b.getAttribute('data-preset'));
+        if (!res) return;
+        toast('已应用预设：启用 ' + res.on + ' 个模块');
+        renderNav();
+        if (ST.mod !== 'overview' && !FB.moduleEnabled(ST.mod)) go('overview');
+        else render();
+        // 重新渲染勾选状态
+        $$('.mod-chk', mask).forEach(function (c) {
+          c.checked = FB.moduleEnabled(c.getAttribute('data-k'));
+        });
+      });
     });
     $$('.mod-chk', mask).forEach(function (c) {
       c.addEventListener('change', function () {
@@ -3924,15 +4001,36 @@
       var on = all.some(function (c) { return !c.checked; });
       all.forEach(function (c) { c.checked = on; });
     });
-    $('#meDep', mask).addEventListener('click', function () {
+    function runDep() {
       var res = FB.runDepreciation(m);
       if (res.blocked === 'closed') { toast('本月已关账，先取消关账再计提', 'warn'); return; }
       if (!res.total) { toast('没有可计提的折旧（已提满、未到起提月或资产已停用/处置）', 'warn'); return; }
       toast('已计提 ' + res.total + ' 条，合计 ' + moneyFmt(res.amount) +
         (res.backfilled ? '（含补提往月 ' + res.backfilled + ' 个月）' : '') +
-        (res.closedSkipped ? '，' + res.closedSkipped + ' 个月已关账被跳过' : ''), 'ok');
+        (res.closedSkipped ? '，' + res.closedSkipped + ' 个月已关账被跳过' : ''), 'ok', {
+        action: '撤销',
+        onAction: function () {
+          var u = FB.undoDepreciation(m);
+          toast(u ? '已撤销 ' + u.removed + ' 条计提记录' : '本月没有可撤销的计提', u ? 'ok' : 'warn');
+          if (u) refresh();
+        }
+      });
       refresh();
-    });
+    }
+    // v16：补提量大的时候先确认 —— 演示账套一点就是 500+ 条记录，容易误触
+    function askDep() {
+      if (closed) { toast('本月已关账，先取消关账再计提', 'warn'); return; }
+      if (pendMonths <= 50) { runDep(); return; }
+      var m2 = modal({
+        eyebrow: '折旧计提确认', title: '一次补提 ' + pendMonths + ' 个月',
+        sub: '按直线法逐月补记，记录进固定资产模块',
+        body: '<p class="modal-text">涉及 <b>' + pend.length + '</b> 台资产、<b>' + pendMonths + '</b> 个月，预计计提 <b>' + moneyFmt(pendAmt) + '</b>，将生成 <b>' + pendMonths + '</b> 条折旧记录。</p>' +
+          '<p class="me-hint">计提完会留一条带「撤销」的提示，误点也能整批撤回。</p>',
+        footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="depOk">确认计提</button>'
+      });
+      $('#depOk', m2).addEventListener('click', function () { closeModal(m2); runDep(); });
+    }
+    $('#meDep', mask).addEventListener('click', askDep);
     $('#meDepUndo', mask).addEventListener('click', function () {
       var res = FB.undoDepreciation(m);
       toast(res ? '已撤销 ' + res.removed + ' 条计提记录' : '本月没有可撤销的计提', res ? 'ok' : 'warn');
@@ -3942,6 +4040,104 @@
       var e = FB.undo();
       toast(e ? '已撤销：' + (e.label || e.type) : '没有可撤销的操作', e ? 'ok' : 'warn');
       if (e) refresh();
+    });
+  }
+
+  /* ---------------- 资产卡片 / 处置（v16） ----------------
+     以前资产只能看表格里几列数字，看不到「这台设备已经提了多少、还剩几个月、净值多少」，
+     卖掉也只能手改状态。资产卡片把这几个数算给你看，处置直接生成损益。 */
+  function openAssetCard(id) {
+    var a = (FB.records('asset') || []).filter(function (r) { return r.id === id; })[0];
+    if (!a) { toast('找不到这台资产', 'warn'); return; }
+    var orig = +a.original || 0;
+    var acc = FB.assetAccum(id, ST.month);
+    var plan = FB.depreciationPlan(id, ST.month);
+    var life = +a.life || 0;
+    var monthly = plan ? plan.monthly : (life && orig ? orig / life / 12 : 0);
+    var start = FB.depStartMonth(a);
+    var em = start && start <= ST.month
+      ? (parseInt(ST.month.slice(0, 4), 10) * 12 + parseInt(ST.month.slice(5, 7), 10)) -
+        (parseInt(start.slice(0, 4), 10) * 12 + parseInt(start.slice(5, 7), 10)) + 1
+      : 0;
+    var remain = life ? Math.max(0, Math.round(life * 12) - em) : 0;
+    var state = a.assetState || '正常';
+    var hist = (FB.records('asset') || []).filter(function (r) {
+      return r.source === 'depreciation' && r.assetId === id;
+    }).sort(function (x, y) { return String(x.depMonth || '').localeCompare(String(y.depMonth || '')); }).slice(-12);
+    var histRows = hist.length ? hist.map(function (r) {
+      return '<tr><td>' + esc(U.mLabel(r.depMonth)) + '</td><td class="num">' + moneyFmt(r.dep) + '</td></tr>';
+    }).join('') : '<tr><td colspan="2" class="empty-cell">还没有计提记录</td></tr>';
+    var body =
+      (orig > 0 ? '' : '<p class="me-warn">这台资产没有填「原值」，所以算不出折旧与净值。先在表格里补原值和折旧年限。</p>') +
+      '<div class="rpt-cash rpt-cash-3">' +
+      '<div><span>原值</span><b>' + moneyFmt(orig) + '</b></div>' +
+      '<div><span>累计折旧</span><b>' + moneyFmt(acc) + '</b></div>' +
+      '<div><span>净值</span><b>' + moneyFmt(orig - acc) + '</b></div></div>' +
+      '<div class="rpt-cash rpt-cash-3">' +
+      '<div><span>月折旧</span><b>' + moneyFmt(monthly) + '</b></div>' +
+      '<div><span>剩余月数</span><b>' + (life ? remain + ' 个月' : '—') + '</b></div>' +
+      '<div><span>状态</span><b>' + esc(state) + (a.disposedAt ? ' · ' + esc(a.disposedAt) : '') + '</b></div></div>' +
+      '<p class="me-hint">' + esc(a.assetName || a.title || '资产') + ' · ' + esc(a.category || '未分类') +
+      (life ? ' · 折旧年限 ' + life + ' 年' : '') +
+      (start ? ' · 起提 ' + esc(U.mLabel(start)) : '') + '；处置当月照提、次月起停提。</p>' +
+      '<div class="me-head"><b>最近计提</b><span class="me-badge">最多 12 条</span></div>' +
+      '<div class="me-list"><table class="mini"><tbody>' + histRows + '</tbody></table></div>';
+    var canDispose = state !== '已处置' && orig > 0;
+    var mask = modal({
+      eyebrow: '资产卡片', title: a.assetName || a.title || '资产',
+      sub: '原值 / 累计折旧 / 净值 / 剩余月数一次看清',
+      body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        (state === '已处置' ? '<button class="btn ghost" id="acUndo">撤销处置</button>'
+          : (canDispose ? '<button class="btn primary" id="acDispose">处置这台资产</button>' : ''))
+    });
+    if (canDispose) {
+      $('#acDispose', mask).addEventListener('click', function () { closeModal(mask); openDispose(id); });
+    } else if (state === '已处置') {
+      $('#acUndo', mask).addEventListener('click', function () {
+        var res = FB.undispose(id);
+        closeModal(mask);
+        toast(res ? '已撤销处置，资产恢复计提' : '没有找到处置记录', res ? 'ok' : 'warn');
+        FB.reload(); render();
+      });
+    }
+  }
+
+  function openDispose(id) {
+    var a = (FB.records('asset') || []).filter(function (r) { return r.id === id; })[0];
+    if (!a) { toast('找不到这台资产', 'warn'); return; }
+    var orig = +a.original || 0;
+    var defDate = ST.month + '-28';
+    var acc0 = FB.assetAccum(id, ST.month);
+    var net0 = Math.max(0, FB.round2(orig - acc0));
+    var body =
+      '<p class="modal-text">处置会做三件事：把原值和累计折旧按负数冲回资产负债表、按「处置收入 − 清理费用 − 账面净值」算出处置损益、把资产标为已处置并停提。</p>' +
+      '<div class="form-grid">' +
+      '<div class="field"><label for="dpDate">处置日期</label><input class="inp" id="dpDate" type="date" value="' + esc(defDate) + '"><span class="fhint">当月照提折旧，次月起停提</span></div>' +
+      '<div class="field"><label for="dpIncome">处置收入</label><input class="inp num" id="dpIncome" value="0" inputmode="decimal"><span class="fhint">卖掉收到的钱（含税或不含税按你的口径填一致）</span></div>' +
+      '<div class="field"><label for="dpFee">清理费用</label><input class="inp num" id="dpFee" value="0" inputmode="decimal"><span class="fhint">拆运费、手续费等</span></div>' +
+      '<div class="field"><label for="dpRemark">备注</label><input class="inp" id="dpRemark" placeholder="例如：卖给某某、报废"><span class="fhint">可留空</span></div>' +
+      '</div>' +
+      '<p class="me-hint">按 ' + esc(U.mLabel(ST.month)) + ' 估算：账面净值 <b>' + moneyFmt(net0) + '</b>，处置损益 = 处置收入 − 清理费用 − ' + moneyFmt(net0) + '。实际按处置日所在月重算。</p>';
+    var mask = modal({
+      eyebrow: '资产处置', title: '处置 · ' + FB.assetLabel(a),
+      sub: '生成处置损益并停提折旧，可在资产卡片里撤销',
+      body: body,
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="dpOk">确认处置</button>'
+    });
+    $('#dpOk', mask).addEventListener('click', function () {
+      var res = FB.disposeAsset(id, {
+        date: $('#dpDate', mask).value,
+        income: parseFloat($('#dpIncome', mask).value) || 0,
+        fee: parseFloat($('#dpFee', mask).value) || 0,
+        remark: $('#dpRemark', mask).value
+      });
+      if (res.error) { toast(res.error, 'warn'); return; }
+      closeModal(mask);
+      toast('已处置：净值 ' + moneyFmt(res.net) + '，' +
+        (res.gain >= 0 ? '处置利得 ' : '处置损失 ') + moneyFmt(Math.abs(res.gain)) +
+        '（进营业外' + (res.gain >= 0 ? '收入' : '支出') + '）', 'ok');
+      FB.reload(); render();
     });
   }
 
@@ -4428,6 +4624,7 @@
     if (!t) return;
     if ($('#content') && $('#content').contains(t)) return; // 内容区已单独处理
     var act = t.getAttribute('data-act');
+    var id = t.getAttribute('data-id');
     switch (act) {
       case 'month-prev': {
         var i = U.mIdx(ST.month);
@@ -4453,6 +4650,14 @@
       case 'wizard': openWizard(); break;
       case 'monthEnd': openMonthEnd(); break;
       case 'modules': openModules(); break;
+      case 'nav': document.body.classList.contains('nav-open') ? closeNav() : openNav(); break;
+      case 'assetCard': openAssetCard(id); break;
+      case 'dispose': openDispose(id); break;
+      case 'undispose': (function () {
+        var u = FB.undispose(id);
+        toast(u ? '已撤销处置' : '没有找到处置记录', u ? 'ok' : 'warn');
+        FB.reload(); render();
+      })(); break;
       case 'guide': openGuide(0); break;
       case 'guideOff': FB.setSettings({ guideSeen: true }); render(); break;
       case 'initBook': openInit(); break;

@@ -343,6 +343,17 @@ input[type=checkbox]{
 .icon-btn:hover{background:var(--green-100);color:var(--green-600)}
 .icon-btn.danger:hover{background:var(--red-100);color:var(--red)}
 .icon-btn:disabled{opacity:.3;cursor:not-allowed}
+/* v16：手机端侧栏入口。桌面端侧栏常驻，按钮隐藏；≤920px 侧栏变抽屉，按钮出现。 */
+.nav-toggle{
+  display:none;width:38px;height:38px;flex:0 0 auto;margin-top:2px;
+  border:1px solid var(--line);border-radius:10px;background:var(--card);
+  flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  transition:.15s;
+}
+.nav-toggle span{display:block;width:16px;height:1.6px;border-radius:2px;background:var(--ink-2)}
+.nav-toggle:hover{background:var(--green-100);border-color:#cbe8d8}
+.nav-toggle:active{transform:scale(.96)}
+body.nav-open .nav-toggle{background:var(--green-100);border-color:#cbe8d8}
 .status{
   display:inline-block;padding:2px 8px;border-radius:11px;font-size:11px;font-weight:500;
   background:var(--green-100);color:#1c7d59;
@@ -561,6 +572,24 @@ select.inp{cursor:pointer;appearance:none;background-image:url("data:image/svg+x
 .toast-dot{width:6px;height:6px;border-radius:50%;background:#3fbd85;flex:0 0 6px}
 .toast.err{background:#6e241f}
 .toast.err .toast-dot{background:#f2a49b}
+/* v16：提示条上的「撤销」按钮。.toasts 整体 pointer-events:none，按钮单独放行 */
+.toast-act{
+  margin-left:6px;padding:2px 9px;border-radius:6px;font-size:12px;
+  background:rgba(255,255,255,.16);color:#eaf5ef;pointer-events:auto;transition:.15s;
+}
+.toast-act:hover{background:rgba(255,255,255,.3)}
+/* v16：模块开关的一键预设 */
+.mod-presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 10px}
+.mod-presets-label{font-size:12px;color:var(--ink-3);margin-right:2px}
+.mod-preset{padding:3px 10px}
+/* v16：资产卡片的迷你明细表 */
+table.mini{width:100%;border-collapse:collapse;font-size:12px}
+table.mini td{padding:4px 6px;border-bottom:1px solid var(--line)}
+table.mini td.num{text-align:right;font-variant-numeric:tabular-nums}
+.empty-cell{color:var(--ink-3);text-align:center;padding:10px}
+/* v16：全局搜索里提示「有停用模块被隐藏」 */
+.gs-hidden{margin:0 0 10px;padding:7px 10px;border-radius:8px;background:rgba(180,140,30,.09);color:var(--ink-2);font-size:12px;line-height:1.5}
+.gs-hidden code{font-size:11px;padding:1px 5px;border-radius:4px;background:rgba(0,0,0,.05)}
 @keyframes toastIn{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
 @keyframes toastOut{to{opacity:0;transform:translateY(-4px)}}
 
@@ -575,6 +604,14 @@ body.modal-open{overflow:hidden}
   .flow-node{flex-basis:calc(25% - 4px)}
 }
 @media (max-width:920px){
+  /* 抽屉打开时 ☰ 要在抽屉之上，否则点不到；顺带变成 ✕ */
+  .nav-toggle{display:flex;position:relative;z-index:80}
+  .nav-toggle span{transition:transform .2s,opacity .2s}
+  body.nav-open .nav-toggle span:nth-child(1){transform:translateY(6px) rotate(45deg)}
+  body.nav-open .nav-toggle span:nth-child(2){opacity:0}
+  body.nav-open .nav-toggle span:nth-child(3){transform:translateY(-6px) rotate(-45deg)}
+  .topbar{gap:12px}
+  .topbar-left{min-width:0;flex:1 1 auto}
   .sidebar{
     position:fixed;left:0;top:0;z-index:70;transform:translateX(-100%);
     transition:transform .22s;width:250px;box-shadow:0 0 40px rgba(0,0,0,.3);

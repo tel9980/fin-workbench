@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 15;                  // v15：折旧生命周期（购入前不计提/漏提补提/关账拦截/处置停提）+ 费用归属与模块开关；纯增量可选字段
+  var VERSION = 16;                  // v16：资产名称/处置损益/折旧表/模块预设/手机侧栏；新增字段全部可选，旧库无损升级
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -137,7 +137,6 @@ window.FB = (function () {
       { k: 'status', label: '状态', type: 'select', show: 1, req: 0, width: '92px' }
     ];
   }
-  function F(o) { return Object.assign({ show: 0, req: 0 }, o); }
 
   var MODULES = [
     {
@@ -258,6 +257,7 @@ window.FB = (function () {
       structTitle: '当月结构分析', structSub: '按资产类别汇总净值', structField: 'category',
       trendMode: 'sum',
       fields: [
+        { k: 'assetName', label: '资产名称', type: 'text', show: 1, req: 0 },
         { k: 'category', label: '资产类别', type: 'select', show: 0, req: 0, options: ['房屋建筑物', '机器设备', '办公设备', '运输工具', '电子设备'] },
         { k: 'original', label: '资产原值', type: 'money', show: 0, req: 0 },
         { k: 'dep', label: '累计折旧', type: 'money', show: 0, req: 0 },
@@ -367,6 +367,19 @@ window.FB = (function () {
   };
 
   /* ---------- 种子配置 ---------- */
+  // v16：资产名称词池。以前 asset 记录的 title 存的是业务事项（设备购置/月度折旧计提），
+  // 折旧记录标题就成了「折旧计提 · 月度折旧计提」，固定资产台账也没法按设备看。
+  var ASSET_NAMES = {
+    '房屋建筑物': ['厂房主体', '办公楼', '成品仓库'],
+    '机器设备': ['数控车床', '注塑机', '冲压线', '空压机组'],
+    '办公设备': ['办公家具', '会议系统', '复印机'],
+    '运输工具': ['厢式货车', '商务车', '叉车'],
+    '电子设备': ['服务器', '笔记本', '网络设备']
+  };
+  function assetLabel(a) {
+    if (!a) return '资产';
+    return String(a.assetName || a.title || '资产');
+  }
   var SEASON = [0.90, 0.92, 0.96, 1.00, 1.02, 1.04, 1.06, 1.04, 1.00, 1.02, 1.05, 1.10];
 
   var SEED = {
@@ -506,9 +519,9 @@ window.FB = (function () {
       { date: '2026-08-01', title: '资本预算执行', party: '运营中心', dim: '资本预算', amount: 81600, status: '已完成', budgetAmt: 90000, actualAmt: 81600, owner: '运营中心' }
     ],
     asset: [
-      { date: '2026-08-06', title: '生产设备购置', party: '生产中心', dim: '机器设备', amount: 86000, status: '已完成', category: '机器设备', original: 86000, dep: 0, life: 10 },
-      { date: '2026-08-25', title: '月度折旧计提', party: '运营中心', dim: '办公设备', amount: 42800, status: '已完成', category: '办公设备', original: 0, dep: 42800, life: 5 },
-      { date: '2026-08-28', title: '运输车辆折旧', party: '运营中心', dim: '运输工具', amount: 18600, status: '处理中', category: '运输工具', original: 0, dep: 18600, life: 8 }
+      { date: '2026-08-06', title: '生产设备购置', party: '生产中心', dim: '机器设备', amount: 86000, status: '已完成', category: '机器设备', assetName: '数控车床', original: 86000, dep: 0, life: 10 },
+      { date: '2026-08-25', title: '月度折旧计提', party: '运营中心', dim: '办公设备', amount: 42800, status: '已完成', category: '办公设备', assetName: '办公家具', original: 0, dep: 42800, life: 5 },
+      { date: '2026-08-28', title: '运输车辆折旧', party: '运营中心', dim: '运输工具', amount: 18600, status: '处理中', category: '运输工具', assetName: '厢式货车', original: 0, dep: 18600, life: 8 }
     ],
     tax: [
       { date: '2026-08-10', title: '增值税申报', party: '税务中心', dim: '增值税', amount: 126800, status: '已完成', taxType: '增值税', taxAmt: 126800, paid: 126800, taxRate: 0.06 },
@@ -727,6 +740,8 @@ window.FB = (function () {
           rec.life = [20, 10, 5, 8, 3][catIndex(rec.category)];
           rec.original = rec.dim === '月度折旧计提' ? 0 : rec.amount;
           rec.dep = rec.dim === '月度折旧计提' ? rec.amount : 0;
+          var np = ASSET_NAMES[rec.category] || ['资产'];
+          rec.assetName = np[Math.floor(R() * np.length)];
           break;
         }
         case 'tax': {
@@ -771,24 +786,6 @@ window.FB = (function () {
 
   function catIndex(c) {
     return ['房屋建筑物', '机器设备', '办公设备', '运输工具', '电子设备'].indexOf(c);
-  }
-
-  /* 余额序列（应收 / 应付 / 资金 / 银行） */
-  function seedBalance(kind, target, monthsCount, vol) {
-    var rnd = rng(hash(kind + 'bal'));
-    var arr = {}, v = target * 0.86;
-    for (var i = 0; i < monthsCount; i++) {
-      v = v * (1 + (rnd() - 0.42) * vol);
-      v = Math.max(target * 0.55, Math.min(target * 1.15, v));
-      arr[MONTHS[i]] = Math.round(v / 100) * 100;
-    }
-    // 最后一个月钉到目标值
-    arr[MONTHS[monthsCount - 1]] = target;
-    // 向前平滑，避免末月跳变
-    for (var j = monthsCount - 2; j >= 0; j--) {
-      arr[MONTHS[j]] = Math.round((arr[MONTHS[j]] * 0.5 + arr[MONTHS[j + 1]] * 0.5) / 100) * 100;
-    }
-    return arr;
   }
 
   /* ---------- 初始库 ---------- */
@@ -1500,6 +1497,10 @@ window.FB = (function () {
       // v14→v15：折旧生命周期字段（资产状态 / 处置日期 / 费用归属）与模块开关 modulesOff，
       // 全部为纯增量：老资产没有这些字段时按「正常、未处置、计入管理费用」处理。
       d.version = 15;
+    }
+    if (from < 16) {
+      // v16：新增可选字段（assetName / disposal* / depRun / modulesOff），无需改数据，只抬版本号
+      d.version = 16;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -2646,8 +2647,9 @@ window.FB = (function () {
     if (k === 'collect' || k === 'income') syncCollected(String(rec.date || '').slice(0, 7));
     if (!opt.noUndo) pushUndo({ type: 'create', mod: k, rec: Object.assign({}, rec), label: '新增「' + (rec.title || rec.id) + '」' });
     if (!opt.silent) logAudit('create', k, rec);
-    rebuildMonths();
-    save();
+    // v16：批量场景（如一次补提几百条折旧）逐条重建+落盘会把 500 条拖到秒级，
+    // 交给调用方在最后统一 rebuild/save；单条写入仍走原路径。
+    if (!opt.batch) { rebuildMonths(); save(); }
     return rec;
   }
   function updateRecord(k, id, patch) {
@@ -2833,6 +2835,25 @@ window.FB = (function () {
   function enabledModules() {
     return mods().filter(function (m) { return moduleEnabled(m.k); });
   }
+  // v16：模块预设。小公司不想一上来面对 15 个模块，按业务形态一键配。
+  var MODULE_PRESETS = [
+    { k: 'small', name: '小账套', sub: '收入 + 支出 + 资金', mods: ['income', 'expense', 'fund'] },
+    { k: 'trade', name: '贸易 / 商贸', sub: '应收应付、开票、回款', mods: ['income', 'receivable', 'collect', 'payable', 'invoice', 'expense', 'fund'] },
+    { k: 'mfg', name: '制造 / 全流程', sub: '含成本、预算、固定资产', mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'cost', 'budget', 'asset', 'payroll', 'tax'] },
+    { k: 'all', name: '全部打开', sub: '15 个模块全显示', mods: null },
+    { k: 'none', name: '全部关闭', sub: '只留总览', mods: [] }
+  ];
+  function applyModulePreset(key) {
+    var p = MODULE_PRESETS.filter(function (x) { return x.k === key; })[0];
+    if (!p) return null;
+    var keep = p.mods || mods().map(function (m) { return m.k; });
+    var off = mods().filter(function (m) { return keep.indexOf(m.k) < 0; }).map(function (m) { return m.k; });
+    if (!db.settings) db.settings = {};
+    db.settings.modulesOff = off;
+    logAudit('modulePreset', key, null, { on: keep.length, off: off.length });
+    save(true);
+    return { key: key, on: keep.length, off: off.length };
+  }
 
   function navList() {
     return db.navOrder.filter(moduleEnabled).map(function (k) { return { k: k, name: moduleName(k), badge: MODMAP[k].badge }; });
@@ -2965,14 +2986,19 @@ window.FB = (function () {
     // 营业利润 = 毛利 − 期间费用 − 职工薪酬 − 税金及附加 + 投资收益
     var opProfit = r2(grossProfit - periodExpense - payroll - taxSurcharge + inc.invest);
     // 利润总额 = 营业利润 + 营业外收入 − 营业外支出
-    var profitTotal = r2(opProfit + inc.nonOp - eb.nonOpOut);
+    // v16：资产处置损益并进营业外收支。注意不能塞进 incomeSplit —— 那里被 rev 用「收入合计 − 投资收益 − 营业外收入」
+    // 反推营业收入，塞进去会把处置利得当成负的营业收入。
+    var dsp = disposalSplit(month);
+    var nonOpIn = r2(inc.nonOp + dsp.gain);
+    var nonOpOut = r2(eb.nonOpOut + dsp.loss);
+    var profitTotal = r2(opProfit + nonOpIn - nonOpOut);
     var netProfit = r2(profitTotal - incomeTax);
     var rate = (db.reports && db.reports.taxRate) || 0.25;
     return {
       rev: rev, cost: r2(cost), expense: periodExpense, payroll: r2(payroll),
       taxSurcharge: r2(taxSurcharge), rate: rate,
       sell: eb.sell, admin: eb.admin, rd: eb.rd, fin: eb.fin,
-      investIncome: inc.invest, nonOpIn: inc.nonOp, nonOpOut: eb.nonOpOut,
+      investIncome: inc.invest, nonOpIn: nonOpIn, nonOpOut: nonOpOut,
       vat: tx.vat, iit: tx.iit, taxOther: tx.other,
       grossProfit: grossProfit, opProfit: opProfit, profitTotal: profitTotal,
       incomeTax: r2(incomeTax), netProfit: netProfit
@@ -3365,7 +3391,6 @@ window.FB = (function () {
       })) anyRec = true;
     });
     // 承前余额：本月无业务取上月（或最近有值月）余额
-    function carryOf(kind) { return balanceOf(kind, month); }
     function prevBalOf(kind) {
       var i = mIdx(month) - 1;
       if (i < 0) return (db.opening || {})[kind === 'fund' ? 'cash' : kind] || 0;
@@ -3539,7 +3564,8 @@ window.FB = (function () {
 
     // 21. 间接法核对：经营活动现金净额 ≈ 净利润 + 折旧 - 应收增加 + 应付增加 + 应交税费增加
     //     这是现金流量表「补充资料（间接法）」的标准勾稽，差额能直接看出损益与现金脱钩多少
-    var depM = r2(sum(monthly('asset', month), function (r) { return r.dep || 0; }));
+    // v16：处置记录的 dep 是「冲回累计折旧」的负数，不是当期折旧费用，不能加回净利润
+    var depM = r2(sum(monthly('asset', month), function (r) { return r.source === 'disposal' ? 0 : (r.dep || 0); }));
     var dAR = r2(recvBal - prevBalOf('receivable'));
     var dAP = r2(payBal - prevBalOf('payable'));
     var taxBal = balanceOf('tax', month);
@@ -3570,6 +3596,28 @@ window.FB = (function () {
       '典型场景：直接删了收入单但没删自动流水，或手工改了流水金额',
       '到「资金管理」按来源筛选这几条流水，删掉或重新保存对应单据即可自动重算',
       'fail');
+
+    // 23. 资产处置自洽（v16）：净值冲回要对得上，处置损益要算得对，处置后不能再计提
+    var badDisposal = [], badDepAfter = [];
+    (db.records.asset || []).forEach(function (r) {
+      if (r.source !== 'disposal' || !live(r)) return;
+      var a = (db.records.asset || []).filter(function (x) { return x.id === r.assetId; })[0];
+      var dm = String(r.date || '').slice(0, 7);
+      if (!a) { badDisposal.push(r.id); return; }
+      var orig = round2(+a.original || 0);
+      if (Math.abs(round2(-(+r.original || 0)) - orig) > 0.01) badDisposal.push(r.id);
+      var acc = assetAccum(r.assetId, dm);
+      if (Math.abs(round2(+r.disposalNet || 0) - round2(orig - acc)) > 0.01) badDisposal.push(r.id);
+      if (Math.abs(round2(+r.disposalGain || 0) - round2((+r.disposalIncome || 0) - (+r.disposalFee || 0) - (+r.disposalNet || 0))) > 0.01) badDisposal.push(r.id);
+      (db.records.asset || []).forEach(function (d) {
+        if (d.source === 'depreciation' && d.assetId === r.assetId && String(d.depMonth || '') > dm) badDepAfter.push(d.id);
+      });
+    });
+    add('23', '资产处置：净值冲回与处置损益自洽，处置后不再计提',
+      0, r2(badDisposal.length + badDepAfter.length), 0.005,
+      '有 ' + badDisposal.length + ' 条处置记录的原值/净值/损益对不上，' + badDepAfter.length + ' 条计提发生在处置之后。' +
+      '常见原因：先提了折旧再改处置日期，或手工改过处置记录的金额',
+      '先「撤销处置」再重新处置；或删掉处置日期之后的计提记录', 'fail');
 
     return {
       month: month, ok: issues.length === 0, items: items, issues: issues, warns: warns,
@@ -4131,7 +4179,7 @@ window.FB = (function () {
   }
   function depreciationPlan(assetId, month) {
     var a = (db.records.asset || []).filter(function (r) { return r.id === assetId; })[0];
-    if (!a || !live(a) || a.source === 'depreciation') return null;
+    if (!a || !live(a) || a.source === 'depreciation' || a.source === 'disposal') return null;
     if (!depActive(a, month)) return null;
     var orig = round2(+a.original || 0);
     var life = +a.life || 0;
@@ -4150,7 +4198,7 @@ window.FB = (function () {
     var amt = round2(Math.min(monthlyAmt, remain));
     if (amt <= 0) return null;
     return {
-      assetId: a.id, title: a.title || '', month: month, original: orig,
+      assetId: a.id, title: assetLabel(a), month: month, original: orig,
       depBefore: depBefore, life: life, monthly: monthlyAmt,
       amount: amt, remainAfter: round2(remain - amt),
       startMonth: depStartMonth(a), budgetItem: a.budgetItem || '管理费用'
@@ -4165,7 +4213,7 @@ window.FB = (function () {
   function depreciationPending(month) {
     var rows = [];
     (db.records.asset || []).forEach(function (a) {
-      if (!live(a) || a.source === 'depreciation') return;
+      if (!live(a) || a.source === 'depreciation' || a.source === 'disposal') return;
       if (!depActive(a, month)) return;
       var start = depStartMonth(a) || month;
       if (start > month) return;
@@ -4177,7 +4225,7 @@ window.FB = (function () {
       if (!months.length) return;
       var p = depreciationPlan(a.id, months[0]);
       rows.push({
-        assetId: a.id, title: a.title || '', months: months, pending: months.length,
+        assetId: a.id, title: assetLabel(a), months: months, pending: months.length,
         amount: p ? round2(p.monthly * months.length) : 0
       });
     });
@@ -4192,7 +4240,7 @@ window.FB = (function () {
     }
     var done = [], skipped = [], created = [], closedSkipped = 0;
     (db.records.asset || []).slice().forEach(function (a) {
-      if (!live(a) || a.source === 'depreciation') return;
+      if (!live(a) || a.source === 'depreciation' || a.source === 'disposal') return;
       if (!depActive(a, month)) { skipped.push(a.id); return; }
       var start = depStartMonth(a) || month;
       if (start > month) { skipped.push(a.id); return; }
@@ -4203,10 +4251,11 @@ window.FB = (function () {
         var p = depreciationPlan(a.id, cur);
         if (!p) break;                       // 已提满 / 已处置，后续月份也不用再提
         var depRec = addRecord('asset', {
-          date: cur + '-28', title: '折旧计提 · ' + p.title, category: a.category || '',
-          original: 0, dep: p.amount, life: a.life || 0, status: '已完成',
-          source: 'depreciation', assetId: a.id, depMonth: cur, depRun: month
-        }, { noUndo: true, silent: true });
+          // v16：只写这条记录真正需要的字段。以前带上 original:0 / life / status，
+          // 单条 265 字节，500 条多占 30% 空间，列表里还多出几列空值。
+          date: cur + '-28', title: '折旧 · ' + assetLabel(a), category: a.category || '',
+          dep: p.amount, source: 'depreciation', assetId: a.id, depMonth: cur, depRun: month
+        }, { noUndo: true, silent: true, batch: true });
         if (!depRec) break;
         // 不回写母资产的 dep：本系统 asset 模块每条记录独立计原值/折旧，
         // 累计折旧由所有 source='depreciation' 记录的 dep 求和得出（见 depreciationPlan）。
@@ -4241,6 +4290,109 @@ window.FB = (function () {
     logAudit('depreciationUndo', 'asset', null, { month: month, count: created.length });
     rebuildMonths(); rebuildAllSeries(); save(true);
     return { month: month, removed: created.length };
+  }
+
+  /* ---------- v16：资产处置 ----------
+     以前「处置」只是一个状态标签：卖掉的设备照样计提，处置损益也没人算。
+     现在一次处置做三件事：
+       1) 生成处置记录（source='disposal'）：原值/累计折旧按负数冲回资产负债表；
+          处置收入 − 清理费用 − 账面净值 = 处置损益；
+       2) 处置当月照提（先把当月折旧补上再算净值），次月起停提；
+       3) 处置损益进利润表「营业外收支」——利得进营业外收入，损失进营业外支出。
+     卖设备的钱通常走银行，不在资金台账自动生成，避免和手工流水重复计。 */
+  function assetAccum(assetId, uptoMonth) {
+    var s2 = 0;
+    (db.records.asset || []).forEach(function (r) {
+      if (r.source === 'depreciation' && r.assetId === assetId && live(r) && String(r.depMonth || '') <= uptoMonth) s2 += (+r.dep || 0);
+    });
+    return round2(s2);
+  }
+  function disposalOf(assetId) {
+    return (db.records.asset || []).filter(function (r) { return r.source === 'disposal' && r.assetId === assetId; })[0] || null;
+  }
+  function disposeAsset(assetId, opt) {
+    opt = opt || {};
+    var a = (db.records.asset || []).filter(function (r) { return r.id === assetId; })[0];
+    if (!a) return { error: '资产不存在' };
+    if (a.source === 'depreciation' || a.source === 'disposal') return { error: '请选择资产原始记录，不要选折旧或处置记录' };
+    if (disposalOf(assetId)) return { error: '该资产已处置过，先撤销原处置' };
+    var orig = round2(+a.original || 0);
+    if (orig <= 0) return { error: '资产原值为 0，无法计算处置损益' };
+    var date = String(opt.date || '').slice(0, 10) || (((db.ui && db.ui.month) ? db.ui.month : DATA_END) + '-28');
+    var month = date.slice(0, 7);
+    if (isClosed(month)) return { error: '处置日期所在月份已关账，请先取消关账' };
+    // 处置当月照提：当月还没提的话先补上，否则净值会多算一个月折旧
+    var pend = depreciationPlan(assetId, month);
+    if (pend && pend.amount > 0) {
+      addRecord('asset', {
+        date: month + '-28', title: '折旧 · ' + assetLabel(a), category: a.category || '',
+        dep: pend.amount, source: 'depreciation', assetId: assetId, depMonth: month, depRun: 'dispose'
+      }, { noUndo: true, silent: true, batch: true });
+    }
+    var acc = assetAccum(assetId, month);
+    var net = round2(Math.max(0, orig - acc));
+    var income = round2(+opt.income || 0);
+    var fee = round2(+opt.fee || 0);
+    var gain = round2(income - fee - net);
+    var rec = addRecord('asset', {
+      date: date, title: '处置 · ' + assetLabel(a), amount: income,
+      original: round2(-orig), dep: round2(-acc),
+      source: 'disposal', assetId: assetId,
+      disposalIncome: income, disposalFee: fee, disposalNet: net, disposalGain: gain,
+      remark: opt.remark || ''
+    }, { batch: true });
+    updateRecordRaw('asset', assetId, Object.assign({}, a, { assetState: '已处置', disposedAt: date }));
+    rebuildMonths(); rebuildAllSeries(); save(true);
+    logAudit('dispose', 'asset', assetId, { net: net, gain: gain });
+    return { rec: rec, net: net, acc: acc, income: income, fee: fee, gain: gain, date: date };
+  }
+  function undispose(assetId) {
+    var d = disposalOf(assetId);
+    if (!d) return null;
+    db.records.asset = (db.records.asset || []).filter(function (r) { return r.id !== d.id; });
+    var a = (db.records.asset || []).filter(function (r) { return r.id === assetId; })[0];
+    if (a) updateRecordRaw('asset', assetId, Object.assign({}, a, { assetState: '正常', disposedAt: '' }));
+    rebuildMonths(); rebuildAllSeries(); save(true);
+    logAudit('undispose', 'asset', assetId, {});
+    return { assetId: assetId, removed: d.id };
+  }
+  // 处置损益按月份汇总：利得进营业外收入，损失进营业外支出
+  function disposalSplit(month) {
+    var gain = 0, loss = 0;
+    (db.records.asset || []).forEach(function (r) {
+      if (!live(r) || r.source !== 'disposal') return;
+      if (String(r.date || '').slice(0, 7) !== month) return;
+      var g = +r.disposalGain || 0;
+      if (g > 0) gain += g; else loss += -g;
+    });
+    return { gain: round2(gain), loss: round2(loss) };
+  }
+
+  // v16：折旧计划表 —— 每台资产在本月的月折旧、已提累计、净值、剩余月数、状态
+  function depreciationSchedule(month) {
+    month = month || DATA_END;
+    var out = [];
+    (db.records.asset || []).forEach(function (a) {
+      if (!live(a) || a.source === 'depreciation' || a.source === 'disposal') return;
+      var orig = round2(+a.original || 0);
+      if (orig <= 0) return;
+      var life = +a.life || 0;
+      var acc = assetAccum(a.id, month);
+      var p = depreciationPlan(a.id, month);
+      var monthly = p ? p.monthly : (life > 0 ? round2(orig / (life * 12)) : 0);
+      var net = round2(Math.max(0, orig - acc));
+      var disp = disposalOf(a.id);
+      out.push({
+        assetId: a.id, name: assetLabel(a), category: a.category || '',
+        original: orig, life: life, monthly: monthly, acc: acc, net: net,
+        remainMonths: monthly > 0 ? Math.ceil(net / monthly) : 0,
+        done: depreciationDone(a.id, month),
+        plan: p ? p.amount : 0,
+        state: disp ? '已处置' : (a.assetState || '正常'),
+        disposedAt: a.disposedAt || (disp ? disp.date : '')
+      });
+    });
+    return out;
   }
 
   /* ---------- 模块联动三：报销付款 → 资金流出 ----------
@@ -4767,10 +4919,6 @@ window.FB = (function () {
   /* ---------- 现金预测推算（v7） ----------
      不再手填：把「截至本月仍未结的应收/应付」按到期日排进未来 N 天，
      再把工资（下月 10 日）与税金（下月 15 日）按上月实际数估进去。 */
-  function horizonDays(h) {
-    var m = String(h || '').match(/(\d+)/);
-    return m ? +m[1] : 30;
-  }
   function cashForecast(month, days) {
     var m = month || latestMonth();
     var idx = mIdx(m);
@@ -4851,11 +4999,13 @@ window.FB = (function () {
   function searchAll(q, limit) {
     var raw = String(q || '').trim();
     if (!raw) return { q: '', rows: [], total: 0, mods: [] };
-    var words = [], mods = {}, minA = null, maxA = null;
+    var words = [], mods = {}, minA = null, maxA = null, allMods = false;
     raw.split(/\s+/).forEach(function (w) {
       if (!w) return;
       if (w.charAt(0) === '@') {
         var nm = w.slice(1);
+        // v16：@全部 临时放开「已停用模块」——关掉税务模块后仍想搜历史单据时用
+        if (nm === '全部' || nm === '所有' || nm === 'all') { allMods = true; return; }
         var hit = MODULES.filter(function (m) {
           return m.k !== 'overview' && (m.k === nm || m.name.indexOf(nm) >= 0 || m.badge === nm);
         });
@@ -4874,6 +5024,12 @@ window.FB = (function () {
     var out = [];
     var only = Object.keys(mods);
     var ks = only.length ? only : Object.keys(db.records || {});
+    // v16：停用的模块默认不参与搜索 —— 以前关掉「税务管理」再搜「增值税」还能搜到，
+    // 点进去侧栏却没有这一项，人会以为页面坏了。要翻历史单据就写 @全部。
+    var hiddenMods = 0;
+    if (!allMods) {
+      ks = ks.filter(function (k) { if (moduleEnabled(k)) return true; hiddenMods++; return false; });
+    }
     ks.forEach(function (k) {
       (db.records[k] || []).forEach(function (r) {
         if (minA != null || maxA != null) {
@@ -4892,7 +5048,7 @@ window.FB = (function () {
     out.sort(function (a, b) { return String(b.rec.date || '').localeCompare(String(a.rec.date || '')); });
     var total = out.length;
     var lim = limit || 120;
-    return { q: raw, rows: out.slice(0, lim), total: total, mods: only };
+    return { q: raw, rows: out.slice(0, lim), total: total, mods: only, allMods: allMods, hiddenMods: hiddenMods };
   }
 
   /* ---------- 单据追溯（v7） ----------
@@ -4950,10 +5106,6 @@ window.FB = (function () {
     return String(s == null ? '' : s).replace(/[\s\u3000]+/g, '').trim();
   }
   var PARTY_FIELDS = ['party', 'supplier', 'customer', 'applicant'];
-  function partyFieldOf(r) {
-    for (var i = 0; i < PARTY_FIELDS.length; i++) if (r[PARTY_FIELDS[i]]) return PARTY_FIELDS[i];
-    return 'party';
-  }
   // 只有这些模块的「往来单位」是真客户/供应商；资金台账的 party 是账户名、薪酬的是部门
   // 只收真正的客户/供应商：bankrec 的 party 是银行账户、asset/cost/expense 的是部门
   var PARTY_MODS = { income: 1, receivable: 1, collect: 1, payable: 1, invoice: 1, verify: 1 };
@@ -5546,6 +5698,8 @@ window.FB = (function () {
     dims: dims, addDim: addDim, removeDim: removeDim,
     settings: function () { return db.settings; }, setSettings: setSettings, setNavName: setNavName,
     moduleEnabled: moduleEnabled, setModuleEnabled: setModuleEnabled, enabledModules: enabledModules, disabledModules: disabledModules,
+    depreciationSchedule: depreciationSchedule, disposeAsset: disposeAsset, undispose: undispose, disposalOf: disposalOf, assetAccum: assetAccum, disposalSplit: disposalSplit, assetLabel: assetLabel,
+    modulePresets: function () { return MODULE_PRESETS.map(function (p) { return { k: p.k, name: p.name, sub: p.sub }; }); }, applyModulePreset: applyModulePreset,
     exportData: exportData, importData: importData, resetAll: resetAll, resetModule: resetModule,
     budgets: function () { return db.budgets; },
     // v3 新增
@@ -5583,6 +5737,7 @@ window.FB = (function () {
     // v14 新增：损益补齐 / 折旧计提
     pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll, linkPnlMany: linkPnlMany,
     depreciationPlan: depreciationPlan, depreciationDone: depreciationDone, depreciationPending: depreciationPending,
+    depStartMonth: depStartMonth, depActive: depActive,
     runDepreciation: runDepreciation, undoDepreciation: undoDepreciation,
     // v3.1 新增：收款自动冲销应收
     autoSettle: autoSettleOn, setAutoSettle: setAutoSettle,

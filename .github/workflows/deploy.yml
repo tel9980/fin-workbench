@@ -35,6 +35,7 @@ jobs:
         run: |
           node tools/unit.js
           node tools/shareholder-test.js
+          node tools/lint-dead.js --strict
 
       - name: 构建单文件
         if: env.CF_TOKEN != ''
