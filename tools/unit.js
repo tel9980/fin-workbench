@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 22);
+eq('版本号', FB.version, 23);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 22', FB.db.version, 22);
+  eq('迁移后数据版本 = 23', FB.db.version, 23);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1093,6 +1093,83 @@ group('v22 · 今日待办 / 操作历史 / 勾稽缓存');
   var cb = FB.recentCombos('expense', 3);
   ok('常用组合带出下拉项', cb.some(function (c) { return c.extra && c.extra.budgetItem === '管理费用'; }));
   eq('同一组合合并计数', cb.filter(function (c) { return /打印纸/.test(c.title); })[0].count, 2);
+})();
+
+group('v23 · 重复录入提醒 / 漏录检查 / 单家对账单 / 对账差异明细（受控账套）');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v23 受控账套' });
+  FB.setOpening({ cash: 500000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 500000 });
+
+  // 1) 重复录入检查：同日期 + 同金额 + 同往来单位
+  var a1 = FB.addRecord('income', { date: '2026-01-10', title: '产品销售', customer: '甲公司', amount: 1000, dim: '产品销售收入' });
+  eq('findDuplicate：同日期同金额同客户 → 命中 1 条', FB.findDuplicate('income', { date: '2026-01-10', amount: 1000, customer: '甲公司' }).length, 1);
+  eq('findDuplicate：换个日期就不算重复', FB.findDuplicate('income', { date: '2026-01-11', amount: 1000, customer: '甲公司' }).length, 0);
+  eq('findDuplicate：换个金额不算重复', FB.findDuplicate('income', { date: '2026-01-10', amount: 1200, customer: '甲公司' }).length, 0);
+  eq('findDuplicate：换个客户不算重复', FB.findDuplicate('income', { date: '2026-01-10', amount: 1000, customer: '乙公司' }).length, 0);
+  eq('findDuplicate：编辑自己不算重复', FB.findDuplicate('income', { id: a1.id, date: '2026-01-10', amount: 1000, customer: '甲公司' }).length, 0);
+  FB.updateRecord('income', a1.id, { status: '已作废' });
+  eq('findDuplicate：作废单不算重复', FB.findDuplicate('income', { date: '2026-01-10', amount: 1000, customer: '甲公司' }).length, 0);
+  FB.updateRecord('income', a1.id, { status: '已完成' });
+
+  // 2) 漏录检查：上月有单 / 还有余额 但本月没有
+  FB.addRecord('receivable', { date: '2026-01-15', title: '一月货款', customer: '甲客户', amount: 10000, openAmt: 10000, status: '处理中' });
+  FB.addRecord('receivable', { date: '2026-01-16', title: '一月货款', customer: '乙客户', amount: 5000, openAmt: 0, status: '已完成' });
+  FB.addRecord('receivable', { date: '2026-02-05', title: '二月货款', customer: '丙客户', amount: 8000, openAmt: 8000, status: '处理中' });
+  var cov = FB.monthCoverage('2026-02');
+  var names = cov.map(function (x) { return x.party; });
+  ok('漏录检查：还有余额的甲客户被列出', names.indexOf('甲客户') >= 0);
+  ok('漏录检查：上月有单、本月没有的乙客户被列出', names.indexOf('乙客户') >= 0);
+  ok('漏录检查：本月已录的丙客户不在清单里', names.indexOf('丙客户') < 0);
+  var covA = cov.filter(function (x) { return x.party === '甲客户'; })[0];
+  eq('漏录检查：甲的余额 = 10000', covA.balance, 10000);
+  eq('漏录检查：甲的原因是还有余额', covA.why, '还有未结清余额');
+  eq('漏录检查：甲的最近单据日期', covA.lastDate, '2026-01-15');
+  var covB = cov.filter(function (x) { return x.party === '乙客户'; })[0];
+  eq('漏录检查：乙的原因是上月有单', covB.why, '上月有单，本月没有');
+  ok('漏录检查：按余额倒序', cov[0].balance >= cov[cov.length - 1].balance);
+
+  // 应付侧同样查
+  FB.addRecord('payable', { date: '2026-01-20', title: '一月采购', supplier: '某供应商', amount: 6000, openAmt: 6000, status: '处理中' });
+  var cov2 = FB.monthCoverage('2026-02').filter(function (x) { return x.kind === 'payable'; });
+  eq('漏录检查：应付侧也查得到', cov2.length, 1);
+  eq('漏录检查：应付的往来单位', cov2[0].party, '某供应商');
+
+  // 3) 待办里带出「本月未录的往来单位」
+  var todo = FB.todoSummary('2026-02');
+  var tdCov = todo.filter(function (x) { return x.k === 'coverage'; })[0];
+  ok('待办含「本月未录的往来单位」', !!tdCov);
+  eq('待办里的漏录家数 = 漏录检查条数', tdCov ? tdCov.count : 0, FB.monthCoverage('2026-02').length);
+
+  // 4) 单家对账单：arApRows 按客户过滤
+  var all = FB.arApRows('receivable', '2026-02');
+  var one = FB.arApRows('receivable', '2026-02', '甲客户');
+  eq('对账单全量 = 表头 + 3 笔', all.length, 4);
+  eq('单家对账单 = 表头 + 1 笔', one.length, 2);
+  eq('单家对账单的客户列', one[1][0], '甲客户');
+  eq('单家对账单的未收金额', one[1][5], 10000);
+  ok('没有往来单位的行被过滤掉', FB.arApRows('receivable', '2026-02', '不存在的人').length === 1);
+
+  // 5) 月度对账导入的逐客户明细
+  var rows = [
+    ['客户', '本期应收', '本期实收'],
+    ['甲客户', 10000, 8000],
+    ['乙客户', 6000, 6000],
+    ['丁客户', 4000, 5000]
+  ];
+  var r = FB.importMonthlyRecon('receivable', rows, { month: '2026-03' });
+  eq('对账导入：3 行', r.lines, 3);
+  eq('对账导入：明细也是 3 条', r.detail.length, 3);
+  eq('对账导入：应收合计 20000', r.arTotal, 20000);
+  eq('对账导入：实收合计 19000', r.cashTotal, 19000);
+  eq('对账导入：差额 1000', r.gap, 1000);
+  var dA = r.detail.filter(function (x) { return x.name === '甲客户'; })[0];
+  eq('对账明细：甲的差额 = 2000', dA.diff, 2000);
+  eq('对账明细：乙已结清', r.detail.filter(function (x) { return x.name === '乙客户'; })[0].diff, 0);
+  eq('对账明细：丁多收 1000', r.detail.filter(function (x) { return x.name === '丁客户'; })[0].diff, -1000);
+  ok('对账明细：按差额绝对值倒序', Math.abs(r.detail[0].diff) >= Math.abs(r.detail[r.detail.length - 1].diff));
+  eq('对账导入后勾稽仍通过', FB.reconcile('2026-03').failedCross, 0);
+  FB.undo();
+  eq('撤销月度对账：3 月的应收单据清零', FB.records('receivable').filter(function (x) { return String(x.date).slice(0, 7) === '2026-03'; }).length, 0);
 })();
 
 console.log('\n' + '='.repeat(46));

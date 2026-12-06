@@ -102,12 +102,19 @@
     if (!window.XLSX) throw new Error('Excel 组件加载失败');
     return window.XLSX;
   }
+  // E2（v23）：每页条数可选，0 = 全部显示；选择记在本机设置里
+  var PAGE_SIZES = [10, 20, 50, 100, 0];
+  function pageSizeInit(v) {
+    if (v === '' || v == null) return 20;
+    var n = +v;
+    return PAGE_SIZES.indexOf(n) >= 0 ? n : 20;
+  }
   var __st0 = FB.settings() || {};
   var ST = {
     mod: __st0.lastMod || 'overview',
     month: __st0.lastMonth || FB.DATA_END,
     page: 1,
-    size: 10,
+    size: pageSizeInit(__st0.pageSize),
     q: '',
     sort: { key: 'date', dir: -1 },
     sel: {},
@@ -401,7 +408,7 @@
 
   /* ---------------- 跳转 ---------------- */
   function go(k) {
-    ST.mod = k; ST.page = 1; ST.q = ''; ST.sel = {};
+    ST.mod = k; ST.page = 1; ST.q = ''; ST.sel = {}; ST.hl = null;
     // 跳进收起分组里的模块时，先把这一组展开（否则高亮项在 display:none 里，用户会以为没跳过去）
     var gk = FB.navGroupOf(k);
     if (gk && !FB.isNavOpen(gk)) { FB.setNavOpen(gk, true); renderNav(); }
@@ -764,14 +771,47 @@
     return arr;
   }
 
+  // v23：行 HTML 抽成独立函数——分页渲染、分段追加、手机卡片化都用它
+  function rowHTML(r, fs) {
+    var h = '';
+        h += '<tr data-id="' + esc(r.id) + '" class="' + (ST.sel[r.id] ? 'selected' : '') + (ST.hl === r.id ? ' hl' : '') + '">' +
+          '<td class="col-check"><input type="checkbox" class="row-check" data-id="' + esc(r.id) + '"' + (ST.sel[r.id] ? ' checked' : '') + '></td>';
+        fs.forEach(function (f) {
+          h += '<td data-k="' + f.k + '" data-label="' + esc(f.label) + '"' + (f.type === 'select' ? '' : ' title="双击编辑"') + '>' + fmtCell(f, r) + '</td>';
+        });
+        h += '<td class="col-act"><div class="row-actions">' +
+          '<button class="icon-btn" data-act="edit" data-id="' + esc(r.id) + '" title="编辑">' +
+          '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M11.3 2.4l2.3 2.3-8.4 8.4-3 .7.7-3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>' +
+          (ST.mod === 'asset' && r.source !== 'disposal'
+            ? '<button class="icon-btn" data-act="assetCard" data-id="' + esc(r.id) + '" title="资产卡片：累计折旧、净值、剩余月数">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13"><rect x="2.5" y="3.5" width="11" height="9" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 6.5h11M5 9.5h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>' : '') +
+          (ST.mod === 'asset' && r.source === 'disposal'
+            ? '<button class="icon-btn" data-act="undispose" data-id="' + esc(r.assetId) + '" title="撤销这笔处置">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 8a4 4 0 104-4H6.5M6.5 1.5L4.5 4l2 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '') +
+          (ST.mod === 'expense' ? '<button class="icon-btn" data-act="payExp" data-id="' + esc(r.id) + '" title="标记付款并生成资金流出">' +
+            '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M2.5 5.5h11v6h-11zM2.5 5.5l5.5-2 5.5 2M5.5 9h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>' : '') +
+          '<button class="icon-btn" data-act="trace" data-id="' + esc(r.id) + '" title="追溯这张单子的来龙去脉">' +
+          '<svg viewBox="0 0 16 16" width="13" height="13"><circle cx="4" cy="8" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7.2l5-2.4M5.5 8.8l5 2.4" stroke="currentColor" stroke-width="1.3"/></svg></button>' +
+          ((ST.mod === 'receivable' || ST.mod === 'payable')
+            ? '<button class="icon-btn" data-act="stmt" data-party="' + esc(FB.partyOf(r)) + '" title="导出这家的对账单（截至本月）">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 2.5h5.5L13 6v7.5H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 2.5V6h3.5M6 8.5h4M6 11h2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>' : '') +
+          '<button class="icon-btn" data-act="dup" data-id="' + esc(r.id) + '" title="复制一行">' +
+          '<svg viewBox="0 0 16 16" width="13" height="13"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 5.5v-2a1 1 0 00-1-1h-6a1 1 0 00-1 1v6a1 1 0 001 1h2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>' +
+          '<button class="icon-btn danger" data-act="del" data-id="' + esc(r.id) + '" title="删除">' +
+          '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
+          '</div></td></tr>';
+    return h;
+  }
+
   function tableHTML() {
     var k = ST.mod;
     var fs = FB.visibleFields(k);
     var rows = filteredRows();
-    var pages = Math.max(1, Math.ceil(rows.length / ST.size));
+    var per = ST.size > 0 ? ST.size : (rows.length || 1);   // 0 = 全部
+    var pages = Math.max(1, Math.ceil(rows.length / per));
     if (ST.page > pages) ST.page = pages;
-    var start = (ST.page - 1) * ST.size;
-    var view = rows.slice(start, start + ST.size);
+    var start = (ST.page - 1) * per;
+    var view = rows.slice(start, start + per);
     var allSel = view.length > 0 && view.every(function (r) { return ST.sel[r.id]; });
     var selCount = Object.keys(ST.sel).filter(function (id) { return ST.sel[id]; }).length;
 
@@ -779,7 +819,7 @@
       '<div class="table-title-wrap"><h2 class="card-title">' + U.mLabel(ST.month) + ' 基础数据明细</h2>' +
       '<span class="live-tag"><span class="live-dot"></span>实时明细</span>' +
       '<p class="card-sub">共 ' + rows.length + ' 条' + (ST.q ? '（已筛选）' : '核心记录') +
-      (rows.length > ST.size ? ' · <button class="link-btn" data-act="selAllFiltered">全选这 ' + rows.length + ' 条</button>' : '') + '</p></div>' +
+      (rows.length > per ? ' · <button class="link-btn" data-act="selAllFiltered">全选这 ' + rows.length + ' 条</button>' : '') + '</p></div>' +
       '<div class="table-tools">' +
       '<div class="search"><svg viewBox="0 0 16 16" width="13" height="13"><circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.2 10.2L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>' +
       '<input type="search" id="searchInput" placeholder="搜索业务事项、对象、维度…" value="' + esc(ST.q) + '"></div>' +
@@ -813,31 +853,16 @@
                 '<button class="btn ghost sm" data-act="copyMonth">复制上月</button>') +
         '</div></td></tr>';
     } else {
-      view.forEach(function (r) {
-        h += '<tr data-id="' + esc(r.id) + '"' + (ST.sel[r.id] ? ' class="selected"' : '') + '>' +
-          '<td class="col-check"><input type="checkbox" class="row-check" data-id="' + esc(r.id) + '"' + (ST.sel[r.id] ? ' checked' : '') + '></td>';
-        fs.forEach(function (f) {
-          h += '<td data-k="' + f.k + '"' + (f.type === 'select' ? '' : ' title="双击编辑"') + '>' + fmtCell(f, r) + '</td>';
-        });
-        h += '<td class="col-act"><div class="row-actions">' +
-          '<button class="icon-btn" data-act="edit" data-id="' + esc(r.id) + '" title="编辑">' +
-          '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M11.3 2.4l2.3 2.3-8.4 8.4-3 .7.7-3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>' +
-          (ST.mod === 'asset' && r.source !== 'disposal'
-            ? '<button class="icon-btn" data-act="assetCard" data-id="' + esc(r.id) + '" title="资产卡片：累计折旧、净值、剩余月数">' +
-              '<svg viewBox="0 0 16 16" width="13" height="13"><rect x="2.5" y="3.5" width="11" height="9" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 6.5h11M5 9.5h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>' : '') +
-          (ST.mod === 'asset' && r.source === 'disposal'
-            ? '<button class="icon-btn" data-act="undispose" data-id="' + esc(r.assetId) + '" title="撤销这笔处置">' +
-              '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 8a4 4 0 104-4H6.5M6.5 1.5L4.5 4l2 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '') +
-          (ST.mod === 'expense' ? '<button class="icon-btn" data-act="payExp" data-id="' + esc(r.id) + '" title="标记付款并生成资金流出">' +
-            '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M2.5 5.5h11v6h-11zM2.5 5.5l5.5-2 5.5 2M5.5 9h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>' : '') +
-          '<button class="icon-btn" data-act="trace" data-id="' + esc(r.id) + '" title="追溯这张单子的来龙去脉">' +
-          '<svg viewBox="0 0 16 16" width="13" height="13"><circle cx="4" cy="8" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7.2l5-2.4M5.5 8.8l5 2.4" stroke="currentColor" stroke-width="1.3"/></svg></button>' +
-          '<button class="icon-btn" data-act="dup" data-id="' + esc(r.id) + '" title="复制一行">' +
-          '<svg viewBox="0 0 16 16" width="13" height="13"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 5.5v-2a1 1 0 00-1-1h-6a1 1 0 00-1 1v6a1 1 0 001 1h2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>' +
-          '<button class="icon-btn danger" data-act="del" data-id="' + esc(r.id) + '" title="删除">' +
-          '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
-          '</div></td></tr>';
-      });
+      // v23：一次显示很多条时分段追加，先出首屏再补，避免大 innerHTML 卡一下
+      var CHUNK = 120;
+      var head = view.length > CHUNK ? view.slice(0, CHUNK) : view;
+      head.forEach(function (r) { h += rowHTML(r, fs); });
+      if (view.length > head.length) {
+        ST._chunk = { rows: view.slice(head.length), fs: fs, i: 0 };
+        h += '<tr class="chunk-sentinel"><td colspan="' + (fs.length + 2) + '">正在显示 ' + head.length + ' / ' + view.length + ' 条…</td></tr>';
+      } else {
+        ST._chunk = null;
+      }
     }
     h += '</tbody>';
     // P1-1：合计行（金额类字段求和）
@@ -850,14 +875,18 @@
       h += '<tfoot><tr><td class="col-check"></td>';
       fs.forEach(function (f, i) {
         if (i === 0) { h += '<td class="foot-label">合计</td>'; return; }
-        if (sums.hasOwnProperty(f.k)) h += '<td class="foot-num">' + moneyFmt(sums[f.k]) + '</td>';
+        if (sums.hasOwnProperty(f.k)) h += '<td class="foot-num" data-label="' + esc(f.label) + '">' + moneyFmt(sums[f.k]) + '</td>';
         else h += '<td></td>';
       });
       h += '<td class="col-act"></td></tr></tfoot>';
     }
     h += '</table></div>';
 
-    h += '<div class="pager"><div class="pager-info">第 ' + (rows.length ? start + 1 : 0) + '–' + (start + view.length) + ' 条，共 ' + rows.length + ' 条</div>' +
+    var sizeOpts = PAGE_SIZES.map(function (n) {
+      return '<option value="' + n + '"' + (n === ST.size ? ' selected' : '') + '>' + (n ? n + ' 条/页' : '全部') + '</option>';
+    }).join('');
+    h += '<div class="pager"><div class="pager-info">第 ' + (rows.length ? start + 1 : 0) + '–' + (start + view.length) + ' 条，共 ' + rows.length + ' 条' +
+      ' · <label class="pg-size-wrap">每页<select class="pg-size" id="pageSize" aria-label="每页显示条数">' + sizeOpts + '</select></label></div>' +
       '<div class="pager-btns">' +
       '<button class="pg" data-act="page-prev"' + (ST.page <= 1 ? ' disabled' : '') + '>上一页</button>';
     var from = Math.max(1, ST.page - 2), to = Math.min(pages, from + 4);
@@ -1193,6 +1222,48 @@
     if (ST.mod !== 'overview') bindTable();
   }
 
+  // v23：行勾选绑定（分段追加的新行也要能勾）
+  function bindRowChecks(scope) {
+    $$('.row-check', scope).forEach(function (cb) {
+      if (cb._rcBound) return;
+      cb._rcBound = 1;
+      cb.addEventListener('change', function () {
+        ST.sel[cb.getAttribute('data-id')] = cb.checked;
+        var tr = cb.closest('tr');
+        if (tr) tr.classList.toggle('selected', cb.checked);
+      });
+    });
+  }
+
+  // v23：表格分段追加——一次显示上百条时先出首屏，剩下的每帧补 120 条
+  function drainChunks() {
+    var job = ST._chunk;
+    if (!job) return;
+    var tbody = $('#tableCard tbody');
+    if (!tbody) { ST._chunk = null; return; }
+    if (job.i >= job.rows.length) {
+      ST._chunk = null;
+      var sen = tbody.querySelector('.chunk-sentinel');
+      if (sen && sen.parentNode) sen.parentNode.removeChild(sen);
+      return;
+    }
+    var batch = job.rows.slice(job.i, job.i + 120);
+    var html = '';
+    batch.forEach(function (r) { html += rowHTML(r, job.fs); });
+    var sentinel = tbody.querySelector('.chunk-sentinel');
+    if (sentinel) sentinel.insertAdjacentHTML('beforebegin', html);
+    else tbody.insertAdjacentHTML('beforeend', html);
+    job.i += batch.length;
+    bindRowChecks(tbody);
+    if (job.i >= job.rows.length) {
+      var sen2 = tbody.querySelector('.chunk-sentinel');
+      if (sen2 && sen2.parentNode) sen2.parentNode.removeChild(sen2);
+      ST._chunk = null;
+      return;
+    }
+    requestAnimationFrame(drainChunks);
+  }
+
   function bindTable() {
     var card = $('#tableCard');
     if (!card) return;
@@ -1212,17 +1283,20 @@
     }
     var ca = $('#checkAll');
     if (ca) ca.addEventListener('change', function () {
-      var view = filteredRows().slice((ST.page - 1) * ST.size, (ST.page - 1) * ST.size + ST.size);
+      var per = ST.size > 0 ? ST.size : filteredRows().length;
+      var view = filteredRows().slice((ST.page - 1) * per, (ST.page - 1) * per + per);
       view.forEach(function (r) { ST.sel[r.id] = ca.checked; });
       refreshTable();
     });
-    $$('.row-check', card).forEach(function (cb) {
-      cb.addEventListener('change', function () {
-        ST.sel[cb.getAttribute('data-id')] = cb.checked;
-        var tr = cb.closest('tr');
-        if (tr) tr.classList.toggle('selected', cb.checked);
-      });
+    bindRowChecks(card);
+    var ps = $('#pageSize');
+    if (ps) ps.addEventListener('change', function () {
+      ST.size = pageSizeInit(ps.value);
+      ST.page = 1;
+      FB.setSettings({ pageSize: ST.size });
+      refreshTable();
     });
+    drainChunks();
     $$('th[data-sort]', card).forEach(function (th) {
       th.addEventListener('click', function (e) {
         if (e.target.closest('.col-resizer')) return;
@@ -1373,6 +1447,7 @@
         render();
         break;
       case 'dup': duplicateSaved(id); break;
+      case 'stmt': exportStatement(ST.mod, btn.getAttribute('data-party')); break;
       case 'payExp': doPayExpense(id); break;
       case 'bankMatch': doBankMatch(); break;
       case 'budgetAlert': openBudgetAlert(); break;
@@ -1872,6 +1947,8 @@
       ['Ctrl / ⌘ + K', '命令面板：输功能名或记录关键词直接跳'],
       ['Ctrl / ⌘ + M', '选择月份'],
       ['Ctrl / ⌘ + Enter', '在弹窗里直接保存'],
+      ['Alt + N', '在当前模块新增一条（连续录入从这里开始）'],
+      ['Alt + Enter', '表单里「保存并继续」：上下文留着，只清事项和金额'],
       ['?', '打开这个面板'],
       ['Esc', '关闭弹窗 / 侧栏'],
       ['双击表格行', '行内编辑该条记录']
@@ -2345,7 +2422,8 @@
       size: 'wide',
       body: body,
       footer: '<button class="btn ghost" data-close>取消</button>' +
-        '<button class="btn primary" id="saveRec">' + (id ? '保存修改' : '保存并新增') + '</button>'
+        (id ? '' : '<button class="btn ghost" id="saveNext" title="保存后表单不关，接着录下一条（Alt+Enter）">保存并继续</button>') +
+        '<button class="btn primary" id="saveRec">' + (id ? '保存修改' : '保存') + '</button>'
     });
 
     if (id) bindAttach(mask, k, id);
@@ -2445,7 +2523,7 @@
       refreshHint();
     }
 
-    mask.querySelector('#saveRec').addEventListener('click', function () {
+    function collectData() {
       var data = {};
       var bad = null;
       fs.forEach(function (f) {
@@ -2463,7 +2541,40 @@
         if (f.req && (val === '' || val == null)) bad = bad || f.label;
         data[f.k] = val;
       });
-      if (bad) { toast('请填写「' + bad + '」', 'err'); return; }
+      if (bad) { toast('请填写「' + bad + '」', 'err'); return null; }
+      return data;
+    }
+
+    // E1（v23）：保存并继续——日期、往来单位、维度这些「上下文」留着，只清事项和金额
+    var added = 0;
+    function resetForNext() {
+      var keep = ['date', 'customer', 'supplier', 'party', 'dim', 'budgetItem', 'account', 'cashFlow', 'category', 'type'];
+      fs.forEach(function (f) {
+        var el = mask.querySelector('[data-k="' + f.k + '"]');
+        if (!el) return;
+        if (keep.indexOf(f.k) >= 0) return;
+        if (f.type === 'select' && f.req) return;
+        if (el.type === 'checkbox') { el.checked = false; return; }
+        el.value = '';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      var target = mask.querySelector('[data-k="amount"]') || mask.querySelector('[data-k="title"]') || mask.querySelector('[data-k="date"]');
+      if (target) target.focus();
+    }
+
+    function submit(keepOpen) {
+      var data = collectData();
+      if (!data) return;
+      // Q3（v23）：疑似重复录入——同日期 + 同金额 + 同往来单位，先问一句
+      if (!id) {
+        var dup = FB.findDuplicate(k, data);
+        if (dup.length) {
+          var d0 = dup[0];
+          if (!window.confirm('可能重复录入：' + String(data.date || '').slice(0, 10) + ' 已经有一条「' +
+            (d0.title || '（无事项）') + '」' + moneyFmt(+d0.amount || 0) + '。\n确定还要再录一条吗？')) return;
+        }
+      }
       var recMonth = String(data.date || '').slice(0, 7);
       var saved = null;
       if (id) {
@@ -2481,6 +2592,13 @@
       if (k === 'invoice' && saved && saved.applied && saved.applied.length) {
         toast('已回写收入「已开票金额」' + saved.applied.length + ' 笔，共 ' + moneyFmt(saved.billed || 0), 'ok');
       }
+      // E1（v23）：保存并继续——表单留着，接着录下一条
+      if (keepOpen && !id) {
+        added++;
+        resetForNext();
+        toast('已连续录入 ' + added + ' 条，接着录下一条（Alt+Enter 可以更快）', 'ok');
+        return;
+      }
       // P0-3：已关账月份的改动已被 FB 层拦下（除非设置里允许强制修改）
       if (recMonth && FB.isClosed(recMonth)) {
         setTimeout(function () { toast(U.mLabel(recMonth) + ' 已关账，本次改动会让该月报表与已关账口径不一致', 'warn'); }, 260);
@@ -2494,7 +2612,11 @@
         return;
       }
       render();
-    });
+    }
+
+    mask.querySelector('#saveRec').addEventListener('click', function () { submit(false); });
+    var sn = mask.querySelector('#saveNext');
+    if (sn) sn.addEventListener('click', function () { submit(true); });
   }
 
   function closedToast() {
@@ -3619,8 +3741,22 @@
           var rec = (FB.db.records[p[0]] || []).filter(function (o) { return o.id === p[1]; })[0];
           var mk = rec ? String(rec.date || '').slice(0, 7) : '';
           if (rec && FB.MONTHS.indexOf(mk) >= 0) ST.month = mk;
+          // C2（v23）：算出这条在第几页，落在那一页并高亮，关掉表单就能看到它
+          ST.hl = p[1];
+          ST.page = 1;
+          (function () {
+            var list = filteredRows();
+            var idx = -1;
+            for (var i = 0; i < list.length; i++) { if (list[i].id === p[1]) { idx = i; break; } }
+            var per = ST.size > 0 ? ST.size : (list.length || 1);
+            if (idx >= 0) ST.page = Math.floor(idx / per) + 1;
+          })();
           render();
-          setTimeout(function () { openRecord(p[1]); }, 120);
+          setTimeout(function () {
+            var tr = document.querySelector('tr[data-id="' + p[1] + '"]');
+            if (tr && tr.scrollIntoView) tr.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            openRecord(p[1]);
+          }, 120);
         });
       });
     }
@@ -3835,7 +3971,7 @@
     var body = total
       ? '<p class="modal-text">' + U.mLabel(m) + ' 一共有 <b>' + total + '</b> 件要处理的事，点任意一条直接跳到对应模块。</p>' +
         '<div class="td-list">' + list.map(function (x) {
-          return '<button type="button" class="td-row" data-td-mod="' + esc(x.mod) + '">' +
+          return '<button type="button" class="td-row" data-td-mod="' + esc(x.mod) + '" data-td-k="' + esc(x.k) + '">' +
             '<span class="td-count">' + x.count + '</span>' +
             '<span class="td-main"><b>' + esc(x.name) + '</b>' +
             (x.amount ? '<span class="td-amt">' + moneyFmt(x.amount) + '</span>' : '') +
@@ -3852,12 +3988,128 @@
     $$('[data-td-mod]', mask).forEach(function (b) {
       b.addEventListener('click', function () {
         var mod = b.getAttribute('data-td-mod');
+        var tk = b.getAttribute('data-td-k');
         closeModal(mask);
+        if (tk === 'coverage') { openCoverage(); return; }
         if (mod === 'reconcile') { document.querySelector('#nav [data-act="reconcile"]').click(); return; }
         var gk = FB.navGroupOf(mod);
         if (gk && !FB.isNavOpen(gk)) FB.setNavOpen(gk, true);
         go(mod);
       });
+    });
+  }
+
+  /* C3（v23）：导出一家往来单位的对账单（截至当前统计月份） */
+  function exportStatement(kind, party) {
+    var isPay = kind === 'payable';
+    if (!party) { toast('这条记录没有往来单位，没法出对账单', 'warn'); return; }
+    var rows = FB.arApRows(kind, ST.month, party);
+    var head = rows[0];
+    var body = rows.slice(1);
+    var ta = 0, td = 0, to = 0;
+    body.forEach(function (r) { ta += +r[3] || 0; td += +r[4] || 0; to += +r[5] || 0; });
+    var aoa = [head].concat(body);
+    aoa.push([]);
+    aoa.push(['合计（' + body.length + ' 笔）', '', '', ta, td, to, '', '']);
+    var notes = [
+      (isPay ? '应付' : '应收') + '对账单 · ' + party,
+      '',
+      '1. 统计范围：截至 ' + U.mLabel(ST.month) + ' 的所有单据（含期初挂账）。',
+      '2. 「单据金额」= 原始对账金额；「已' + (isPay ? '付' : '收') + '金额」= 已冲销部分；「对账未' + (isPay ? '付' : '收') + '金额」= 还欠的。',
+      '3. 这张表直接发给客户/供应商对账即可，数字与系统里「' + (isPay ? '应付' : '应收账款') + '」页面一致。',
+      '4. 如果对方算出来的数不一样，让对方把差异写在备注列回传，再用「导入对账表」贴回来。'
+    ];
+    saveSheets((isPay ? '应付' : '应收') + '对账单_' + party + '_' + ST.month + '.xlsx', [
+      { name: '对账单', aoa: aoa, cols: [{ wch: 20 }, { wch: 12 }, { wch: 30 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 13 }, { wch: 24 }] },
+      { name: '说明', aoa: notes.map(function (t) { return [t]; }), cols: [{ wch: 96 }] }
+    ]);
+    toast('对账单已导出：' + party + '（' + body.length + ' 笔）', 'ok');
+  }
+
+  /* Q1（v23）：本月该录的往来单位（漏录检查） */
+  function openCoverage() {
+    var m = ST.month;
+    var list = FB.monthCoverage(m);
+    var ar = list.filter(function (x) { return x.kind === 'receivable'; });
+    var ap = list.filter(function (x) { return x.kind === 'payable'; });
+    function table(arr, isPay) {
+      if (!arr.length) return '<p class="me-hint">' + (isPay ? '供应商' : '客户') + '这个月都录了，没有漏的。</p>';
+      return '<div class="cov-scroll"><table class="data mini"><thead><tr><th>' + (isPay ? '供应商' : '客户') +
+        '</th><th class="num">未结余额</th><th>最近单据</th><th>为什么算漏</th></tr></thead><tbody>' +
+        arr.map(function (x) {
+          return '<tr><td>' + esc(x.party) + '</td><td class="num">' + moneyFmt(x.balance) + '</td><td>' +
+            esc(x.lastDate || '—') + '</td><td>' + esc(x.why) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    var body = (list.length
+      ? '<p class="modal-text">' + U.mLabel(m) + ' 有 <b>' + list.length + '</b> 个往来单位还有账、但这个月一条单都没有。漏录不会报错，只会让报表少一块。</p>'
+      : '<p class="modal-text">' + U.mLabel(m) + ' 该录的往来单位都录了，没发现漏的。</p>') +
+      '<div class="cov-sec"><div class="cov-h">应收 · 客户 ' + ar.length + ' 家</div>' + table(ar, false) + '</div>' +
+      '<div class="cov-sec"><div class="cov-h">应付 · 供应商 ' + ap.length + ' 家</div>' + table(ap, true) + '</div>' +
+      '<p class="me-hint">口径：还有未结清余额（含期初挂账），或上月有单据，但本月没有任何单据。只是提醒，不改任何数据。</p>';
+    var mask = modal({
+      eyebrow: '查漏', title: '本月该录的往来单位', sub: U.mLabel(m) + ' · 漏录检查',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" id="covExport">导出清单</button><button class="btn primary" data-close>知道了</button>'
+    });
+    var ex = mask.querySelector('#covExport');
+    if (ex) ex.addEventListener('click', function () {
+      if (!list.length) { toast('没有要导出的漏录项', 'warn'); return; }
+      var aoa = [['类型', '往来单位', '未结余额', '最近单据', '为什么算漏']];
+      list.forEach(function (x) {
+        aoa.push([x.kind === 'payable' ? '应付' : '应收', x.party, x.balance, x.lastDate || '', x.why]);
+      });
+      saveSheets('本月未录往来单位_' + m + '.xlsx', [
+        { name: '漏录清单', aoa: aoa, cols: [{ wch: 10 }, { wch: 22 }, { wch: 14 }, { wch: 13 }, { wch: 22 }] }
+      ]);
+      toast('清单已导出', 'ok');
+    });
+  }
+
+  /* Q2（v23）：月度对账导入结果——逐客户差异 + 导出 */
+  function openReconResult(kind, r) {
+    var isPay = kind === 'payable';
+    var det = r.detail || [];
+    var body =
+      '<div class="rc-sum">' +
+      '<div class="rc-cell"><span>本期' + (isPay ? '应付' : '应收') + '</span><b>' + moneyFmt(r.arTotal) + '</b></div>' +
+      '<div class="rc-cell"><span>本期' + (isPay ? '实付' : '实收') + '</span><b>' + moneyFmt(r.cashTotal) + '</b></div>' +
+      '<div class="rc-cell"><span>未' + (isPay ? '付' : '收') + '差额</span><b>' + moneyFmt(r.gap) + '</b></div>' +
+      '<div class="rc-cell"><span>单据 / 回款</span><b>' + r.ar + ' / ' + r.cash + '</b></div>' +
+      '</div>' +
+      (det.length
+        ? '<div class="rc-scroll"><table class="data mini"><thead><tr><th>#</th><th>' + (isPay ? '供应商' : '客户') +
+          '</th><th class="num">本期' + (isPay ? '应付' : '应收') + '</th><th class="num">本期' + (isPay ? '实付' : '实收') +
+          '</th><th class="num">差额</th><th>判断</th></tr></thead><tbody>' +
+          det.map(function (x, i) {
+            var tag = x.diff > 0.005 ? '<span class="rc-tag open">还欠着</span>'
+              : (x.diff < -0.005 ? '<span class="rc-tag over">多收了</span>' : '<span class="rc-tag ok">已结清</span>');
+            return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.name) + '</td><td class="num">' + moneyFmt(x.ar) +
+              '</td><td class="num">' + moneyFmt(x.cash) + '</td><td class="num">' + moneyFmt(x.diff) + '</td><td>' + tag + '</td></tr>';
+          }).join('') + '</tbody></table></div>'
+        : '<p class="me-hint">这次没有逐行明细。</p>') +
+      (r.errors && r.errors.length
+        ? '<div class="rc-err"><b>以下行没进来（' + r.errors.length + ' 行）</b><ul>' +
+          r.errors.slice(0, 20).map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') +
+          '</ul>' + (r.errors.length > 20 ? '<p class="me-hint">只列前 20 条。</p>' : '') + '</div>'
+        : '');
+    var mask = modal({
+      eyebrow: '对账', title: '月度对账导入结果', sub: U.mLabel(ST.month) + ' · 逐客户差异',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" id="rcExport">导出差异清单</button><button class="btn primary" data-close>知道了</button>'
+    });
+    var ex = mask.querySelector('#rcExport');
+    if (ex) ex.addEventListener('click', function () {
+      var aoa = [[isPay ? '供应商' : '客户', '本期' + (isPay ? '应付' : '应收'), '本期' + (isPay ? '实付' : '实收'), '差额', '判断']];
+      det.forEach(function (x) {
+        aoa.push([x.name, x.ar, x.cash, x.diff, x.diff > 0.005 ? '还欠着' : (x.diff < -0.005 ? '多收了' : '已结清')]);
+      });
+      aoa.push([]);
+      aoa.push(['合计', r.arTotal, r.cashTotal, r.gap, '']);
+      saveSheets((isPay ? '应付' : '应收') + '对账差异_' + ST.month + '.xlsx', [
+        { name: '差异清单', aoa: aoa, cols: [{ wch: 22 }, { wch: 15 }, { wch: 15 }, { wch: 14 }, { wch: 10 }] }
+      ]);
+      toast('差异清单已导出', 'ok');
     });
   }
 
@@ -4292,6 +4544,18 @@
 
   /* 下载模板：第一页是数据（字段键行 + 中文表头行），第二页是填写说明。
      字段键行（#date 这种）是回导时的定位依据，别删也别改列名。 */
+  // v23：一次写多张表（对账单、差异清单、漏录清单都用它）
+  function saveSheets(fileName, sheets) {
+    var X = XL();
+    var wb = X.utils.book_new();
+    sheets.forEach(function (sh) {
+      var ws = X.utils.aoa_to_sheet(sh.aoa);
+      if (sh.cols) ws['!cols'] = sh.cols;
+      X.utils.book_append_sheet(wb, ws, sh.name);
+    });
+    X.writeFile(wb, fileName);
+  }
+
   function saveTemplate(fileName, sheetName, aoa, cols, notes) {
     var X = XL();
     var wb = X.utils.book_new();
@@ -5042,14 +5306,9 @@
           var aoa = XL().utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
           if (!aoa.length) { alert('文件是空的'); return; }
           var r = FB.importMonthlyRecon(kind, aoa, { month: ST.month });
-          var msg = '读了 ' + r.lines + ' 行：' +
-            '\n本期' + (isPay ? '应付' : '应收') + ' ' + r.ar + ' 笔，合计 ' + moneyFmt(r.arTotal) +
-            '\n本期' + (isPay ? '实付' : '实收') + ' ' + r.cash + ' 笔，合计 ' + moneyFmt(r.cashTotal) +
-            '\n差额（未' + (isPay ? '付' : '收') + '）' + moneyFmt(r.gap);
-          if (r.errors && r.errors.length) msg += '\n\n以下行有问题：\n' + r.errors.slice(0, 20).join('\n');
-          alert(msg);
           closeModal(mask); render();
           toast('月度对账已导入：' + r.lines + ' 行，实' + (isPay ? '付' : '收') + ' ' + moneyFmt(r.cashTotal));
+          openReconResult(kind, r);
         } catch (err) { alert('导入失败：' + err.message); }
       };
       rd.readAsArrayBuffer(f);
@@ -5547,6 +5806,7 @@
       case 'shareholder': openShareholder(); break;
       case 'selAllFiltered': selAllFiltered(); break;
       case 'dup': duplicateSaved(t.getAttribute('data-id')); break;
+      case 'stmt': exportStatement(ST.mod, t.getAttribute('data-party')); break;
       case 'payExp': doPayExpense(t.getAttribute('data-id')); break;
       case 'bankMatch': doBankMatch(); break;
       case 'budgetAlert': openBudgetAlert(); break;
@@ -5622,6 +5882,24 @@
   });
 
   /* P1-4 / P3：全局快捷键 —— Ctrl/⌘+Z 撤销、Ctrl/⌘+S 立即保存、Ctrl/⌘+K 搜索、Ctrl/⌘+M 选月 */
+  // E3（v23）：Alt+N 在当前模块新增一条，Alt+Enter 在表单里「保存并继续」
+  // 说明：Ctrl+N 被浏览器占着（新开窗口），拦不住，所以用 Alt+N。
+  document.addEventListener('keydown', function (e) {
+    if (!e.altKey || e.ctrlKey || e.metaKey) return;
+    var kk = (e.key || '').toLowerCase();
+    if (kk === 'n') {
+      if (document.querySelector('.mask.on')) return;
+      if (ST.mod === 'overview' || !FB.fields(ST.mod).length) return;
+      e.preventDefault();
+      openRecord(null);
+      return;
+    }
+    if (e.key === 'Enter') {
+      var nb = document.querySelector('.modal #saveNext');
+      if (nb) { e.preventDefault(); nb.click(); }
+    }
+  });
+
   document.addEventListener('keydown', function (e) {
     var mod = e.ctrlKey || e.metaKey;
     if (!mod) return;

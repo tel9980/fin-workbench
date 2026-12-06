@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 22', await page.evaluate(() => window.FB && FB.version === 22));
+    ok('版本号 23', await page.evaluate(() => window.FB && FB.version === 23));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -411,6 +411,140 @@ function loadPlaywright() {
     ok('月报包含勾稽与折旧', sheets.indexOf('勾稽校验') >= 0 && sheets.indexOf('固定资产折旧') >= 0, sheets.join('|'));
     try { fs.unlinkSync(packPath); } catch (e) { }
     await page.keyboard.press('Escape');
+
+    console.log('\n— 13. v23：保存并继续 / 每页条数 / 漏录检查 / 单家对账单');
+    await page.evaluate(() => { FB.flush(); });
+    await page.click('#nav [data-mod="income"]');
+    await page.waitForTimeout(300);
+    const incBefore = await page.evaluate(() => FB.records('income').length);
+
+    // 保存并继续：表单不关，金额清空，上下文留着
+    await page.evaluate(() => {
+      const bs = Array.from(document.querySelectorAll('[data-act="add"]'));
+      bs[bs.length - 1].click();
+    });
+    await page.waitForSelector('.modal #saveNext', { timeout: 8000 });
+    await page.fill('.modal [data-k="title"]', 'E2E 连续录入 A');
+    await page.fill('.modal [data-k="party"]', '连续录入客户');
+    await page.fill('.modal [data-k="amount"]', '3210');
+    await page.click('.modal #saveNext');
+    await page.waitForTimeout(500);
+    ok('保存并继续：弹窗没关', (await page.locator('.modal #saveNext').count()) === 1);
+    const afterFirst = await page.evaluate(() => ({
+      n: FB.records('income').length,
+      amt: document.querySelector('.modal [data-k="amount"]').value,
+      party: document.querySelector('.modal [data-k="party"]').value,
+      title: document.querySelector('.modal [data-k="title"]').value
+    }));
+    ok('保存并继续：记录 +1', afterFirst.n === incBefore + 1, incBefore + ' → ' + afterFirst.n);
+    ok('保存并继续：金额已清空', afterFirst.amt === '', JSON.stringify(afterFirst.amt));
+    ok('保存并继续：往来单位留着', afterFirst.party === '连续录入客户', afterFirst.party);
+    ok('保存并继续：事项已清空', afterFirst.title === '', JSON.stringify(afterFirst.title));
+    // 再录一条：同日期同客户同金额 → 触发重复提醒（先接受）
+    await page.fill('.modal [data-k="title"]', 'E2E 连续录入 B');
+    await page.fill('.modal [data-k="amount"]', '3210');
+    let dupSeen = '';
+    page.once('dialog', async (d) => { dupSeen = d.message(); await d.accept(); });
+    await page.click('.modal #saveRec');
+    await page.waitForTimeout(500);
+    ok('重复录入会先问一句', /可能重复录入/.test(dupSeen), dupSeen.slice(0, 40));
+    await page.waitForTimeout(300);
+    if ((await page.locator('.mask.on').count()) > 0) await page.keyboard.press('Escape');
+
+    // 每页条数
+    await page.evaluate(() => { FBApp.state.size = 10; FBApp.state.page = 1; FBApp.state.month = FB.DATA_END; FB.reload(); });
+    await page.waitForTimeout(300);
+    const sizeSel = await page.$('#pageSize');
+    ok('分页器有「每页条数」', !!sizeSel);
+    const optCount = await page.$$eval('#pageSize option', (els) => els.map((e) => e.textContent.trim()));
+    ok('每页条数含全部', optCount.some((t) => /全部/.test(t)), optCount.join('/'));
+    await page.selectOption('#pageSize', '100');
+    await page.waitForTimeout(500);
+    const row100 = await page.$$eval('#tableCard tbody tr[data-id]', (els) => els.length);
+    const monthCount = await page.evaluate(() => FB.monthly('income', FB.DATA_END).length);
+    ok('切到 100 条/页后按实际条数显示', row100 === Math.min(100, monthCount) && row100 >= 1, row100 + '/' + monthCount);
+    await page.selectOption('#pageSize', '10');
+    await page.waitForTimeout(300);
+    const row10 = await page.$$eval('#tableCard tbody tr[data-id]', (els) => els.length);
+    ok('切回 10 条/页生效', row10 === Math.min(10, monthCount), row10 + '/' + monthCount);
+
+    // 漏录检查：造一个「上月有单、本月没有」的客户
+    await page.evaluate(() => {
+      FBApp.state.month = FB.DATA_END;   // 前面的用例可能切过月份，这里先回到账期末月
+      const m = FB.DATA_END;
+      const prev = (function () { const d = new Date(m + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })();
+      window.__covRec = FB.addRecord('receivable', { date: prev + '-15', title: '漏录测试', customer: '漏录测试客户', amount: 8888, openAmt: 8888, status: '处理中' });
+    });
+    await page.evaluate(() => { FB.reload(); });
+    await page.waitForTimeout(300);
+    await page.click('[data-act="todo"]');
+    await page.waitForSelector('.modal .td-row', { timeout: 8000 });
+    const covRow = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('.modal .td-row'));
+      const hit = rows.filter((r) => /未录的往来单位/.test(r.textContent))[0];
+      if (!hit) return null;
+      hit.click();
+      return hit.querySelector('.td-count').textContent.trim();
+    });
+    ok('待办里有「未录的往来单位」', covRow !== null, String(covRow));
+    await page.waitForTimeout(500);
+    const covTitle = await page.evaluate(() => {
+      const ms = Array.from(document.querySelectorAll('.modal'));
+      const m = ms[ms.length - 1];
+      return m ? m.textContent : '';
+    });
+    ok('漏录弹窗能打开', /本月该录的往来单位/.test(covTitle), covTitle.slice(0, 30));
+    ok('漏录弹窗列出了测试客户', /漏录测试客户/.test(covTitle));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    // 单家对账单导出
+    await page.click('#nav [data-mod="receivable"]');
+    await page.waitForTimeout(400);
+    const stmtBtn = await page.$('#tableCard [data-act="stmt"]');
+    ok('应收明细行有「导出对账单」', !!stmtBtn);
+    if (stmtBtn) {
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        stmtBtn.click()
+      ]);
+      const fn = dl.suggestedFilename();
+      ok('对账单文件名带客户名', /对账单/.test(fn) && /\.xlsx$/.test(fn), fn);
+      const savePath = path.join(require('os').tmpdir(), 'e2e-stmt.xlsx');
+      await dl.saveAs(savePath);
+      let sheets = [];
+      try {
+        const XL = require(path.join(ROOT, 'vendor', 'xlsx.full.min.js'));
+        const wb = XL.read(fs.readFileSync(savePath), { type: 'buffer' });
+        sheets = wb.SheetNames;
+      } catch (e) { sheets = ['读取失败：' + e.message]; }
+      ok('对账单含数据 + 说明两页', sheets.length === 2, sheets.join('|'));
+      try { fs.unlinkSync(savePath); } catch (e) { }
+    }
+
+    // 对账差异明细（数据层）
+    const reconShape = await page.evaluate(() => {
+      const r = FB.importMonthlyRecon('receivable', [
+        ['客户', '本期应收', '本期实收'],
+        ['差异客户甲', 5000, 3000],
+        ['差异客户乙', 2000, 2000]
+      ], { month: FB.DATA_END });
+      const out = { detail: (r.detail || []).length, diff: (r.detail || [])[0] && r.detail[0].diff, gap: r.gap };
+      FB.undo();
+      return out;
+    });
+    ok('对账导入返回逐客户明细', reconShape.detail === 2, JSON.stringify(reconShape));
+    ok('明细按差额绝对值排第一', reconShape.diff === 2000, String(reconShape.diff));
+    ok('差额合计对得上', reconShape.gap === 2000, String(reconShape.gap));
+
+    // 清理测试数据
+    await page.evaluate(() => {
+      if (window.__covRec) { FB.deleteRecord('receivable', window.__covRec.id); }
+      const bad = FB.records('income').filter((r) => /^E2E 连续录入/.test(r.title || ''));
+      bad.forEach((r) => FB.deleteRecord('income', r.id));
+      FB.flush();
+    });
+    await page.waitForTimeout(200);
 
     console.log('\n— 13. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

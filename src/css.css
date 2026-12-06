@@ -1785,3 +1785,93 @@ table.rpt.cmp td.num{white-space:nowrap}
 .tnr-inp{width:104px;height:30px;padding:0 8px;font-variant-numeric:tabular-nums}
 .tnr-sep,.tnr-hint{font-size:11.5px;color:var(--ink-3)}
 .theme-sub{font-size:11.5px;line-height:1.45;color:var(--ink-3)}
+
+/* ---------------- v23：每页条数 / 分段占位 / 手机卡片化 ---------------- */
+.pg-size-wrap { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); }
+.pg-size {
+  height: 26px; padding: 0 4px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--card); color: var(--ink-2); font-size: 12px; cursor: pointer;
+}
+.pg-size:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chunk-sentinel td { text-align: center; color: var(--ink-3); font-size: 12px; padding: 10px 0; }
+
+/* C1（v23）：≤760px 表格改成「一行一卡」，不再横着滑 */
+@media (max-width: 760px) {
+  .table-scroll { overflow-x: visible; padding: 0; }
+  .table-scroll table.data { display: block; min-width: 0; border: 0; }
+  .table-scroll table.data thead { display: none; }
+  .table-scroll table.data tbody { display: block; }
+  .table-scroll table.data tbody tr {
+    display: block; margin: 0 0 8px; padding: 9px 11px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+  }
+  .table-scroll table.data tbody tr.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(45,106,79,.12); }
+  .table-scroll table.data tbody td {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+    padding: 3px 0; border: 0; text-align: right; white-space: normal; word-break: break-word;
+  }
+  .table-scroll table.data tbody td::before {
+    content: attr(data-label); flex: 0 0 auto; color: var(--ink-3); font-size: 11.5px; text-align: left;
+  }
+  .table-scroll table.data tbody td:not([data-label]):empty { display: none; }
+  .table-scroll table.data tbody td.col-check { justify-content: flex-start; padding-bottom: 4px; }
+  .table-scroll table.data tbody td.col-check::before { content: ''; }
+  .table-scroll table.data tbody td.col-act {
+    justify-content: flex-end; margin-top: 5px; padding-top: 7px; border-top: 1px dashed var(--line);
+  }
+  .table-scroll table.data tbody td.col-act::before { content: ''; }
+  .table-scroll table.data tfoot { display: block; }
+  .table-scroll table.data tfoot tr {
+    display: block; margin: 0 0 8px; padding: 9px 11px; border: 1px dashed var(--line);
+    border-radius: 10px; background: var(--soft);
+  }
+  .table-scroll table.data tfoot td { display: none; }
+  .table-scroll table.data tfoot td.foot-label {
+    display: block; padding: 0 0 3px; border: 0; text-align: left; font-weight: 600; font-size: 12px;
+  }
+  .table-scroll table.data tfoot td.foot-num {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+    padding: 2px 0; border: 0; text-align: right;
+  }
+  .table-scroll table.data tfoot td.foot-num::before {
+    content: attr(data-label); flex: 0 0 auto; color: var(--ink-3); font-size: 11.5px;
+  }
+}
+
+/* C2（v23）：搜索点进去的那一行，短暂高亮，方便一眼找到 */
+.table-scroll table.data tbody tr.hl {
+  animation: hlRow 2.4s ease-out 1;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+@keyframes hlRow {
+  0%, 45% { background: rgba(45, 106, 79, .12); }
+  100% { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .table-scroll table.data tbody tr.hl { animation: none; background: rgba(45, 106, 79, .08); }
+}
+
+/* Q1（v23）：漏录检查 */
+.cov-sec { margin: 14px 0 4px; }
+.cov-h { font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin: 0 0 6px; }
+.cov-scroll { max-height: 30vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.cov-scroll table.data.mini { margin: 0; }
+.cov-scroll table.data.mini thead th { position: sticky; top: 0; background: var(--soft); z-index: 1; }
+
+/* Q2（v23）：对账导入结果 */
+.rc-sum { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.rc-cell {
+  flex: 1 1 130px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft);
+}
+.rc-cell span { display: block; font-size: 11.5px; color: var(--ink-3); margin-bottom: 3px; }
+.rc-cell b { font-size: 15px; color: var(--ink-1); font-variant-numeric: tabular-nums; }
+.rc-scroll { max-height: 38vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.rc-scroll table.data.mini { margin: 0; }
+.rc-scroll table.data.mini thead th { position: sticky; top: 0; background: var(--soft); z-index: 1; }
+.rc-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; }
+.rc-tag.open { background: rgba(196, 92, 58, .12); color: #a8471f; }
+.rc-tag.over { background: rgba(45, 106, 79, .12); color: #245c44; }
+.rc-tag.ok { background: var(--soft); color: var(--ink-3); }
+.rc-err { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(196, 92, 58, .07); border: 1px solid rgba(196, 92, 58, .2); }
+.rc-err b { font-size: 12.5px; color: #a8471f; }
+.rc-err ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-2); line-height: 1.7; }

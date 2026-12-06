@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 22', /VERSION\s*=\s*22\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 23', /VERSION\s*=\s*23\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -168,6 +168,25 @@ ok('v22 · 图表延后绘制', /requestAnimationFrame\(paint\)/.test(html) && /
 ok('v22 · 手机端 44px 触摸目标', /min-height:44px/.test(html));
 ok('v22 · 待办样式', /\.td-row\{/.test(html) && /\.uh-row\{/.test(html) && /\.cp-row\{/.test(html));
 ok('v22 · 粘贴区样式', /\.paste-ta\{/.test(html) && /\.paste-box\{/.test(html));
+
+// —— v23：保存并继续 / 每页条数 / 漏录检查 / 对账单 / 重复提醒 ——
+ok('v23 · 保存并继续按钮', /id="saveNext"/.test(html) && /保存并继续/.test(html));
+ok('v23 · 保存逻辑可复用', /function collectData\(/.test(html) && /function submit\(keepOpen\)/.test(html));
+ok('v23 · 保存并继续保留上下文', /function resetForNext\(/.test(html) && /'budgetItem'/.test(html));
+ok('v23 · 重复录入提醒', /function findDuplicate\(/.test(html) && /可能重复录入/.test(html));
+ok('v23 · 每页条数可选', /id="pageSize"/.test(html) && /PAGE_SIZES/.test(html) && /条\/页/.test(html) && /全部/.test(html));
+ok('v23 · 分段渲染', /function drainChunks\(/.test(html) && /chunk-sentinel/.test(html) && /ST\._chunk/.test(html));
+ok('v23 · Alt+N / Alt+Enter', /Alt \+ N/.test(html) && /Alt \+ Enter/.test(html) && /e\.altKey/.test(html));
+ok('v23 · 漏录检查', /function monthCoverage\(/.test(html) && /function openCoverage\(/.test(html) && /本月该录的往来单位/.test(html));
+ok('v23 · 漏录进待办', /'coverage'/.test(html) && /未录的往来单位/.test(html));
+ok('v23 · 单家对账单', /function exportStatement\(/.test(html) && /data-act="stmt"/.test(html) && /对账单_/.test(html));
+ok('v23 · 对账单按单位过滤', /function arApRows\(kind, month, party\)/.test(html) && /partyOf\(r\) !== party/.test(html));
+ok('v23 · 对账差异明细', /function openReconResult\(/.test(html) && /r\.detail/.test(html) && /对账差异_/.test(html));
+ok('v23 · 往来单位口径统一', /function partyOf\(/.test(html) && /PARTY_KEYS/.test(html));
+ok('v23 · 搜索结果落页高亮', /ST\.hl = p\[1\]/.test(html) && /tr\.hl/.test(html) && /@keyframes hlRow/.test(html));
+ok('v23 · 手机表格卡片化', /@media \(max-width: 760px\)/.test(html) && /data-label="' \+ esc\(f\.label\)/.test(html));
+ok('v23 · 多表导出helper', /function saveSheets\(/.test(html));
+ok('v23 · 新样式', /\.pg-size\s*\{/.test(html) && /\.cov-sec\s*\{/.test(html) && /\.rc-sum\s*\{/.test(html) && /\.rc-tag\s*\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
