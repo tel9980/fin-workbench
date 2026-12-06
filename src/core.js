@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 25;                  // v25：附件按账套隔离 + 删记录连带删附件 + 备份带附件 + 打印/导出保真；数据结构无变化
+  var VERSION = 26;                  // v26：附件单独打包（zip）备份与恢复 + 报表长表分页打印；数据结构无变化
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1650,6 +1650,10 @@ window.FB = (function () {
     if (from < 25) {
       // v25：附件 id 改成带账套前缀（新附件才有），删记录连带删附件；老附件 id 不动，旧库无损
       d.version = 25;
+    }
+    if (from < 26) {
+      // v26：附件包 zip / 报表分页都只在 app 与界面层，没有新增或改动字段
+      d.version = 26;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];

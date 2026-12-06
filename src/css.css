@@ -569,6 +569,9 @@ select.inp{cursor:pointer;appearance:none;background-image:url("data:image/svg+x
 .bk-title{font-size:12.5px;font-weight:600}
 .bk-card .modal-text{margin:0;font-size:12px}
 .bk-meta{font-size:11px;color:var(--ink-3);background:var(--surface-3);border-radius:6px;padding:6px 8px}
+/* v26：备份卡里两个按钮并排，空间不够就换行 */
+.bk-btn-row{display:flex;flex-wrap:wrap;gap:8px}
+@media (max-width:760px){.bk-btn-row .btn{width:100%}}
 .bk-warn{font-size:10.5px;color:#b8730f}
 .danger-zone{border-color:#f2dcdc;background:#fefafa}
 .reset-row{display:flex;gap:8px;flex-wrap:wrap}

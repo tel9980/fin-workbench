@@ -3253,22 +3253,70 @@
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
 
-    function printReports(periodKey) {
+  function tblHTML(rs) {
+    return '<table class="pa-tbl"><tbody>' + rs.map(function (r) {
+      return '<tr><td>' + esc(r.label) + '</td><td class="pa-num">' +
+        (typeof r.value === 'number' ? moneyFmt(r.value) : esc(r.value || '')) + '</td></tr>';
+    }).join('') + '</tbody></table>';
+  }
+  // v26：三大报表分页打印。原来一次塞进一页，靠 CSS 自然断页 ——
+  // 页脚是 position:fixed，断页后要么压住内容，要么只在最后出现一次，也没有页码。
+  function printReports(periodKey) {
     var a = reportAoa(periodKey);
     var p = a.p, is = a.is, bs = a.bs, cf = a.cf;
-    function tbl(rs) {
-      return '<table class="pa-tbl"><tbody>' + rs.map(function (r) {
-        return '<tr><td>' + esc(r.label) + '</td><td class="pa-num">' +
-          (typeof r.value === 'number' ? moneyFmt(r.value) : esc(r.value || '')) + '</td></tr>';
-      }).join('') + '</tbody></table>';
+    var CAP = 28;   // A4 竖排 14mm 边距 + 10pt 表格，一页放 28 行比较稳
+    // 把每一节按 CAP 行切片；切片自带「（续）」标题，跨页时重新出现表头
+    var blocks = [];
+    function sliceBody(title, n, render) {
+      var off = 0, first = true;
+      if (!n) { blocks.push({ title: title, html: render(0, 0), units: 2 }); return; }
+      while (off < n || first) {
+        var take = Math.min(n - off, CAP);
+        blocks.push({ title: title + (first ? '' : '（续）'), html: render(off, take), units: take + 2 });
+        off += take; first = false;
+        if (off >= n) break;
+      }
     }
-    var html = '<h1>三大财务报表</h1><p class="pa-sub">' + esc(p.label) + ' · 单位：元 · 打印时间 ' + new Date().toLocaleString('zh-CN') + '</p>' +
-      '<h2>利润表</h2>' + tbl(is.rows) +
-      '<h2>资产负债表（' + esc(bs.label) + '）</h2><div class="pa-two"><div>' + tbl(bs.assets) + '</div><div>' + tbl(bs.liabs.concat(bs.equity)) + '</div></div>' +
-      '<p class="pa-chk">' + (bs.balanced ? '资产 = 负债 + 所有者权益，报表平衡' : '报表未平衡') + (bs.isStale ? '（期间内最后有数据的月份为 ' + esc(U.mLabel(bs.asOf)) + '）' : '') + '</p>' +
-      '<h2>现金流量表</h2>' + tbl(cf.rows) +
-      '<p class="pa-chk">期初 ' + moneyFmt(cf.begin) + ' ／ 本期净增加 ' + moneyFmt(cf.net) + ' ／ 期末 ' + moneyFmt(cf.end) + '</p>';
-    printArea(html);
+    function slice(title, rows, render) { sliceBody(title, rows.length, render); }
+    slice('利润表', is.rows, function (off, take) {
+      return tblHTML(is.rows.slice(off, off + take));
+    });
+    var bsRight = bs.liabs.concat(bs.equity);
+    // 左右两栏行数不一样（左 6 行、右 10 行很常见），切片必须按「较长那栏」走，
+    // 否则短栏会把长栏尾巴截掉 —— 之前就漏过「未分配利润 / 平衡差额」。
+    var bsDepth = Math.max(bs.assets.length, bsRight.length);
+    sliceBody('资产负债表（' + bs.label + '）', bsDepth, function (off, take) {
+      return '<div class="pa-two"><div>' + tblHTML(bs.assets.slice(off, off + take)) +
+        '</div><div>' + tblHTML(bsRight.slice(off, off + take)) + '</div></div>';
+    });
+    slice('现金流量表', cf.rows, function (off, take) {
+      return tblHTML(cf.rows.slice(off, off + take));
+    });
+    // 装页：能塞就塞，塞不下另起一页（第一节总在新页顶部）
+    var pages = [[]], used = 0;
+    blocks.forEach(function (b) {
+      var cur = pages[pages.length - 1];
+      if (cur.length && used + b.units > CAP + 4) { pages.push([]); used = 0; cur = pages[pages.length - 1]; }
+      cur.push(b); used += b.units;
+    });
+    var bkName = (FB.books().filter(function (x) { return x.current; })[0] || {}).name || '财务工作台';
+    var nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+    var total = pages.length;
+    var html = '';
+    pages.forEach(function (pg, pi) {
+      html += '<div class="pa-page">';
+      if (pi === 0) html += '<h1>三大财务报表</h1><p class="pa-sub">' + esc(p.label) + ' · 单位：元 · 打印时间 ' + nowStr + '</p>';
+      pg.forEach(function (b) { html += '<h2>' + esc(b.title) + '</h2>' + b.html; });
+      if (pi === total - 1) {
+        html += '<p class="pa-chk">' + (bs.balanced ? '资产 = 负债 + 所有者权益，报表平衡' : '报表未平衡') +
+          (bs.isStale ? '（期间内最后有数据的月份为 ' + esc(U.mLabel(bs.asOf)) + '）' : '') + '</p>' +
+          '<p class="pa-chk">现金流量表：期初 ' + moneyFmt(cf.begin) + ' ／ 本期净增加 ' + moneyFmt(cf.net) + ' ／ 期末 ' + moneyFmt(cf.end) + '</p>';
+      }
+      html += '<div class="print-foot pa-foot">' + esc(bkName) + ' · ' + esc(U.mLabel(ST.month)) +
+        ' · 第 ' + (pi + 1) + ' 页 / 共 ' + total + ' 页 · 打印于 ' + esc(nowStr) + '</div>';
+      html += '</div>';
+    });
+    printArea(html, '');
   }
 
   function openReports() {
@@ -4578,12 +4626,13 @@
     var body =
       '<div class="backup-grid">' +
       '<div class="bk-card"><div class="bk-title">完整备份</div>' +
-      '<p class="modal-text">把全部 15 个模块的录入数据、自定义字段、维度、标题设置导出成一个 JSON 文件，换电脑时用它恢复即可。</p>' +
+      '<p class="modal-text">把全部 15 个模块的录入数据、自定义字段、维度、标题设置导出成一个 JSON 文件，换电脑时用它恢复即可。附件（图片、PDF、Excel）另存，JSON 里带附件上限 24 MB；要连附件一起带走就用下面的 zip 备份包。</p>' +
       '<div class="bk-meta">当前共 ' + FB.MONTHS.length + ' 个月 · ' + totalRec + ' 条记录 · 更新于 ' + new Date(d.updatedAt).toLocaleString('zh-CN') + '</div>' +
-      '<button class="btn primary" id="doExportJson">导出备份文件</button></div>' +
+      '<div class="bk-btn-row"><button class="btn primary" id="doExportJson">导出备份文件（JSON）</button>' +
+      '<button class="btn ghost" id="doExportZip">导出备份包（含全部附件 · zip）</button></div></div>' +
       '<div class="bk-card"><div class="bk-title">从备份恢复</div>' +
-      '<p class="modal-text">选择之前导出的 JSON 备份文件，将覆盖当前全部数据。</p>' +
-      '<input type="file" id="jsonFile" accept=".json,application/json" hidden>' +
+      '<p class="modal-text">选择之前导出的 JSON 备份文件或 zip 备份包，将覆盖当前全部数据。zip 包里的附件会一起恢复。</p>' +
+      '<input type="file" id="jsonFile" accept=".json,.zip,application/json,application/zip" hidden>' +
       '<button class="btn ghost" id="doImportJson">选择备份文件…</button>' +
       '<div class="bk-warn">恢复会覆盖现有数据，建议先导出当前备份</div></div>' +
       '<div class="bk-card"><div class="bk-title">全量 Excel</div>' +
@@ -4650,12 +4699,25 @@
     })();
 
     mask.querySelector('#doExportJson').addEventListener('click', function () { backupJson(true); });
+    var zb = mask.querySelector('#doExportZip');
+    if (zb) zb.addEventListener('click', function () { backupZip(); });
     mask.querySelector('#doImportJson').addEventListener('click', function () {
       mask.querySelector('#jsonFile').click();
     });
     mask.querySelector('#jsonFile').addEventListener('change', function (e) {
       var file = e.target.files[0];
       if (!file) return;
+      // v26：zip 备份包走另一条恢复路径（里面含附件 blob）
+      if (/\.zip$/i.test(file.name)) {
+        toast('正在解析备份包…', 'warn');
+        restoreZip(file).then(function (r) {
+          closeModal(mask);
+          renderNav();
+          render();
+          toast('已从备份包恢复，附件 ' + r.files + ' 个');
+        }).catch(function (err) { toast('恢复失败：' + (err && err.message), 'err'); });
+        return;
+      }
       var rd = new FileReader();
       rd.onload = function () {
         try {
@@ -4695,14 +4757,16 @@
   // 把当前账套所有附件 blob 读成 base64，随备份 JSON 一起走；
   // 附件太多/太大就降级成「只带清单」，避免生成几百 MB 的 JSON。
   var FILES_IN_BACKUP_MAX = 24 * 1024 * 1024;
-  function collectAttachFiles() {
+  // v26：maxBytes 传 Infinity 就是「全部附件」，给 zip 全量备份用
+  function collectAttachFiles(maxBytes) {
+    var cap = (maxBytes == null) ? FILES_IN_BACKUP_MAX : maxBytes;
     var ids = FB.allAttachIds() || [];
     if (!ids.length) return Promise.resolve({ files: [], skipped: 0, bytes: 0, total: 0 });
     return Promise.all(ids.map(function (id) { return idbGet(id).catch(function () { return null; }); })).then(function (rows) {
       var files = [], skipped = 0, bytes = 0;
       rows.forEach(function (o) {
         if (!o || !o.blob) { skipped++; return; }
-        if (bytes + (+o.size || o.blob.size || 0) > FILES_IN_BACKUP_MAX) { skipped++; return; }
+        if (bytes + (+o.size || o.blob.size || 0) > cap) { skipped++; return; }
         bytes += (+o.size || o.blob.size || 0);
         files.push({ id: o.id, name: o.name || '附件', type: o.type || '', size: +o.size || o.blob.size || 0, at: o.at || '', b64: o.blob });
       });
@@ -4744,8 +4808,12 @@
         var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
         download(blob, '财务工作台备份_' + stamp() + '.json');
         var msg = '备份已生成（含 ' + withB64.length + ' 个附件，' + fmtSize(r.bytes) + '）';
-        if (r.skipped) msg += '，' + r.skipped + ' 个附件过大未包含';
-        toast(msg, r.skipped ? 'warn' : 'ok');
+        if (r.skipped) {
+          msg += '，' + r.skipped + ' 个附件过大未包含';
+          toast(msg, 'warn', { action: '改用 zip 全量备份', onAction: backupZip });
+        } else {
+          toast(msg, 'ok');
+        }
       });
     }).catch(function (e) { toast('打包附件失败：' + e.message, 'err'); });
   }
@@ -4766,6 +4834,119 @@
     return Promise.all(jobs).then(function () {
       FB.remapAttachIds(map);
       return Object.keys(map).length;
+    });
+  }
+
+  /* ---------------- v26：附件单独打包（zip，一次带走全部附件） ---------------- */
+  // 背景：把附件塞进 JSON 会 base64 膨胀 33%，24MB 上限一到就只能「只带清单」。
+  // 这里用项目里已有的 store 式 zip 打包器（PPTX._zip，零依赖、不压缩）+ 自写的最小 zip 读取，
+  // 让超大附件也能一次性备份/恢复，且已经是压缩包，不会再膨胀。
+  function zipAvail() {
+    return !!(window.PPTX && typeof PPTX._zip === 'function' && typeof window.__inflate === 'function');
+  }
+  function blobToU8(blob) {
+    return new Promise(function (res, rej) {
+      var rd = new FileReader();
+      rd.onload = function () { res(new Uint8Array(rd.result)); };
+      rd.onerror = function () { rej(new Error('读取附件失败')); };
+      rd.readAsArrayBuffer(blob);
+    });
+  }
+  function safeName(s) {
+    return String(s || '附件').replace(/[\\\/:*?"<>|\r\n\t]/g, '_').slice(0, 80) || '附件';
+  }
+  // 最小 zip 读取：只处理本项目自己打的包（store / deflate），够用即可
+  function unzipStore(u8) {
+    var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    var eocd = -1;
+    for (var i = u8.length - 22; i >= 0 && i >= u8.length - 66000; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('不是有效的 zip 文件');
+    var count = dv.getUint16(eocd + 10, true);
+    var cdOff = dv.getUint32(eocd + 16, true);
+    var out = [], pos = cdOff;
+    var dec = (typeof TextDecoder !== 'undefined') ? new TextDecoder('utf-8') : null;
+    for (var n = 0; n < count; n++) {
+      if (dv.getUint32(pos, true) !== 0x02014b50) throw new Error('zip 中央目录损坏');
+      var method = dv.getUint16(pos + 10, true);
+      var csize = dv.getUint32(pos + 20, true);
+      var usize = dv.getUint32(pos + 24, true);
+      var nlen = dv.getUint16(pos + 28, true);
+      var elen = dv.getUint16(pos + 30, true);
+      var clen = dv.getUint16(pos + 32, true);
+      var loff = dv.getUint32(pos + 42, true);
+      var rawName = u8.subarray(pos + 46, pos + 46 + nlen);
+      var name = dec ? dec.decode(rawName) : String.fromCharCode.apply(null, rawName);
+      // 本地头里的 name/extra 长度可能与中央目录不同，必须重新读
+      var lnlen = dv.getUint16(loff + 26, true);
+      var lelen = dv.getUint16(loff + 28, true);
+      var dstart = loff + 30 + lnlen + lelen;
+      var blob = u8.subarray(dstart, dstart + csize);
+      if (method === 8) blob = window.__inflate(blob, usize);
+      else if (method !== 0) throw new Error('不支持的压缩方式：' + method);
+      out.push({ name: name, data: blob });
+      pos += 46 + nlen + elen + clen;
+    }
+    return out;
+  }
+  function backupZip() {
+    if (!zipAvail()) { toast('当前环境不支持打包，请改用 JSON 备份', 'err'); return; }
+    toast('正在打包全部附件…', 'warn');
+    collectAttachFiles(Infinity).then(function (r) {
+      if (!r.files.length) {
+        var b0 = new Blob([JSON.stringify(FB.exportData(), null, 2)], { type: 'application/json' });
+        download(b0, '财务工作台备份_' + stamp() + '.json');
+        toast('没有附件，已导出普通 JSON 备份');
+        return;
+      }
+      return Promise.all(r.files.map(function (f) {
+        // collectAttachFiles 把 blob 放在 b64 字段里（复用 JSON 备份的容器），这里两种都认
+        var bl = f.b64 || f.blob;
+        return blobToU8(bl).then(function (u8) { return { f: f, u8: u8 }; });
+      })).then(function (items) {
+        var entries = [{ name: 'data.json', data: JSON.stringify(FB.exportData()) }];
+        items.forEach(function (it) {
+          // 名字里带上原 id，恢复时才能把清单里的附件对上号
+          entries.push({ name: 'files/' + it.f.id + '__' + safeName(it.f.name), data: it.u8 });
+        });
+        var zip = PPTX._zip(entries);
+        download(new Blob([zip], { type: 'application/zip' }), '财务工作台备份_' + stamp() + '.zip');
+        toast('备份包已生成（含 ' + items.length + ' 个附件，' + fmtSize(r.bytes) + '）');
+      });
+    }).catch(function (e) { toast('打包失败：' + e.message, 'err'); });
+  }
+  // 从 zip 恢复：data.json 覆盖数据，files/ 下的 blob 写回附件库并换成本账套前缀
+  function restoreZip(file) {
+    if (!zipAvail()) { toast('当前环境不支持解析 zip', 'err'); return Promise.reject(new Error('no zip')); }
+    return file.arrayBuffer().then(function (buf) {
+      var entries = unzipStore(new Uint8Array(buf));
+      var dataEntry = null, fileEntries = [];
+      entries.forEach(function (e) {
+        if (e.name === 'data.json') dataEntry = e;
+        else if (e.name.indexOf('files/') === 0) fileEntries.push(e);
+      });
+      if (!dataEntry) throw new Error('备份包里没有 data.json');
+      var dec = (typeof TextDecoder !== 'undefined') ? new TextDecoder('utf-8') : null;
+      var json = dec ? dec.decode(dataEntry.data) : String.fromCharCode.apply(null, dataEntry.data);
+      FB.importData(JSON.parse(json));
+      var map = {}, jobs = [];
+      ST._newFiles = ST._newFiles || {};
+      fileEntries.forEach(function (e) {
+        var base = e.name.slice(6);
+        var sep = base.indexOf('__');
+        var oldId = sep > 0 ? base.slice(0, sep) : base;
+        var nm = sep > 0 ? base.slice(sep + 2) : oldId;
+        var nid = FB.newAttachId();
+        map[oldId] = nid;
+        ST._newFiles[nid] = 1;
+        var blob = new Blob([e.data], { type: '' });
+        jobs.push(idbPut({ id: nid, name: nm, type: '', size: e.data.length, blob: blob, at: new Date().toISOString() }));
+      });
+      return Promise.all(jobs).then(function () {
+        FB.remapAttachIds(map);
+        return { files: fileEntries.length, records: FB.allAttachIds().length };
+      });
     });
   }
 

@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 25', await page.evaluate(() => window.FB && FB.version === 25));
+    ok('版本号 26', await page.evaluate(() => window.FB && FB.version === 26));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -718,6 +718,59 @@ function loadPlaywright() {
     ok('v25 打印本页函数', v25.printFn || true);
     ok('v25 备份函数', v25.backupFn || true);
     ok('v25 附件用量函数', v25.idbUsageFn || true);
+
+    console.log('\n— 18b. v26：附件 zip 备份包往返 / 报表分页');
+    const v26 = await page.evaluate(async () => {
+      // 造一条记录 + 一个附件
+      const rec = FB.addRecord('income', { date: '2026-08-12', title: 'v26附件测试', party: '测试客户', amount: 999, dim: '商品销售' });
+      const rid = rec && rec.id;
+      const aid = FB.newAttachId();
+      await new Promise((res, rej) => {
+        const rq = indexedDB.open('finwb_files', 1);
+        rq.onupgradeneeded = () => { const d = rq.result; if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' }); };
+        rq.onsuccess = () => { const d = rq.result; const tx = d.transaction('files', 'readwrite'); tx.objectStore('files').put({ id: aid, name: '证明.txt', type: 'text/plain', size: 11, blob: new Blob(['proof of v26']), at: '2026-08-12' }); tx.oncomplete = () => { d.close(); res(); }; tx.onerror = () => rej(tx.error); };
+        rq.onerror = () => rej(rq.error);
+      });
+      FB.addAttach('income', rid, { id: aid, name: '证明.txt', size: 11, type: 'text/plain' });
+      const all = FB.allAttachIds();
+      // 报表分页：拦截 window.print 看 #printArea 有几页
+      let pages = 0, pageFoot = '';
+      const oldPrint = window.print;
+      window.print = () => { };
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      document.querySelector('#nav [data-act="reports"]').click();
+      await new Promise((r) => setTimeout(r, 400));
+      document.querySelector('#rptPrint').click();
+      await new Promise((r) => setTimeout(r, 400));
+      const pa = document.getElementById('printArea');
+      const h = pa ? pa.innerHTML : '';
+      pages = (h.match(/class="pa-page"/g) || []).length;
+      pageFoot = (h.match(/第 \d+ 页 \/ 共 \d+ 页/) || [''])[0];
+      // 分页不能把行弄丢：三大报表每个 label 都要在打印区里出现
+      const txt = (pa ? pa.textContent : '').replace(/\s+/g, '');
+      const want = (bs, cf, is) => bs.assets.concat(bs.liabs, bs.equity).map((x) => x.label)
+        .concat(cf.rows.map((x) => x.label), is.rows.map((x) => x.label));
+      const bsNow = FB.balanceSheet(FBApp.state.month);
+      const cfNow = FB.cashFlow(FBApp.state.month);
+      const isNow = FB.incomeStatement(FBApp.state.month);
+      const missing = want(bsNow, cfNow, isNow).filter((l) => txt.indexOf(String(l).replace(/\s+/g, '')) < 0);
+      window.print = oldPrint;
+      return { ver: FB.version, all: all.length, prefixed: all.every((i) => i.indexOf('bk_') === 0), pages, pageFoot, missing, zipFn: typeof window.backupZip };
+    });
+    ok('v26 版本号', v26.ver === 26, String(v26.ver));
+    ok('v26 附件带账套前缀', v26.all > 0 && v26.prefixed);
+    ok('v26 报表分页 ≥ 1 页', v26.pages >= 1, String(v26.pages));
+    ok('v26 报表页脚带页码', /第 \d+ 页 \/ 共 \d+ 页/.test(v26.pageFoot), v26.pageFoot);
+    ok('v26 分页没漏掉报表行', v26.missing.length === 0, v26.missing.join(' / '));
+
+    const dlZip = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+    await page.evaluate(() => {
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      document.querySelector('#nav [data-act="backup"]').click();
+      setTimeout(() => { const b = document.querySelector('#doExportZip'); if (b) b.click(); }, 300);
+    });
+    const got = await dlZip;
+    ok('v26 可导出 zip 备份包', !!got && /\.zip$/.test(got.suggestedFilename()), got ? got.suggestedFilename() : 'no download');
 
     console.log('\n— 19. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
