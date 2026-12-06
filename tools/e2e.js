@@ -177,7 +177,20 @@ function loadPlaywright() {
     ok('批量导入示例含「现金流项目」列', bcHead.indexOf('现金流项目') >= 0, bcHead);
     await page.keyboard.press('Escape');
 
-    console.log('\n— 8. 运行期无 JS 报错');
+    console.log('\n— 8. 导入模板（模块模板 / 批量模板）');
+    await page.click('#nav [data-mod="income"]');
+    await page.click('[data-act="import"]');
+    await page.waitForSelector('#imTpl', { timeout: 8000 });
+    const [dl1] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.click('#imTpl')]);
+    ok('模块模板能下载', /导入模板\.xlsx$/.test(dl1.suggestedFilename()), dl1.suggestedFilename());
+    await page.keyboard.press('Escape');
+    await page.click('[data-act="batchImport"]');
+    await page.waitForSelector('#bcTpl', { timeout: 8000 });
+    const [dl2] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.click('#bcTpl')]);
+    ok('批量导入模板能下载', /收付款批量导入模板\.xlsx$/.test(dl2.suggestedFilename()), dl2.suggestedFilename());
+    await page.keyboard.press('Escape');
+
+    console.log('\n— 9. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

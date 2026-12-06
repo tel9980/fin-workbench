@@ -102,6 +102,12 @@ ok('资金流水不再写 source:batch', !/source:\s*'batch'/.test(html));
 ok('现金流量表识别回款/收款', /回款\|收款\|货款/.test(html));
 ok('样式 .field-hint', /\.field-hint\{/.test(html));
 
+ok('v19 · 模块导入模板按钮', /id="imTpl"/.test(html));
+ok('v19 · 模板带填写说明页', /function saveTemplate/.test(html) && /填写说明/.test(html));
+ok('v19 · 模块模板按字段生成', /function moduleTemplate/.test(html) && /COMPUTED_FIELDS/.test(html));
+ok('v19 · 三个模板入口齐全', /id="imTpl"/.test(html) && /id="bcTpl"/.test(html) && /id="opPartyTpl"/.test(html));
+ok('v19 · 模板行样式 .imp-tpl', /\.imp-tpl\{/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

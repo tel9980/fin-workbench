@@ -1950,14 +1950,21 @@
       preview();
     });
     mask.querySelector('#bcTpl').addEventListener('click', function () {
-      var X = XL();
-      var aoa = [BATCH_HEAD].concat(batchSample());
-      var ws = X.utils.aoa_to_sheet(aoa);
-      ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 26 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 20 }];
-      var wb = X.utils.book_new();
-      X.utils.book_append_sheet(wb, ws, '收付款批量导入');
-      X.writeFile(wb, '收付款批量导入模板.xlsx');
-      toast('模板已下载', 'ok');
+      var notes = [
+        '收付款批量导入模板 · 填写说明',
+        '',
+        '1. 第一行是表头，第二行起是数据；示例那几行可以直接改成你自己的。',
+        '2. 类型只能填：收款 / 付款 / 报销 / 收入 / 支出。',
+        '3. 日期写 2026-08-15 这种格式（2026/8/15 也认）。',
+        '4. 往来单位写客户或供应商的**全名**，要和期初挂账、应收应付里的一致，收款才能自动冲到那张单据上。',
+        '5. 金额填数字，不要带「¥」和千分位。',
+        '6. 维度是分类（如 产品销售 / 管理费用），会进利润表的对应行。',
+        '7. 现金流项目可空，填 经营 / 投资 / 筹资 会直接决定现金流量表归到哪一类；不填就按事项名推断。',
+        '8. 收款按客户「先欠先还」冲销（FIFO）；勾了「同时生成资金流水」，收付款会一起进资金台账。'
+      ];
+      saveTemplate('收付款批量导入模板.xlsx', '收付款批量导入',
+        [BATCH_HEAD].concat(batchSample()),
+        [{ wch: 8 }, { wch: 12 }, { wch: 26 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 20 }], notes);
     });
     mask.querySelector('#bcFile').addEventListener('change', function (e) {
       var f = e.target.files && e.target.files[0];
@@ -3076,14 +3083,20 @@
     function partyTpl() {
       try {
         var isPay = partyKind === 'payable';
+        var who = isPay ? '供应商' : '客户';
         var head = isPay ? ['供应商', '金额', '约定付款日'] : ['客户', '金额', '约定回款日'];
-        var X = XL();
-        var wb = X.utils.book_new();
-        var ws = X.utils.aoa_to_sheet([head, [isPay ? '示例供应商' : '示例客户', 125000, '2026-09-30']]);
-        ws['!cols'] = [{ wch: 24 }, { wch: 14 }, { wch: 14 }];
-        X.utils.book_append_sheet(wb, ws, '期初挂账');
-        X.writeFile(wb, (isPay ? '期初应付' : '期初应收') + '挂账模板.xlsx');
-        toast('模板已下载：一行一个' + (isPay ? '供应商' : '客户'));
+        var notes = [
+          '期初' + (isPay ? '应付' : '应收') + '挂账模板 · 填写说明',
+          '',
+          '1. 一行一个' + who + '，共三列：' + who + ' / 金额 / 约定' + (isPay ? '付款' : '回款') + '日。',
+          '2. 金额填数字，不要带「¥」和千分位；约定日期可以不填（写 2026-09-30 这种格式）。',
+          '3. ' + who + '名要和「批量导入」里填的往来单位**完全一致**，否则以后的收款/付款冲不到这张期初挂账上。',
+          '4. 同一个' + who + '重复导入会被跳过（提示「已有期初挂账」），不会重复计。要改金额，到应收/应付模块的「对账表」导入。',
+          '5. 导入后，期初' + (isPay ? '应付' : '应收') + '自动等于这些挂账单的合计，弹窗里那个框是只读的。'
+        ];
+        saveTemplate((isPay ? '期初应付' : '期初应收') + '挂账模板.xlsx', '期初挂账',
+          [head, [isPay ? '示例供应商' : '示例客户', 125000, '2026-09-30']],
+          [{ wch: 24 }, { wch: 14 }, { wch: 14 }], notes);
       } catch (e) { toast('下载失败：' + e.message, 'err'); }
     }
     mask.querySelector('#opPartyTpl').addEventListener('click', partyTpl);
@@ -3861,11 +3874,52 @@
     } catch (e) { toast('下载失败：' + e.message, 'err'); }
   }
 
+  /* 下载模板：第一页是数据（字段键行 + 中文表头行），第二页是填写说明。
+     字段键行（#date 这种）是回导时的定位依据，别删也别改列名。 */
+  function saveTemplate(fileName, sheetName, aoa, cols, notes) {
+    var X = XL();
+    var wb = X.utils.book_new();
+    var ws = X.utils.aoa_to_sheet(aoa);
+    if (cols) ws['!cols'] = cols;
+    X.utils.book_append_sheet(wb, ws, sheetName);
+    if (notes && notes.length) {
+      var ws2 = X.utils.aoa_to_sheet(notes.map(function (t) { return [t]; }));
+      ws2['!cols'] = [{ wch: 92 }];
+      X.utils.book_append_sheet(wb, ws2, '填写说明');
+    }
+    X.writeFile(wb, fileName);
+    toast('模板已下载：' + fileName, 'ok');
+  }
+  var COMPUTED_FIELDS = { linkedPnl: 1, ageDays: 1 };
+  function moduleTemplate(k) {
+    var fs = FB.fields(k).filter(function (f) { return !COMPUTED_FIELDS[f.k]; });
+    var keyRow = fs.map(function (f) { return '#' + f.k; });
+    var head = fs.map(function (f) { return f.label; });
+    var cols = fs.map(function (f) {
+      return { wch: f.type === 'money' ? 15 : f.type === 'date' ? 12 : Math.max(12, String(f.label).length * 2 + 4) };
+    });
+    var notes = [
+      FB.moduleName(k) + ' · 导入模板填写说明',
+      '',
+      '1. 第一行是字段键（#date 这种），第二行是中文表头，第三行起填数据。字段键那一行不要删、不要改，列顺序可以随便调。',
+      '2. 日期写 2026-08-01 这种格式（2026/8/1 也认）；金额填数字，不要带「¥」和千分位逗号。',
+      '3. 必填列：' + (fs.filter(function (f) { return f.req; }).map(function (f) { return f.label; }).join('、') || '无') + '。',
+      ''
+    ];
+    fs.forEach(function (f) {
+      var opt = (f.options && f.options.length) ? '（只能填：' + f.options.join(' / ') + '）' : '';
+      notes.push('· ' + f.label + '（#' + f.k + '）' + (f.req ? ' 必填' : '') + opt);
+    });
+    notes.push('', '4. 不认识的列可以选择「自动建成自定义字段」，导入后能在字段配置里改名字。');
+    notes.push('5. 同一个文件重复导入不会重复记账：日期+事项+往来单位+金额 相同会被跳过。');
+    saveTemplate(FB.moduleName(k) + '导入模板.xlsx', '数据', [keyRow, head], cols, notes);
+  }
   function openImport() {
     var k = ST.mod;
     var body =
       '<div class="import-box">' +
       '<p class="modal-text">选择 Excel 文件（.xlsx / .xls），系统按表头名称匹配字段；若文件第一行是「#字段键」，则按键匹配，列顺序怎么变都不会错位。<b>日期与业务事项为必需列</b>，不认识的列可选择自动建成自定义字段。</p>' +
+      '<div class="imp-tpl"><button class="btn sm ghost" id="imTpl">下载本模块模板</button><span class="field-hint">带字段键行和填写说明，照着填不会错列</span></div>' +
       '<label class="switch-line"><input type="checkbox" id="autoField" checked><span>为未知列自动创建自定义字段</span></label>' +
       '<label class="switch-line"><input type="checkbox" id="dedupe" checked><span>自动跳过重复记录（日期+事项+往来单位+金额 相同）</span></label>' +
       '<input type="file" id="xlsFile" accept=".xlsx,.xls" hidden>' +
@@ -3876,6 +3930,9 @@
       title: '导入 Excel · ' + FB.moduleName(k),
       sub: '第一行为表头，建议先用「下载模板」',
       size: 'wide', body: body, footer: '<button class="btn ghost" data-close>取消</button>'
+    });
+    mask.querySelector('#imTpl').addEventListener('click', function () {
+      try { moduleTemplate(k); } catch (e) { toast('下载失败：' + e.message, 'err'); }
     });
     var fileInput = mask.querySelector('#xlsFile');
     var dz = mask.querySelector('#dropZone');
