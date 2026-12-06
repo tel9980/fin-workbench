@@ -1575,3 +1575,7 @@ table.rpt.cmp td.num{white-space:nowrap}
 }
 .health-bar.err{background:rgba(180,60,40,.1);border-color:rgba(180,60,40,.4);color:#8a2a18}
 .health-bar.err b{color:#8a2a18}
+
+/* 期初只读行下面的一句说明（v19：期初应收应付由客户挂账单汇总，不能直接改） */
+.field-hint{font-size:11px;color:var(--ink-3);line-height:1.5;margin-top:3px}
+.opening-grid .field-hint{font-size:10.5px}

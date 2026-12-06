@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 18);
+eq('版本号', FB.version, 19);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 18', FB.db.version, 18);
+  eq('迁移后数据版本 = 19', FB.db.version, 19);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -805,6 +805,55 @@ group('v18 · 账套复制与半截写保护');
   FB.save(true);
   ok('成功保存一次后标记被清掉', FB.saveInterrupted() === false);
   ok('dirty 标记已从存储里移除', localStorage.getItem(dk) === null);
+})();
+
+(function () {
+  group('v19 · 70 个客户的期初与每月批量录入');
+  FB.newBook('v19 客户批量');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });   // 空账套：只留应收，勾稽才好对
+
+  // 期初：一行一个客户（客户 / 金额 / 约定回款日）
+  var aoa = [['客户', '金额', '约定回款日']];
+  var names = [];
+  for (var i = 1; i <= 70; i++) {
+    var n = '客户' + (i < 10 ? '0' + i : i) + '公司';
+    names.push(n);
+    aoa.push([n, i * 1000, '2026-09-15']);
+  }
+  var r = FB.importPartyOpening('receivable', aoa, { month: '2026-08' });
+  eq('70 行全部建出期初挂账单', r.created, 70);
+  near('期初应收合计', r.total, 70 * 71 / 2 * 1000);
+  near('期初应收 = 挂账单汇总（不是手填的数）', FB.openingValue('receivable'), r.total);
+  eq('挂账单都带 init 标记', (FB.records('receivable') || []).filter(function (x) { return x.init; }).length, 70);
+  eq('每张挂账单都挂了客户名', (FB.records('receivable') || []).filter(function (x) { return x.customer; }).length, 70);
+  var r2 = FB.importPartyOpening('receivable', aoa, { month: '2026-08' });
+  eq('重复导入不再新建', r2.created, 0);
+  eq('重复导入全部跳过', r2.skipped, 70);
+  var bs19 = FB.balanceSheet('2026-08');
+  near('资产负债表应收 = 期初合计', (bs19.assets.filter(function (x) { return x.label === '应收账款'; })[0] || {}).value, r.total);
+  eq('期初挂账后勾稽通过', FB.reconcile('2026-08').failedCross, 0);
+
+  // 每月：70 笔回款一次粘贴（类型 / 日期 / 事项 / 往来单位 / 金额 / 现金流项目）
+  var rows = names.map(function (nm, i2) {
+    return { type: '收款', date: '2026-08-20', title: nm + ' 8月回款', party: nm, amount: String((i2 + 1) * 500), dim: '产品销售', cashFlow: '经营' };
+  });
+  var b = FB.batchDocImport(rows, { fund: true });
+  eq('70 笔回款全部入库', b.ok, 70);
+  eq('同时生成 70 条资金流水', b.fund, 70);
+  near('回款后未收余额', (FB.records('receivable') || []).reduce(function (s2, x) { return s2 + (+x.openAmt || 0); }, 0), r.total - 70 * 71 / 2 * 500);
+  eq('批量导入后勾稽无失败项（不再误报孤儿流水）', FB.reconcile('2026-08').failedCross, 0);
+  var fundRecs = FB.records('fund') || [];
+  eq('资金流水不再伪造 source 字段', fundRecs.filter(function (x) { return x.source; }).length, 0);
+  ok('资金流水保留 sourceId 追溯', fundRecs.length === 70 && fundRecs.every(function (x) { return !!x.sourceId; }));
+  eq('资金流水带上现金流项目', fundRecs.filter(function (x) { return x.cashFlow === '经营'; }).length, 70);
+  var cf19 = FB.cashFlow('2026-08');
+  near('回款归入「销售商品、提供劳务收到的现金」',
+    (cf19.rows.filter(function (x) { return x.label === '销售商品、提供劳务收到的现金'; })[0] || {}).value, 70 * 71 / 2 * 500);
+
+  // 撤销批量导入：资金流水要跟着一起退
+  FB.undo();
+  eq('撤销后资金流水清空', (FB.records('fund') || []).length, 0);
+  eq('撤销后回款记录清空', (FB.records('collect') || []).length, 0);
 })();
 
 console.log('\n' + '='.repeat(46));

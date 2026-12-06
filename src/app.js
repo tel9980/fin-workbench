@@ -1862,14 +1862,14 @@
   }
 
   /* ---------------- 收付款批量导入 ---------------- */
-  var BATCH_HEAD = ['类型', '日期', '事项', '往来单位', '金额', '维度', '备注'];
+  var BATCH_HEAD = ['类型', '日期', '事项', '往来单位', '金额', '维度', '现金流项目', '备注'];
   function batchSample() {
     return [
-      ['收款', '2026-08-15', '华东商贸 8 月货款', '华东商贸', '125000', '产品销售', ''],
-      ['付款', '2026-08-16', '付中捷物流运费', '中捷物流', '3200', '物流', ''],
-      ['报销', '2026-08-17', '8 月差旅报销', '张伟', '1800', '管理费用', ''],
-      ['收入', '2026-08-18', '新签服务合同', '新锐科技', '88000', '项目服务', ''],
-      ['支出', '2026-08-19', '办公室租金', '城市服务', '12000', '管理费用', '']
+      ['收款', '2026-08-15', '华东商贸 8 月货款', '华东商贸', '125000', '产品销售', '经营', ''],
+      ['付款', '2026-08-16', '付中捷物流运费', '中捷物流', '3200', '物流', '经营', ''],
+      ['报销', '2026-08-17', '8 月差旅报销', '张伟', '1800', '管理费用', '经营', ''],
+      ['收入', '2026-08-18', '新签服务合同', '新锐科技', '88000', '项目服务', '经营', ''],
+      ['支出', '2026-08-19', '办公室租金', '城市服务', '12000', '管理费用', '经营', '']
     ];
   }
   function openBatchImport() {
@@ -1886,7 +1886,7 @@
         '<input id="bcFile" type="file" accept=".xlsx,.xls,.csv" hidden>' +
         '</div>' +
         '<textarea id="bcText" class="bc2-text" spellcheck="false" placeholder="' +
-        '可以直接从 Excel 复制粘贴，第一行是表头：\n类型\t日期\t事项\t往来单位\t金额\t维度\n收款\t2026-08-15\t华东商贸 8 月货款\t华东商贸\t125000\t产品销售"></textarea>' +
+        '可以直接从 Excel 复制粘贴，第一行是表头：\n类型\t日期\t事项\t往来单位\t金额\t维度\t现金流项目\n收款\t2026-08-15\t华东商贸 8 月货款\t华东商贸\t125000\t产品销售\t经营\n（「现金流项目」可空，填 经营/投资/筹资 会直接决定现金流量表归到哪一类）"></textarea>' +
         '<div class="bc2-opts">' +
         '<label class="chk"><input type="checkbox" id="bcFund" checked> 同时生成资金流水（收款记流入，付款/报销/支出记流出）</label>' +
         '<label class="chk"><input type="checkbox" id="bcDedupe" checked> 自动跳过重复记录（日期+事项+对方+金额 相同）</label>' +
@@ -1920,6 +1920,7 @@
           party: pick(cells, ['往来单位', '客户', '供应商', '对方', 'party']),
           amount: pick(cells, ['金额', 'amount']),
           dim: pick(cells, ['维度', '业务维度', '分类', 'dim']),
+          cashFlow: pick(cells, ['现金流项目', '现金流', '现金分类', 'cashFlow']),
           note: pick(cells, ['备注', 'note'])
         });
       }
@@ -1931,12 +1932,12 @@
       var box = mask.querySelector('#bcPreview');
       if (!rows.length) { box.innerHTML = '<div class="bc2-empty">还没有数据。粘贴表格或点「填入示例」看看格式。</div>'; return; }
       var okType = { '收款': 1, '付款': 1, '报销': 1, '收入': 1, '支出': 1 };
-      var head = '<tr><th>#</th><th>类型</th><th>日期</th><th>事项</th><th>往来单位</th><th class="ta-r">金额</th></tr>';
+      var head = '<tr><th>#</th><th>类型</th><th>日期</th><th>事项</th><th>往来单位</th><th class="ta-r">金额</th><th>现金流</th></tr>';
       var body = rows.slice(0, 8).map(function (r, i) {
         var bad = !okType[r.type] || !FB.normDate(r.date) || !FB.parseAmt(r.amount);
         return '<tr class="' + (bad ? 'bad' : '') + '"><td>' + (i + 1) + '</td><td>' + esc(r.type || '—') + '</td><td>' + esc(FB.normDate(r.date) || r.date || '—') +
           '</td><td>' + esc(r.title || '—') + '</td><td>' + esc(r.party || '—') + '</td><td class="ta-r">' +
-          (FB.parseAmt(r.amount) ? moneyFmt(FB.parseAmt(r.amount)) : '—') + '</td></tr>';
+          (FB.parseAmt(r.amount) ? moneyFmt(FB.parseAmt(r.amount)) : '—') + '</td><td>' + esc(r.cashFlow || '—') + '</td></tr>';
       }).join('');
       box.innerHTML = '<div class="bc2-count">读到 <b>' + rows.length + '</b> 行' + (rows.length > 8 ? '，下面只显示前 8 行' : '') +
         '；标红的是类型/日期/金额有问题，导入时会跳过</div>' +
@@ -1952,7 +1953,7 @@
       var X = XL();
       var aoa = [BATCH_HEAD].concat(batchSample());
       var ws = X.utils.aoa_to_sheet(aoa);
-      ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 26 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 20 }];
+      ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 26 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 20 }];
       var wb = X.utils.book_new();
       X.utils.book_append_sheet(wb, ws, '收付款批量导入');
       X.writeFile(wb, '收付款批量导入模板.xlsx');
@@ -2946,11 +2947,18 @@
       '<span class="adj-hint">先导出现有对账表，按会计给的余额改数字，再导回来</span>' +
       '<input type="file" id="opFile" accept=".xlsx,.xls" hidden>' +
       '</div>' +
+      '<div class="adj-bar">' +
+      '<button class="btn ghost sm" id="opPartyRecv">按客户导入期初应收</button>' +
+      '<button class="btn ghost sm" id="opPartyPay">按供应商导入期初应付</button>' +
+      '<button class="btn ghost sm" id="opPartyTpl">下载期初挂账模板</button>' +
+      '<span class="adj-hint">模板三列：客户 / 金额 / 约定回款日，一行一个客户，70 个客户一次导完</span>' +
+      '<input type="file" id="opPartyFile" accept=".xlsx,.xls" hidden>' +
+      '</div>' +
       '<div class="opening-grid">' +
       fieldRow('opCash', '期初货币资金', op.cash) +
       fieldRow('opBank', '期初银行存款', op.bank) +
-      fieldRow('opRecv', '期初应收账款', op.receivable) +
-      fieldRow('opPay', '期初应付账款', op.payable) +
+      roRow('opRecv', '期初应收账款', FB.openingValue('receivable'), initCount('receivable') + ' 个客户挂了期初；点上面「按客户导入期初应收」批量录') +
+      roRow('opPay', '期初应付账款', FB.openingValue('payable'), initCount('payable') + ' 个供应商挂了期初；点上面「按供应商导入期初应付」批量录') +
       fieldRow('opOrig', '固定资产原值', op.assetOrig) +
       fieldRow('opDep', '累计折旧', op.assetDep) +
       fieldRow('opEquity', '实收资本', (FB.db.reports && FB.db.reports.equity) || 0) +
@@ -2983,6 +2991,15 @@
     function fieldRow(id, label, v) {
       return '<div class="field"><label for="' + id + '">' + esc(label) + '</label><input class="inp num" id="' + id + '" type="number" step="0.01" value="' + (v == null ? 0 : v) + '"></div>';
     }
+    // 期初应收/应付是「客户挂账单的汇总」，不是能直接改的数：只读显示 + 说明从哪改
+    function initCount(kind) {
+      return (FB.records(kind) || []).filter(function (x) { return x.init && x.status !== '已作废'; }).length;
+    }
+    function roRow(id, label, v, hint) {
+      return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' +
+        '<input class="inp num" id="' + id + '" type="text" readonly value="' + U.money(v == null ? 0 : v) + '">' +
+        '<div class="field-hint">' + esc(hint) + '</div></div>';
+    }
 
     var mask = modal({
       eyebrow: '期末处理',
@@ -3008,7 +3025,7 @@
     mask.querySelector('#saveOpening').addEventListener('click', function () {
       var g = function (id) { return +mask.querySelector('#' + id).value || 0; };
       FB.setOpening({
-        cash: g('opCash'), bank: g('opBank'), receivable: g('opRecv'), payable: g('opPay'),
+        cash: g('opCash'), bank: g('opBank'),
         assetOrig: g('opOrig'), assetDep: g('opDep')
       });
       FB.db.reports = FB.db.reports || {};
@@ -3050,6 +3067,50 @@
           alert(msg);
           closeModal(mask); openClosing(); render();
           toast('期初已按对账金额更新 ' + r.applied.length + ' 项');
+        } catch (err) { alert('导入失败：' + err.message); }
+      };
+      rd.readAsArrayBuffer(f);
+    });
+
+    var partyKind = 'receivable';
+    function partyTpl() {
+      try {
+        var isPay = partyKind === 'payable';
+        var head = isPay ? ['供应商', '金额', '约定付款日'] : ['客户', '金额', '约定回款日'];
+        var X = XL();
+        var wb = X.utils.book_new();
+        var ws = X.utils.aoa_to_sheet([head, [isPay ? '示例供应商' : '示例客户', 125000, '2026-09-30']]);
+        ws['!cols'] = [{ wch: 24 }, { wch: 14 }, { wch: 14 }];
+        X.utils.book_append_sheet(wb, ws, '期初挂账');
+        X.writeFile(wb, (isPay ? '期初应付' : '期初应收') + '挂账模板.xlsx');
+        toast('模板已下载：一行一个' + (isPay ? '供应商' : '客户'));
+      } catch (e) { toast('下载失败：' + e.message, 'err'); }
+    }
+    mask.querySelector('#opPartyTpl').addEventListener('click', partyTpl);
+    mask.querySelector('#opPartyRecv').addEventListener('click', function () { partyKind = 'receivable'; mask.querySelector('#opPartyFile').click(); });
+    mask.querySelector('#opPartyPay').addEventListener('click', function () { partyKind = 'payable'; mask.querySelector('#opPartyFile').click(); });
+    mask.querySelector('#opPartyFile').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        try {
+          var wb = XL().read(new Uint8Array(rd.result), { type: 'array', cellDates: true, raw: false });
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          var aoa = XL().utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
+          var r = FB.importPartyOpening(partyKind, aoa, { month: ST.month });
+          if (!r.created) {
+            alert('没有新建任何挂账单。\n' + (r.errors || []).join('\n'));
+            return;
+          }
+          var msg = '已生成 ' + r.created + ' 张期初挂账，合计 ' + moneyFmt(r.total) + '。';
+          if (r.skipped) msg += '\n跳过 ' + r.skipped + ' 行。';
+          if (r.errors && r.errors.length) msg += '\n\n' + r.errors.slice(0, 15).join('\n');
+          alert(msg);
+          closeModal(mask);
+          openClosing();
+          render();
+          toast('期初挂账已导入 ' + r.created + ' 个' + (partyKind === 'payable' ? '供应商' : '客户'));
         } catch (err) { alert('导入失败：' + err.message); }
       };
       rd.readAsArrayBuffer(f);

@@ -74,7 +74,7 @@ console.log('\n— 关键函数进产物');
   'applyModulePreset', 'modulePresets', 'disposalSplit'].forEach((fn) => {
   ok('含 ' + fn, new RegExp('function\\s+' + fn + '\\b|' + fn + '\\s*:').test(html));
 });
-ok('版本号 = 18', /VERSION\s*=\s*18\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 19', /VERSION\s*=\s*19\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -91,6 +91,16 @@ ok('同比环比页签', /data-tab="cmp"/.test(html));
 ok('账套复制入口', /data-bkcopy/.test(html));
 ok('样式 .health-bar', /\.health-bar\{/.test(html));
 ok('样式 .print-foot', /\.print-foot\{/.test(html));
+
+console.log('\n— v19 新增');
+ok('函数 importPartyOpening（期初挂账按客户导入）', /function importPartyOpening\s*\(/.test(html));
+ok('期初按客户导入按钮', /id="opPartyRecv"/.test(html) && /id="opPartyPay"/.test(html));
+ok('期初挂账模板下载', /id="opPartyTpl"/.test(html));
+ok('期初应收应付只读（由挂账单汇总）', /roRow\('opRecv'/.test(html) && /field-hint/.test(html));
+ok('批量导入带「现金流项目」列', /现金流项目/.test(html) && /cashFlow: pick\(cells/.test(html));
+ok('资金流水不再写 source:batch', !/source:\s*'batch'/.test(html));
+ok('现金流量表识别回款/收款', /回款\|收款\|货款/.test(html));
+ok('样式 .field-hint', /\.field-hint\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

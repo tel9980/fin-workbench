@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 18', await page.evaluate(() => window.FB && FB.version === 18));
+    ok('版本号 19', await page.evaluate(() => window.FB && FB.version === 19));
 
     console.log('\n— 2. 切模块 + 明细表');
     await page.click('#nav [data-mod="income"]');
@@ -154,7 +154,30 @@ function loadPlaywright() {
     const dirtyBar = await page.$$eval('.health-bar', (els) => els.map((e) => e.textContent));
     ok('半截写保护提示条出现', dirtyBar.some((t) => t.indexOf('上次保存没有写完') >= 0), dirtyBar.join(' / '));
 
-    console.log('\n— 7. 运行期无 JS 报错');
+    console.log('\n— 7. 期初按客户导入 / 批量导入现金流项目');
+    await page.click('[data-act="closing"]');
+    await page.waitForSelector('.modal #opPartyRecv', { timeout: 8000 });
+    const opBtns = await page.evaluate(() => ['opPartyRecv', 'opPartyPay', 'opPartyTpl'].map((id) => {
+      const e = document.getElementById(id); return e ? e.textContent.trim() : null;
+    }));
+    ok('期初三个批量按钮都在', opBtns.every((t) => !!t), opBtns.join('|'));
+    ok('期初应收改为只读汇总', await page.evaluate(() => {
+      const e = document.getElementById('opRecv'); return !!e && e.readOnly === true;
+    }));
+    ok('期初应收有「从哪改」的提示', await page.evaluate(() => {
+      const hs = [].slice.call(document.querySelectorAll('.modal .field-hint')).map((e) => e.textContent);
+      return hs.some((t) => t.indexOf('按客户导入期初应收') >= 0);
+    }));
+    await page.keyboard.press('Escape');
+    await page.click('[data-act="batchImport"]');
+    await page.waitForSelector('.modal #bcDemo', { timeout: 8000 });
+    await page.click('#bcDemo');
+    await page.waitForTimeout(250);
+    const bcHead = await page.evaluate(() => document.getElementById('bcText').value.split('\n')[0]);
+    ok('批量导入示例含「现金流项目」列', bcHead.indexOf('现金流项目') >= 0, bcHead);
+    await page.keyboard.press('Escape');
+
+    console.log('\n— 8. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 18;                  // v18：账套复制 / 金额算式 / 启动勾稽提示 / 打印落款 / 同比环比 / 半截写保护
+  var VERSION = 19;                  // v19：期初挂账按客户批量导入 / 批量导入带现金流项目 / 资金流水来源修正
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1576,6 +1576,10 @@ window.FB = (function () {
     if (from < 18) {
       // v18：新增可选字段（账套副本名 / dirty 标记），无需改数据，只抬版本号
       d.version = 18;
+    }
+    if (from < 19) {
+      // v19：期初挂账按客户导入 / 批量导入带「现金流项目」；字段全可选，旧库无损
+      d.version = 19;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -3363,7 +3367,7 @@ window.FB = (function () {
       if (/供应商|采购|货款|原料|材料/.test(t)) return 'purchaseOut';
       return 'otherOut';
     }
-    if (/销售|服务|经营回款|货款回收/.test(t)) return 'salesIn';
+    if (/销售|服务|回款|收款|货款/.test(t)) return 'salesIn';
     return 'otherIn';
   }
 
@@ -4860,6 +4864,8 @@ window.FB = (function () {
       if (!title) { res.skip++; res.errors.push({ line: line, msg: '业务事项为空' }); return; }
       if (!amount) { res.skip++; res.errors.push({ line: line, msg: '金额为空或为 0' }); return; }
       var party = String(raw.party == null ? '' : raw.party).trim();
+      var cfRaw = String(raw.cashFlow == null ? '' : raw.cashFlow).trim();
+      var cashFlow = /投资/.test(cfRaw) ? '投资' : (/筹资|融资|借款/.test(cfRaw) ? '筹资' : (/经营/.test(cfRaw) ? '经营' : ''));
       if (opt.dedupe !== false) {
         var sg = docSig(date, title, party, amount);
         if (seen[sg]) { res.dup++; return; }
@@ -4903,13 +4909,18 @@ window.FB = (function () {
       res.ok++;
       res.byType[type] = (res.byType[type] || 0) + 1;
       if (opt.fund && (k === 'collect' || k === 'payable' || k === 'expense')) {
-        addRecord('fund', {
+        // 不写 source：这条流水是「按单据手工登记」的，不是自动生成，
+        // 写 source 会让勾稽第 22 项把它当成「指向已删除单据的孤儿流水」。
+        // 用 sourceId 留追溯线索，同时把它塞进 made，撤销批量导入时一起退掉。
+        var fundRec = {
           date: date, title: title, party: party,
           dim: k === 'collect' ? '流入' : '流出', amount: amount,
           status: '已完成', account: String(raw.account == null ? '' : raw.account).trim() || '基本户',
-          source: 'batch'
-        }, { silent: true, noUndo: true });
-        res.fund++;
+          sourceId: saved.id
+        };
+        if (cashFlow) fundRec.cashFlow = cashFlow;
+        var savedFund = addRecord('fund', fundRec, { silent: true, noUndo: true });
+        if (savedFund) { made.push({ mod: 'fund', rec: JSON.parse(JSON.stringify(savedFund)) }); res.fund++; }
       }
     });
     res.preview = made.map(function (x) {
@@ -5715,6 +5726,68 @@ window.FB = (function () {
     return res;
   }
 
+  /* 期初挂账：一行一个客户/供应商（客户 / 金额 / 约定回款日），直接生成 init 挂账单。
+     期初应收应付的真身就是这些 init 单据（见 openingLegacy），所以按客户导入才是正路。 */
+  function importPartyOpening(kind, rows, opt) {
+    dropIndex();
+    opt = opt || {};
+    var isPay = kind === 'payable';
+    var res = { created: 0, skipped: 0, total: 0, errors: [] };
+    var head = (rows && rows[0] ? rows[0] : []).map(function (h) { return String(h == null ? '' : h).replace(/\s/g, ''); });
+    function findCol(names) {
+      for (var i = 0; i < names.length; i++) {
+        for (var j = 0; j < head.length; j++) if (head[j] === names[i]) return j;
+      }
+      for (var q = 0; q < names.length; q++) {
+        for (var h = 0; h < head.length; h++) if (head[h] && head[h].indexOf(names[q]) === 0) return h;
+      }
+      return -1;
+    }
+    var cName = findCol(isPay ? ['供应商', '往来单位', '单位名称', '客户'] : ['客户', '往来单位', '单位名称', '供应商']);
+    var cAmt = findCol(['对账金额', '期初金额', '金额', '余额', '未收金额', '未付金额']);
+    var cDue = findCol(['约定回款日', '约定日期', '到期日']);
+    if (cName < 0) return { created: 0, total: 0, errors: ['第一行表头里找不到「' + (isPay ? '供应商' : '客户') + '」列'] };
+    if (cAmt < 0) return { created: 0, total: 0, errors: ['第一行表头里找不到「金额」列'] };
+    var arr = db.records[kind] || (db.records[kind] = []);
+    // 期初挂账落在建账日（没有就用传入月份 1 号）：账龄从这天起算
+    var bsd = String((db.meta && db.meta.bookStart) || '').slice(0, 10);
+    var date0 = opt.date || (/^\d{4}-\d{2}-\d{2}$/.test(bsd) ? bsd : (opt.month ? opt.month + '-01' : (DATA_END + '-01')));
+    var exists = {};
+    arr.forEach(function (r) { if (r.init && r.status !== '已作废') exists[arApName(kind, r)] = 1; });
+    (rows || []).slice(1).forEach(function (row, i) {
+      if (!row || !row.length) return;
+      var ln = i + 2;
+      var name = String(row[cName] == null ? '' : row[cName]).trim();
+      if (!name) return;
+      var amt = numOf(row[cAmt]);
+      if (!isFinite(amt) || amt <= 0.005) { res.skipped++; return; }
+      if (exists[name]) {
+        res.skipped++;
+        res.errors.push('第 ' + ln + ' 行「' + name + '」已有期初挂账，跳过（改金额请用应收/应付对账表导入）');
+        return;
+      }
+      var due = cDue >= 0 ? normDate(row[cDue]) : '';
+      var rec = {
+        id: newId(kind), date: date0, month: date0.slice(0, 7),
+        title: '期初挂账 · ' + name, party: name, dim: (db.dims[kind] || ['其他'])[0],
+        amount: round2(amt), openAmt: round2(amt), status: '处理中', init: true
+      };
+      if (due) rec.dueDate = due;
+      if (isPay) { rec.supplier = name; rec.paid = 0; } else { rec.customer = name; }
+      arr.push(rec);
+      exists[name] = 1;
+      res.created++;
+      res.total = round2(res.total + amt);
+    });
+    if (res.created) {
+      rebuildRecvPaySeries();
+      rebuildMonths();
+      logAudit('arap', kind, null, { note: '期初挂账导入 ' + res.created + ' 个' + (isPay ? '供应商' : '客户') + '，合计 ' + num(res.total) });
+      save(true);
+    }
+    return res;
+  }
+
   /* ---------- 导出 JSON / 导入 ---------- */
   function exportData() {
     return { app: '财务工作台', version: VERSION, exportedAt: new Date().toISOString(), data: db };
@@ -5806,7 +5879,8 @@ window.FB = (function () {
     collectedOf: collectedOf,
     syncCollected: syncCollected,
     allocateCollected: allocateCollected,
-    opening: opening, setOpening: setOpening,
+    opening: opening, setOpening: setOpening, openingValue: openingValue,
+    importPartyOpening: importPartyOpening,
     latestMonth: latestMonth, bookInfo: bookInfo, initBook: initBook,
     // v11 新增：应收应付管理（统一账龄 / 到期分布 / 周转 / 坏账 / 迁徙 / 对账单 / 催收日历 / 净头寸）
     overdueInfo: overdueInfo, agingBuckets: agingBuckets, dueDistribution: dueDistribution,
