@@ -71,3 +71,27 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: cd deploy && npx --yes wrangler@4 deploy
+
+  # 浏览器端到端冒烟（v18）。
+  # 单独一个 job，与部署并行：浏览器安装偶发失败不该让站点停更，所以它红不阻断发布，
+  # 但会在提交上留下红叉 —— 看到红叉就去 tools/e2e.js 里看是哪条路径坏了。
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 安装 playwright
+        run: npm i --no-save playwright@1.49.1
+
+      - name: 安装 Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: 构建单文件
+        run: node build.js
+
+      - name: 端到端冒烟
+        run: node tools/e2e.js

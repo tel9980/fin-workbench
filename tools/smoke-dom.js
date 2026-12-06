@@ -74,12 +74,23 @@ console.log('\n— 关键函数进产物');
   'applyModulePreset', 'modulePresets', 'disposalSplit'].forEach((fn) => {
   ok('含 ' + fn, new RegExp('function\\s+' + fn + '\\b|' + fn + '\\s*:').test(html));
 });
-ok('版本号 = 17', /VERSION\s*=\s*17\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 18', /VERSION\s*=\s*18\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
   ok('含样式 ' + cls, html.indexOf(cls) >= 0);
 });
+
+console.log('\n— v18 新增');
+ok('函数 copyBook（账套复制）', /function copyBook\s*\(/.test(html));
+ok('函数 calcExpr（金额算式）', /function calcExpr\s*\(/.test(html));
+ok('启动勾稽提示条', /health-bar/.test(html) && /function bootHealth\s*\(/.test(html));
+ok('半截写保护标记', /::dirty/.test(html) && /saveInterrupted/.test(html));
+ok('打印落款', /class="print-foot"/.test(html));
+ok('同比环比页签', /data-tab="cmp"/.test(html));
+ok('账套复制入口', /data-bkcopy/.test(html));
+ok('样式 .health-bar', /\.health-bar\{/.test(html));
+ok('样式 .print-foot', /\.print-foot\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

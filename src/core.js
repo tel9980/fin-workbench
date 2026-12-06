@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 17;                  // v17：折旧占位行口径（source='depreciation'）+ 资产卡片对历史行的说明与「补录原值」入口
+  var VERSION = 18;                  // v18：账套复制 / 金额算式 / 启动勾稽提示 / 打印落款 / 同比环比 / 半截写保护
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1304,9 +1304,60 @@ window.FB = (function () {
     if (id === curBook) { db.settings.bookName = nm; save(true); }
     return true;
   }
+  function bookPrefix(id) { return id === 'main' ? STORE_KEY : STORE_KEY + '::b::' + id; }
+
+  /* 复制一套账：读源账套的全部分片，原样写到新前缀下。
+     用途：留一份「结账时的样子」、做「如果…」推演、给老板发只读副本。
+     注意：源账套若正在使用，先 flush 再读，避免复制到半截状态。 */
+  function copyBook(srcId, name) {
+    var list = readBooks().list;
+    var src = null;
+    for (var i = 0; i < list.length; i++) if (list[i].id === srcId) src = list[i];
+    if (!src) return { error: '源账套不存在' };
+    save(true);
+    var sp = bookPrefix(srcId);
+    var metaRaw = null;
+    try { metaRaw = localStorage.getItem(sp + '::meta'); } catch (e) { metaRaw = null; }
+    if (!metaRaw) return { error: '源账套没有数据可复制' };
+    var nm = String(name || '').trim() || (src.name + ' 副本');
+    var nid = 'b' + Date.now().toString(36);
+    var np = bookPrefix(nid);
+    try {
+      var d = JSON.parse(metaRaw);
+      if (!d.settings) d.settings = {};
+      d.settings.bookName = nm;
+      d.updatedAt = new Date().toISOString();
+      localStorage.setItem(np + '::meta', JSON.stringify(d));
+      var shards = [];
+      for (var j = 0; j < localStorage.length; j++) {
+        var key = localStorage.key(j) || '';
+        if (key.indexOf(sp + '::rec::') === 0) shards.push(key);
+      }
+      shards.forEach(function (k) {
+        localStorage.setItem(np + '::rec::' + k.slice((sp + '::rec::').length), localStorage.getItem(k) || '[]');
+      });
+      localStorage.setItem(np, localStorage.getItem(sp) || JSON.stringify({ v: VERSION, sharded: 1, t: d.updatedAt }));
+    } catch (e) {
+      // 复制失败时清掉写了一半的分片，避免留下一个「空壳账套」
+      try {
+        var kill = [];
+        for (var z = 0; z < localStorage.length; z++) {
+          var kk = localStorage.key(z) || '';
+          if (kk.indexOf(np) === 0) kill.push(kk);
+        }
+        kill.forEach(function (k) { localStorage.removeItem(k); });
+      } catch (e2) { }
+      return { error: '存储空间不足，复制失败（已清理残留）' };
+    }
+    var r = readBooks();
+    r.list.push({ id: nid, name: nm, at: new Date().toISOString(), records: src.records || 0 });
+    writeBooks(r);
+    return { id: nid, name: nm, records: src.records || 0 };
+  }
+
   function deleteBook(id) {
     if (id === 'main') return false;
-    var pre = STORE_KEY + '::b::' + id;
+    var pre = bookPrefix(id);
     try {
       var kill = [];
       for (var i = 0; i < localStorage.length; i++) {
@@ -1334,6 +1385,7 @@ window.FB = (function () {
     var raw = null;
     try { curBook = localStorage.getItem(CUR_KEY) || 'main'; } catch (e) { curBook = 'main'; }
     if (!/^[a-z0-9_-]{1,24}$/.test(curBook)) curBook = 'main';
+    try { saveInterrupted = !!localStorage.getItem(dirtyKey()); } catch (e) { saveInterrupted = false; }
     try { raw = localStorage.getItem(bookKey()); } catch (e) { raw = null; }
     if (raw && raw.indexOf('"sharded"') >= 0) {
       var sharded = readSharded();
@@ -1521,6 +1573,10 @@ window.FB = (function () {
       });
       d.version = 17;
     }
+    if (from < 18) {
+      // v18：新增可选字段（账套副本名 / dirty 标记），无需改数据，只抬版本号
+      d.version = 18;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -1545,6 +1601,8 @@ window.FB = (function () {
 
   var saveTimer = null;
   var shardCache = {};
+  var saveInterrupted = false;          // 上次写盘是否被中途打断（配额满 / 关标签页）
+  function dirtyKey() { return bookKey() + '::dirty'; }
   function readSharded() {
     var meta = null;
     try { meta = JSON.parse(localStorage.getItem(metaKey()) || 'null'); } catch (e) { meta = null; }
@@ -1574,6 +1632,9 @@ window.FB = (function () {
     }
     var write = function () {
       try {
+        // v18：先立「正在写」标记，全部写完再摘掉。
+        // 中途配额满时标记会留在盘上，下次打开能知道「上次没写完」，而不是默默读到混合数据。
+        localStorage.setItem(dirtyKey(), String(Date.now()));
         var meta = {};
         for (var mk in db) if (mk !== 'records') meta[mk] = db[mk];
         var recs = db.records || {};
@@ -1590,6 +1651,8 @@ window.FB = (function () {
         // 只留一个很小的指针，保证 storage 事件照常触发（跨标签页同步靠它）
         localStorage.setItem(bookKey(), JSON.stringify({ v: VERSION, sharded: 1, t: db.updatedAt }));
         touchBook();
+        try { localStorage.removeItem(dirtyKey()); } catch (e0) { }
+        saveInterrupted = false;
         if (window.FB && window.FB.onSaved) window.FB.onSaved();
       } catch (e) {
         console.error('保存失败', e);
@@ -1603,6 +1666,7 @@ window.FB = (function () {
 
   // 从 localStorage 重新载入（另一标签页写入后用于同步），不触发种子/清库
   function reload() {
+    try { saveInterrupted = !!localStorage.getItem(dirtyKey()); } catch (e) { }
     var raw = null;
     try { raw = localStorage.getItem(bookKey()); } catch (e) { return db; }
     if (!raw) return db;
@@ -5707,7 +5771,8 @@ window.FB = (function () {
     searchAll: searchAll,
     addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds,
     storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount, purgeYear: purgeYear, dropIndex: dropIndex,
-    books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook,
+    books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
+    saveInterrupted: function () { return saveInterrupted; },
     cashForecast: cashForecast, applyForecast: applyForecast,
     ageDays: ageDays, overdueDays: overdueDays, computeRecvPaySeries: computeRecvPaySeries,
     momYoY: momYoY, prevMonth: prevMonth, sameMonthLastYear: sameMonthLastYear, change: change,

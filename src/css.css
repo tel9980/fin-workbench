@@ -1549,3 +1549,29 @@ th.sortable{position:relative}
   .ag-bar,.cal-bar{background:#212b26}
   .warnbox{background:rgba(176,68,47,.14);color:#f0a78e;border-color:rgba(176,68,47,.4)}
 }
+
+/* ============================================================
+ * v18：启动勾稽提示条 / 同比环比表 / 打印落款
+ * ============================================================ */
+.health-bar{display:flex;align-items:center;gap:10px;margin:0 30px 10px;padding:9px 14px;border-radius:10px;
+  background:rgba(196,148,32,.12);border:1px solid rgba(196,148,32,.4);color:#7a5c12;font-size:13px}
+.health-bar b{font-weight:700;color:#8a4b00}
+.health-bar .hb-sub{color:var(--muted);font-size:12px}
+.health-bar .btn{margin-left:auto}
+.health-bar .hb-close{margin-left:2px;background:none;border:0;font-size:18px;line-height:1;color:inherit;
+  opacity:.55;cursor:pointer;padding:0 4px}
+.health-bar .hb-close:hover{opacity:1}
+@media (max-width:920px){.health-bar{margin:0 14px 8px;flex-wrap:wrap}}
+
+table.rpt.cmp .up{color:#177048}
+table.rpt.cmp .down{color:#a3402a}
+table.rpt.cmp .dim{color:var(--muted)}
+table.rpt.cmp td.num{white-space:nowrap}
+
+.print-foot{display:none}
+@media print{
+  .print-foot{display:block;position:fixed;left:0;right:0;bottom:2mm;text-align:center;
+    font-size:10px;color:#666;border-top:1px solid #ddd;padding-top:2px}
+}
+.health-bar.err{background:rgba(180,60,40,.1);border-color:rgba(180,60,40,.4);color:#8a2a18}
+.health-bar.err b{color:#8a2a18}

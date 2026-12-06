@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 17);
+eq('版本号', FB.version, 18);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,9 +749,63 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 17', FB.db.version, 17);
+  eq('迁移后数据版本 = 18', FB.db.version, 18);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
+
+/* ============================================================
+ * v18 · 账套复制 / 半截写保护（受控账套）
+ * ============================================================ */
+group('v18 · 账套复制与半截写保护');
+
+(function () {
+  // ---- 账套复制 ----
+  FB.switchBook('main');
+  var srcCount = (FB.records('income') || []).length;
+  var srcName = (FB.books().filter(function (x) { return x.current; })[0] || {}).name;
+  var cp = FB.copyBook(FB.bookId(), '复制出来的账套');
+  ok('复制成功', !!(cp && cp.id));
+  eq('复制后的名字', cp.name, '复制出来的账套');
+  var list = FB.books();
+  var found = list.filter(function (x) { return x.id === cp.id; })[0];
+  ok('新账套已登记在列表里', !!found);
+  ok('复制不会自动切换过去', FB.bookId() !== cp.id);
+  eq('原账套记录数没变', (FB.records('income') || []).length, srcCount);
+
+  // 切过去看内容
+  FB.switchBook(cp.id);
+  eq('副本账套名', FB.settings().bookName, '复制出来的账套');
+  eq('副本记录数与原账套一致', (FB.records('income') || []).length, srcCount);
+  ok('副本能正常出报表', isFinite(FB.incomeStatement(FB.latestMonth()).netProfit));
+
+  // 副本是独立的：改副本不影响原账套
+  var before = (FB.records('income') || []).length;
+  FB.addRecord('income', { date: FB.latestMonth() + '-15', title: '副本里新增的一笔', amount: 100, collected: 100, status: '已完成' });
+  eq('副本里新增成功', (FB.records('income') || []).length, before + 1);
+  FB.switchBook('main');
+  eq('原账套不受影响', (FB.records('income') || []).length, srcCount);
+
+  // 清理
+  FB.deleteBook(cp.id);
+  ok('副本可以删掉', FB.books().every(function (x) { return x.id !== cp.id; }));
+  ok('源账套还在', FB.books().some(function (x) { return x.id === 'main'; }));
+  eq('源账套名没被复制污染', (FB.books().filter(function (x) { return x.current; })[0] || {}).name, srcName);
+
+  // 不存在的源账套
+  var bad = FB.copyBook('nope-not-exist', 'x');
+  ok('复制不存在的账套返回错误', !!(bad && bad.error));
+
+  // ---- 半截写保护 ----
+  ok('正常保存后没有「没写完」标记', FB.saveInterrupted() === false);
+  // 模拟写一半就被打断：手动立一个 dirty 标记，重新载入
+  var dk = FB.bookKey() + '::dirty';
+  localStorage.setItem(dk, String(Date.now()));
+  FB.reload();                                // 重新载入（init 只在首次加载）
+  ok('带 dirty 标记载入时报告「上次没写完」', FB.saveInterrupted() === true);
+  FB.save(true);
+  ok('成功保存一次后标记被清掉', FB.saveInterrupted() === false);
+  ok('dirty 标记已从存储里移除', localStorage.getItem(dk) === null);
+})();
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

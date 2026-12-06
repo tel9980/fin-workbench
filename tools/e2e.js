@@ -1,0 +1,170 @@
+#!/usr/bin/env node
+/* 财务工作台 · 浏览器端到端冒烟（v18）
+ *
+ * 为什么需要它：smoke-dom.js 只做「静态字符串检查」，抓不到
+ *   「按钮接没接」「点了会不会报错」「弹窗能不能打开」这类问题。
+ * 这个脚本用真实 Chromium 打开构建产物，走一遍最关键的 6 条路径：
+ *   1. 首屏渲染（侧栏 15 个模块 + 总览 KPI）
+ *   2. 切模块 / 明细表有数据
+ *   3. 金额算式输入（12000/1.13 → 10619.47）
+ *   4. 账套复制（复制出一套独立账套，切过去数字一致）
+ *   5. 同比环比表（8 列、有行）
+ *   6. 勾稽 23 项 + 半截写保护提示条
+ *
+ * 本地跑：node tools/e2e.js
+ * CI 跑：先 npm i playwright && npx playwright install chromium
+ * 找不到浏览器时可用 PW_CHROMIUM 指定可执行文件路径。
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+
+const ROOT = path.resolve(__dirname, '..');
+const HTML = path.join(ROOT, '财务系统.html');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(name, cond, extra) {
+  if (cond) { pass++; console.log('  ✓ ' + name); }
+  else { fail++; fails.push(name + (extra ? '  → ' + extra : '')); console.log('  ✗ ' + name + (extra ? '  → ' + extra : '')); }
+}
+
+function loadPlaywright() {
+  const tries = ['playwright', 'playwright-core', '/workspace/cf-md-notes/node_modules/playwright-core'];
+  for (const t of tries) { try { return require(t); } catch (e) { } }
+  return null;
+}
+
+(async () => {
+  if (!fs.existsSync(HTML)) { console.log('✗ 产物不存在，先跑 node build.js'); process.exit(1); }
+  const pw = loadPlaywright();
+  if (!pw) { console.log('✗ 没装 playwright（npm i playwright）'); process.exit(1); }
+
+  const html = fs.readFileSync(HTML);
+  const server = http.createServer((req, res) => {
+    if (req.url === '/' || req.url.indexOf('/index') === 0) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(html);
+    } else { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(html); }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const url = 'http://127.0.0.1:' + port + '/';
+
+  const launchOpts = { args: ['--no-sandbox', '--disable-dev-shm-usage'] };
+  const exe = process.env.PW_CHROMIUM ||
+    (fs.existsSync('/root/.cache/ms-playwright/chromium-1148/chrome-linux/chrome')
+      ? '/root/.cache/ms-playwright/chromium-1148/chrome-linux/chrome' : '');
+  if (exe) launchOpts.executablePath = exe;
+
+  const browser = await pw.chromium.launch(launchOpts);
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'zh-CN' });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e && e.message || e)));
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const t = m.text();
+    if (/unsupported MIME type|does not have a MIME type/.test(t)) return;   // 本地测试服务器的噪音
+    errors.push('console: ' + t);
+  });
+
+  try {
+    console.log('\n— 1. 首屏渲染');
+    await page.goto(url, { waitUntil: 'load' });
+    await page.waitForSelector('#nav .nav-item', { timeout: 15000 });
+    const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
+    ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
+    ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
+    ok('版本号 18', await page.evaluate(() => window.FB && FB.version === 18));
+
+    console.log('\n— 2. 切模块 + 明细表');
+    await page.click('#nav [data-mod="income"]');
+    await page.waitForSelector('table.data tbody tr', { timeout: 8000 });
+    const rows = await page.$$eval('table.data tbody tr', (els) => els.length);
+    const recN = await page.evaluate(() => FB.records('income').length);
+    ok('收入明细有数据', rows >= 1 && recN > 20, '本月 ' + rows + ' 行 / 全账套 ' + recN + ' 条');
+    ok('表头含「损益联动」', (await page.$$eval('table.data thead th', (els) => els.map((e) => e.textContent))).join('|').indexOf('损益联动') >= 0);
+
+    console.log('\n— 3. 金额算式（行内编辑）');
+    const rid = await page.$eval('table.data tbody tr', (tr) => tr.getAttribute('data-id'));
+    const cell = 'table.data tr[data-id="' + rid + '"] td[data-k="amount"]';
+    await page.dblclick(cell);
+    await page.waitForSelector(cell + ' .inline-input', { timeout: 5000 });
+    await page.fill(cell + ' .inline-input', '12000/1.13');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    const a1 = await page.evaluate((id) => (FB.records('income').filter((r) => r.id === id)[0] || {}).amount, rid);
+    ok('12000/1.13 → 10619.47', a1 === 10619.47, String(a1));
+
+    await page.dblclick(cell);
+    await page.waitForSelector(cell + ' .inline-input', { timeout: 5000 });
+    await page.fill(cell + ' .inline-input', '1000*3+200');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    const a2 = await page.evaluate((id) => (FB.records('income').filter((r) => r.id === id)[0] || {}).amount, rid);
+    ok('1000*3+200 → 3200', a2 === 3200, String(a2));
+
+    console.log('\n— 4. 账套复制');
+    await page.click('[data-act="books"]');
+    await page.waitForSelector('.modal [data-bkcopy]', { timeout: 8000 });
+    const beforeBooks = await page.evaluate(() => FB.books().length);
+    page.once('dialog', (d) => d.accept('E2E 副本'));
+    await page.click('.modal [data-bkcopy]');
+    await page.waitForTimeout(900);
+    const afterBooks = await page.evaluate(() => FB.books().length);
+    ok('复制后多出一套账套', afterBooks === beforeBooks + 1, beforeBooks + ' → ' + afterBooks);
+    const cp = await page.evaluate(() => (FB.books().filter((b) => b.name === 'E2E 副本')[0] || {}).id);
+    ok('副本名字正确', !!cp);
+    const same = await page.evaluate((id) => {
+      const cur = FB.records('income').length;
+      FB.switchBook(id);
+      const cpN = FB.records('income').length;
+      const np = FB.incomeStatement(FB.latestMonth()).netProfit;
+      FB.switchBook('main');
+      return { cur: cur, cpN: cpN, np: np };
+    }, cp);
+    ok('副本记录数与原账套一致', same.cur === same.cpN, same.cur + ' vs ' + same.cpN);
+    ok('副本能出利润表', isFinite(same.np), String(same.np));
+    await page.evaluate((id) => { FB.switchBook(id); FB.deleteBook(id); FB.switchBook('main'); }, cp);
+    await page.keyboard.press('Escape');
+
+    console.log('\n— 5. 同比环比');
+    await page.click('[data-act="reports"]');
+    await page.waitForSelector('.modal', { timeout: 8000 });
+    await page.click('.modal [data-tab="cmp"]');
+    await page.waitForTimeout(300);
+    const cmpHead = await page.$$eval('.modal table.rpt.cmp thead th', (els) => els.map((e) => e.textContent.trim()));
+    ok('同比环比 8 列', cmpHead.length === 8, cmpHead.join('|'));
+    const cmpRows = await page.$$eval('.modal table.rpt.cmp tbody tr', (els) => els.length);
+    ok('同比环比有数据行', cmpRows >= 5, cmpRows + ' 行');
+    await page.keyboard.press('Escape');
+
+    console.log('\n— 6. 勾稽 + 半截写保护');
+    await page.click('[data-act="reconcile"]');
+    await page.waitForSelector('.modal .rec-row', { timeout: 8000 });
+    const recRows = await page.$$eval('.modal .rec-row', (els) => els.length);
+    ok('勾稽 23 项', recRows >= 23, recRows + ' 行');
+    await page.keyboard.press('Escape');
+
+    await page.evaluate(() => { try { localStorage.setItem(FB.bookKey() + '::dirty', String(Date.now())); } catch (e) { } });
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('#nav .nav-item', { timeout: 15000 });
+    const dirtyBar = await page.$$eval('.health-bar', (els) => els.map((e) => e.textContent));
+    ok('半截写保护提示条出现', dirtyBar.some((t) => t.indexOf('上次保存没有写完') >= 0), dirtyBar.join(' / '));
+
+    console.log('\n— 7. 运行期无 JS 报错');
+    ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
+  } catch (e) {
+    fail++; fails.push('异常：' + (e && e.message));
+    console.log('  ✗ 异常：' + (e && e.message));
+  } finally {
+    await browser.close().catch(() => { });
+    server.close();
+  }
+
+  console.log('\n' + '='.repeat(46));
+  console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
+  if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }
+})();

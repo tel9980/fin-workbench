@@ -538,9 +538,69 @@
   }
 
   // 金额输入：支持「1,200」「12.5万」「3千」「1.2亿」，省得数零
+  /* 金额算式：只认数字、小数点、+ - * / ( ) 和空格。
+     自己写递归下降，不用 eval —— 输入框里的东西不配执行代码。 */
+  function calcExpr(t) {
+    if (!t || !/^[\d.+\-*/()\s]+$/.test(t)) return null;
+    if (!/[+*/]/.test(t) && !/\d\s*-\s*\d/.test(t)) return null;   // 纯数字/纯负数不当算式
+    var i = 0;
+    function skip() { while (t.charAt(i) === ' ') i++; }
+    function num() {
+      skip();
+      var st = i;
+      while (/[\d.]/.test(t.charAt(i))) i++;
+      var x = parseFloat(t.slice(st, i));
+      if (!isFinite(x)) throw 0;
+      return x;
+    }
+    function factor() {
+      skip();
+      var c = t.charAt(i);
+      if (c === '-') { i++; return -factor(); }
+      if (c === '+') { i++; return factor(); }
+      if (c === '(') {
+        i++;
+        var v = expr();
+        skip();
+        if (t.charAt(i) !== ')') throw 0;
+        i++;
+        return v;
+      }
+      return num();
+    }
+    function term() {
+      var v = factor();
+      for (;;) {
+        skip();
+        var c = t.charAt(i);
+        if (c === '*') { i++; v *= factor(); }
+        else if (c === '/') { i++; var d = factor(); if (!d) throw 0; v /= d; }
+        else return v;
+      }
+    }
+    function expr() {
+      var v = term();
+      for (;;) {
+        skip();
+        var c = t.charAt(i);
+        if (c === '+') { i++; v += term(); }
+        else if (c === '-') { i++; v -= term(); }
+        else return v;
+      }
+    }
+    try {
+      var r = expr();
+      skip();
+      if (i !== t.length || !isFinite(r)) return null;
+      return r;
+    } catch (e) { return null; }
+  }
+
   function numInput(v) {
     var t = String(v).replace(/[,\s￥¥]/g, '');
-    var m = t.match(/^(-?\d+(?:\.\d+)?)\s*(万|千|亿)?$/);
+    var ex = calcExpr(t);
+    if (ex !== null) return Math.round(ex * 100) / 100;
+    var m = t.match(/^(-?\d+(?:\.\d+)?)(万|千|亿)?$/);
     if (!m) return +t;
     var n = parseFloat(m[1]);
     var unit = { '万': 10000, '千': 1000, '亿': 100000000 }[m[2]] || 1;
@@ -1113,8 +1173,10 @@
       if (done) return; done = true;
       var v = inp.value;
       var patch = {};
-      if (f.type === 'money' || f.type === 'number' || f.type === 'percent') patch[key] = numInput(v);
-      else patch[key] = v;
+      if (f.type === 'money' || f.type === 'number' || f.type === 'percent') {
+        patch[key] = numInput(v);
+        if (!isFinite(patch[key])) { toast('「' + f.label + '」不是有效数字：' + v, 'err'); refreshTable(); return; }
+      } else patch[key] = v;
       if (ok && String(patch[key]) !== String(old == null ? '' : old)) {
         FB.updateRecord(ST.mod, id, patch);
         toast('已更新「' + f.label + '」');
@@ -2622,7 +2684,11 @@
   function printArea(html) {
     var d = document.getElementById('printArea');
     if (!d) { d = document.createElement('div'); d.id = 'printArea'; document.body.appendChild(d); }
-    d.innerHTML = html;
+    // v18：每页页脚落款 —— 散页后还知道这是哪套账、哪个月的、什么时候打的
+    var bk = (FB.books().filter(function (x) { return x.current; })[0] || {}).name || '财务工作台';
+    var foot = '<div class="print-foot">' + esc(bk) + ' · ' + esc(U.mLabel(ST.month)) + ' · 打印于 ' +
+      new Date().toLocaleString('zh-CN', { hour12: false }) + '</div>';
+    d.innerHTML = html + foot;
     document.body.classList.add('printing');
     window.print();
     setTimeout(function () { document.body.classList.remove('printing'); }, 400);
@@ -2719,7 +2785,8 @@
       '<button class="tab on" data-tab="income">利润表</button>' +
       '<button class="tab" data-tab="balance">资产负债表</button>' +
       '<button class="tab" data-tab="cash">现金流量表</button>' +
-      '<button class="tab" data-tab="dep">折旧表</button></div>' +
+      '<button class="tab" data-tab="dep">折旧表</button>' +
+      '<button class="tab" data-tab="cmp">同比环比</button></div>' +
       '<div class="rpt-range" id="rptRange">' +
       '<button class="seg-btn on" data-r="month">本月</button>' +
       '<button class="seg-btn" data-r="quarter">本季</button>' +
@@ -2766,6 +2833,44 @@
           '<div class="rpt-head rpt-head-2"><h3>现金余额</h3></div>' +
           '<div class="rpt-cash"><div><span>期初现金</span><b>' + moneyFmt(cf.begin) + '</b></div><div><span>本期净增加</span><b>' + moneyFmt(cf.net) + '</b></div><div><span>期末现金</span><b>' + moneyFmt(cf.end) + '</b></div></div>' +
           '<div class="rpt-note">经营收支直接取「资金管理」台账（台账就是现金日记账），不再叠加收款、费用等模块，避免重复计算。按《小企业会计准则》第八十二条～八十五条分三类列报，经营类单列「销售商品、提供劳务收到的现金」「购买商品、接受劳务支付的现金」「支付给职工以及为职工支付的现金」「支付的各项税费」，分类依据是台账里的事项名称（如「工资发放」「税费划转」「供应商付款」「设备采购」）。净增加额以资金台账月末余额与上月末余额之差为准，筹资及其他为轧差项，所以三段净额合计恒等于净增加额。</div>';
+      } else if (tab === 'cmp') {
+        // v18：同比环比 —— 老板最常问的那句「比去年这时候好还是差」
+        var cm0 = ST.month, cy = +cm0.slice(0, 4), cmn = +cm0.slice(5);
+        var pm0 = cmn === 1 ? (cy - 1) + '-12' : cy + '-' + (cmn - 1 < 10 ? '0' : '') + (cmn - 1);
+        var ly0 = (cy - 1) + cm0.slice(4);
+        var st0 = FB.incomeStatement(cm0), st1 = FB.incomeStatement(pm0), st2 = FB.incomeStatement(ly0);
+        function rowOf(st, label) {
+          for (var i = 0; i < st.rows.length; i++) if (st.rows[i].label === label) return +st.rows[i].value || 0;
+          return 0;
+        }
+        var labs = [];
+        st0.rows.forEach(function (r) {
+          if (typeof r.value === 'number' && labs.indexOf(r.label) < 0) labs.push(r.label);
+        });
+        function pctCell(diff, base) {
+          if (!base) return '<td class="num dim">—</td>';
+          var p = diff / Math.abs(base) * 100;
+          var cls = Math.abs(p) < 0.05 ? 'dim' : (p > 0 ? 'up' : 'down');
+          return '<td class="num ' + cls + '">' + (p > 0 ? '+' : '') + U.num(p, 1) + '%</td>';
+        }
+        function diffCell(diff) {
+          if (!diff) return '<td class="num dim">—</td>';
+          return '<td class="num ' + (diff > 0 ? 'up' : 'down') + '">' + (diff > 0 ? '+' : '') + moneyFmt(diff) + '</td>';
+        }
+        var bodyC = labs.map(function (lb) {
+          var v0 = rowOf(st0, lb), v1 = rowOf(st1, lb), v2 = rowOf(st2, lb);
+          return '<tr><td>' + esc(lb) + '</td><td class="num strong">' + moneyFmt(v0) + '</td>' +
+            '<td class="num">' + moneyFmt(v1) + '</td>' + diffCell(v0 - v1) + pctCell(v0 - v1, v1) +
+            '<td class="num">' + moneyFmt(v2) + '</td>' + diffCell(v0 - v2) + pctCell(v0 - v2, v2) + '</tr>';
+        }).join('');
+        box.innerHTML = '<div class="rpt-head"><h3>利润表 · 同比环比</h3><span>' + esc(U.mLabel(cm0)) + ' vs ' + esc(U.mLabel(pm0)) + ' vs ' + esc(U.mLabel(ly0)) + ' · 单位：元</span></div>' +
+          '<div class="preview-table"><table class="rpt cmp"><thead><tr><th>项目</th>' +
+          '<th class="num">' + esc(U.mLabel(cm0)) + '</th><th class="num">' + esc(U.mLabel(pm0)) + '</th>' +
+          '<th class="num">环比</th><th class="num">幅度</th>' +
+          '<th class="num">' + esc(U.mLabel(ly0)) + '</th><th class="num">同比</th><th class="num">幅度</th></tr></thead>' +
+          '<tbody>' + (bodyC || '<tr><td colspan="8" class="dim">本月还没有利润表数据</td></tr>') + '</tbody></table></div>' +
+          '<div class="rpt-note">环比 = 本月 − 上月，同比 = 本月 − 上年同期；幅度 = 差额 ÷ 对比期绝对值。<b>颜色只表示数字升降，不表示好坏</b>——收入、利润升是好事，成本、费用升要盯。<br>' +
+          '上年同期取 <b>' + esc(U.mLabel(ly0)) + '</b>；该月没有数据时各列为 0，幅度显示「—」。</div>';
       } else {
         // v16：折旧表 —— 每台资产的月折旧、已提累计、净值、剩余月数
         var pd = rptPeriod(range);
@@ -3076,6 +3181,7 @@
             '<div class="bk-act">' +
             (b.current ? '<span class="bk-cur">使用中</span>' : '<button class="btn ghost sm" data-bksw="' + esc(b.id) + '">切换</button>') +
             '<button class="btn ghost sm" data-bkren="' + esc(b.id) + '">重命名</button>' +
+            '<button class="btn ghost sm" data-bkcopy="' + esc(b.id) + '">复制</button>' +
             (b.id === 'main' ? '' : '<button class="btn ghost sm danger" data-bkdel="' + esc(b.id) + '">删除</button>') +
             '</div></div>';
         }).join('') + '</div>' +
@@ -3100,6 +3206,18 @@
           var cur = FB.books().filter(function (x) { return x.id === id; })[0];
           var nm = window.prompt('新的账套名称', cur ? cur.name : '');
           if (nm && nm.trim()) { FB.renameBook(id, nm.trim()); renderB(); renderNav(); }
+        });
+      });
+      $$('[data-bkcopy]', box).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-bkcopy');
+          var cur = FB.books().filter(function (x) { return x.id === id; })[0];
+          var nm = window.prompt('复制成新账套，给它起个名字：', (cur ? cur.name : '账套') + ' 副本');
+          if (!nm || !nm.trim()) return;
+          var r = FB.copyBook(id, nm.trim());
+          if (!r || r.error) { toast((r && r.error) || '复制失败', 'err'); return; }
+          renderB();
+          toast('已复制为「' + r.name + '」，' + r.records + ' 条记录（不会自动切过去）', 'ok');
         });
       });
       $$('[data-bkdel]', box).forEach(function (b) {
@@ -4693,6 +4811,10 @@
       case 'bankMatch': doBankMatch(); break;
       case 'budgetAlert': openBudgetAlert(); break;
       case 'shortcuts': openShortcuts(); break;
+      case 'healthClose': (function () {
+        var bar = document.querySelector('.health-bar');
+        if (bar) bar.remove();
+      })(); break;
     }
   });
 
@@ -4703,6 +4825,41 @@
 
   shell();
   render();
+
+  /* v18：上次写盘没写完（配额满 / 直接关标签页）—— 先提醒，别让人拿半截数据做决策 */
+  (function bootInterrupted() {
+    try {
+      if (!FB.saveInterrupted || !FB.saveInterrupted()) return;
+      var host = document.querySelector('.main');
+      var content = host && host.querySelector('.content');
+      if (!host || !content) return;
+      var bar = document.createElement('div');
+      bar.className = 'health-bar err';
+      bar.innerHTML = '⚠ 上次保存没有写完（可能是存储空间不足，或页面被直接关掉），当前数据可能不完整。' +
+        '<button class="btn ghost sm" data-act="backup">先导一份备份</button>' +
+        '<button class="hb-close" data-act="healthClose" aria-label="关闭提示">×</button>';
+      host.insertBefore(bar, content);
+    } catch (e) { }
+  })();
+
+  /* v18：启动时静默跑一次勾稽。真核对不通过就在顶部挂一条黄条 ——
+     数据被导入/手改弄坏时，用户不该等到自己想起来去点「数据校验」才发现。 */
+  (function bootHealth() {
+    try {
+      var r = FB.reconcile(ST.month);
+      if (!r || r.noData || !r.failedCross) return;
+      var host = document.querySelector('.main');
+      var content = host && host.querySelector('.content');
+      if (!host || !content) return;
+      var bar = document.createElement('div');
+      bar.className = 'health-bar';
+      bar.innerHTML = '⚠ 数据勾稽发现 <b>' + r.failedCross + '</b> 项不平' +
+        '<span class="hb-sub">（' + esc(r.month || ST.month) + ' · 共 ' + r.total + ' 项检查）</span>' +
+        '<button class="btn ghost sm" data-act="reconcile">查看明细</button>' +
+        '<button class="hb-close" data-act="healthClose" aria-label="关闭提示">×</button>';
+      host.insertBefore(bar, content);
+    } catch (e) { }
+  })();
 
   /* P0-1：多标签页同步 —— 另一标签页写盘后，本页重新加载数据并提示，避免静默互相覆盖 */
   window.addEventListener('storage', function (e) {
