@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 24', /VERSION\s*=\s*24\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 25', /VERSION\s*=\s*25\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -204,6 +204,19 @@ ok('v24 · 对账单五段式', /function stmtSections\(/.test(html) && /functio
 ok('v24 · 对账单可选期间', /function stmtRange\(/.test(html) && /data-r="/.test(html) && /'q3'/.test(html) && /近三个月/.test(html));
 ok('v24 · 对账单三页导出', /name: '对账单'/.test(html) && /name: '明细'/.test(html) && /openAsOf/.test(html));
 ok('v24 · 新样式', /\.stmt-tabs\s*\{/.test(html) && /\.row-more\s*\{/.test(html) && /\.tb-more\s*\{/.test(html));
+
+// —— v25：附件按账套隔离 / 删记录连带删附件 / 打印本页 / 备份带附件 / 导出筛选 ——
+ok('v25 · 附件按账套前缀', /function attachPrefix\(/.test(html) && /function newAttachId\(/.test(html) && /attachPrefix\(\) \+ 'f'/.test(html));
+ok('v25 · 孤儿清理只动本账套', /function gcAttachments\(/.test(html) && /id\.indexOf\(pre\) !== 0/.test(html) && /trashedAttachIds\(\)/.test(html));
+ok('v25 · 删记录连带删附件', /function setFileHook\(/.test(html) && /fireFileHook\(attachIdsOf/.test(html) && /FB\.setFileHook\(/.test(html));
+ok('v25 · 上传走账套前缀 id', /var fid = FB\.newAttachId\(\);/.test(html));
+ok('v25 · 打印本页只印本页', /function printCurrentPage\(/.test(html) && /case 'print': printCurrentPage\(\); break;/.test(html));
+ok('v25 · 打印分页页码', /第 ' \+ \(pi \+ 1\) \+ ' 页 \/ 共 /.test(html) && /\.pa-page\s*\{\s*page-break-after/.test(html));
+ok('v25 · 备份带附件', /function collectAttachFiles\(/.test(html) && /FB\.exportData\(\{ files: withB64 \}\)/.test(html) && /function restoreAttachFiles\(/.test(html));
+ok('v25 · 恢复后改附件前缀', /function remapAttachIds\(map\)/.test(html) && /FB\.takeImportFiles\(\)/.test(html));
+ok('v25 · 附件用量单列', /function idbUsage\(/.test(html) && /id="idbUsage"/.test(html) && /不占上面 5 MB 配额/.test(html));
+ok('v25 · 导出当前筛选', /function rowsForSheet\(k, led\)/.test(html) && /buildWorkbook\('one', true\)/.test(html));
+ok('v25 · 迁移到 25', /if \(from < 25\)/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

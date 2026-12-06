@@ -1376,6 +1376,13 @@ html[data-theme="night"] .pt-ok{ background: #12291d; border-color: #1f4a33; col
 html[data-theme="night"] .tr-open{ color: #f0b26a; }
 
 
+/* ---- v25：打印分页（本页只印本页） ---- */
+.pa-page { page-break-after: always; }
+.pa-page:last-child { page-break-after: auto; }
+.pa-foot { position: static; }
+@media print {
+  .print-foot.pa-foot { position: static; margin-top: 4pt; }
+}
 /* ---- v7：打印专用区域（报表 / 明细） ---- */
 #printArea { display: none; }
 @media print {

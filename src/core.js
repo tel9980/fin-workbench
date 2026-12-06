@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 24;                  // v24：批量导入提速 / 批量付款 / 月度对账粘贴 / 手机卡片精简 / 对账单五段式；数据结构无变化
+  var VERSION = 25;                  // v25：附件按账套隔离 + 删记录连带删附件 + 备份带附件 + 打印/导出保真；数据结构无变化
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1131,6 +1131,52 @@ window.FB = (function () {
     rebuildMonths();      // 必须先把 MONTHS 填满，seedInto 才能逐月造数
     return seedInto(db);
   }
+  /* ---------- 附件（v25：按账套隔离，删记录连带删） ---------- */
+  // 附件 blob 存在 IndexedDB（app 侧），key 必须带账套前缀，
+  // 否则多账套并存时「清理孤儿附件」会把别的账套的文件当孤儿删掉。
+  function attachPrefix() { return 'bk_' + curBook + '::'; }
+  // 删这些记录之前，把它们的附件 id 连同当前账套一起交给调用方（app 侧）去 IndexedDB 删
+  function attachIdsOf(list) {
+    var out = [];
+    (list || []).forEach(function (r) {
+      (r && r.files || []).forEach(function (f) { if (f && f.id) out.push(String(f.id)); });
+    });
+    return out;
+  }
+  function newAttachId() {
+    return attachPrefix() + 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+  // 撤销栈里那些「还能被恢复」的记录，它们的附件不能被清理掉
+  function trashedAttachIds() {
+    var out = [];
+    (undoStack || []).forEach(function (e) {
+      if (!e) return;
+      if (e.rec) out = out.concat(attachIdsOf([e.rec]));
+      if (e.recs) out = out.concat(attachIdsOf(e.recs));
+      if (e.created) (e.created).forEach(function (x) { out = out.concat(attachIdsOf([x && x.rec ? x.rec : x])); });
+    });
+    return out;
+  }
+  // 恢复备份时把附件 id 换成当前账套前缀（换了账套还能正常清理/打开）
+  function remapAttachIds(map) {
+    var n = 0;
+    Object.keys(db.records || {}).forEach(function (k) {
+      (db.records[k] || []).forEach(function (r) {
+        (r.files || []).forEach(function (f) {
+          if (map && map[f.id]) { f.id = map[f.id]; n++; }
+        });
+      });
+    });
+    if (n) save(true);
+    return n;
+  }
+  // app 侧注册：记录被删后要顺手清掉它的附件（IndexedDB 在 app 侧）
+  var fileHook = null;
+  function setFileHook(fn) { fileHook = fn; }
+  function fireFileHook(ids) {
+    if (!fileHook || !ids || !ids.length) return;
+    try { fileHook(ids); } catch (e) { }
+  }
   /* ---------- 存储用量与按年归档（v7） ---------- */
   function storageUsage() {
     var base = curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook;
@@ -1600,6 +1646,10 @@ window.FB = (function () {
     if (from < 24) {
       // v24：批量导入跳过逐条重建、批量付款、对账单五段式——都只是算法与界面，没有新增字段
       d.version = 24;
+    }
+    if (from < 25) {
+      // v25：附件 id 改成带账套前缀（新附件才有），删记录连带删附件；老附件 id 不动，旧库无损
+      d.version = 25;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -2984,6 +3034,7 @@ window.FB = (function () {
     if (rec && (k === 'receivable' || k === 'payable')) unlinkSettlements(k, rec);
     if (rec && (k === 'income' || k === 'expense')) removeActualFlow(k, rec.id);
     db.records[k] = arr.filter(function (r) { return r.id !== id; });
+    if (rec) fireFileHook(attachIdsOf([rec]));
     syncSeriesFor(k);
     if (rec && (k === 'collect' || k === 'income')) syncCollected(String(rec.date || '').slice(0, 7));
     if (rec) {
@@ -3005,6 +3056,7 @@ window.FB = (function () {
     if (k === 'receivable' || k === 'payable') removed.forEach(function (r) { unlinkSettlements(k, r); });
     if (k === 'income' || k === 'expense') removed.forEach(function (r) { removeActualFlow(k, r.id); });
     db.records[k] = (db.records[k] || []).filter(function (r) { return !set[r.id]; });
+    fireFileHook(attachIdsOf(removed));
     syncSeriesFor(k);
     if (k === 'collect' || k === 'income') {
       var ms = {};
@@ -6401,8 +6453,13 @@ window.FB = (function () {
   }
 
   /* ---------- 导出 JSON / 导入 ---------- */
-  function exportData() {
-    return { app: '财务工作台', version: VERSION, exportedAt: new Date().toISOString(), data: db };
+  function exportData(opt) {
+    var out = { app: '财务工作台', version: VERSION, exportedAt: new Date().toISOString(), data: db };
+    if (opt && opt.files && opt.files.length) {
+      // P2-1：附件（IndexedDB 里的 blob）原来不在备份里，换台电脑恢复就全丢
+      out.files = opt.files;
+    }
+    return out;
   }
   function importData(obj) {
     dropIndex();
@@ -6412,8 +6469,13 @@ window.FB = (function () {
     rebuildMonths();
     rebuildAllSeries();
     save(true);
+    var imFiles = Array.isArray(obj.files) ? obj.files : [];
+    lastImportFiles = imFiles;
     return db;
   }
+  // 最近一次恢复带进来的附件（app 侧取走回写 IndexedDB 并改 id 前缀）
+  var lastImportFiles = [];
+  function takeImportFiles() { var f = lastImportFiles; lastImportFiles = []; return f; }
   function resetAll() {
     dropIndex();
     try { localStorage.removeItem(STORE_KEY); } catch (e) { }
@@ -6461,6 +6523,8 @@ window.FB = (function () {
     traceOf: traceOf,
     searchAll: searchAll,
     addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds,
+    attachPrefix: attachPrefix, newAttachId: newAttachId, attachIdsOf: attachIdsOf, trashedAttachIds: trashedAttachIds,
+    setFileHook: setFileHook, remapAttachIds: remapAttachIds, takeImportFiles: takeImportFiles,
     storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount, purgeYear: purgeYear, dropIndex: dropIndex,
     books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
     saveInterrupted: function () { return saveInterrupted; },

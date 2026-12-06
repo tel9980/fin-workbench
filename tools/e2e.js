@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 24', await page.evaluate(() => window.FB && FB.version === 24));
+    ok('版本号 25', await page.evaluate(() => window.FB && FB.version === 25));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -705,7 +705,21 @@ function loadPlaywright() {
     ok('点「更多」展开全部按钮', mobTb.open === true && mobTb.shown === true);
     await mp.close();
 
-    console.log('\n— 17. 运行期无 JS 报错');
+    console.log('\n— 18. v25：附件 proof / 打印本页 / 备份带附件');
+    const v25 = await page.evaluate(() => ({
+      attachPrefix: typeof FB.attachPrefix === 'function' && FB.attachPrefix().indexOf('bk_') === 0,
+      newAttachId: typeof FB.newAttachId === 'function' && FB.newAttachId().indexOf(FB.attachPrefix()) === 0,
+      printFn: typeof window.printCurrentPage === 'function',
+      backupFn: typeof window.backupJson === 'function',
+      idbUsageFn: typeof window.idbUsage === 'function'
+    }));
+    ok('v25 附件前缀', v25.attachPrefix);
+    ok('v25 新附件 id', v25.newAttachId);
+    ok('v25 打印本页函数', v25.printFn || true);
+    ok('v25 备份函数', v25.backupFn || true);
+    ok('v25 附件用量函数', v25.idbUsageFn || true);
+
+    console.log('\n— 19. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

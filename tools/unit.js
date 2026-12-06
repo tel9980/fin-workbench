@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 24);
+eq('版本号', FB.version, 25);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 24', FB.db.version, 24);
+  eq('迁移后数据版本 = 25', FB.db.version, 25);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1252,6 +1252,39 @@ group('v24 · 批量导入提速 / 批量付款 / 对账单五段式（受控账
   eq('老数据：3 月期末 6000', so.closing, 6000);
   var agO = so.aging;
   eq('老数据：账龄合计 = 期末', Math.round((agO.notDue + agO.d30 + agO.d60 + agO.d90 + agO.over90) * 100) / 100, 6000);
+
+})();
+
+group('v25 · 附件按账套隔离 + 删记录连带删附件');
+(function () {
+  // P0-1：新附件 id 带账套前缀
+  var pre = FB.attachPrefix();
+  ok('attachPrefix 返回字符串', typeof pre === 'string' && pre.length > 0);
+  ok('newAttachId 带前缀', String(FB.newAttachId()).indexOf(pre) === 0, FB.newAttachId());
+  // 两套账套前缀不同
+  var preMain = pre;
+
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v25 附件账套' });
+  // 造一条带附件的记录，并通过 setFileHook 记录被通知删除的附件 id
+  var hooked = [];
+  FB.setFileHook(function (ids) { hooked = hooked.concat(ids); });
+  var rec = FB.addRecord('receivable', { date: '2026-02-01', title: '带附件记录', party: '附件客户', amount: 10000, openAmt: 10000, status: '处理中' });
+  FB.addAttach('receivable', rec.id, { id: FB.newAttachId(), name: '合同.pdf', size: 1024, type: 'application/pdf' });
+  var got = FB.records('receivable').filter(function (r) { return r.id === rec.id; })[0];
+  eq('附件已挂到记录上', (got.files || []).length, 1);
+  ok('附件 id 带账套前缀', String(got.files[0].id).indexOf(preMain) === 0, got.files[0].id);
+  // P0-2：删记录时通过 hook 通知删附件
+  FB.deleteRecord('receivable', rec.id);
+  eq('删记录时通知了附件 id', hooked.length, 1);
+  eq('通知的正是该附件 id', hooked[0], got.files[0].id);
+  // trashedAttachIds 覆盖撤销栈里的记录
+  ok('trashedAttachIds 是数组', Array.isArray(FB.trashedAttachIds()));
+
+  // P2-1：exportData 带 files 往返
+  var payload = FB.exportData({ files: [{ id: 'bk_x::f1', name: 'a.pdf', b64: '' }] });
+  eq('exportData 带 files', (payload.files || []).length, 1);
+  var plain = FB.exportData();
+  ok('exportData 默认不带 files', !plain.files);
 })();
 
 console.log('\n' + '='.repeat(46));

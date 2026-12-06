@@ -1422,7 +1422,7 @@
       case 'copyMonth': openCopyMonth(); break;
       case 'undoHistory': openUndoHistory(); break;
       case 'todo': openTodo(); break;
-      case 'print': window.print(); break;
+      case 'print': printCurrentPage(); break;
       case 'toggleSettle': toggleSettle(); break;
       case 'backup': openBackup(); break;
       case 'reports': openReports(); break;
@@ -2336,14 +2336,55 @@
       });
     });
   }
-  // 启动后清理：记录里已经没有的附件（删记录时留下的孤儿文件）
+  function idbUsage() {
+    return idbKeys().then(function (keys) {
+      if (!keys.length) return { count: 0, bytes: 0 };
+      return idbOpen().then(function (d) {
+        return new Promise(function (res) {
+          var tx = d.transaction(IDB_STORE, 'readonly');
+          var st = tx.objectStore(IDB_STORE);
+          var n = 0, bytes = 0, left = keys.length;
+          keys.forEach(function (k) {
+            var rq = st.get(k);
+            rq.onsuccess = function () {
+              var o = rq.result;
+              if (o) { n++; bytes += (+o.size || (o.blob && o.blob.size) || 0); }
+              if (--left === 0) res({ count: n, bytes: bytes });
+            };
+            rq.onerror = function () { if (--left === 0) res({ count: n, bytes: bytes }); };
+          });
+        });
+      });
+    }).catch(function () { return { count: 0, bytes: 0 }; });
+  }
+  function idbDelMany(ids) {
+    if (!ids || !ids.length) return Promise.resolve(0);
+    return Promise.all(ids.map(function (id) { return idbDel(id).catch(function () { return false; }); })).then(function (rs) {
+      return rs.filter(Boolean).length;
+    });
+  }
+  // P0-1：只清理「当前账套前缀」的孤儿附件。
+  // 原来 keep 清单来自当前账套、删除范围却是整个 IndexedDB —— 多账套时会删掉别的账套的文件。
+  // 无前缀的历史附件一律不动（保守：宁可留下也不误删）。
   function gcAttachments() {
     var keep = {};
-    FB.allAttachIds().forEach(function (id) { keep[id] = 1; });
+    (FB.allAttachIds() || []).forEach(function (id) { keep[id] = 1; });
+    (FB.trashedAttachIds() || []).forEach(function (id) { keep[id] = 1; });   // 还在撤销栈里的，别删
+    var pre = FB.attachPrefix();
     idbKeys().then(function (keys) {
-      keys.forEach(function (id) { if (!keep[id]) idbDel(id); });
+      var gone = keys.filter(function (id) {
+        if (typeof id !== 'string' || id.indexOf(pre) !== 0) return false;
+        if (keep[id]) return false;
+        if (ST._newFiles && ST._newFiles[id]) return false;    // 刚上传还没保存进记录的
+        return true;
+      });
+      idbDelMany(gone);
     }).catch(function () { });
   }
+  // P0-2：删记录时顺手删掉它的附件（core 侧 fireFileHook 回调过来）
+  FB.setFileHook(function (ids) {
+    idbDelMany(ids).then(function (n) { if (n) ST.fileGc = (ST.fileGc || 0) + n; }).catch(function () { });
+  });
   function fmtSize(n) {
     n = +n || 0;
     if (n < 1024) return n + ' B';
@@ -2405,7 +2446,10 @@
       files.forEach(function (f) {
         chain = chain.then(function () {
           if (f.size > 5 * 1048576) { skipped++; return; }
-          var fid = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+          // v25：附件 id 带账套前缀，清理孤儿时才能分清是哪个账套的
+          var fid = FB.newAttachId();
+          ST._newFiles = ST._newFiles || {};
+          ST._newFiles[fid] = 1;
           return idbPut({ id: fid, name: f.name, type: f.type, size: f.size, blob: f, at: new Date().toISOString() })
             .then(function () { FB.addAttach(kind, recId, { id: fid, name: f.name, size: f.size, type: f.type }); });
         });
@@ -3017,17 +3061,73 @@
   }
 
   // 打印专用：把内容塞进 body 下的 #printArea，配合 CSS 只印它
-  function printArea(html) {
+  function printArea(html, footOverride) {
     var d = document.getElementById('printArea');
     if (!d) { d = document.createElement('div'); d.id = 'printArea'; document.body.appendChild(d); }
     // v18：每页页脚落款 —— 散页后还知道这是哪套账、哪个月的、什么时候打的
     var bk = (FB.books().filter(function (x) { return x.current; })[0] || {}).name || '财务工作台';
     var foot = '<div class="print-foot">' + esc(bk) + ' · ' + esc(U.mLabel(ST.month)) + ' · 打印于 ' +
       new Date().toLocaleString('zh-CN', { hour12: false }) + '</div>';
-    d.innerHTML = html + foot;
+    d.innerHTML = html + (footOverride == null ? foot : footOverride);
     document.body.classList.add('printing');
     window.print();
     setTimeout(function () { document.body.classList.remove('printing'); }, 400);
+  }
+
+  // P1（v25）：打印「本页」—— 只印当前模块当前的筛选结果，而不是整个工作台。
+  // 原来 case 'print' 直接调 window.print()，没有填 #printArea，把侧栏、工具栏、图全打出来了。
+  function printCurrentPage() {
+    if (ST.mod === 'overview') { toast('总览页没有表格，请到具体模块再打印', 'warn'); return; }
+    var fs = FB.visibleFields(ST.mod);
+    var rows = filteredRows();
+    if (!rows.length) { toast('当前没有可打印的记录', 'warn'); return; }
+    var M = MOD[ST.mod] || {};
+    var title = (M.name || ST.mod) + '明细表';
+    var subBits = [U.mLabel(ST.month)];
+    if (ST.q) subBits.push('筛选：' + ST.q);
+    subBits.push('共 ' + rows.length + ' 条');
+    var bkName = (FB.books().filter(function (x) { return x.current; })[0] || {}).name || '财务工作台';
+    var stampStr = new Date().toLocaleString('zh-CN', { hour12: false });
+    var PER_PAGE = 26;   // A4 竖排、14mm 页边距下比较稳的行数
+    var pages = [];
+    for (var i = 0; i < rows.length; i += PER_PAGE) pages.push(rows.slice(i, i + PER_PAGE));
+    if (!pages.length) pages = [[]];
+    var h = '';
+    pages.forEach(function (pageRows, pi) {
+      h += '<div class="pa-page">';
+      h += '<h1>' + esc(title) + '</h1><p class="pa-sub">' + esc(subBits.join(' · ')) + '</p>';
+      h += '<table class="pa-tbl"><thead><tr>' +
+        fs.map(function (f) { return '<th' + (f.type === 'money' || f.type === 'number' ? ' class="pa-num"' : '') + '>' + esc(f.label) + '</th>'; }).join('') +
+        '</tr></thead><tbody>';
+      pageRows.forEach(function (r) {
+        h += '<tr>' + fs.map(function (f) {
+          var v = r[f.k];
+          var txt;
+          if (f.type === 'money') txt = moneyFmt(+v || 0);
+          else if (f.type === 'number') txt = U.num(+v || 0);
+          else if (f.type === 'percent') txt = (+v || 0) + '%';
+          else txt = (v == null || v === '') ? '' : String(v);
+          var isNum = f.type === 'money' || f.type === 'number' || f.type === 'percent';
+          return '<td' + (isNum ? ' class="pa-num"' : '') + '>' + esc(txt) + '</td>';
+        }).join('') + '</tr>';
+      });
+      h += '</tbody></table>';
+      h += '<div class="print-foot pa-foot">' + esc(bkName) + ' · ' + esc(U.mLabel(ST.month)) +
+        ' · 第 ' + (pi + 1) + ' 页 / 共 ' + pages.length + ' 页 · 打印于 ' + esc(stampStr) + '</div>';
+      h += '</div>';
+    });
+    // 金额类合计：附在最后一页表格下方
+    var moneyFs = fs.filter(function (f) { return f.type === 'money'; });
+    if (moneyFs.length) {
+      var tot = '<p class="pa-chk">合计（本页筛选 ' + rows.length + ' 条）：' + moneyFs.map(function (f) {
+        var t = 0;
+        rows.forEach(function (r) { t += +r[f.k] || 0; });
+        return esc(f.label) + ' ' + moneyFmt(t);
+      }).join(' · ') + '</p>';
+      h = h.replace(/<\/table>(<div class="print-foot pa-foot">[\s\S]*?)<\/div><\/div>$/, '</table>' + '<DIVTOT>' + '$1</div></div>');
+      h = h.replace('<DIVTOT>', tot);
+    }
+    printArea(h, '');
   }
 
   // ================= v11：报表期间（本月 / 本季 / 本年累计 / 上年同期） =================
@@ -4497,7 +4597,8 @@
         return '<div class="bk-card"><div class="bk-title">存储用量</div>' +
           '<p class="modal-text">当前账套占用浏览器存储（上限约 5 MB，各账套独立计算）。</p>' +
           '<div class="st-bar ' + cls + '"><i style="width:' + Math.max(2, Math.round(u.pct * 100)) + '%"></i></div>' +
-          '<div class="bk-meta">' + u.kb + ' KB / 约 5 MB（' + Math.round(u.pct * 100) + '%）· ' + u.records + ' 条记录 · ' + u.keys + ' 个存储分片</div>' +
+          '<div class="bk-meta">账套数据 ' + u.kb + ' KB / 约 5 MB（' + Math.round(u.pct * 100) + '%）· ' + u.records + ' 条记录 · ' + u.keys + ' 个存储分片</div>' +
+          '<div class="bk-meta" id="idbUsage">附件：统计中…</div>' +
           (u.pct > 0.85 ? '<div class="bk-warn">快满了：建议按年导出归档，再清理早年数据。</div>' : '') +
           '<div class="yr-row"><span class="yr-lbl">按年归档</span>' +
           '<select class="inp sm" id="yrSel">' + years.map(function (y) { return '<option value="' + y + '">' + y + ' 年（' + FB.yearCount(y) + ' 条）</option>'; }).join('') + '</select>' +
@@ -4539,11 +4640,16 @@
       });
     })();
 
-    mask.querySelector('#doExportJson').addEventListener('click', function () {
-      var blob = new Blob([JSON.stringify(FB.exportData(), null, 2)], { type: 'application/json' });
-      download(blob, '财务工作台备份_' + stamp() + '.json');
-      toast('备份文件已生成');
-    });
+    // P2-2：附件走 IndexedDB，不占 5MB localStorage 配额，单独显示一行
+    (function showIdb() {
+      var el = mask.querySelector('#idbUsage');
+      if (!el) return;
+      idbUsage().then(function (r) {
+        el.textContent = '附件：' + r.count + ' 个 · ' + fmtSize(r.bytes) + '（存在浏览器文件库，不占上面 5 MB 配额）';
+      }).catch(function () { el.textContent = '附件：无法读取'; });
+    })();
+
+    mask.querySelector('#doExportJson').addEventListener('click', function () { backupJson(true); });
     mask.querySelector('#doImportJson').addEventListener('click', function () {
       mask.querySelector('#jsonFile').click();
     });
@@ -4554,10 +4660,19 @@
       rd.onload = function () {
         try {
           FB.importData(JSON.parse(rd.result));
+          var imFiles = FB.takeImportFiles() || [];
           closeModal(mask);
           renderNav();
           render();
-          toast('已从备份恢复全部数据');
+          if (imFiles.length) {
+            toast('正在恢复 ' + imFiles.length + ' 个附件…', 'warn');
+            restoreAttachFiles(imFiles).then(function (n) {
+              toast('已恢复全部数据，附件 ' + n + ' 个');
+              render();
+            }).catch(function (e) { toast('数据已恢复，附件恢复失败：' + e.message, 'err'); });
+          } else {
+            toast('已从备份恢复全部数据');
+          }
         } catch (err) { toast('恢复失败：' + err.message, 'err'); }
       };
       rd.readAsText(file);
@@ -4573,6 +4688,84 @@
       if (!window.confirm('确定重置「' + FB.moduleName(ST.mod) + '」为演示数据吗？')) return;
       FB.resetModule(ST.mod);
       closeModal(mask); render(); toast('模块已重置');
+    });
+  }
+
+  /* ---------------- v25：备份带附件 ---------------- */
+  // 把当前账套所有附件 blob 读成 base64，随备份 JSON 一起走；
+  // 附件太多/太大就降级成「只带清单」，避免生成几百 MB 的 JSON。
+  var FILES_IN_BACKUP_MAX = 24 * 1024 * 1024;
+  function collectAttachFiles() {
+    var ids = FB.allAttachIds() || [];
+    if (!ids.length) return Promise.resolve({ files: [], skipped: 0, bytes: 0, total: 0 });
+    return Promise.all(ids.map(function (id) { return idbGet(id).catch(function () { return null; }); })).then(function (rows) {
+      var files = [], skipped = 0, bytes = 0;
+      rows.forEach(function (o) {
+        if (!o || !o.blob) { skipped++; return; }
+        if (bytes + (+o.size || o.blob.size || 0) > FILES_IN_BACKUP_MAX) { skipped++; return; }
+        bytes += (+o.size || o.blob.size || 0);
+        files.push({ id: o.id, name: o.name || '附件', type: o.type || '', size: +o.size || o.blob.size || 0, at: o.at || '', b64: o.blob });
+      });
+      return { files: files, skipped: skipped, bytes: bytes, total: ids.length };
+    });
+  }
+  function blobToB64(blob) {
+    return new Promise(function (res) {
+      var rd = new FileReader();
+      rd.onload = function () {
+        var s = String(rd.result || '');
+        var i = s.indexOf(',');
+        res(i >= 0 ? s.slice(i + 1) : '');
+      };
+      rd.onerror = function () { res(''); };
+      rd.readAsDataURL(blob);
+    });
+  }
+  function b64ToBlob(b64, type) {
+    try {
+      var bin = atob(b64), n = bin.length, u8 = new Uint8Array(n);
+      for (var i = 0; i < n; i++) u8[i] = bin.charCodeAt(i);
+      return new Blob([u8], { type: type || 'application/octet-stream' });
+    } catch (e) { return null; }
+  }
+  function backupJson(withFiles) {
+    if (!withFiles) {
+      var blob0 = new Blob([JSON.stringify(FB.exportData(), null, 2)], { type: 'application/json' });
+      download(blob0, '财务工作台备份_' + stamp() + '.json');
+      toast('备份已生成（未含附件）');
+      return;
+    }
+    toast('正在打包附件…', 'warn');
+    collectAttachFiles().then(function (r) {
+      return Promise.all(r.files.map(function (f) {
+        return blobToB64(f.blob).then(function (s) { f.b64 = s; return f; });
+      })).then(function (withB64) {
+        var payload = FB.exportData({ files: withB64 });
+        var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        download(blob, '财务工作台备份_' + stamp() + '.json');
+        var msg = '备份已生成（含 ' + withB64.length + ' 个附件，' + fmtSize(r.bytes) + '）';
+        if (r.skipped) msg += '，' + r.skipped + ' 个附件过大未包含';
+        toast(msg, r.skipped ? 'warn' : 'ok');
+      });
+    }).catch(function (e) { toast('打包附件失败：' + e.message, 'err'); });
+  }
+  // 恢复：把备份里的附件写回 IndexedDB，并换成当前账套的前缀
+  function restoreAttachFiles(files) {
+    if (!files || !files.length) return Promise.resolve(0);
+    var map = {}, jobs = [];
+    files.forEach(function (f) {
+      if (!f || !f.b64) return;
+      var nid = FB.newAttachId();
+      map[f.id] = nid;
+      var b = b64ToBlob(f.b64, f.type);
+      if (!b) return;
+      ST._newFiles = ST._newFiles || {};
+      ST._newFiles[nid] = 1;
+      jobs.push(idbPut({ id: nid, name: f.name, type: f.type, size: +f.size || b.size, blob: b, at: f.at || '' }));
+    });
+    return Promise.all(jobs).then(function () {
+      FB.remapAttachIds(map);
+      return Object.keys(map).length;
     });
   }
 
@@ -4595,12 +4788,13 @@
     used.push(n);
     return n;
   }
-  function rowsForSheet(k) {
+  function rowsForSheet(k, led) {
     var fs = FB.fields(k);
     var head = fs.map(function (f) { return f.label; });
-    var data = FB.records(k).slice().sort(function (a, b) {
+    // P3：导出当前筛选（led=true 时用 filteredRows 而非全量 FB.records）
+    var data = (led ? filteredRows() : FB.records(k).slice().sort(function (a, b) {
       return String(b.date || '').localeCompare(String(a.date || ''));
-    }).map(function (r) {
+    })).map(function (r) {
       return fs.map(function (f) {
         var v = r[f.k];
         if (v === '' || v == null) return '';
@@ -4612,12 +4806,12 @@
     var keyRow = fs.map(function (f) { return '#' + f.k; });
     return [keyRow, head].concat(data);
   }
-  function buildWorkbook(which) {
+  function buildWorkbook(which, led) {
     var wb = XL().utils.book_new();
     var used = [];
     var mods = which === 'all' ? FB.modules() : [MOD[ST.mod]];
     mods.forEach(function (m) {
-      var aoa = rowsForSheet(m.k);
+      var aoa = rowsForSheet(m.k, led);
       var ws = XL().utils.aoa_to_sheet(aoa);
       ws['!cols'] = FB.fields(m.k).map(function (f) {
         var wide = f.type === 'money' ? 15 : f.type === 'date' ? 12 : 16;
@@ -4629,7 +4823,7 @@
   }
   function exportModule() {
     try {
-      var wb = buildWorkbook('one');
+      var wb = buildWorkbook('one', true);
       var name = FB.moduleName(ST.mod);
       XL().writeFile(wb, name + '_' + ST.month + '.xlsx');
       toast('已导出「' + name + '」' + U.mLabel(ST.month) + ' 数据');
@@ -5980,7 +6174,7 @@
       case 'add': openRecord(null); break;
       case 'clearSearch': ST.q = ''; ST.page = 1; render(); break;
       case 'toggleSettle': toggleSettle(); break;
-      case 'print': window.print(); break;
+      case 'print': printCurrentPage(); break;
       case 'batchCollect': openBatchCollect(); break;
       case 'batchPay': openBatchPay(); break;
       case 'forecastCalc': openForecast(); break;
