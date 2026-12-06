@@ -74,7 +74,7 @@ console.log('\n— 关键函数进产物');
   'applyModulePreset', 'modulePresets', 'disposalSplit'].forEach((fn) => {
   ok('含 ' + fn, new RegExp('function\\s+' + fn + '\\b|' + fn + '\\s*:').test(html));
 });
-ok('版本号 = 16', /VERSION\s*=\s*16\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 17', /VERSION\s*=\s*17\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {

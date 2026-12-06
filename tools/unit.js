@@ -46,9 +46,15 @@ function group(t) { console.log('\n— ' + t); }
 FB.init();
 const db = FB.db;
 const recCount = () => Object.keys(db.records).reduce((n, k) => n + db.records[k].length, 0);
+// 演示账套一加载就快照一份：后面的用例会切到自建账套，演示数据就不再存在了。
+const demoAssetRows = (FB.records('asset') || []).map(r => ({ id: r.id, source: r.source, original: r.original, dep: r.dep, depMonth: r.depMonth }));
+const demoDepIds = demoAssetRows.filter(r => r.source === 'depreciation').map(r => r.id);
+const demoSchedIds = FB.depreciationSchedule('2026-08').map(x => x.assetId);
+const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId);
+const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 16);
+eq('版本号', FB.version, 17);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -715,6 +721,36 @@ group('v16 · 模块预设与搜索过滤（受控账套）');
   ok('@全部 能翻到停用模块', FB.searchAll('@全部 增值税').total > 0);
   FB.setModuleEnabled('tax', true);
   ok('启用后能搜到', FB.searchAll('增值税').total > 0);
+}
+
+group('v17 · 演示账套的折旧占位行（不是资产台账行）');
+{
+  eq('演示账套有 2 条折旧记录', demoDepIds.length, 2);
+  var depRows = demoAssetRows.filter(r => r.source === 'depreciation');
+  ok('折旧记录不占原值', depRows.every(r => !(+r.original || 0)));
+  ok('折旧记录带累计折旧', depRows.every(r => (+r.dep || 0) > 0));
+  ok('折旧记录没有 depMonth（不冒充某月计提）', depRows.every(r => !r.depMonth));
+  eq('折旧表不列折旧记录', demoSchedIds.filter(id => demoDepIds.indexOf(id) >= 0).length, 0);
+  eq('待提清单不包含折旧记录', demoPendIds.filter(id => demoDepIds.indexOf(id) >= 0).length, 0);
+  var ledger = demoAssetRows.filter(r => r.source !== 'depreciation' && r.source !== 'disposal');
+  ok('生成器不再产出原值 0 的台账行', ledger.length > 0 && ledger.every(r => (+r.original || 0) > 0));
+  eq('演示账套净利润不受影响', demoNetProfit, 155350);
+
+  // 旧库迁移：v16 及以前的账套里，这类「原值 0、有累计折旧」的行没有 source，
+  // 迁移时要自动标成折旧记录，否则会继续冒充资产台账行。
+  var backup = JSON.parse(JSON.stringify(FB.exportData()));
+  backup.data.version = 16;
+  backup.data.records.asset.push({
+    id: 'legacy-dep-1', date: '2026-07-31', title: '导入累计折旧', party: '财务中心',
+    dim: '机器设备', amount: 5000, status: '已完成', category: '机器设备',
+    assetName: '旧设备', original: 0, dep: 5000, life: 5
+  });
+  var beforeNP = FB.incomeStatement('2026-08').netProfit;
+  FB.importData(backup);
+  var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
+  eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
+  eq('迁移后数据版本 = 17', FB.db.version, 17);
+  eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
 console.log('\n' + '='.repeat(46));

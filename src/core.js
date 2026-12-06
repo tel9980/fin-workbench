@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 16;                  // v16：资产名称/处置损益/折旧表/模块预设/手机侧栏；新增字段全部可选，旧库无损升级
+  var VERSION = 17;                  // v17：折旧占位行口径（source='depreciation'）+ 资产卡片对历史行的说明与「补录原值」入口
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -520,8 +520,13 @@ window.FB = (function () {
     ],
     asset: [
       { date: '2026-08-06', title: '生产设备购置', party: '生产中心', dim: '机器设备', amount: 86000, status: '已完成', category: '机器设备', assetName: '数控车床', original: 86000, dep: 0, life: 10 },
-      { date: '2026-08-25', title: '月度折旧计提', party: '运营中心', dim: '办公设备', amount: 42800, status: '已完成', category: '办公设备', assetName: '办公家具', original: 0, dep: 42800, life: 5 },
-      { date: '2026-08-28', title: '运输车辆折旧', party: '运营中心', dim: '运输工具', amount: 18600, status: '处理中', category: '运输工具', assetName: '厢式货车', original: 0, dep: 18600, life: 8 }
+      // v17：这两条是「折旧计提记录」，不是资产台账行 —— 以前没标 source，于是它们
+      // 既进不了折旧表（原值 0 被过滤），又会出现在资产列表里冒充一台设备。
+      // 标注 source 后：折旧引擎跳过、卡片不再提供处置入口、折旧表口径不变。
+      // 故意不写 depMonth —— 它们代表「导入时带进来的累计折旧」，不是某个月的计提，
+      // 补上 depMonth 会让 61,400 一次性进当月费用，把演示账套的净利润打乱。
+      { date: '2026-08-25', title: '月度折旧计提', party: '运营中心', dim: '办公设备', amount: 42800, status: '已完成', category: '办公设备', assetName: '办公家具', original: 0, dep: 42800, life: 5, source: 'depreciation' },
+      { date: '2026-08-28', title: '运输车辆折旧', party: '运营中心', dim: '运输工具', amount: 18600, status: '处理中', category: '运输工具', assetName: '厢式货车', original: 0, dep: 18600, life: 8, source: 'depreciation' }
     ],
     tax: [
       { date: '2026-08-10', title: '增值税申报', party: '税务中心', dim: '增值税', amount: 126800, status: '已完成', taxType: '增值税', taxAmt: 126800, paid: 126800, taxRate: 0.06 },
@@ -738,8 +743,13 @@ window.FB = (function () {
           var cats = ['房屋建筑物', '机器设备', '办公设备', '运输工具', '电子设备'];
           rec.category = cats[Math.floor(R() * cats.length)];
           rec.life = [20, 10, 5, 8, 3][catIndex(rec.category)];
-          rec.original = rec.dim === '月度折旧计提' ? 0 : rec.amount;
-          rec.dep = rec.dim === '月度折旧计提' ? rec.amount : 0;
+          // v17：资产模块的记录一律是「台账行」（原值 + 累计折旧快照）。
+          // 以前这里写的是 `rec.dim === '月度折旧计提'` —— dim 存的是资产类别，
+          // 永远不等于标题，分支是死的。真正的计提记录由 runDepreciation 生成，
+          // 带 source:'depreciation'，不参与台账统计。
+          rec.original = rec.amount;
+          rec.dep = 0;
+          rec.assetState = '正常';
           var np = ASSET_NAMES[rec.category] || ['资产'];
           rec.assetName = np[Math.floor(R() * np.length)];
           break;
@@ -1501,6 +1511,15 @@ window.FB = (function () {
     if (from < 16) {
       // v16：新增可选字段（assetName / disposal* / depRun / modulesOff），无需改数据，只抬版本号
       d.version = 16;
+    }
+    if (from < 17) {
+      // v17：把「只有累计折旧、没有原值」的资产行标成 source='depreciation'。
+      // 这类行是历史导入时带进来的累计折旧，不是台账行：标了之后折旧引擎跳过、
+      // 卡片不再给处置入口、折旧表口径不变（原值仍为 0，报表数字一个不动）。
+      (d.records.asset || []).forEach(function (r) {
+        if (!r.source && !(+r.original || 0) && (+r.dep || 0) > 0) r.source = 'depreciation';
+      });
+      d.version = 17;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];

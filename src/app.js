@@ -644,7 +644,7 @@
         h += '<td class="col-act"><div class="row-actions">' +
           '<button class="icon-btn" data-act="edit" data-id="' + esc(r.id) + '" title="编辑">' +
           '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M11.3 2.4l2.3 2.3-8.4 8.4-3 .7.7-3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>' +
-          (ST.mod === 'asset' && r.source !== 'depreciation' && r.source !== 'disposal' && (+r.original || 0) > 0
+          (ST.mod === 'asset' && r.source !== 'disposal'
             ? '<button class="icon-btn" data-act="assetCard" data-id="' + esc(r.id) + '" title="资产卡片：累计折旧、净值、剩余月数">' +
               '<svg viewBox="0 0 16 16" width="13" height="13"><rect x="2.5" y="3.5" width="11" height="9" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 6.5h11M5 9.5h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>' : '') +
           (ST.mod === 'asset' && r.source === 'disposal'
@@ -4049,8 +4049,9 @@
   function openAssetCard(id) {
     var a = (FB.records('asset') || []).filter(function (r) { return r.id === id; })[0];
     if (!a) { toast('找不到这台资产', 'warn'); return; }
+    var isDepRec = a.source === 'depreciation';
     var orig = +a.original || 0;
-    var acc = FB.assetAccum(id, ST.month);
+    var acc = isDepRec ? (+a.dep || 0) : FB.assetAccum(id, ST.month);
     var plan = FB.depreciationPlan(id, ST.month);
     var life = +a.life || 0;
     var monthly = plan ? plan.monthly : (life && orig ? orig / life / 12 : 0);
@@ -4068,30 +4069,36 @@
       return '<tr><td>' + esc(U.mLabel(r.depMonth)) + '</td><td class="num">' + moneyFmt(r.dep) + '</td></tr>';
     }).join('') : '<tr><td colspan="2" class="empty-cell">还没有计提记录</td></tr>';
     var body =
-      (orig > 0 ? '' : '<p class="me-warn">这台资产没有填「原值」，所以算不出折旧与净值。先在表格里补原值和折旧年限。</p>') +
+      (isDepRec
+        ? '<p class="me-warn">这条是<b>折旧计提记录</b>，不是资产台账行：它只有累计折旧、没有原值，所以算不出净值，也不能处置。要管这台设备，请在「固定资产」里找到它的台账行（带原值的那条）。</p>'
+        : (orig > 0 ? '' : '<p class="me-warn">这台资产没有填「原值」，所以算不出折旧与净值。点下面「补录原值」把它补上。</p>')) +
       '<div class="rpt-cash rpt-cash-3">' +
       '<div><span>原值</span><b>' + moneyFmt(orig) + '</b></div>' +
       '<div><span>累计折旧</span><b>' + moneyFmt(acc) + '</b></div>' +
-      '<div><span>净值</span><b>' + moneyFmt(orig - acc) + '</b></div></div>' +
+      '<div><span>净值</span><b>' + (isDepRec ? '—' : moneyFmt(orig - acc)) + '</b></div></div>' +
       '<div class="rpt-cash rpt-cash-3">' +
-      '<div><span>月折旧</span><b>' + moneyFmt(monthly) + '</b></div>' +
-      '<div><span>剩余月数</span><b>' + (life ? remain + ' 个月' : '—') + '</b></div>' +
+      '<div><span>月折旧</span><b>' + (isDepRec ? '—' : moneyFmt(monthly)) + '</b></div>' +
+      '<div><span>剩余月数</span><b>' + (isDepRec || !life ? '—' : remain + ' 个月') + '</b></div>' +
       '<div><span>状态</span><b>' + esc(state) + (a.disposedAt ? ' · ' + esc(a.disposedAt) : '') + '</b></div></div>' +
       '<p class="me-hint">' + esc(a.assetName || a.title || '资产') + ' · ' + esc(a.category || '未分类') +
       (life ? ' · 折旧年限 ' + life + ' 年' : '') +
-      (start ? ' · 起提 ' + esc(U.mLabel(start)) : '') + '；处置当月照提、次月起停提。</p>' +
+      (start && !isDepRec ? ' · 起提 ' + esc(U.mLabel(start)) : '') +
+      (isDepRec ? '；计提记录本身不参与台账统计，只累计折旧。' : '；处置当月照提、次月起停提。') + '</p>' +
       '<div class="me-head"><b>最近计提</b><span class="me-badge">最多 12 条</span></div>' +
       '<div class="me-list"><table class="mini"><tbody>' + histRows + '</tbody></table></div>';
-    var canDispose = state !== '已处置' && orig > 0;
+    var canDispose = state !== '已处置' && orig > 0 && !isDepRec;
     var mask = modal({
       eyebrow: '资产卡片', title: a.assetName || a.title || '资产',
-      sub: '原值 / 累计折旧 / 净值 / 剩余月数一次看清',
+      sub: isDepRec ? '折旧计提记录 · 只累计折旧，不占资产原值' : '原值 / 累计折旧 / 净值 / 剩余月数一次看清',
       body: body,
       footer: '<button class="btn ghost" data-close>关闭</button>' +
-        (state === '已处置' ? '<button class="btn ghost" id="acUndo">撤销处置</button>'
+        (!isDepRec && orig <= 0 ? '<button class="btn primary" id="acFill">补录原值</button>' : '') +
+        (state === '已处置' && !isDepRec ? '<button class="btn ghost" id="acUndo">撤销处置</button>'
           : (canDispose ? '<button class="btn primary" id="acDispose">处置这台资产</button>' : ''))
     });
-    if (canDispose) {
+    if (!isDepRec && orig <= 0) {
+      $('#acFill', mask).addEventListener('click', function () { closeModal(mask); openRecord(id); });
+    } else if (canDispose) {
       $('#acDispose', mask).addEventListener('click', function () { closeModal(mask); openDispose(id); });
     } else if (state === '已处置') {
       $('#acUndo', mask).addEventListener('click', function () {
