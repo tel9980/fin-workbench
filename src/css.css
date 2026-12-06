@@ -81,9 +81,30 @@ input,select,textarea{outline:none}
 .nav::-webkit-scrollbar{width:5px}
 .nav::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14)}
 .nav-sep{height:1px;background:rgba(255,255,255,.09);margin:9px 8px}
+/* v20：侧栏分组与折叠（组标题替代分隔线；收起用 display:none 保留 DOM） */
+.nav-group{margin-bottom:2px}
+.nav-head{
+  width:100%;display:flex;align-items:center;gap:6px;
+  padding:4px 9px 2px;border-radius:8px;
+  font-size:11px;letter-spacing:.6px;color:#6f9082;text-align:left;
+}
+.nav-head:hover{color:#a8c8ba}
+.nav-head-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-group.closed .nav-head-name{color:#718f81}
+.nav-caret{font-size:9px;color:#567769;transition:transform .18s}
+.nav-group.closed .nav-caret{transform:rotate(-90deg)}
+.nav-sub{overflow:hidden}
+.nav-group.closed .nav-sub{display:none}
+/* 待办计数胶囊：琥珀=待处理，红=勾稽失败 */
+.nav-count{
+  flex:0 0 auto;min-width:17px;height:17px;padding:0 5px;border-radius:9px;
+  display:grid;place-items:center;font-size:10.5px;font-weight:600;line-height:1;
+  background:rgba(214,168,58,.20);color:#e8c877;border:1px solid rgba(214,168,58,.26);
+}
+.nav-count.hot{background:rgba(214,92,78,.22);color:#f2ada2;border-color:rgba(214,92,78,.32)}
 .nav-item{
   width:100%;display:flex;align-items:center;gap:9px;
-  padding:8px 9px;margin-bottom:1px;border-radius:9px;
+  padding:6px 9px;margin-bottom:1px;border-radius:9px;
   color:#b9cec4;font-size:13px;text-align:left;
   transition:background .16s,color .16s;
 }
@@ -98,7 +119,8 @@ input,select,textarea{outline:none}
 }
 .nav-item:hover .nav-badge{color:#d8ebe1}
 .nav-label{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.1px}
-.nav-tool{color:#8aa89a;font-size:12.5px}
+.nav-tool{color:#8aa89a;font-size:12.5px;padding:4px 9px}
+.nav-tool .nav-badge{width:18px;height:18px;flex:0 0 18px;font-size:10px}
 .nav-tool .nav-badge.ghost{background:transparent;border-style:dashed;color:#6d8d7e}
 .side-foot{
   padding:11px 18px 15px;font-size:11px;color:#6e8d7f;
@@ -1584,3 +1606,20 @@ table.rpt.cmp td.num{white-space:nowrap}
 /* 导入弹窗里的「下载模板」行 */
 .imp-tpl{display:flex;align-items:center;gap:9px;margin:0 0 10px;flex-wrap:wrap}
 .imp-tpl .field-hint{margin:0}
+
+/* v20：命令面板（Ctrl+K） */
+.pal-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.pal-head .inp{flex:1 1 auto;min-width:0}
+.pal-tabs{display:flex;gap:4px;flex:0 0 auto}
+.pal-tab{padding:5px 10px;border-radius:7px;font-size:12px;color:var(--ink-3);background:transparent;border:1px solid transparent;cursor:pointer}
+.pal-tab.on{background:rgba(46,169,116,.13);color:#2a9a6c;border-color:rgba(46,169,116,.30)}
+.pal-list{max-height:min(52vh,380px);overflow-y:auto;margin:0 -4px}
+.pal-row{width:100%;display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:8px;text-align:left;font-size:13px;color:var(--ink-1);background:transparent;border:0;cursor:pointer}
+.pal-row:hover,.pal-row.on{background:rgba(46,169,116,.11)}
+.pal-badge{width:20px;height:20px;flex:0 0 20px;border-radius:6px;display:grid;place-items:center;font-size:10.5px;font-weight:600;background:rgba(46,169,116,.15);color:#2a9a6c}
+.pal-label{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pal-group{flex:0 0 auto;font-size:11px;color:var(--ink-3)}
+.pal-date{flex:0 0 38px;font-size:11px;color:var(--ink-3)}
+.pal-amt{flex:0 0 auto;font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.pal-empty{padding:20px 10px;text-align:center;font-size:12.5px;color:var(--ink-3)}
+.pal-count{padding:2px 9px 7px;font-size:11.5px;color:var(--ink-3)}

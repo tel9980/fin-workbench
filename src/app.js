@@ -237,6 +237,8 @@
     });
     $('#scrim').addEventListener('click', closeNav);
     $('#nav').addEventListener('click', function (e) {
+      var hd = e.target.closest('[data-navgroup]');
+      if (hd) { FB.toggleNavGroup(hd.getAttribute('data-navgroup')); renderNav(); return; }
       var b = e.target.closest('[data-mod]');
       if (!b) return;
       go(b.getAttribute('data-mod'));
@@ -258,29 +260,42 @@
   function openNav() { document.body.classList.add('nav-open'); }
   function closeNav() { document.body.classList.remove('nav-open'); }
 
+  function navCountHtml(n, cls) {
+    if (!n) return '';
+    var t = n > 99 ? '99+' : String(n);
+    return '<span class="nav-count' + (cls ? ' ' + cls : '') + '">' + t + '</span>';
+  }
+  function navItem(k, badge, name, count) {
+    return '<button class="nav-item" data-mod="' + k + '"><span class="nav-badge">' + esc(badge) + '</span>' +
+      '<span class="nav-label">' + esc(name) + '</span>' + navCountHtml(count) + '</button>';
+  }
+  // 一组 = 组标题 + 可折叠的子项。收起用 CSS display:none（不删 DOM）：
+  // 全局搜索、快捷键、「#nav [data-mod] 共 15 个」这类断言都依赖 DOM 里始终齐全。
+  function navGroupHtml(g, kind) {
+    var sum = g.items.reduce(function (a, it) { return a + (it.count || 0); }, 0);
+    var sub = g.items.map(function (it) {
+      if (kind === 'mod') return navItem(it.k, it.badge, it.name, it.count);
+      return '<button class="nav-item nav-tool" data-act="' + it.k + '">' +
+        '<span class="nav-badge ghost">' + esc(it.badge) + '</span>' +
+        '<span class="nav-label">' + esc(it.label) + '</span>' +
+        navCountHtml(it.count, it.k === 'reconcile' ? 'hot' : '') + '</button>';
+    }).join('');
+    return '<div class="nav-group' + (g.open ? '' : ' closed') + '" data-gk="' + g.k + '">' +
+      '<button class="nav-head" data-navgroup="' + g.k + '" aria-expanded="' + (g.open ? 'true' : 'false') + '">' +
+      '<span class="nav-head-name">' + esc(g.name) + '</span>' +
+      (g.open ? '' : navCountHtml(sum)) +
+      '<span class="nav-caret" aria-hidden="true">▾</span></button>' +
+      '<div class="nav-sub">' + sub + '</div></div>';
+  }
   function renderNav() {
     var s = FB.settings();
+    var m = ST.month || FB.DATA_END;
+    var mods = FB.navGroups(m), tools = FB.toolGroups(m);
     var html = '';
-    html += navBtn('overview', '总', '财务总览');
+    html += navItem('overview', '总', '财务总览');
+    html += mods.map(function (g) { return navGroupHtml(g, 'mod'); }).join('');
     html += '<div class="nav-sep"></div>';
-    FB.navList().forEach(function (it) { html += navBtn(it.k, it.badge, it.name); });
-    html += '<div class="nav-sep"></div>';
-    html += '<button class="nav-item nav-tool nav-guide" data-act="guide"><span class="nav-badge ghost">教</span><span class="nav-label">新手教程</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="initBook"><span class="nav-badge ghost">建</span><span class="nav-label">初始化账套</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="editBrand"><span class="nav-badge ghost">文</span><span class="nav-label">编辑导航与标题</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="reports"><span class="nav-badge ghost">报</span><span class="nav-label">三大财务报表</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="closing"><span class="nav-badge ghost">结</span><span class="nav-label">月结与期初余额</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="audit"><span class="nav-badge ghost">审</span><span class="nav-label">操作日志与撤销</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="books"><span class="nav-badge ghost">套</span><span class="nav-label">账套管理</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="search"><span class="nav-badge ghost">搜</span><span class="nav-label">全局搜索</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="parties"><span class="nav-badge ghost">户</span><span class="nav-label">客户与供应商</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="reconcile"><span class="nav-badge ghost">稽</span><span class="nav-label">数据勾稽校验</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="wizard"><span class="nav-badge ghost">导</span><span class="nav-label">月结向导</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="monthEnd"><span class="nav-badge ghost">末</span><span class="nav-label">月末处理</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="modules"><span class="nav-badge ghost">开</span><span class="nav-label">模块开关</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="batchImport"><span class="nav-badge ghost">批</span><span class="nav-label">收付款批量导入</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="shareholder"><span class="nav-badge ghost">报</span><span class="nav-label">经营总结 PPT</span></button>';
-    html += '<button class="nav-item nav-tool" data-act="backup"><span class="nav-badge ghost">备</span><span class="nav-label">数据备份与恢复</span></button>';
+    html += tools.map(function (g) { return navGroupHtml(g, 'tool'); }).join('');
     $('#nav').innerHTML = html;
     $$('#nav [data-mod]').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mod') === ST.mod);
@@ -289,14 +304,13 @@
     $('#brandBadge').textContent = s.brand;
     $('#brandSub').textContent = s.subtitle;
   }
-  function navBtn(k, badge, name) {
-    return '<button class="nav-item" data-mod="' + k + '"><span class="nav-badge">' + esc(badge) + '</span>' +
-      '<span class="nav-label">' + esc(name) + '</span></button>';
-  }
 
   /* ---------------- 跳转 ---------------- */
   function go(k) {
     ST.mod = k; ST.page = 1; ST.q = ''; ST.sel = {};
+    // 跳进收起分组里的模块时，先把这一组展开（否则高亮项在 display:none 里，用户会以为没跳过去）
+    var gk = FB.navGroupOf(k);
+    if (gk && !FB.isNavOpen(gk)) { FB.setNavOpen(gk, true); renderNav(); }
     render();
   }
 
@@ -1744,7 +1758,7 @@
     var rows = [
       ['Ctrl / ⌘ + S', '立即保存到本机'],
       ['Ctrl / ⌘ + Z', '撤销上一步（新增 / 编辑 / 删除 / 付款冲销）'],
-      ['Ctrl / ⌘ + K', '跳到搜索框'],
+      ['Ctrl / ⌘ + K', '命令面板：输功能名或记录关键词直接跳'],
       ['Ctrl / ⌘ + M', '选择月份'],
       ['Ctrl / ⌘ + Enter', '在弹窗里直接保存'],
       ['?', '打开这个面板'],
@@ -3446,6 +3460,118 @@
     renderRes();
   }
 
+  /* ---------------- v20：命令面板（Ctrl+K） ---------------- */
+  function openPalette() {
+    var items = [];
+    FB.navGroups(ST.month).forEach(function (g) {
+      g.items.forEach(function (it) {
+        items.push({ type: 'mod', k: it.k, label: it.name, badge: it.badge, group: g.name, count: it.count });
+      });
+    });
+    FB.toolGroups(ST.month).forEach(function (g) {
+      g.items.forEach(function (it) {
+        items.push({ type: 'act', k: it.k, label: it.label, badge: it.badge, group: g.name, count: it.count });
+      });
+    });
+    items.unshift({ type: 'mod', k: 'overview', label: '财务总览', badge: '总', group: '总览', count: 0 });
+    var st = { tab: 'nav', q: '', sel: 0 };
+    function norm(s) { return String(s || '').toLowerCase(); }
+    function matchNav(q) {
+      var t = norm(q).trim();
+      if (!t) return items;
+      return items.filter(function (it) {
+        return norm(it.label).indexOf(t) >= 0 || norm(it.group).indexOf(t) >= 0 || norm(it.badge) === t;
+      });
+    }
+    // 注意：这里是面板自己的局部渲染，名字不能叫 render——会遮蔽全局 render()，
+    // 导致 run() 里跳页面时调用到它，页面不刷新（v20 踩过）。
+    function renderList() {
+      var box = $('#palList');
+      if (!box) return;
+      if (st.tab === 'nav') {
+        var list = matchNav(st.q);
+        if (!list.length) { box.innerHTML = '<div class="pal-empty">没有匹配的功能。</div>'; return; }
+        if (st.sel >= list.length) st.sel = 0;
+        box.innerHTML = list.map(function (it, i) {
+          return '<button class="pal-row' + (i === st.sel ? ' on' : '') + '" data-pal="' + it.type + '|' + it.k + '">' +
+            '<span class="pal-badge">' + esc(it.badge) + '</span>' +
+            '<span class="pal-label">' + esc(it.label) + '</span>' +
+            '<span class="pal-group">' + esc(it.group) + '</span>' +
+            (it.count ? '<span class="nav-count' + (it.k === 'reconcile' ? ' hot' : '') + '">' + (it.count > 99 ? '99+' : it.count) + '</span>' : '') +
+            '</button>';
+        }).join('');
+      } else {
+        if (!st.q.trim()) { box.innerHTML = '<div class="pal-empty">输入关键词搜全库记录（事项 / 客户 / 金额）。</div>'; return; }
+        var r = FB.searchAll(st.q, 20);
+        if (!r.total) { box.innerHTML = '<div class="pal-empty">没有找到记录。</div>'; return; }
+        box.innerHTML = '<div class="pal-count">共 ' + r.total + ' 条' + (r.total > r.rows.length ? '，显示前 ' + r.rows.length + ' 条' : '') + '</div>' +
+          r.rows.map(function (x) {
+            return '<button class="pal-row" data-pal="rec|' + esc(x.k) + '|' + esc(x.rec.id) + '">' +
+              '<span class="pal-date">' + esc(String(x.rec.date || '').slice(5, 10)) + '</span>' +
+              '<span class="pal-label">' + esc(x.rec.title || '（无事项）') + '</span>' +
+              '<span class="pal-group">' + esc(FB.moduleName(x.k)) + '</span>' +
+              '<span class="pal-amt">' + moneyFmt(x.rec.amount) + '</span></button>';
+          }).join('');
+      }
+      var cur = $$('.pal-row', box)[st.sel];
+      if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+    }
+    function run(type, k, id) {
+      closeModal();
+      if (type === 'mod') { go(k); return; }
+      if (type === 'act') {
+        var btn = document.querySelector('#nav [data-act="' + k + '"]') || document.querySelector('[data-act="' + k + '"]');
+        if (btn) btn.click(); else toast('这个功能当前不可用', 'warn');
+        return;
+      }
+      if (type === 'rec') {
+        var rec = (FB.db.records[k] || []).filter(function (o) { return o.id === id; })[0];
+        ST.mod = k; ST.page = 1; ST.q = ''; ST.sel = {};
+        var mk = rec ? String(rec.date || '').slice(0, 7) : '';
+        if (rec && FB.MONTHS.indexOf(mk) >= 0) ST.month = mk;
+        render();
+        setTimeout(function () { openRecord(id); }, 120);
+      }
+    }
+    function syncTabs() {
+      $$('.pal-tab').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-paltab') === st.tab); });
+    }
+    modal({
+      eyebrow: 'COMMAND', title: '命令面板', size: 'wide',
+      sub: '输入功能名或记录关键词，↑↓ 选择，Enter 打开，Tab 切换「导航 / 记录」。',
+      body: '<div class="pal-head"><input class="inp" id="palQ" placeholder="例如：勾稽 / 月末 / 备份 / 华东">' +
+        '<div class="pal-tabs"><button class="pal-tab on" data-paltab="nav">导航</button>' +
+        '<button class="pal-tab" data-paltab="rec">记录</button></div></div><div id="palList" class="pal-list"></div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    var qi = $('#palQ');
+    if (!qi) return;
+    qi.addEventListener('input', function (e) { st.q = e.target.value; st.sel = 0; renderList(); });
+    qi.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); st.sel++; renderList(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); st.sel = Math.max(0, st.sel - 1); renderList(); }
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        var row = $$('.pal-row', $('#palList'))[st.sel];
+        if (row) { var p = row.getAttribute('data-pal').split('|'); run(p[0], p[1], p[2]); }
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        st.tab = st.tab === 'nav' ? 'rec' : 'nav'; st.sel = 0; syncTabs(); renderList();
+      }
+    });
+    $$('.pal-tab').forEach(function (b) {
+      b.addEventListener('click', function () { st.tab = b.getAttribute('data-paltab'); st.sel = 0; syncTabs(); renderList(); qi.focus(); });
+    });
+    $('#palList').addEventListener('click', function (e) {
+      var row = e.target.closest('[data-pal]');
+      if (!row) return;
+      var p = row.getAttribute('data-pal').split('|');
+      run(p[0], p[1], p[2]);
+    });
+    qi.focus();
+    renderList();
+  }
+
   /* ---------------- 单据追溯（v7） ---------------- */
   var TR_LABEL = { create: '录入', settle: '收款冲销', apply: '冲销他人', bill: '开票', link: '派生收款单', fund: '资金流水' };
   function openTrace(kind, id) {
@@ -5068,11 +5194,9 @@
       return;
     }
     if (key === 'k') {
+      // v20：Ctrl/⌘+K 打开命令面板——既能跳功能，也能搜记录（原来的全局搜索在这里）
       e.preventDefault();
-      if (e.shiftKey || ST.mod === 'overview') { openSearch(); return; }
-      var box = $('#searchInput');
-      if (!box) { ST.mod = FB.navList()[0].k; ST.page = 1; render(); box = $('#searchInput'); }
-      if (box) { box.focus(); box.select && box.select(); }
+      openPalette();
       return;
     }
     if (key === 'm') { e.preventDefault(); openMonthPicker(); return; }

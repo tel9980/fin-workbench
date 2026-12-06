@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 19);
+eq('版本号', FB.version, 20);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 19', FB.db.version, 19);
+  eq('迁移后数据版本 = 20', FB.db.version, 20);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -901,6 +901,89 @@ group('v19.2 · 月度对账：应收按对账金额、收款按实际金额');
   FB.undo();
   eq('撤销后应付余额归零', FB.balanceOf('payable', '2026-08'), 0);
 })();
+
+// ---- v20 · 侧栏分组、待办计数与折叠状态（受控账套） ----
+group('v20 · 侧栏分组、待办计数与折叠状态');
+FB.newBook('侧栏分组测试');
+FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+
+var ng = FB.navGroups('2026-08');
+eq('模块分成 5 组', ng.length, 5);
+eq('分组顺序', ng.map(function (g) { return g.k; }).join(','), 'biz,cash,cost,tax,plan');
+eq('第一组名', ng[0].name, '收支与往来');
+eq('收支与往来 5 项', ng[0].items.length, 5);
+eq('资金 3 项', ng[1].items.length, 3);
+eq('成本与资产 3 项', ng[2].items.length, 3);
+eq('财税 3 项', ng[3].items.length, 3);
+eq('计划 1 项', ng[4].items.length, 1);
+var ngMods = [];
+ng.forEach(function (g) { g.items.forEach(function (it) { ngMods.push(it.k); }); });
+eq('15 个模块都进组', ngMods.length, 15);
+eq('模块不重不漏', ngMods.filter(function (k, i) { return ngMods.indexOf(k) === i; }).length, 15);
+var ngBadges = ngMods.length === 15 ? ng.map(function (g) {
+  return g.items.map(function (it) { return it.badge; }).join('');
+}).join('') : '';
+eq('模块徽标互不重复（原「报」重复已修）', ngBadges.length === 15 ? new Set(ngBadges.split('')).size : -1, 15);
+eq('每组带名称', ng.every(function (g) { return !!g.name; }), true);
+eq('每组带 open 标记', ng.every(function (g) { return typeof g.open === 'boolean'; }), true);
+
+var tg = FB.toolGroups('2026-08');
+eq('工具分成 3 组', tg.length, 3);
+eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
+eq('填报与核对 5 项', tg[0].items.length, 5);
+eq('查找与往来 4 项', tg[1].items.length, 4);
+eq('账套与设置 7 项', tg[2].items.length, 7);
+var tgKeys = [];
+var tgBadges = '';
+tg.forEach(function (g) {
+  g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
+});
+eq('16 个工具都在', tgKeys.length, 16);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 16);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 16);
+eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
+
+var nc = FB.navCounts('2026-08', { fresh: true });
+eq('计数七个字段', Object.keys(nc).sort().join(','), 'asset,collect,monthEnd,payable,receivable,reconcile,verify');
+ok('计数全是非负数字', Object.keys(nc).every(function (k) { return typeof nc[k] === 'number' && nc[k] >= 0; }),
+  JSON.stringify(nc));
+eq('月末计数 = 未补损益 + 待提折旧', nc.monthEnd,
+  FB.pnlLinkStatus('2026-08').filter(function (x) { return !x.linked; }).length + FB.depreciationPending('2026-08').length);
+eq('计数带缓存', FB.navCounts('2026-08'), FB.navCounts('2026-08'));
+
+// 折叠状态：默认只展开「收支与往来」与「填报与核对」
+eq('默认展开收支组', FB.isNavOpen('biz'), true);
+eq('默认展开填报组', FB.isNavOpen('rpt'), true);
+eq('默认收起资金组', FB.isNavOpen('cash'), false);
+eq('默认收起设置组', FB.isNavOpen('set'), false);
+eq('没有记录的组默认收起', FB.isNavOpen('nope'), false);
+FB.toggleNavGroup('cash');
+eq('切换后资金组展开', FB.isNavOpen('cash'), true);
+eq('切换后写进 settings', FB.db.settings.navOpen.cash, true);
+FB.toggleNavGroup('cash');
+eq('再切换收起', FB.isNavOpen('cash'), false);
+FB.setNavOpen('tax', true);
+eq('setNavOpen 生效', FB.isNavOpen('tax'), true);
+FB.navOpenAll(true);
+eq('全开', ['biz', 'cash', 'cost', 'tax', 'plan', 'rpt', 'find', 'set'].every(function (k) { return FB.isNavOpen(k); }), true);
+FB.navOpenAll(false);
+eq('全关', ['biz', 'cash', 'rpt', 'set'].every(function (k) { return !FB.isNavOpen(k); }), true);
+FB.navOpenAll(true);
+
+eq('模块归组：收入 → 收支与往来', FB.navGroupOf('income'), 'biz');
+eq('模块归组：银行对账 → 资金', FB.navGroupOf('bankrec'), 'cash');
+eq('模块归组：预算 → 计划', FB.navGroupOf('budget'), 'plan');
+eq('总览不属于任何组', FB.navGroupOf('overview'), null);
+eq('未知模块返回 null', FB.navGroupOf('nope'), null);
+
+// 停用模块后整组消失，不会留空标题
+FB.setModuleEnabled('budget', false);
+var ngOff = FB.navGroups('2026-08');
+eq('停用预算后只剩 4 组', ngOff.length, 4);
+eq('计划组不再出现', ngOff.map(function (g) { return g.k; }).indexOf('plan'), -1);
+FB.setModuleEnabled('budget', true);
+eq('恢复后计划组回来', FB.navGroups('2026-08').length, 5);
+FB.navOpenAll(true);
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

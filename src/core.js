@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 19;                  // v19：期初挂账按客户批量导入 / 批量导入带现金流项目 / 资金流水来源修正
+  var VERSION = 20;                  // v20：侧栏分组折叠 / 待办计数 / 命令面板
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1581,6 +1581,10 @@ window.FB = (function () {
       // v19：期初挂账按客户导入 / 批量导入带「现金流项目」；字段全可选，旧库无损
       d.version = 19;
     }
+    if (from < 20) {
+      // v20：侧栏分组与折叠状态（settings.navOpen）；纯 UI 状态，旧库无损
+      d.version = 20;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -2954,6 +2958,135 @@ window.FB = (function () {
 
   function navList() {
     return db.navOrder.filter(moduleEnabled).map(function (k) { return { k: k, name: moduleName(k), badge: MODMAP[k].badge }; });
+  }
+
+  /* ---------- v20：侧栏分组 / 折叠 / 待办计数 ---------- */
+  // 模块分组：顺序即业务流顺序（先收支往来，再资金、成本、财税，最后计划）
+  var NAV_GROUPS = [
+    { k: 'biz', name: '收支与往来', mods: ['income', 'receivable', 'collect', 'payable', 'expense'] },
+    { k: 'cash', name: '资金', mods: ['fund', 'forecast', 'bankrec'] },
+    { k: 'cost', name: '成本与资产', mods: ['cost', 'payroll', 'asset'] },
+    { k: 'tax', name: '财税', mods: ['tax', 'invoice', 'verify'] },
+    { k: 'plan', name: '计划', mods: ['budget'] }
+  ];
+  // 工具项：标签与徽标集中在这里，侧栏与命令面板共用同一份数据
+  var NAV_TOOLS = [
+    { k: 'reports', label: '三大财务报表', badge: '表', group: 'rpt' },
+    { k: 'reconcile', label: '数据勾稽校验', badge: '稽', group: 'rpt' },
+    { k: 'wizard', label: '月结向导', badge: '导', group: 'rpt' },
+    { k: 'monthEnd', label: '月末处理', badge: '末', group: 'rpt' },
+    { k: 'closing', label: '月结与期初余额', badge: '结', group: 'rpt' },
+    { k: 'search', label: '全局搜索', badge: '搜', group: 'find' },
+    { k: 'parties', label: '客户与供应商', badge: '户', group: 'find' },
+    { k: 'batchImport', label: '收付款批量导入', badge: '批', group: 'find' },
+    { k: 'audit', label: '操作日志与撤销', badge: '审', group: 'find' },
+    { k: 'books', label: '账套管理', badge: '套', group: 'set' },
+    { k: 'initBook', label: '初始化账套', badge: '建', group: 'set' },
+    { k: 'modules', label: '模块开关', badge: '开', group: 'set' },
+    { k: 'editBrand', label: '编辑导航与标题', badge: '文', group: 'set' },
+    { k: 'backup', label: '数据备份与恢复', badge: '备', group: 'set' },
+    { k: 'guide', label: '新手教程', badge: '教', group: 'set' },
+    { k: 'shareholder', label: '经营总结 PPT', badge: '讲', group: 'set' }
+  ];
+  var TOOL_GROUPS = [
+    { k: 'rpt', name: '填报与核对' },
+    { k: 'find', name: '查找与往来' },
+    { k: 'set', name: '账套与设置' }
+  ];
+  // 默认展开：最常用的两组，其余收起——1366×768 下默认零滚动
+  var NAV_DEFAULT_OPEN = { biz: 1, rpt: 1 };
+
+  function navOpenMap() {
+    if (!db || !db.settings) return {};
+    if (!db.settings.navOpen) db.settings.navOpen = {};
+    return db.settings.navOpen;
+  }
+  function isNavOpen(gk) {
+    var st = navOpenMap();
+    if (st[gk] === undefined) return !!NAV_DEFAULT_OPEN[gk];
+    return !!st[gk];
+  }
+  function setNavOpen(gk, open) {
+    var st = navOpenMap();
+    st[gk] = !!open;
+    save(true);
+    return !!open;
+  }
+  function toggleNavGroup(gk) { return setNavOpen(gk, !isNavOpen(gk)); }
+  function navOpenAll(open) {
+    var st = navOpenMap();
+    NAV_GROUPS.concat(TOOL_GROUPS).forEach(function (g) { st[g.k] = !!open; });
+    save(true);
+    return !!open;
+  }
+  function navGroupOf(modKey) {
+    for (var i = 0; i < NAV_GROUPS.length; i++) {
+      if (NAV_GROUPS[i].mods.indexOf(modKey) >= 0) return NAV_GROUPS[i].k;
+    }
+    return null;
+  }
+
+  // 待办计数：侧栏徽标上的数字。带 60 秒缓存——勾稽要跑全表，不能每次渲染都算
+  var navCountCache = { key: '', at: 0, val: null };
+  function navCounts(month, opt) {
+    opt = opt || {};
+    month = month || (db && db.meta ? String(db.meta.dataEnd || '').slice(0, 7) : '') || DATA_END;
+    var key = month + '|' + (db && db.updatedAt ? db.updatedAt : '') + '|' +
+      ((db && db.settings && db.settings.modulesOff) ? db.settings.modulesOff.length : '');
+    if (!opt.fresh && navCountCache.key === key && (Date.now() - navCountCache.at) < 60000) return navCountCache.val;
+    var today = new Date().toISOString().slice(0, 10);
+    var d7 = new Date(Date.parse(today + 'T00:00:00Z') + 7 * 864e5).toISOString().slice(0, 10);
+    var c = {};
+    // 应收：逾期未收（约定回款日已过、仍有未收余额）
+    c.receivable = records('receivable').filter(function (r) {
+      return live(r) && (+r.openAmt || 0) > 0.005 && r.dueDate && String(r.dueDate).slice(0, 10) < today;
+    }).length;
+    // 应付：7 天内到期（含已逾期）
+    c.payable = records('payable').filter(function (r) {
+      return live(r) && (+r.openAmt || 0) > 0.005 && r.dueDate && String(r.dueDate).slice(0, 10) <= d7;
+    }).length;
+    // 催收：承诺回款日已过、单据未结
+    c.collect = records('collect').filter(function (r) {
+      return live(r) && r.status !== '已完成' && r.promiseDate && String(r.promiseDate).slice(0, 10) < today;
+    }).length;
+    // 固定资产：本月待提折旧台数
+    try { c.asset = depreciationPending(month).length; } catch (e) { c.asset = 0; }
+    // 发票认证抵扣：有可抵扣税额但还没认证的发票
+    c.verify = monthly('verify', month).filter(function (r) {
+      return live(r) && (+r.deductible || 0) > 0.005 && !(+r.verified || 0);
+    }).length;
+    // 勾稽：失败项数（唯一用红色的一项）
+    try { c.reconcile = reconcile(month).failedCross || 0; } catch (e) { c.reconcile = 0; }
+    // 月末处理：未补损益笔数 + 待提折旧台数
+    try {
+      var gap = pnlLinkStatus(month).filter(function (x) { return !x.linked; }).length;
+      c.monthEnd = gap + (c.asset || 0);
+    } catch (e) { c.monthEnd = c.asset || 0; }
+    navCountCache = { key: key, at: Date.now(), val: c };
+    return c;
+  }
+
+  function navGroups(month) {
+    var counts = navCounts(month);
+    var out = [];
+    NAV_GROUPS.forEach(function (g) {
+      var items = g.mods.filter(moduleEnabled).map(function (k) {
+        return { k: k, name: moduleName(k), badge: MODMAP[k].badge, count: counts[k] || 0 };
+      });
+      if (items.length) out.push({ k: g.k, name: g.name, items: items, open: isNavOpen(g.k), count: items.length });
+    });
+    return out;
+  }
+  function toolGroups(month) {
+    var counts = navCounts(month);
+    var out = [];
+    TOOL_GROUPS.forEach(function (g) {
+      var items = NAV_TOOLS.filter(function (t) { return t.group === g.k; }).map(function (t) {
+        return { k: t.k, label: t.label, badge: t.badge, count: counts[t.k] || 0 };
+      });
+      if (items.length) out.push({ k: g.k, name: g.name, items: items, open: isNavOpen(g.k), count: items.length });
+    });
+    return out;
   }
 
   /* ---------- 概览流程 ---------- */
@@ -5931,6 +6064,9 @@ window.FB = (function () {
     flush: function () { save(true); },
     util: { num: num, money: money, wan: wan, pct: pct, signed: signed, mLabel: mLabel, mShort: mShort, mShift: mShift, mIdx: mIdx, mYear: mYear, statusCls: statusCls, clamp: clamp, daysInMonth: daysInMonth },
     modules: mods, allModules: function () { return MODULES; }, modmap: MODMAP, moduleName: moduleName, navList: navList,
+    navGroups: navGroups, toolGroups: toolGroups, navCounts: navCounts,
+    isNavOpen: isNavOpen, setNavOpen: setNavOpen, toggleNavGroup: toggleNavGroup,
+    navOpenAll: navOpenAll, navGroupOf: navGroupOf, navTools: function () { return NAV_TOOLS; },
     records: records, monthly: monthly, total: total, sum: sum, opIncome: opIncome, opExpense: opExpense,
     kpi: kpi, trend: trend, structure: structure, flowNodes: flowNodes, stats: stats,
     balanceOf: balanceOf, openBook: openBook, cumulativeOpen: cumulativeOpen,

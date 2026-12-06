@@ -77,7 +77,26 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 19', await page.evaluate(() => window.FB && FB.version === 19));
+    ok('版本号 20', await page.evaluate(() => window.FB && FB.version === 20));
+    // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
+    const navShape = await page.evaluate(() => ({
+      groups: document.querySelectorAll('#nav [data-navgroup]').length,
+      closed: document.querySelectorAll('.nav-group.closed').length,
+      counts: document.querySelectorAll('#nav .nav-count').length,
+      tools: document.querySelectorAll('#nav [data-act]').length
+    }));
+    ok('模块 + 工具共 8 个可折叠组', navShape.groups === 8, String(navShape.groups));
+    ok('默认收起 6 组', navShape.closed === 6, String(navShape.closed));
+    ok('侧栏带待办计数', navShape.counts >= 1, String(navShape.counts));
+    ok('16 个工具入口都在 DOM 里', navShape.tools >= 16, String(navShape.tools));
+    // 后面的用例要点工具按钮，先把收起的组全部展开（等于用户点 6 次组标题）
+    for (let i = 0; i < 8; i++) {
+      const closedG = await page.$('[data-navgroup][aria-expanded="false"]');
+      if (!closedG) break;
+      await closedG.click();
+      await page.waitForTimeout(120);
+    }
+    ok('组标题可以逐个展开', (await page.$$('.nav-group.closed')).length === 0);
 
     console.log('\n— 2. 切模块 + 明细表');
     await page.click('#nav [data-mod="income"]');
@@ -201,7 +220,36 @@ function loadPlaywright() {
     ok('月度对账入口与单笔对账分开一行', mtpl);
     await page.keyboard.press('Escape');
 
-    console.log('\n— 10. 运行期无 JS 报错');
+    console.log('\n— 10. 侧栏折叠 / 命令面板');
+    await page.click('#nav [data-navgroup="cash"]');
+    await page.waitForTimeout(250);
+    ok('点组标题能收起资金组', await page.evaluate(() => {
+      const g = document.querySelector('#nav [data-navgroup="cash"]');
+      return !!g && g.getAttribute('aria-expanded') === 'false';
+    }));
+    await page.click('#nav [data-navgroup="cash"]');
+    await page.waitForTimeout(250);
+    ok('再点能展开回来', await page.evaluate(() => {
+      const g = document.querySelector('#nav [data-navgroup="cash"]');
+      return !!g && g.getAttribute('aria-expanded') === 'true';
+    }));
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('#palQ', { timeout: 8000 });
+    ok('Ctrl+K 只弹一个命令面板', await page.evaluate(() => document.querySelectorAll('.mask').length === 1));
+    await page.fill('#palQ', '勾稽');
+    await page.waitForTimeout(250);
+    ok('命令面板能搜到勾稽', (await page.$$('.pal-row')).length >= 1);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(700);
+    ok('回车直接打开勾稽弹窗', await page.evaluate(() => {
+      const ms = document.querySelectorAll('.modal');
+      const m = ms[ms.length - 1];
+      return !!(document.querySelector('.mask.on') && m && /勾稽|账实相符/.test(m.textContent));
+    }));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(350);
+
+    console.log('\n— 11. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

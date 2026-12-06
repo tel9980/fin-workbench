@@ -62,7 +62,7 @@ console.log('\n— 关键 DOM 节点');
 });
 
 console.log('\n— 关键入口');
-['data-act="monthEnd"', 'data-act="modules"', 'data-act="reconcile"', 'data-act="reports"', 'data-act="backup"',
+['data-act="monthEnd"', "k: 'modules'", 'data-act="reconcile"', "k: 'reports'", 'data-act="backup"',
   'data-act="nav"', 'data-act="assetCard"', 'data-act="undispose"'].forEach((t) => {
   ok('存在 ' + t, html.indexOf(t) >= 0);
 });
@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 19', /VERSION\s*=\s*19\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 20', /VERSION\s*=\s*20\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -112,6 +112,21 @@ ok('v19 · 模板带填写说明页', /function saveTemplate/.test(html) && /填
 ok('v19 · 模块模板按字段生成', /function moduleTemplate/.test(html) && /COMPUTED_FIELDS/.test(html));
 ok('v19 · 三个模板入口齐全', /id="imTpl"/.test(html) && /id="bcTpl"/.test(html) && /id="opPartyTpl"/.test(html));
 ok('v19 · 模板行样式 .imp-tpl', /\.imp-tpl\{/.test(html));
+
+console.log('\n— v20 新增');
+ok('v20 · 模块分组表', /function navGroups\(/.test(html) && /NAV_GROUPS/.test(html));
+ok('v20 · 工具分组表', /function toolGroups\(/.test(html) && /NAV_TOOLS/.test(html));
+ok('v20 · 16 个工具仍齐全', /'reports'/.test(html) && /'shareholder'/.test(html) && /'closing'/.test(html));
+ok('v20 · 徽标去重（表 / 讲）', /badge: '表'/.test(html) && /badge: '讲'/.test(html) && !/badge: '报'/.test(html));
+ok('v20 · 待办计数', /function navCounts\(/.test(html) && /\.nav-count/.test(html));
+ok('v20 · 折叠状态持久化', /function navOpenAll\(/.test(html) && /function navGroupOf\(/.test(html) && /settings\.navOpen/.test(html));
+ok('v20 · 默认只展开两组', /NAV_DEFAULT_OPEN/.test(html));
+ok('v20 · 组标题与折叠箭头', /\.nav-head\{/.test(html) && /data-navgroup/.test(html) && /\.nav-caret/.test(html));
+ok('v20 · 折叠用 display:none 保留 DOM', /\.nav-group\.closed \.nav-sub\{display:none\}/.test(html));
+ok('v20 · 命令面板', /function openPalette\(/.test(html) && /id="palQ"/.test(html) && /\.pal-row/.test(html));
+ok('v20 · Ctrl+K 改成命令面板', /if \(key === 'k'\)[\s\S]{0,200}openPalette\(\);/.test(html));
+ok('v20 · 跳模块自动展开所在组', /FB\.navGroupOf\(k\)/.test(html) && /FB\.isNavOpen\(gk\)/.test(html));
+ok('v20 · 旧的硬编码工具按钮已移除', !/nav-tool" data-act="reports"/.test(html) && /nav-tool" data-act="' \+ it\.k/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
