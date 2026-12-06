@@ -261,12 +261,21 @@ function loadPlaywright() {
     await page.waitForTimeout(300);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(400);
-    ok('外观配色弹窗打开', await page.evaluate(() => document.querySelectorAll('[data-theme-k]').length === 6));
-    await page.click('[data-theme-k="day"]');
+    ok('外观配色弹窗打开', await page.evaluate(() => document.querySelectorAll('[data-theme-k]').length === 3 && !!document.querySelector('#lvRange')));
+    // v21.3：底色深浅滑杆（0 浅色 … 4 羊皮纸）
+    await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '4'; r.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.waitForTimeout(280);
+    ok('滑杆拖到最暖 = 羊皮纸', (await themeAttr()) === 'parchment' && (await bgOf()) === 'rgb(233, 227, 211)', await bgOf());
+    await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '1'; r.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.waitForTimeout(280);
+    ok('滑杆拖到偏浅 = paper-lite', (await themeAttr()) === 'paper-lite' && (await bgOf()) === 'rgb(242, 242, 236)', await bgOf());
+    await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '2'; r.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.waitForTimeout(250);
+    await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '0'; r.dispatchEvent(new Event('input', { bubbles: true })); });
     await page.waitForTimeout(300);
     const dayBg = await bgOf();
-    ok('切浅色：data-theme=day', (await themeAttr()) === 'day');
-    ok('切浅色：背景转冷白', dayBg === 'rgb(244, 247, 245)', dayBg);
+    ok('滑杆到最浅 = 浅色', (await themeAttr()) === 'day');
+    ok('浅色：背景转冷白', dayBg === 'rgb(244, 247, 245)', dayBg);
     await page.click('[data-theme-k="night"]');
     await page.waitForTimeout(300);
     const nightBg = await bgOf();
@@ -288,15 +297,11 @@ function loadPlaywright() {
     await page.waitForTimeout(300);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(400);
-    await page.click('[data-theme-k="paper"]');
+    await page.evaluate(() => { const r = document.querySelector('#lvRange'); if (r) { r.value = '2'; r.dispatchEvent(new Event('input', { bubbles: true })); } });
     await page.waitForTimeout(300);
     ok('能切回护眼米纸', (await themeAttr()) === 'paper');
     // v21.2：羊皮纸 + 按时间自动切换
-    await page.click('[data-theme-k="parchment"]');
-    await page.waitForTimeout(300);
-    ok('切羊皮纸：背景更暖', (await themeAttr()) === 'parchment' && (await bgOf()) === 'rgb(233, 227, 211)', await bgOf());
-    await page.click('[data-theme-k="paper"]');
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(150);
     const win = await page.evaluate(() => {
       const pad = (n) => String(n).padStart(2, '0');
       const h = new Date().getHours();
@@ -309,7 +314,7 @@ function loadPlaywright() {
     await page.waitForTimeout(400);
     ok('按时间：落在夜间时段即转夜间', (await themeAttr()) === 'night', win);
     await page.evaluate(() => localStorage.removeItem('FIN_WORKBENCH_NIGHT'));
-    await page.click('[data-theme-k="paper"]');
+    await page.evaluate(() => { const r = document.querySelector('#lvRange'); if (r) { r.value = '2'; r.dispatchEvent(new Event('input', { bubbles: true })); } });
     await page.waitForTimeout(250);
     ok('恢复护眼米纸（时段设置已清）', (await themeAttr()) === 'paper');
     await page.keyboard.press('Escape');

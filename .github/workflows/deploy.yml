@@ -36,6 +36,7 @@ jobs:
           node tools/unit.js
           node tools/shareholder-test.js
           node tools/lint-dead.js --strict
+          node tools/css-levels.js --check
           node tools/contrast.js
 
       - name: 构建单文件

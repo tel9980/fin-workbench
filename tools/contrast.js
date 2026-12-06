@@ -51,7 +51,10 @@ const base = varsOf(blockOf(':root', css));
 const paper = Object.assign({}, base, varsOf(blockOf('html[data-theme="paper"]', css)));
 const night = Object.assign({}, base, varsOf(blockOf('html[data-theme="night"]', css)));
 const parchment = Object.assign({}, base, varsOf(blockOf('html[data-theme="parchment"]', css)));
-const THEMES = { day: base, paper: paper, parchment: parchment, night: night };
+// v21.3：两个插值档（由 node tools/css-levels.js 生成，与 css 里的块一一对应）
+const lite = Object.assign({}, base, varsOf(blockOf('html[data-theme="paper-lite"]', css)));
+const warm = Object.assign({}, base, varsOf(blockOf('html[data-theme="paper-warm"]', css)));
+const THEMES = { day: base, lite: lite, paper: paper, warm: warm, parchment: parchment, night: night };
 
 /* ---------- 2. WCAG 对比度 ---------- */
 
@@ -131,7 +134,7 @@ if (asJson) {
   console.log('配色对比度体检 · WCAG 2.1（读 src/css.css 的三套主题变量）\n');
   const byTheme = {};
   rows.forEach(function (r) { (byTheme[r.theme] = byTheme[r.theme] || []).push(r); });
-  const label = { day: '浅色 day', paper: '护眼米纸 paper', parchment: '羊皮纸 parchment', night: '夜间 night' };
+  const label = { day: '浅色 day', lite: '米纸偏浅 paper-lite', paper: '护眼米纸 paper', warm: '米纸偏暖 paper-warm', parchment: '羊皮纸 parchment', night: '夜间 night' };
   Object.keys(byTheme).forEach(function (tk) {
     console.log('【' + (label[tk] || tk) + '】');
     byTheme[tk].forEach(function (r) {

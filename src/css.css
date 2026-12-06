@@ -898,6 +898,7 @@ html[data-theme="paper"]{
  * 主题 2：羊皮纸 parchment —— 比护眼米纸更暖、更暗一档，
  * 适合每天连续记账数小时；对比度同样过 tools/contrast.js
  * ============================================================ */
+html[data-theme="paper-lite"]{color-scheme:light;--bg:#f2f2ec;--bg-2:#f5f5f0;--bg-3:#f2f2ec;--bg-soft:#eeede7;--card:#fdfcf9;--card-2:#f9f8f3;--surface-2:#f9f8f3;--surface-3:#ecece5;--ink:#222b24;--ink-1:#222b24;--ink-2:#4e5b51;--ink-3:#636f65;--ink-4:#7e867d;--muted:#7d887e;--line:#e2e4dc;--line-2:#ebece4;--line-3:#ebebe4;--line-soft:#ebece4;--line-green:#cde4d6;--green-900:#13281f;--green-800:#173027;--green-700:#1c3d30;--green-600:#226a4d;--green-500:#35926a;--green-400:#379c70;--green-300:#6eb893;--green-100:#e7f2eb;--green-050:#f2f7f2;--brand-text:#226d4b;--green-dark:#1d6347;--brand-rgb:46,169,116;--green-300-rgb:92,194,148;--amber:#d48e32;--amber-100:#f9eedd;--amber-text:#8a5f12;--red:#ce5c56;--red-100:#fae8e6;--red-text:#b4453a;--blue:#4c8fc3;--blue-100:#e8f1f7;--blue-text:#356e9d;--purple:#7d72d8;--purple-100:#efedfa;--purple-text:#6157bb;--side-a:#172e25;--side-b:#1c372c;--side-c:#172f25;--side-ink:#d1ded5;--side-ink-2:#bfcfc5;--line-input:#85897e;}
 html[data-theme="parchment"]{
   color-scheme:light;
   --bg:#e9e3d3;--bg-2:#eee9db;--bg-3:#e9e3d3;--bg-soft:#e2dccb;
@@ -913,6 +914,7 @@ html[data-theme="parchment"]{
   --purple:#7a72b8;--purple-100:#eae8f3;--purple-text:#5e5798;
   --side-a:#212c25;--side-b:#27322b;--side-c:#232f27;--side-ink:#d6ddd2;--side-ink-2:#c6cfbe;
 }
+html[data-theme="paper-warm"]{color-scheme:light;--bg:#ece8db;--bg-2:#f1ede2;--bg-3:#ece8db;--bg-soft:#e6e1d3;--card:#f8f5ed;--card-2:#f2eee4;--surface-2:#f2eee4;--surface-3:#e6e1d2;--ink:#31362d;--ink-1:#31362d;--ink-2:#565c4f;--ink-3:#656a5e;--ink-4:#83867a;--muted:#7c7e72;--line:#ddd8c9;--line-2:#e6e2d4;--line-3:#e6e2d4;--line-soft:#e6e2d4;--line-green:#cdddce;--green-900:#1d2923;--green-800:#222f29;--green-700:#283931;--green-600:#2e684d;--green-500:#4a9675;--green-400:#408c6b;--green-300:#82ad95;--green-100:#e5ede5;--green-050:#f0f3ec;--brand-text:#2d664c;--green-dark:#2d664c;--brand-rgb:64,137,106;--green-300-rgb:132,171,151;--amber:#bd8932;--amber-100:#f4e9d3;--amber-text:#865f20;--red:#bd6259;--red-100:#f6e4e0;--red-text:#a24d46;--blue:#5a8daf;--blue-100:#e6eef2;--blue-text:#3d6d91;--purple:#7d75bc;--purple-100:#edebf5;--purple-text:#615a9b;--side-a:#232f28;--side-b:#29352e;--side-c:#243028;--side-ink:#d5dcd3;--side-ink-2:#c5d0c2;--line-input:#8a816e;}
 html[data-theme="night"]{
     --ink:#e6efea;--ink-2:#b7c7bf;--ink-3:#8fa59b;
     --line:#26332d;--line-2:#1f2a25;--bg:#0e1512;--card:#16201b;
@@ -1713,7 +1715,17 @@ table.rpt.cmp td.num{white-space:nowrap}
 .pal-count{padding:2px 9px 7px;font-size:11.5px;color:var(--ink-3)}
 
 /* ---- v21：外观配色弹窗 ---- */
-.theme-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 4px}
+.theme-level{margin:14px 0 4px;padding:12px 13px 11px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--card-2)}
+.lv-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px}
+.lv-title{font-size:12px;color:var(--ink-2);letter-spacing:.3px}
+.lv-now{font-size:11.5px;color:var(--ink-3);flex:1 1 auto;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lv-range{width:100%;height:20px;accent-color:var(--green-600);cursor:pointer;display:block}
+.lv-ticks{display:flex;justify-content:space-between;margin-top:1px}
+.lv-tick{font-size:11px;color:var(--ink-3);cursor:pointer;padding:1px 3px;border-radius:5px;line-height:1.5}
+.lv-tick.on{color:var(--brand-text);font-weight:700}
+.lv-tick:hover{color:var(--ink)}
+.lv-sep{margin:15px 0 8px}
+.theme-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0 4px}
 .theme-card{display:flex;flex-direction:column;align-items:stretch;gap:7px;text-align:left;padding:11px 12px;border:1px solid var(--line);
   border-radius:var(--r-md);background:var(--card);cursor:pointer;transition:border-color .15s,box-shadow .15s}
 .theme-card:hover{border-color:var(--line-green)}

@@ -25,7 +25,7 @@
       var night = a === b ? false : (a < b ? (cur >= a && cur < b) : (cur >= a || cur < b));
       t = night ? 'night' : 'paper';
     }
-    if (t !== 'day' && t !== 'paper' && t !== 'parchment' && t !== 'night') t = 'paper';
+    if (['day', 'paper-lite', 'paper', 'paper-warm', 'parchment', 'night'].indexOf(t) < 0) t = 'paper';
     document.documentElement.setAttribute('data-theme', t);
     var m = document.querySelector('meta[name="color-scheme"]');
     if (m) m.setAttribute('content', t === 'night' ? 'dark' : 'light');

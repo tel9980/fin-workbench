@@ -12,13 +12,20 @@
    * 这里只负责把偏好落到 <html data-theme> 上。偏好存在本浏览器，不进账套数据。 */
   var THEME_KEY = 'FIN_WORKBENCH_THEME';
   var THEMES = [
-    { k: 'day', name: '浅色', sub: '冷白绿，边界最清楚', sw: ['#f4f7f5', '#ffffff', '#14211c', '#2ea974', '#e8912f', '#3d8fd1'] },
-    { k: 'paper', name: '护眼米纸', sub: '暖米底、低蓝光，久看省眼（推荐）', sw: ['#efece3', '#faf8f2', '#2f342c', '#3f8f6b', '#8a6424', '#3f6f96'] },
-    { k: 'night', name: '夜间', sub: '深色底，弱光环境不刺眼', sw: ['#0e1512', '#16201b', '#e6efea', '#2ea974', '#c08b35', '#5aa2d8'] },
-    { k: 'parchment', name: '羊皮纸', sub: '比米纸再暖一档，连续记账数小时最省眼', sw: ['#e9e3d3', '#f6f2e7', '#33372e', '#40896a', '#b9862f', '#588aa8'] },
-    { k: 'auto', name: '跟随系统', sub: '系统切深色时自动用夜间', sw: ['#efece3', '#0e1512', '#14211c', '#e6efea', '#2ea974', '#8a6424'] },
-    { k: 'time', name: '按时间切换', sub: '白天米纸、入夜自动转夜间（时段可改）', sw: ['#efece3', '#faf8f2', '#0e1512', '#e6efea', '#3f8f6b', '#c08b35'] }
+    // 亮色家族：沿「底色深浅」一根轴排开，滑杆停在这 5 档（lv 即滑杆刻度）
+    { k: 'day', name: '浅色', sub: '冷白绿，边界最清楚', lv: 0, sw: ['#f4f7f5', '#ffffff', '#14211c', '#2ea974', '#e8912f', '#3d8fd1'] },
+    { k: 'paper-lite', name: '偏浅', sub: '比米纸淡一点，接近原来的浅色', lv: 1, sw: ['#f2f2ec', '#fdfcf9', '#222b24', '#379c70', '#d48e32', '#4c8ec3'] },
+    { k: 'paper', name: '护眼米纸', sub: '暖米底、低蓝光，久看省眼（推荐）', lv: 2, sw: ['#efece3', '#faf8f2', '#2f342c', '#3f8f6b', '#8a6424', '#3f6f96'] },
+    { k: 'paper-warm', name: '偏暖', sub: '米纸与羊皮纸之间', lv: 3, sw: ['#ece8db', '#f8f5ed', '#31362d', '#408c6b', '#bd8932', '#5a8daf'] },
+    { k: 'parchment', name: '羊皮纸', sub: '最暖最深，连续记账几小时最舒服', lv: 4, sw: ['#e9e3d3', '#f6f2e7', '#33372e', '#40896a', '#b9862f', '#588aa8'] },
+    // 三个特殊模式，不在这根轴上
+    { k: 'night', name: '夜间', sub: '深色底不刺眼', sw: ['#0e1512', '#16201b', '#e6efea', '#2ea974', '#c08b35', '#5aa2d8'] },
+    { k: 'auto', name: '跟随系统', sub: '系统深色则用夜间', sw: ['#efece3', '#0e1512', '#14211c', '#e6efea', '#2ea974', '#8a6424'] },
+    { k: 'time', name: '按时间切换', sub: '白天米纸、入夜转夜间', sw: ['#efece3', '#faf8f2', '#0e1512', '#e6efea', '#3f8f6b', '#c08b35'] }
   ];
+  var LIGHT_LEVELS = ['day', 'paper-lite', 'paper', 'paper-warm', 'parchment']; // 滑杆 0-4
+  function levelOf(k) { return LIGHT_LEVELS.indexOf(k); }
+  function themeOf(k) { return THEMES.filter(function (t) { return t.k === k; })[0] || null; }
   function systemDark() {
     try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); }
     catch (e) { return false; }
@@ -26,7 +33,7 @@
   function themePref() {
     try {
       var t = localStorage.getItem(THEME_KEY);
-      if (t === 'day' || t === 'paper' || t === 'parchment' || t === 'night' || t === 'auto' || t === 'time') return t;
+      if (themeOf(t)) return t;
     } catch (e) { /* 隐私模式读不到就用默认 */ }
     return 'paper';
   }
@@ -4350,35 +4357,66 @@
   // v21：外观配色（三档主题 + 跟随系统）。只改显示，不动任何数据。
   function openTheme() {
     var cur = themePref();
-    var cards = THEMES.map(function (t) {
+    var lv = levelOf(cur);
+    var curT = themeOf(cur);
+    var special = THEMES.filter(function (t) { return t.lv === undefined; });
+    var cards = special.map(function (t) {
       var sw = t.sw.map(function (c) { return '<i style="background:' + c + '"></i>'; }).join('');
       return '<button type="button" class="theme-card' + (t.k === cur ? ' on' : '') + '" data-theme-k="' + esc(t.k) + '">' +
         '<span class="theme-swatch">' + sw + '</span>' +
         '<span class="theme-name">' + esc(t.name) + '</span>' +
         '<span class="theme-sub">' + esc(t.sub) + '</span></button>';
     }).join('');
+    var lvIdx = lv < 0 ? 2 : lv;
+    var ticks = LIGHT_LEVELS.map(function (k, i) {
+      return '<span class="lv-tick' + (i === lv ? ' on' : '') + '" data-lvk="' + i + '">' + esc(themeOf(k).name) + '</span>';
+    }).join('');
+    var nowTxt = curT ? (lv < 0 ? '当前：' + curT.name : curT.name + ' · ' + (curT.sub || '')) : '';
+    var w = nightWindow();
     var body =
       '<p class="modal-text">配色只改显示，不影响任何数据、报表口径与导出结果。选择记在这台浏览器上，换账套、重开都保留。</p>' +
-      '<div class="theme-grid">' + cards + '</div>';
-    var w = nightWindow();
-    body += '<div class="theme-night-row"><span class="tnr-label">「按时间切换」的夜间时段</span>' +
-      '<input type="time" class="inp tnr-inp" id="ntFrom" value="' + esc(w.from) + '">' +
-      '<span class="tnr-sep">至</span>' +
-      '<input type="time" class="inp tnr-inp" id="ntTo" value="' + esc(w.to) + '">' +
-      '<span class="tnr-hint">跨零点也可以（如 19:00 至 07:00）</span></div>' +
+      '<div class="theme-level">' +
+        '<div class="lv-head"><span class="lv-title">底色深浅</span><span class="lv-now" id="lvNow">' + esc(nowTxt) + '</span></div>' +
+        '<input type="range" class="lv-range" id="lvRange" min="0" max="4" step="1" value="' + lvIdx + '" aria-label="底色深浅">' +
+        '<div class="lv-ticks" id="lvTicks">' + ticks + '</div>' +
+        '<p class="field-hint">五档都过了对比度体检（正文档次 11.7–16.6:1）：往左更白更清楚，往右更暖更省眼。拖动即时生效。</p>' +
+      '</div>' +
+      '<p class="lv-title lv-sep">特殊模式</p>' +
+      '<div class="theme-grid">' + cards + '</div>' +
+      '<div class="theme-night-row"><span class="tnr-label">「按时间切换」的夜间时段</span>' +
+        '<input type="time" class="inp tnr-inp" id="ntFrom" value="' + esc(w.from) + '">' +
+        '<span class="tnr-sep">至</span>' +
+        '<input type="time" class="inp tnr-inp" id="ntTo" value="' + esc(w.to) + '">' +
+        '<span class="tnr-hint">跨零点也可以（如 19:00 至 07:00）</span></div>' +
       '<p class="me-hint">「护眼米纸」把纯白卡片换成暖米色、正文对比从 16.6:1 压到 12:1；「羊皮纸」再暖一档，连续记账几小时最舒服；「夜间」适合弱光；「按时间切换」到点自动转夜间，不用手动改。</p>';
     var mask = modal({
       eyebrow: '外观配色', title: '外观配色',
-      sub: 'v21.2：六档主题 · 跟随系统 · 按时间自动切换',
+      sub: 'v21.3：底色深浅可拖 · 夜间 / 跟随系统 / 按时间',
       body: body, footer: '<button class="btn primary" data-close>关闭</button>'
+    });
+    function pickLevel(i) {
+      i = Math.max(0, Math.min(LIGHT_LEVELS.length - 1, i | 0));
+      var k = LIGHT_LEVELS[i];
+      applyTheme(k, true);
+      var t = themeOf(k) || { name: k, sub: '' };
+      $('#lvNow', mask).textContent = t.name + ' · ' + t.sub;
+      $('#lvRange', mask).value = String(i);
+      $$('.lv-tick', mask).forEach(function (x) { x.classList.toggle('on', +x.getAttribute('data-lvk') === i); });
+      $$('[data-theme-k]', mask).forEach(function (x) { x.classList.remove('on'); });
+    }
+    $('#lvRange', mask).addEventListener('input', function () { pickLevel(+this.value); });
+    $$('.lv-tick', mask).forEach(function (x) {
+      x.addEventListener('click', function () { pickLevel(+x.getAttribute('data-lvk')); });
     });
     $$('[data-theme-k]', mask).forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-theme-k');
         var applied = applyTheme(k, true);
-        var nm = (THEMES.filter(function (x) { return x.k === k; })[0] || {}).name || k;
+        var nm = (themeOf(k) || {}).name || k;
         toast('已切换为「' + nm + '」' + (k === 'auto' && applied === 'night' ? '（系统当前是深色，实际用夜间）' : ''));
         $$('[data-theme-k]', mask).forEach(function (x) { x.classList.toggle('on', x === b); });
+        $$('.lv-tick', mask).forEach(function (x) { x.classList.remove('on'); });
+        $('#lvNow', mask).textContent = '当前：' + nm;
       });
     });
     function saveNight() {

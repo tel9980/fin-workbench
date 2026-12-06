@@ -25,7 +25,7 @@
       var night = a === b ? false : (a < b ? (cur >= a && cur < b) : (cur >= a || cur < b));
       t = night ? 'night' : 'paper';
     }
-    if (t !== 'day' && t !== 'paper' && t !== 'parchment' && t !== 'night') t = 'paper';
+    if (['day', 'paper-lite', 'paper', 'paper-warm', 'parchment', 'night'].indexOf(t) < 0) t = 'paper';
     document.documentElement.setAttribute('data-theme', t);
     var m = document.querySelector('meta[name="color-scheme"]');
     if (m) m.setAttribute('content', t === 'night' ? 'dark' : 'light');
@@ -933,6 +933,7 @@ html[data-theme="paper"]{
  * 主题 2：羊皮纸 parchment —— 比护眼米纸更暖、更暗一档，
  * 适合每天连续记账数小时；对比度同样过 tools/contrast.js
  * ============================================================ */
+html[data-theme="paper-lite"]{color-scheme:light;--bg:#f2f2ec;--bg-2:#f5f5f0;--bg-3:#f2f2ec;--bg-soft:#eeede7;--card:#fdfcf9;--card-2:#f9f8f3;--surface-2:#f9f8f3;--surface-3:#ecece5;--ink:#222b24;--ink-1:#222b24;--ink-2:#4e5b51;--ink-3:#636f65;--ink-4:#7e867d;--muted:#7d887e;--line:#e2e4dc;--line-2:#ebece4;--line-3:#ebebe4;--line-soft:#ebece4;--line-green:#cde4d6;--green-900:#13281f;--green-800:#173027;--green-700:#1c3d30;--green-600:#226a4d;--green-500:#35926a;--green-400:#379c70;--green-300:#6eb893;--green-100:#e7f2eb;--green-050:#f2f7f2;--brand-text:#226d4b;--green-dark:#1d6347;--brand-rgb:46,169,116;--green-300-rgb:92,194,148;--amber:#d48e32;--amber-100:#f9eedd;--amber-text:#8a5f12;--red:#ce5c56;--red-100:#fae8e6;--red-text:#b4453a;--blue:#4c8fc3;--blue-100:#e8f1f7;--blue-text:#356e9d;--purple:#7d72d8;--purple-100:#efedfa;--purple-text:#6157bb;--side-a:#172e25;--side-b:#1c372c;--side-c:#172f25;--side-ink:#d1ded5;--side-ink-2:#bfcfc5;--line-input:#85897e;}
 html[data-theme="parchment"]{
   color-scheme:light;
   --bg:#e9e3d3;--bg-2:#eee9db;--bg-3:#e9e3d3;--bg-soft:#e2dccb;
@@ -948,6 +949,7 @@ html[data-theme="parchment"]{
   --purple:#7a72b8;--purple-100:#eae8f3;--purple-text:#5e5798;
   --side-a:#212c25;--side-b:#27322b;--side-c:#232f27;--side-ink:#d6ddd2;--side-ink-2:#c6cfbe;
 }
+html[data-theme="paper-warm"]{color-scheme:light;--bg:#ece8db;--bg-2:#f1ede2;--bg-3:#ece8db;--bg-soft:#e6e1d3;--card:#f8f5ed;--card-2:#f2eee4;--surface-2:#f2eee4;--surface-3:#e6e1d2;--ink:#31362d;--ink-1:#31362d;--ink-2:#565c4f;--ink-3:#656a5e;--ink-4:#83867a;--muted:#7c7e72;--line:#ddd8c9;--line-2:#e6e2d4;--line-3:#e6e2d4;--line-soft:#e6e2d4;--line-green:#cdddce;--green-900:#1d2923;--green-800:#222f29;--green-700:#283931;--green-600:#2e684d;--green-500:#4a9675;--green-400:#408c6b;--green-300:#82ad95;--green-100:#e5ede5;--green-050:#f0f3ec;--brand-text:#2d664c;--green-dark:#2d664c;--brand-rgb:64,137,106;--green-300-rgb:132,171,151;--amber:#bd8932;--amber-100:#f4e9d3;--amber-text:#865f20;--red:#bd6259;--red-100:#f6e4e0;--red-text:#a24d46;--blue:#5a8daf;--blue-100:#e6eef2;--blue-text:#3d6d91;--purple:#7d75bc;--purple-100:#edebf5;--purple-text:#615a9b;--side-a:#232f28;--side-b:#29352e;--side-c:#243028;--side-ink:#d5dcd3;--side-ink-2:#c5d0c2;--line-input:#8a816e;}
 html[data-theme="night"]{
     --ink:#e6efea;--ink-2:#b7c7bf;--ink-3:#8fa59b;
     --line:#26332d;--line-2:#1f2a25;--bg:#0e1512;--card:#16201b;
@@ -1748,7 +1750,17 @@ table.rpt.cmp td.num{white-space:nowrap}
 .pal-count{padding:2px 9px 7px;font-size:11.5px;color:var(--ink-3)}
 
 /* ---- v21：外观配色弹窗 ---- */
-.theme-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 4px}
+.theme-level{margin:14px 0 4px;padding:12px 13px 11px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--card-2)}
+.lv-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px}
+.lv-title{font-size:12px;color:var(--ink-2);letter-spacing:.3px}
+.lv-now{font-size:11.5px;color:var(--ink-3);flex:1 1 auto;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lv-range{width:100%;height:20px;accent-color:var(--green-600);cursor:pointer;display:block}
+.lv-ticks{display:flex;justify-content:space-between;margin-top:1px}
+.lv-tick{font-size:11px;color:var(--ink-3);cursor:pointer;padding:1px 3px;border-radius:5px;line-height:1.5}
+.lv-tick.on{color:var(--brand-text);font-weight:700}
+.lv-tick:hover{color:var(--ink)}
+.lv-sep{margin:15px 0 8px}
+.theme-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0 4px}
 .theme-card{display:flex;flex-direction:column;align-items:stretch;gap:7px;text-align:left;padding:11px 12px;border:1px solid var(--line);
   border-radius:var(--r-md);background:var(--card);cursor:pointer;transition:border-color .15s,box-shadow .15s}
 .theme-card:hover{border-color:var(--line-green)}
@@ -9420,13 +9432,20 @@ window.SHAREHOLDER = (function () {
    * 这里只负责把偏好落到 <html data-theme> 上。偏好存在本浏览器，不进账套数据。 */
   var THEME_KEY = 'FIN_WORKBENCH_THEME';
   var THEMES = [
-    { k: 'day', name: '浅色', sub: '冷白绿，边界最清楚', sw: ['#f4f7f5', '#ffffff', '#14211c', '#2ea974', '#e8912f', '#3d8fd1'] },
-    { k: 'paper', name: '护眼米纸', sub: '暖米底、低蓝光，久看省眼（推荐）', sw: ['#efece3', '#faf8f2', '#2f342c', '#3f8f6b', '#8a6424', '#3f6f96'] },
-    { k: 'night', name: '夜间', sub: '深色底，弱光环境不刺眼', sw: ['#0e1512', '#16201b', '#e6efea', '#2ea974', '#c08b35', '#5aa2d8'] },
-    { k: 'parchment', name: '羊皮纸', sub: '比米纸再暖一档，连续记账数小时最省眼', sw: ['#e9e3d3', '#f6f2e7', '#33372e', '#40896a', '#b9862f', '#588aa8'] },
-    { k: 'auto', name: '跟随系统', sub: '系统切深色时自动用夜间', sw: ['#efece3', '#0e1512', '#14211c', '#e6efea', '#2ea974', '#8a6424'] },
-    { k: 'time', name: '按时间切换', sub: '白天米纸、入夜自动转夜间（时段可改）', sw: ['#efece3', '#faf8f2', '#0e1512', '#e6efea', '#3f8f6b', '#c08b35'] }
+    // 亮色家族：沿「底色深浅」一根轴排开，滑杆停在这 5 档（lv 即滑杆刻度）
+    { k: 'day', name: '浅色', sub: '冷白绿，边界最清楚', lv: 0, sw: ['#f4f7f5', '#ffffff', '#14211c', '#2ea974', '#e8912f', '#3d8fd1'] },
+    { k: 'paper-lite', name: '偏浅', sub: '比米纸淡一点，接近原来的浅色', lv: 1, sw: ['#f2f2ec', '#fdfcf9', '#222b24', '#379c70', '#d48e32', '#4c8ec3'] },
+    { k: 'paper', name: '护眼米纸', sub: '暖米底、低蓝光，久看省眼（推荐）', lv: 2, sw: ['#efece3', '#faf8f2', '#2f342c', '#3f8f6b', '#8a6424', '#3f6f96'] },
+    { k: 'paper-warm', name: '偏暖', sub: '米纸与羊皮纸之间', lv: 3, sw: ['#ece8db', '#f8f5ed', '#31362d', '#408c6b', '#bd8932', '#5a8daf'] },
+    { k: 'parchment', name: '羊皮纸', sub: '最暖最深，连续记账几小时最舒服', lv: 4, sw: ['#e9e3d3', '#f6f2e7', '#33372e', '#40896a', '#b9862f', '#588aa8'] },
+    // 三个特殊模式，不在这根轴上
+    { k: 'night', name: '夜间', sub: '深色底不刺眼', sw: ['#0e1512', '#16201b', '#e6efea', '#2ea974', '#c08b35', '#5aa2d8'] },
+    { k: 'auto', name: '跟随系统', sub: '系统深色则用夜间', sw: ['#efece3', '#0e1512', '#14211c', '#e6efea', '#2ea974', '#8a6424'] },
+    { k: 'time', name: '按时间切换', sub: '白天米纸、入夜转夜间', sw: ['#efece3', '#faf8f2', '#0e1512', '#e6efea', '#3f8f6b', '#c08b35'] }
   ];
+  var LIGHT_LEVELS = ['day', 'paper-lite', 'paper', 'paper-warm', 'parchment']; // 滑杆 0-4
+  function levelOf(k) { return LIGHT_LEVELS.indexOf(k); }
+  function themeOf(k) { return THEMES.filter(function (t) { return t.k === k; })[0] || null; }
   function systemDark() {
     try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); }
     catch (e) { return false; }
@@ -9434,7 +9453,7 @@ window.SHAREHOLDER = (function () {
   function themePref() {
     try {
       var t = localStorage.getItem(THEME_KEY);
-      if (t === 'day' || t === 'paper' || t === 'parchment' || t === 'night' || t === 'auto' || t === 'time') return t;
+      if (themeOf(t)) return t;
     } catch (e) { /* 隐私模式读不到就用默认 */ }
     return 'paper';
   }
@@ -13758,35 +13777,66 @@ window.SHAREHOLDER = (function () {
   // v21：外观配色（三档主题 + 跟随系统）。只改显示，不动任何数据。
   function openTheme() {
     var cur = themePref();
-    var cards = THEMES.map(function (t) {
+    var lv = levelOf(cur);
+    var curT = themeOf(cur);
+    var special = THEMES.filter(function (t) { return t.lv === undefined; });
+    var cards = special.map(function (t) {
       var sw = t.sw.map(function (c) { return '<i style="background:' + c + '"></i>'; }).join('');
       return '<button type="button" class="theme-card' + (t.k === cur ? ' on' : '') + '" data-theme-k="' + esc(t.k) + '">' +
         '<span class="theme-swatch">' + sw + '</span>' +
         '<span class="theme-name">' + esc(t.name) + '</span>' +
         '<span class="theme-sub">' + esc(t.sub) + '</span></button>';
     }).join('');
+    var lvIdx = lv < 0 ? 2 : lv;
+    var ticks = LIGHT_LEVELS.map(function (k, i) {
+      return '<span class="lv-tick' + (i === lv ? ' on' : '') + '" data-lvk="' + i + '">' + esc(themeOf(k).name) + '</span>';
+    }).join('');
+    var nowTxt = curT ? (lv < 0 ? '当前：' + curT.name : curT.name + ' · ' + (curT.sub || '')) : '';
+    var w = nightWindow();
     var body =
       '<p class="modal-text">配色只改显示，不影响任何数据、报表口径与导出结果。选择记在这台浏览器上，换账套、重开都保留。</p>' +
-      '<div class="theme-grid">' + cards + '</div>';
-    var w = nightWindow();
-    body += '<div class="theme-night-row"><span class="tnr-label">「按时间切换」的夜间时段</span>' +
-      '<input type="time" class="inp tnr-inp" id="ntFrom" value="' + esc(w.from) + '">' +
-      '<span class="tnr-sep">至</span>' +
-      '<input type="time" class="inp tnr-inp" id="ntTo" value="' + esc(w.to) + '">' +
-      '<span class="tnr-hint">跨零点也可以（如 19:00 至 07:00）</span></div>' +
+      '<div class="theme-level">' +
+        '<div class="lv-head"><span class="lv-title">底色深浅</span><span class="lv-now" id="lvNow">' + esc(nowTxt) + '</span></div>' +
+        '<input type="range" class="lv-range" id="lvRange" min="0" max="4" step="1" value="' + lvIdx + '" aria-label="底色深浅">' +
+        '<div class="lv-ticks" id="lvTicks">' + ticks + '</div>' +
+        '<p class="field-hint">五档都过了对比度体检（正文档次 11.7–16.6:1）：往左更白更清楚，往右更暖更省眼。拖动即时生效。</p>' +
+      '</div>' +
+      '<p class="lv-title lv-sep">特殊模式</p>' +
+      '<div class="theme-grid">' + cards + '</div>' +
+      '<div class="theme-night-row"><span class="tnr-label">「按时间切换」的夜间时段</span>' +
+        '<input type="time" class="inp tnr-inp" id="ntFrom" value="' + esc(w.from) + '">' +
+        '<span class="tnr-sep">至</span>' +
+        '<input type="time" class="inp tnr-inp" id="ntTo" value="' + esc(w.to) + '">' +
+        '<span class="tnr-hint">跨零点也可以（如 19:00 至 07:00）</span></div>' +
       '<p class="me-hint">「护眼米纸」把纯白卡片换成暖米色、正文对比从 16.6:1 压到 12:1；「羊皮纸」再暖一档，连续记账几小时最舒服；「夜间」适合弱光；「按时间切换」到点自动转夜间，不用手动改。</p>';
     var mask = modal({
       eyebrow: '外观配色', title: '外观配色',
-      sub: 'v21.2：六档主题 · 跟随系统 · 按时间自动切换',
+      sub: 'v21.3：底色深浅可拖 · 夜间 / 跟随系统 / 按时间',
       body: body, footer: '<button class="btn primary" data-close>关闭</button>'
+    });
+    function pickLevel(i) {
+      i = Math.max(0, Math.min(LIGHT_LEVELS.length - 1, i | 0));
+      var k = LIGHT_LEVELS[i];
+      applyTheme(k, true);
+      var t = themeOf(k) || { name: k, sub: '' };
+      $('#lvNow', mask).textContent = t.name + ' · ' + t.sub;
+      $('#lvRange', mask).value = String(i);
+      $$('.lv-tick', mask).forEach(function (x) { x.classList.toggle('on', +x.getAttribute('data-lvk') === i); });
+      $$('[data-theme-k]', mask).forEach(function (x) { x.classList.remove('on'); });
+    }
+    $('#lvRange', mask).addEventListener('input', function () { pickLevel(+this.value); });
+    $$('.lv-tick', mask).forEach(function (x) {
+      x.addEventListener('click', function () { pickLevel(+x.getAttribute('data-lvk')); });
     });
     $$('[data-theme-k]', mask).forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-theme-k');
         var applied = applyTheme(k, true);
-        var nm = (THEMES.filter(function (x) { return x.k === k; })[0] || {}).name || k;
+        var nm = (themeOf(k) || {}).name || k;
         toast('已切换为「' + nm + '」' + (k === 'auto' && applied === 'night' ? '（系统当前是深色，实际用夜间）' : ''));
         $$('[data-theme-k]', mask).forEach(function (x) { x.classList.toggle('on', x === b); });
+        $$('.lv-tick', mask).forEach(function (x) { x.classList.remove('on'); });
+        $('#lvNow', mask).textContent = '当前：' + nm;
       });
     });
     function saveNight() {
