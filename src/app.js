@@ -15,7 +15,9 @@
     { k: 'day', name: '浅色', sub: '冷白绿，边界最清楚', sw: ['#f4f7f5', '#ffffff', '#14211c', '#2ea974', '#e8912f', '#3d8fd1'] },
     { k: 'paper', name: '护眼米纸', sub: '暖米底、低蓝光，久看省眼（推荐）', sw: ['#efece3', '#faf8f2', '#2f342c', '#3f8f6b', '#8a6424', '#3f6f96'] },
     { k: 'night', name: '夜间', sub: '深色底，弱光环境不刺眼', sw: ['#0e1512', '#16201b', '#e6efea', '#2ea974', '#c08b35', '#5aa2d8'] },
-    { k: 'auto', name: '跟随系统', sub: '系统切深色时自动用夜间', sw: ['#efece3', '#0e1512', '#14211c', '#e6efea', '#2ea974', '#8a6424'] }
+    { k: 'parchment', name: '羊皮纸', sub: '比米纸再暖一档，连续记账数小时最省眼', sw: ['#e9e3d3', '#f6f2e7', '#33372e', '#40896a', '#b9862f', '#588aa8'] },
+    { k: 'auto', name: '跟随系统', sub: '系统切深色时自动用夜间', sw: ['#efece3', '#0e1512', '#14211c', '#e6efea', '#2ea974', '#8a6424'] },
+    { k: 'time', name: '按时间切换', sub: '白天米纸、入夜自动转夜间（时段可改）', sw: ['#efece3', '#faf8f2', '#0e1512', '#e6efea', '#3f8f6b', '#c08b35'] }
   ];
   function systemDark() {
     try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); }
@@ -24,11 +26,30 @@
   function themePref() {
     try {
       var t = localStorage.getItem(THEME_KEY);
-      if (t === 'day' || t === 'paper' || t === 'night' || t === 'auto') return t;
+      if (t === 'day' || t === 'paper' || t === 'parchment' || t === 'night' || t === 'auto' || t === 'time') return t;
     } catch (e) { /* 隐私模式读不到就用默认 */ }
     return 'paper';
   }
-  function resolveTheme(p) { return p === 'auto' ? (systemDark() ? 'night' : 'paper') : p; }
+  // 按时间切换：夜间时段存本机（默认 19:00–07:00），跨零点也算区间内
+  var NIGHT_KEY = 'FIN_WORKBENCH_NIGHT';
+  function hm(t) { var m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); return m ? (+m[1]) * 60 + (+m[2]) : -1; }
+  function nightWindow() {
+    var v = ''; try { v = localStorage.getItem(NIGHT_KEY) || ''; } catch (e) { /* 隐私模式 */ }
+    var m = /^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/.exec(v);
+    if (!m || hm(m[1]) < 0 || hm(m[2]) < 0) return { from: '19:00', to: '07:00' };
+    return { from: m[1], to: m[2] };
+  }
+  function inNight() {
+    var w = nightWindow(); var d = new Date(); var cur = d.getHours() * 60 + d.getMinutes();
+    var a = hm(w.from), b = hm(w.to);
+    if (a === b) return false;
+    return a < b ? (cur >= a && cur < b) : (cur >= a || cur < b);   // 跨零点：19:00–07:00
+  }
+  function resolveTheme(p) {
+    if (p === 'auto') return systemDark() ? 'night' : 'paper';
+    if (p === 'time') return inNight() ? 'night' : 'paper';
+    return p;
+  }
   function applyTheme(p, persist) {
     var pref = p || themePref();
     var t = resolveTheme(pref);
@@ -46,6 +67,8 @@
       });
     }
   } catch (e) { /* 老浏览器不支持 addEventListener */ }
+  // 「按时间切换」每分钟看一次：到点自动转夜间/米纸，不用刷新
+  setInterval(function () { if (themePref() === 'time') applyTheme('time', false); }, 60000);
 
   var U = FB.util;
 
@@ -4336,11 +4359,17 @@
     }).join('');
     var body =
       '<p class="modal-text">配色只改显示，不影响任何数据、报表口径与导出结果。选择记在这台浏览器上，换账套、重开都保留。</p>' +
-      '<div class="theme-grid">' + cards + '</div>' +
-      '<p class="me-hint">「护眼米纸」把纯白卡片换成暖米色、正文对比从 16.6:1 压到 12:1，颜色也不那么扎眼，长时间记账更省眼；「夜间」适合弱光环境。</p>';
+      '<div class="theme-grid">' + cards + '</div>';
+    var w = nightWindow();
+    body += '<div class="theme-night-row"><span class="tnr-label">「按时间切换」的夜间时段</span>' +
+      '<input type="time" class="inp tnr-inp" id="ntFrom" value="' + esc(w.from) + '">' +
+      '<span class="tnr-sep">至</span>' +
+      '<input type="time" class="inp tnr-inp" id="ntTo" value="' + esc(w.to) + '">' +
+      '<span class="tnr-hint">跨零点也可以（如 19:00 至 07:00）</span></div>' +
+      '<p class="me-hint">「护眼米纸」把纯白卡片换成暖米色、正文对比从 16.6:1 压到 12:1；「羊皮纸」再暖一档，连续记账几小时最舒服；「夜间」适合弱光；「按时间切换」到点自动转夜间，不用手动改。</p>';
     var mask = modal({
       eyebrow: '外观配色', title: '外观配色',
-      sub: 'v21 新增：三档主题，可跟随系统',
+      sub: 'v21.2：六档主题 · 跟随系统 · 按时间自动切换',
       body: body, footer: '<button class="btn primary" data-close>关闭</button>'
     });
     $$('[data-theme-k]', mask).forEach(function (b) {
@@ -4352,6 +4381,15 @@
         $$('[data-theme-k]', mask).forEach(function (x) { x.classList.toggle('on', x === b); });
       });
     });
+    function saveNight() {
+      var a = $('#ntFrom', mask).value, z = $('#ntTo', mask).value;
+      if (hm(a) < 0 || hm(z) < 0) { toast('时间格式不对', 'err'); return; }
+      try { localStorage.setItem(NIGHT_KEY, a + '-' + z); } catch (e) { /* 存不下 */ }
+      if (themePref() === 'time') applyTheme('time', false);
+      toast('夜间时段已设为 ' + a + ' 至 ' + z);
+    }
+    $('#ntFrom', mask).addEventListener('change', saveNight);
+    $('#ntTo', mask).addEventListener('change', saveNight);
   }
 
   // E-8/E-9：月末处理入口（损益补齐 + 折旧计提）

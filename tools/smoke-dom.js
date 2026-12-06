@@ -133,7 +133,11 @@ ok('v21 · 三套主题变量组', /html\[data-theme="paper"\]\{/.test(html) && 
 ok('v21 · 主题落在 <html> 上', /<html lang="zh-CN" data-theme="paper">/.test(html));
 ok('v21 · 防闪脚本先定主题', /FIN_WORKBENCH_THEME/.test(html) && /dataset\.theme|setAttribute\('data-theme'/.test(html));
 ok('v21 · 外观配色入口', /'theme'/.test(html) && /function openTheme\(/.test(html) && /data-theme-k/.test(html));
-ok('v21 · 四档外观可选', /k: 'day'/.test(html) && /k: 'paper'/.test(html) && /k: 'night'/.test(html) && /k: 'auto'/.test(html));
+ok('v21 · 六档外观可选', /k: 'day'/.test(html) && /k: 'paper'/.test(html) && /k: 'parchment'/.test(html) && /k: 'night'/.test(html) && /k: 'auto'/.test(html) && /k: 'time'/.test(html));
+ok('v21.2 · 羊皮纸变量组', /html\[data-theme="parchment"\]\{/.test(html));
+ok('v21.2 · 夜间时段可设（含跨零点）', /FIN_WORKBENCH_NIGHT/.test(html) && /function nightWindow\(/.test(html) && /cur >= a \|\| cur < b/.test(html));
+ok('v21.2 · 按时间自动重算', /setInterval\(function \(\) \{ if \(themePref\(\) === 'time'\)/.test(html));
+ok('v21.2 · 防闪脚本支持 time 与 parchment', /t === 'time'/.test(html) && /t !== 'parchment'/.test(html));
 ok('v21 · 图表配色跟随主题', /function refreshChartColors\(/.test(html) && /C\.pal = \[/.test(html));
 ok('v21 · 交互边框变量（WCAG 1.4.11）', /--line-input:/.test(html) && /border:1px solid var\(--line-input\)/.test(html));
 ok('v21 · 语义文字色与块色分离', /--red-text:/.test(html) && /--amber-text:/.test(html) && /--blue-text:/.test(html));

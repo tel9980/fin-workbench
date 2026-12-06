@@ -261,7 +261,7 @@ function loadPlaywright() {
     await page.waitForTimeout(300);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(400);
-    ok('外观配色弹窗打开', await page.evaluate(() => document.querySelectorAll('[data-theme-k]').length === 4));
+    ok('外观配色弹窗打开', await page.evaluate(() => document.querySelectorAll('[data-theme-k]').length === 6));
     await page.click('[data-theme-k="day"]');
     await page.waitForTimeout(300);
     const dayBg = await bgOf();
@@ -291,6 +291,27 @@ function loadPlaywright() {
     await page.click('[data-theme-k="paper"]');
     await page.waitForTimeout(300);
     ok('能切回护眼米纸', (await themeAttr()) === 'paper');
+    // v21.2：羊皮纸 + 按时间自动切换
+    await page.click('[data-theme-k="parchment"]');
+    await page.waitForTimeout(300);
+    ok('切羊皮纸：背景更暖', (await themeAttr()) === 'parchment' && (await bgOf()) === 'rgb(233, 227, 211)', await bgOf());
+    await page.click('[data-theme-k="paper"]');
+    await page.waitForTimeout(250);
+    const win = await page.evaluate(() => {
+      const pad = (n) => String(n).padStart(2, '0');
+      const h = new Date().getHours();
+      const from = pad((h - 1 + 24) % 24) + ':00';
+      const to = pad((h + 1) % 24) + ':00';
+      localStorage.setItem('FIN_WORKBENCH_NIGHT', from + '-' + to);
+      return from + '-' + to;
+    });
+    await page.click('[data-theme-k="time"]');
+    await page.waitForTimeout(400);
+    ok('按时间：落在夜间时段即转夜间', (await themeAttr()) === 'night', win);
+    await page.evaluate(() => localStorage.removeItem('FIN_WORKBENCH_NIGHT'));
+    await page.click('[data-theme-k="paper"]');
+    await page.waitForTimeout(250);
+    ok('恢复护眼米纸（时段设置已清）', (await themeAttr()) === 'paper');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(250);
 

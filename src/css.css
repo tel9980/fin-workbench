@@ -893,6 +893,26 @@ html[data-theme="paper"]{
   --line-input:#8d8676;
   color-scheme:light;
 }
+
+/* ============================================================
+ * 主题 2：羊皮纸 parchment —— 比护眼米纸更暖、更暗一档，
+ * 适合每天连续记账数小时；对比度同样过 tools/contrast.js
+ * ============================================================ */
+html[data-theme="parchment"]{
+  color-scheme:light;
+  --bg:#e9e3d3;--bg-2:#eee9db;--bg-3:#e9e3d3;--bg-soft:#e2dccb;
+  --card:#f6f2e7;--card-2:#efeade;--surface-2:#efeade;--surface-3:#e3ddcb;
+  --ink:#33372e;--ink-1:#33372e;--ink-2:#565b4e;--ink-3:#63675b;--ink-4:#82847a;--muted:#7a7c70;
+  --line:#d9d3c2;--line-2:#e4dfd0;--line-3:#e4dfd0;--line-soft:#e4dfd0;--line-green:#cbd9c9;--line-input:#877c66;
+  --green-900:#1c2822;--green-800:#212e28;--green-700:#273730;--green-600:#30654c;
+  --green-500:#4a9173;--green-400:#40896a;--green-300:#84ab97;--green-100:#e3ebe0;--green-050:#eef2ea;
+  --brand-text:#2d6249;--green-dark:#2d6249;--brand-rgb:64,137,106;--green-300-rgb:132,171,151;
+  --amber:#b9862f;--amber-100:#f2e7cf;--amber-text:#82591c;
+  --red:#b85f56;--red-100:#f3e2de;--red-text:#9c4a42;
+  --blue:#588aa8;--blue-100:#e4ecf0;--blue-text:#3b6b8c;
+  --purple:#7a72b8;--purple-100:#eae8f3;--purple-text:#5e5798;
+  --side-a:#212c25;--side-b:#27322b;--side-c:#232f27;--side-ink:#d6ddd2;--side-ink-2:#c6cfbe;
+}
 html[data-theme="night"]{
     --ink:#e6efea;--ink-2:#b7c7bf;--ink-3:#8fa59b;
     --line:#26332d;--line-2:#1f2a25;--bg:#0e1512;--card:#16201b;
@@ -1701,4 +1721,8 @@ table.rpt.cmp td.num{white-space:nowrap}
 .theme-swatch{display:flex;gap:0;height:26px;width:100%;border-radius:6px;overflow:hidden;border:1px solid var(--line-2)}
 .theme-swatch i{flex:1}
 .theme-name{font-size:13px;font-weight:600;color:var(--ink)}
+.theme-night-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:13px;padding-top:11px;border-top:1px dashed var(--line)}
+.tnr-label{font-size:12px;color:var(--ink-2)}
+.tnr-inp{width:104px;height:30px;padding:0 8px;font-variant-numeric:tabular-nums}
+.tnr-sep,.tnr-hint{font-size:11.5px;color:var(--ink-3)}
 .theme-sub{font-size:11.5px;line-height:1.45;color:var(--ink-3)}

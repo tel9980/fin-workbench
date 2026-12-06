@@ -17,7 +17,15 @@
   try {
     var t = localStorage.getItem('FIN_WORKBENCH_THEME') || 'paper';
     if (t === 'auto') t = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'night' : 'paper';
-    if (t !== 'day' && t !== 'paper' && t !== 'night') t = 'paper';
+    if (t === 'time') {
+      var w = localStorage.getItem('FIN_WORKBENCH_NIGHT') || '19:00-07:00';
+      var mm = /^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/.exec(w) || ['', '19:00', '07:00'];
+      var hm = function (x) { var p = x.split(':'); return (+p[0]) * 60 + (+p[1]); };
+      var a = hm(mm[1]), b = hm(mm[2]), d = new Date(), cur = d.getHours() * 60 + d.getMinutes();
+      var night = a === b ? false : (a < b ? (cur >= a && cur < b) : (cur >= a || cur < b));
+      t = night ? 'night' : 'paper';
+    }
+    if (t !== 'day' && t !== 'paper' && t !== 'parchment' && t !== 'night') t = 'paper';
     document.documentElement.setAttribute('data-theme', t);
     var m = document.querySelector('meta[name="color-scheme"]');
     if (m) m.setAttribute('content', t === 'night' ? 'dark' : 'light');
