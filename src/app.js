@@ -7,6 +7,46 @@
   var FB = window.FB;
   FB.init();
 
+  /* ---------------- v21：外观配色（浅色 / 护眼米纸 / 夜间 / 跟随系统） ----------------
+   * 主题只影响显示：CSS 里三处变量组（:root 浅色、html[data-theme="paper"]、html[data-theme="night"]），
+   * 这里只负责把偏好落到 <html data-theme> 上。偏好存在本浏览器，不进账套数据。 */
+  var THEME_KEY = 'FIN_WORKBENCH_THEME';
+  var THEMES = [
+    { k: 'day', name: '浅色', sub: '冷白绿，边界最清楚', sw: ['#f4f7f5', '#ffffff', '#14211c', '#2ea974', '#e8912f', '#3d8fd1'] },
+    { k: 'paper', name: '护眼米纸', sub: '暖米底、低蓝光，久看省眼（推荐）', sw: ['#efece3', '#faf8f2', '#2f342c', '#3f8f6b', '#8a6424', '#3f6f96'] },
+    { k: 'night', name: '夜间', sub: '深色底，弱光环境不刺眼', sw: ['#0e1512', '#16201b', '#e6efea', '#2ea974', '#c08b35', '#5aa2d8'] },
+    { k: 'auto', name: '跟随系统', sub: '系统切深色时自动用夜间', sw: ['#efece3', '#0e1512', '#14211c', '#e6efea', '#2ea974', '#8a6424'] }
+  ];
+  function systemDark() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); }
+    catch (e) { return false; }
+  }
+  function themePref() {
+    try {
+      var t = localStorage.getItem(THEME_KEY);
+      if (t === 'day' || t === 'paper' || t === 'night' || t === 'auto') return t;
+    } catch (e) { /* 隐私模式读不到就用默认 */ }
+    return 'paper';
+  }
+  function resolveTheme(p) { return p === 'auto' ? (systemDark() ? 'night' : 'paper') : p; }
+  function applyTheme(p, persist) {
+    var pref = p || themePref();
+    var t = resolveTheme(pref);
+    document.documentElement.setAttribute('data-theme', t);
+    var m = document.querySelector('meta[name="color-scheme"]');
+    if (m) m.setAttribute('content', t === 'night' ? 'dark' : 'light');
+    if (persist) { try { localStorage.setItem(THEME_KEY, pref); } catch (e) { /* 存不下不影响本次 */ } }
+    return t;
+  }
+  applyTheme();
+  try {
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
+        if (themePref() === 'auto') applyTheme('auto');
+      });
+    }
+  } catch (e) { /* 老浏览器不支持 addEventListener */ }
+
   var U = FB.util;
 
   /* P2-1：SheetJS 约 880KB，内嵌为纯文本，首次用到 Excel 功能时再 eval 加载 */
@@ -74,10 +114,34 @@
   }
 
   var MOD = FB.modmap;
+  /* v21：图表配色跟随主题 —— canvas 里拿不到 CSS 变量，所以在每次 render 前从 :root 现读一次。
+     换主题、换护眼色板时图表不用另写一套。 */
   var C = {
     green: '#2ea974', greenDark: '#17694b', greenSoft: 'rgba(46,169,116,.18)',
-    amber: '#e8912f', purple: '#7b6cf0', blue: '#3d8fd1', ink: '#16241f', muted: '#7d8f88', grid: '#e8efeb'
+    amber: '#e8912f', purple: '#7b6cf0', blue: '#3d8fd1', ink: '#16241f', muted: '#7d8f88', grid: '#e8efeb',
+    // v21 图表 6 色（护眼版降饱和，相邻可辨）
+    pal: ['#17694b', '#2ea974', '#8ed6b0', '#e8912f', '#c9b6f5', '#f0d3a8'],
+    palSoft: '#b9e3cb'
   };
+  function refreshChartColors() {
+    try {
+      var s = getComputedStyle(document.documentElement);
+      var v = function (n, fb) { var x = (s.getPropertyValue(n) || '').trim(); return x || fb; };
+      var rgb = v('--brand-rgb', '46,169,116');
+      C.green = v('--green-400', C.green);
+      C.greenDark = v('--green-600', C.greenDark);
+      C.greenSoft = 'rgba(' + rgb + ',.18)';
+      C.amber = v('--amber', C.amber);
+      C.purple = v('--purple', C.purple);
+      C.blue = v('--blue', C.blue);
+      C.ink = v('--ink', C.ink);
+      C.muted = v('--muted', C.muted);
+      C.grid = v('--line-2', C.grid);
+      C.pal = [v('--green-600', '#17694b'), v('--green-400', '#2ea974'), v('--green-300', '#8ed6b0'),
+        v('--amber', '#e8912f'), v('--purple', '#c9b6f5'), '#f0d3a8'];
+      C.palSoft = v('--green-100', C.palSoft);
+    } catch (e) { /* 取不到就沿用上一次的值 */ }
+  }
 
   /* ---------------- 工具 ---------------- */
   function esc(s) {
@@ -351,6 +415,7 @@
   });
 
   function render() {
+    refreshChartColors();
     try { renderUnsafe(); }
     catch (err) {
       console.error('渲染失败', err);
@@ -891,7 +956,7 @@
 
     var s = FB.structure('income', ST.month);
     var items = s.items.length ? s.items : [{ label: '暂无数据', value: 0 }];
-    var palette = [C.greenDark, C.green, '#8ed6b0', C.amber, '#c9b6f5', '#f0d3a8'];
+    var palette = C.pal;
     var totalV = items.reduce(function (a, b) { return a + b.value; }, 0);
     mkChart('chartStruct', {
       type: 'doughnut',
@@ -1011,7 +1076,7 @@
     var items = s.items.slice(0, 6);
     if (!items.length) items = [{ label: '暂无数据', value: 0 }];
     var isPct = s.unit === 'pct';
-    var palette = [C.greenDark, C.green, '#8ed6b0', '#b9e3cb', C.amber];
+    var palette = [C.pal[0], C.pal[1], C.pal[2], C.palSoft, C.pal[3]];
     var so = {
       responsive: true, maintainAspectRatio: false, indexAxis: 'y',
       layout: { padding: { right: 6 } },
@@ -1239,6 +1304,7 @@
       case 'wizard': openWizard(); break;
       case 'monthEnd': openMonthEnd(); break;
       case 'modules': openModules(); break;
+        case 'theme': openTheme(); break;
       case 'nav': document.body.classList.contains('nav-open') ? closeNav() : openNav(); break;
       case 'assetCard': openAssetCard(id); break;
       case 'dispose': openDispose(id); break;
@@ -3620,6 +3686,7 @@
   function openParties() {
     var q = '';
     function render() {
+    refreshChartColors();
       var book = FB.partyBook();
       var sug = FB.partySuggest();
       var kw = q.trim().toLowerCase();
@@ -4253,6 +4320,36 @@
         if (ST.mod !== 'overview' && !FB.moduleEnabled(ST.mod)) go('overview');
         else render();
         toast(c.checked ? '已启用「' + FB.moduleName(k) + '」' : '已停用「' + FB.moduleName(k) + '」，数据保留');
+      });
+    });
+  }
+
+  // v21：外观配色（三档主题 + 跟随系统）。只改显示，不动任何数据。
+  function openTheme() {
+    var cur = themePref();
+    var cards = THEMES.map(function (t) {
+      var sw = t.sw.map(function (c) { return '<i style="background:' + c + '"></i>'; }).join('');
+      return '<button type="button" class="theme-card' + (t.k === cur ? ' on' : '') + '" data-theme-k="' + esc(t.k) + '">' +
+        '<span class="theme-swatch">' + sw + '</span>' +
+        '<span class="theme-name">' + esc(t.name) + '</span>' +
+        '<span class="theme-sub">' + esc(t.sub) + '</span></button>';
+    }).join('');
+    var body =
+      '<p class="modal-text">配色只改显示，不影响任何数据、报表口径与导出结果。选择记在这台浏览器上，换账套、重开都保留。</p>' +
+      '<div class="theme-grid">' + cards + '</div>' +
+      '<p class="me-hint">「护眼米纸」把纯白卡片换成暖米色、正文对比从 16.6:1 压到 12:1，颜色也不那么扎眼，长时间记账更省眼；「夜间」适合弱光环境。</p>';
+    var mask = modal({
+      eyebrow: '外观配色', title: '外观配色',
+      sub: 'v21 新增：三档主题，可跟随系统',
+      body: body, footer: '<button class="btn primary" data-close>关闭</button>'
+    });
+    $$('[data-theme-k]', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-theme-k');
+        var applied = applyTheme(k, true);
+        var nm = (THEMES.filter(function (x) { return x.k === k; })[0] || {}).name || k;
+        toast('已切换为「' + nm + '」' + (k === 'auto' && applied === 'night' ? '（系统当前是深色，实际用夜间）' : ''));
+        $$('[data-theme-k]', mask).forEach(function (x) { x.classList.toggle('on', x === b); });
       });
     });
   }
@@ -5069,6 +5166,7 @@
       case 'wizard': openWizard(); break;
       case 'monthEnd': openMonthEnd(); break;
       case 'modules': openModules(); break;
+        case 'theme': openTheme(); break;
       case 'nav': document.body.classList.contains('nav-open') ? closeNav() : openNav(); break;
       case 'assetCard': openAssetCard(id); break;
       case 'dispose': openDispose(id); break;

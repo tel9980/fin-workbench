@@ -249,7 +249,52 @@ function loadPlaywright() {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(350);
 
-    console.log('\n— 11. 运行期无 JS 报错');
+    console.log('\n— 11. 外观配色（三档主题）');
+    const themeAttr = () => page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    const bgOf = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    ok('默认是护眼米纸', (await themeAttr()) === 'paper');
+    const paperBg = await bgOf();
+    // 用命令面板进「外观配色」（该工具在默认收起的分组里）
+    await page.keyboard.press('Control+k');
+    await page.waitForTimeout(300);
+    await page.fill('#palQ', '外观');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    ok('外观配色弹窗打开', await page.evaluate(() => document.querySelectorAll('[data-theme-k]').length === 4));
+    await page.click('[data-theme-k="day"]');
+    await page.waitForTimeout(300);
+    const dayBg = await bgOf();
+    ok('切浅色：data-theme=day', (await themeAttr()) === 'day');
+    ok('切浅色：背景转冷白', dayBg === 'rgb(244, 247, 245)', dayBg);
+    await page.click('[data-theme-k="night"]');
+    await page.waitForTimeout(300);
+    const nightBg = await bgOf();
+    ok('切夜间：data-theme=night', (await themeAttr()) === 'night');
+    ok('切夜间：页面转深色', nightBg === 'rgb(14, 21, 18)', nightBg);
+    ok('夜间下正文对比 ≥7:1', await page.evaluate(() => {
+      const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      const L = (c) => { const [r, g, b] = c.match(/\d+/g).map(Number); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); };
+      const s = getComputedStyle(document.body);
+      const a = L(s.color), b = L(s.backgroundColor);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 7;
+    }));
+    await page.reload();
+    await page.waitForTimeout(700);
+    ok('刷新后主题保留', (await themeAttr()) === 'night');
+    await page.keyboard.press('Control+k');
+    await page.waitForTimeout(300);
+    await page.fill('#palQ', '外观');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    await page.click('[data-theme-k="paper"]');
+    await page.waitForTimeout(300);
+    ok('能切回护眼米纸', (await themeAttr()) === 'paper');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+
+    console.log('\n— 12. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

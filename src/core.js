@@ -2983,6 +2983,7 @@ window.FB = (function () {
     { k: 'books', label: '账套管理', badge: '套', group: 'set' },
     { k: 'initBook', label: '初始化账套', badge: '建', group: 'set' },
     { k: 'modules', label: '模块开关', badge: '开', group: 'set' },
+    { k: 'theme', label: '外观配色', badge: '色', group: 'set' },
     { k: 'editBrand', label: '编辑导航与标题', badge: '文', group: 'set' },
     { k: 'backup', label: '数据备份与恢复', badge: '备', group: 'set' },
     { k: 'guide', label: '新手教程', badge: '教', group: 'set' },

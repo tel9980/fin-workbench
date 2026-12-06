@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="paper">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -10,6 +10,20 @@
 <title>财务工作台</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f6b4f'/%3E%3Ctext x='32' y='44' font-size='34' font-family='sans-serif' text-anchor='middle' fill='%23fff'%3E%E8%B4%A2%3C/text%3E%3C/svg%3E">
 <meta name="description" content="单文件财务工作台：15 个财务模块，1–12 月数据联动，自动计算环比同比，支持 Excel 导入导出与全量备份。">
+<!-- v21：主题防闪。样式表生效前先把 data-theme 定下来，避免先画浅色再跳夜间/护眼。
+     与 app.js 的 applyTheme() 用同一个偏好键，读不到就按 paper（护眼米纸）。 -->
+<script>
+(function () {
+  try {
+    var t = localStorage.getItem('FIN_WORKBENCH_THEME') || 'paper';
+    if (t === 'auto') t = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'night' : 'paper';
+    if (t !== 'day' && t !== 'paper' && t !== 'night') t = 'paper';
+    document.documentElement.setAttribute('data-theme', t);
+    var m = document.querySelector('meta[name="color-scheme"]');
+    if (m) m.setAttribute('content', t === 'night' ? 'dark' : 'light');
+  } catch (e) { /* 隐私模式下读不到就按 HTML 上的默认值 */ }
+})();
+</script>
 <style>
 /*__CSS__*/
 </style>

@@ -128,6 +128,18 @@ ok('v20 · Ctrl+K 改成命令面板', /if \(key === 'k'\)[\s\S]{0,200}openPalet
 ok('v20 · 跳模块自动展开所在组', /FB\.navGroupOf\(k\)/.test(html) && /FB\.isNavOpen\(gk\)/.test(html));
 ok('v20 · 旧的硬编码工具按钮已移除', !/nav-tool" data-act="reports"/.test(html) && /nav-tool" data-act="' \+ it\.k/.test(html));
 
+console.log('\n— v21 新增');
+ok('v21 · 三套主题变量组', /html\[data-theme="paper"\]\{/.test(html) && /html\[data-theme="night"\]\{/.test(html));
+ok('v21 · 主题落在 <html> 上', /<html lang="zh-CN" data-theme="paper">/.test(html));
+ok('v21 · 防闪脚本先定主题', /FIN_WORKBENCH_THEME/.test(html) && /dataset\.theme|setAttribute\('data-theme'/.test(html));
+ok('v21 · 外观配色入口', /'theme'/.test(html) && /function openTheme\(/.test(html) && /data-theme-k/.test(html));
+ok('v21 · 四档外观可选', /k: 'day'/.test(html) && /k: 'paper'/.test(html) && /k: 'night'/.test(html) && /k: 'auto'/.test(html));
+ok('v21 · 图表配色跟随主题', /function refreshChartColors\(/.test(html) && /C\.pal = \[/.test(html));
+ok('v21 · 交互边框变量（WCAG 1.4.11）', /--line-input:/.test(html) && /border:1px solid var\(--line-input\)/.test(html));
+ok('v21 · 语义文字色与块色分离', /--red-text:/.test(html) && /--amber-text:/.test(html) && /--blue-text:/.test(html));
+ok('v21 · 侧栏色变量化', /--side-a:/.test(html) && /linear-gradient\(178deg,var\(--side-a\)/.test(html));
+ok('v21 · 暗色旧 @media 已并入主题', !/prefers-color-scheme:dark/.test(html) || /@media \(prefers-color-scheme\) already/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

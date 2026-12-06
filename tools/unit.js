@@ -932,15 +932,15 @@ eq('工具分成 3 组', tg.length, 3);
 eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
 eq('填报与核对 5 项', tg[0].items.length, 5);
 eq('查找与往来 4 项', tg[1].items.length, 4);
-eq('账套与设置 7 项', tg[2].items.length, 7);
+eq('账套与设置 8 项', tg[2].items.length, 8);
 var tgKeys = [];
 var tgBadges = '';
 tg.forEach(function (g) {
   g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
 });
-eq('16 个工具都在', tgKeys.length, 16);
-eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 16);
-eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 16);
+eq('17 个工具都在', tgKeys.length, 17);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 17);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 17);
 eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
 
 var nc = FB.navCounts('2026-08', { fresh: true });
