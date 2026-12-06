@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 14;                  // v14：新增损益补齐（收入/费用 ↔ 资金/往来）与直线法折旧计提引擎；纯增量可选字段，无强制数据结构变更
+  var VERSION = 15;                  // v15：折旧生命周期（购入前不计提/漏提补提/关账拦截/处置停提）+ 费用归属与模块开关；纯增量可选字段
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -155,6 +155,7 @@ window.FB = (function () {
       fields: [
         { k: 'collected', label: '回款金额', type: 'money', show: 0, req: 0 },
         { k: 'actualIn', label: '实际到账金额', type: 'money', show: 1, req: 0 },
+        { k: 'linkedPnl', label: '损益联动', type: 'text', show: 1, req: 0 },
         { k: 'invoiced', label: '已开票金额', type: 'money', show: 0, req: 0 },
         { k: 'contract', label: '合同编号', type: 'text', show: 0, req: 0 },
         { k: 'target', label: '月度目标', type: 'money', show: 0, req: 0 }
@@ -210,7 +211,8 @@ window.FB = (function () {
         { k: 'applicant', label: '报销人', type: 'text', show: 0, req: 0 },
         { k: 'budgetItem', label: '预算科目', type: 'select', show: 0, req: 0, options: ['销售费用', '管理费用', '研发费用', '财务费用', '营业外支出'] },
         { k: 'invoiceNo', label: '发票张数', type: 'number', show: 0, req: 0 },
-        { k: 'actualOut', label: '实际付款金额', type: 'money', show: 1, req: 0 }
+        { k: 'actualOut', label: '实际付款金额', type: 'money', show: 1, req: 0 },
+        { k: 'linkedPnl', label: '损益联动', type: 'text', show: 1, req: 0 }
       ]
     },
     {
@@ -259,7 +261,10 @@ window.FB = (function () {
         { k: 'category', label: '资产类别', type: 'select', show: 0, req: 0, options: ['房屋建筑物', '机器设备', '办公设备', '运输工具', '电子设备'] },
         { k: 'original', label: '资产原值', type: 'money', show: 0, req: 0 },
         { k: 'dep', label: '累计折旧', type: 'money', show: 0, req: 0 },
-        { k: 'life', label: '折旧年限', type: 'number', show: 0, req: 0 }
+        { k: 'life', label: '折旧年限', type: 'number', show: 0, req: 0 },
+        { k: 'budgetItem', label: '费用归属', type: 'select', show: 1, req: 0, options: ['管理费用', '营业成本', '销售费用', '研发费用'] },
+        { k: 'assetState', label: '资产状态', type: 'select', show: 1, req: 0, options: ['正常', '停用', '已处置'] },
+        { k: 'disposedAt', label: '处置日期', type: 'date', show: 1, req: 0 }
       ]
     },
     {
@@ -1490,6 +1495,11 @@ window.FB = (function () {
       // v13→v14：新增损益补齐（linkedPnl 标记）与折旧计提（source='depreciation'），
       // 均为纯增量可选字段，老数据没有这些字段时视作未补挂/未计提，无需补值。
       d.version = 14;
+    }
+    if (from < 15) {
+      // v14→v15：折旧生命周期字段（资产状态 / 处置日期 / 费用归属）与模块开关 modulesOff，
+      // 全部为纯增量：老资产没有这些字段时按「正常、未处置、计入管理费用」处理。
+      d.version = 15;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -2797,13 +2807,40 @@ window.FB = (function () {
     db.settings.nav[k] = v;
     save();
   }
+  // ---------- v15：模块开关 ----------
+  // 关闭一个模块只影响「入口与展示」（侧栏、总览流程卡、快捷跳转），
+  // 已有数据全部保留、报表照常按数据计算 —— 否则关掉收入模块会让利润表凭空少一块。
+  function disabledModules() {
+    var off = (db.settings && db.settings.modulesOff) || [];
+    return off.filter(function (k) { return !!MODMAP[k] && k !== 'overview'; });
+  }
+  function moduleEnabled(k) {
+    if (k === 'overview') return true;
+    return disabledModules().indexOf(k) < 0;
+  }
+  function setModuleEnabled(k, on) {
+    if (!MODMAP[k] || k === 'overview') return false;
+    var off = disabledModules().slice();
+    var i = off.indexOf(k);
+    if (on && i >= 0) off.splice(i, 1);
+    if (!on && i < 0) off.push(k);
+    if (!db.settings) db.settings = {};
+    db.settings.modulesOff = off;
+    logAudit('moduleToggle', k, null, { on: !!on });
+    save(true);
+    return true;
+  }
+  function enabledModules() {
+    return mods().filter(function (m) { return moduleEnabled(m.k); });
+  }
+
   function navList() {
-    return db.navOrder.map(function (k) { return { k: k, name: moduleName(k), badge: MODMAP[k].badge }; });
+    return db.navOrder.filter(moduleEnabled).map(function (k) { return { k: k, name: moduleName(k), badge: MODMAP[k].badge }; });
   }
 
   /* ---------- 概览流程 ---------- */
   function flowNodes(month) {
-    return mods().map(function (m) {
+    return enabledModules().map(function (m) {
       return { k: m.k, name: moduleName(m.k), badge: m.badge, count: monthly(m.k, month).length, sum: total(m.k, month) };
     });
   }
@@ -4018,9 +4055,22 @@ window.FB = (function () {
     r.linkedPnl = mode;
     pushUndo({ type: 'pnlLink', mod: k, rec: Object.assign({}, r), created: created, label: '损益补齐「' + (r.title || r.id) + '」' });
     logAudit('pnlLink', k, r, { mode: mode, created: created.length });
-    rebuildMonths(); rebuildAllSeries();
-    save(true);
+    // v15：批量补挂时 defer 掉逐笔重算，循环结束统一重算一次（O(n²) → O(n)）
+    if (!opt.defer) { rebuildMonths(); rebuildAllSeries(); save(true); }
     return { mod: k, id: id, mode: mode, created: created };
+  }
+  // v15：按勾选清单批量补挂。ids 形如 'income:rec-xxx'
+  function linkPnlMany(month, mode, ids) {
+    var ok = 0, skipped = 0, results = [];
+    (ids || []).forEach(function (token) {
+      var i = String(token).indexOf(':');
+      if (i <= 0) { skipped++; return; }
+      var k = String(token).slice(0, i), id = String(token).slice(i + 1);
+      var r = linkPnl(k, id, mode, { defer: true });
+      if (r) { ok++; results.push(r); } else skipped++;
+    });
+    if (ok) { rebuildMonths(); rebuildAllSeries(); save(true); }
+    return { month: month, mode: mode, done: ok, skipped: skipped, results: results };
   }
   function unlinkPnl(mod, id) {
     var arr = db.records[mod] || [];
@@ -4063,9 +4113,26 @@ window.FB = (function () {
      dep=月折旧、original=0，因此自动进入资产负债表的累计折旧与间接法核对；
      折旧按功能分摊进营业成本/管理/销售/研发费用，同步进入利润表（见 depreciationBreak）。
      折旧非付现，不生成资金流水；现金流量表只在间接法补充资料中体现。 */
+  // v15：折旧起算月 = 购入月的下一个月（当月增加的固定资产，下月起计提折旧）。
+  // 没有录入日期的老资产不设起算月，按调用月处理，避免历史数据突然停止计提。
+  function depStartMonth(a) {
+    var acq = String(a.date || '').slice(0, 7);
+    return acq ? mShift(acq, 1) : null;
+  }
+  // v15：资产在 month 是否仍应计提。
+  // 处置当月照提、次月起停提；标了「停用 / 已处置」但没填处置日期的，直接停提。
+  function depActive(a, month) {
+    var dz = String(a.disposedAt || '').slice(0, 7);
+    if (dz && month > dz) return false;
+    if (!dz && (a.assetState === '停用' || a.assetState === '已处置')) return false;
+    var start = depStartMonth(a);
+    if (start && month < start) return false;
+    return true;
+  }
   function depreciationPlan(assetId, month) {
     var a = (db.records.asset || []).filter(function (r) { return r.id === assetId; })[0];
-    if (!a || !live(a)) return null;
+    if (!a || !live(a) || a.source === 'depreciation') return null;
+    if (!depActive(a, month)) return null;
     var orig = round2(+a.original || 0);
     var life = +a.life || 0;
     if (orig <= 0 || life <= 0) return null;
@@ -4085,7 +4152,8 @@ window.FB = (function () {
     return {
       assetId: a.id, title: a.title || '', month: month, original: orig,
       depBefore: depBefore, life: life, monthly: monthlyAmt,
-      amount: amt, remainAfter: round2(remain - amt)
+      amount: amt, remainAfter: round2(remain - amt),
+      startMonth: depStartMonth(a), budgetItem: a.budgetItem || '管理费用'
     };
   }
   function depreciationDone(assetId, month) {
@@ -4093,38 +4161,83 @@ window.FB = (function () {
       return r.source === 'depreciation' && r.assetId === assetId && r.depMonth === month;
     });
   }
+  // v15：本月还差几个月没提 —— 用于在弹窗里提前告知「有 3 台资产缺 7 个月」，不再闷头只提当月。
+  function depreciationPending(month) {
+    var rows = [];
+    (db.records.asset || []).forEach(function (a) {
+      if (!live(a) || a.source === 'depreciation') return;
+      if (!depActive(a, month)) return;
+      var start = depStartMonth(a) || month;
+      if (start > month) return;
+      var months = [], cur = start;
+      while (cur <= month) {
+        if (!depreciationDone(a.id, cur) && !isClosed(cur)) months.push(cur);
+        cur = mShift(cur, 1);
+      }
+      if (!months.length) return;
+      var p = depreciationPlan(a.id, months[0]);
+      rows.push({
+        assetId: a.id, title: a.title || '', months: months, pending: months.length,
+        amount: p ? round2(p.monthly * months.length) : 0
+      });
+    });
+    return rows;
+  }
   function runDepreciation(month, opt) {
     month = month || DATA_END;
     opt = opt || {};
-    var done = [], skipped = [], created = [];
+    // v15：关账月份直接拒绝，不再靠 addRecord 内部拦截后静默跳过（那样 UI 会误报「已提满」）
+    if (isClosed(month) && !opt.force) {
+      return { month: month, blocked: 'closed', done: [], skipped: [], backfilled: 0, closedSkipped: 0, total: 0, amount: 0 };
+    }
+    var done = [], skipped = [], created = [], closedSkipped = 0;
     (db.records.asset || []).slice().forEach(function (a) {
       if (!live(a) || a.source === 'depreciation') return;
-      if (depreciationDone(a.id, month)) { skipped.push(a.id); return; }
-      var p = depreciationPlan(a.id, month);
-      if (!p) { skipped.push(a.id); return; }
-      var depRec = addRecord('asset', {
-        date: month + '-28', title: '折旧计提 · ' + p.title, category: a.category || '',
-        original: 0, dep: p.amount, life: a.life || 0, status: '已完成',
-        source: 'depreciation', assetId: a.id, depMonth: month
-      }, { noUndo: true, silent: true });
-      if (!depRec) return;
-      // 不回写母资产的 dep：本系统 asset 模块每条记录独立计原值/折旧，
-      // 累计折旧由所有 source='depreciation' 记录的 dep 求和得出（见 depreciationPlan）。
-      done.push({ assetId: a.id, amount: p.amount });
-      created.push({ mod: 'asset', rec: depRec });
+      if (!depActive(a, month)) { skipped.push(a.id); return; }
+      var start = depStartMonth(a) || month;
+      if (start > month) { skipped.push(a.id); return; }
+      var cur = start, made = 0;
+      while (cur <= month) {
+        if (isClosed(cur)) { if (cur === month) closedSkipped++; cur = mShift(cur, 1); continue; }
+        if (depreciationDone(a.id, cur)) { cur = mShift(cur, 1); continue; }
+        var p = depreciationPlan(a.id, cur);
+        if (!p) break;                       // 已提满 / 已处置，后续月份也不用再提
+        var depRec = addRecord('asset', {
+          date: cur + '-28', title: '折旧计提 · ' + p.title, category: a.category || '',
+          original: 0, dep: p.amount, life: a.life || 0, status: '已完成',
+          source: 'depreciation', assetId: a.id, depMonth: cur, depRun: month
+        }, { noUndo: true, silent: true });
+        if (!depRec) break;
+        // 不回写母资产的 dep：本系统 asset 模块每条记录独立计原值/折旧，
+        // 累计折旧由所有 source='depreciation' 记录的 dep 求和得出（见 depreciationPlan）。
+        done.push({ assetId: a.id, month: cur, amount: p.amount });
+        created.push({ mod: 'asset', rec: depRec });
+        made++;
+        cur = mShift(cur, 1);
+      }
+      if (!made) skipped.push(a.id);
     });
     if (created.length) {
       pushUndo({ type: 'depreciation', month: month, created: created, label: month + ' 折旧计提 ' + created.length + ' 条' });
       logAudit('depreciation', 'asset', null, { month: month, count: created.length });
       rebuildMonths(); rebuildAllSeries(); save(true);
     }
-    return { month: month, done: done, skipped: skipped, total: done.length, amount: round2(done.reduce(function (s, d) { return s + d.amount; }, 0)) };
+    var backfilled = done.filter(function (d) { return d.month !== month; }).length;
+    return {
+      month: month, done: done, skipped: skipped, created: created.length,
+      backfilled: backfilled, closedSkipped: closedSkipped,
+      total: done.length, amount: round2(done.reduce(function (s, d) { return s + d.amount; }, 0))
+    };
   }
   function undoDepreciation(month) {
-    var created = (db.records.asset || []).filter(function (r) { return r.source === 'depreciation' && r.depMonth === month; });
+    // v15：按「本次计提批次」撤销 —— 补提会把往月记录一起建出来，只删当月会留下半截数据。
+    var created = (db.records.asset || []).filter(function (r) {
+      return r.source === 'depreciation' && (r.depRun === month || (!r.depRun && r.depMonth === month));
+    });
     if (!created.length) return null;
-    // 直接删除当月全部计提记录；累计折旧由剩余记录的 dep 之和自动重算，母资产无需回写。
-    db.records.asset = (db.records.asset || []).filter(function (r) { return !(r.source === 'depreciation' && r.depMonth === month); });
+    db.records.asset = (db.records.asset || []).filter(function (r) {
+      return !(r.source === 'depreciation' && (r.depRun === month || (!r.depRun && r.depMonth === month)));
+    });
     logAudit('depreciationUndo', 'asset', null, { month: month, count: created.length });
     rebuildMonths(); rebuildAllSeries(); save(true);
     return { month: month, removed: created.length };
@@ -5432,6 +5545,7 @@ window.FB = (function () {
     removeField: removeField, moveField: moveField, fieldOptions: fieldOptions,
     dims: dims, addDim: addDim, removeDim: removeDim,
     settings: function () { return db.settings; }, setSettings: setSettings, setNavName: setNavName,
+    moduleEnabled: moduleEnabled, setModuleEnabled: setModuleEnabled, enabledModules: enabledModules, disabledModules: disabledModules,
     exportData: exportData, importData: importData, resetAll: resetAll, resetModule: resetModule,
     budgets: function () { return db.budgets; },
     // v3 新增
@@ -5467,8 +5581,8 @@ window.FB = (function () {
     arApRows: arApRows, importArAp: importArAp,
     syncActualFlow: syncActualFlow, removeActualFlow: removeActualFlow, actualFlowOf: actualFlowOf,
     // v14 新增：损益补齐 / 折旧计提
-    pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll,
-    depreciationPlan: depreciationPlan, depreciationDone: depreciationDone,
+    pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll, linkPnlMany: linkPnlMany,
+    depreciationPlan: depreciationPlan, depreciationDone: depreciationDone, depreciationPending: depreciationPending,
     runDepreciation: runDepreciation, undoDepreciation: undoDepreciation,
     // v3.1 新增：收款自动冲销应收
     autoSettle: autoSettleOn, setAutoSettle: setAutoSettle,

@@ -112,6 +112,7 @@
       var cls = od > 90 ? 'over over90' : od > 0 ? 'over' : 'ok';
       return '<span class="num ' + cls + '">' + dd + (od > 0 ? '<i class="over-tag">逾期' + od + '</i>' : '') + '</span>';
     }
+    if (f.k === 'linkedPnl') return pnlBadge(v);
     if (v === '' || v == null) return '<span class="dim">—</span>';
     if (f.k === 'status') return statusBadge(v);
     switch (f.type) {
@@ -125,6 +126,13 @@
   }
   function statusBadge(s) {
     return '<span class="status ' + U.statusCls(s) + '">' + esc(s) + '</span>';
+  }
+  // v15：损益联动状态 —— 让用户一眼看出这笔收入/费用有没有落点（资金 / 往来 / 未补）
+  function pnlBadge(v) {
+    if (v === 'fund') return '<span class="status ok">已补·资金</span>';
+    if (v === 'arap') return '<span class="status warn">已补·往来</span>';
+    if (v === 'manual') return '<span class="status">手工登记</span>';
+    return '<span class="status dim">未补</span>';
   }
   function iconFor(tone) {
     var map = { green: 'green', amber: 'amber', purple: 'purple', blue: 'blue' };
@@ -258,6 +266,7 @@
     html += '<button class="nav-item nav-tool" data-act="reconcile"><span class="nav-badge ghost">稽</span><span class="nav-label">数据勾稽校验</span></button>';
     html += '<button class="nav-item nav-tool" data-act="wizard"><span class="nav-badge ghost">导</span><span class="nav-label">月结向导</span></button>';
     html += '<button class="nav-item nav-tool" data-act="monthEnd"><span class="nav-badge ghost">末</span><span class="nav-label">月末处理</span></button>';
+    html += '<button class="nav-item nav-tool" data-act="modules"><span class="nav-badge ghost">开</span><span class="nav-label">模块开关</span></button>';
     html += '<button class="nav-item nav-tool" data-act="batchImport"><span class="nav-badge ghost">批</span><span class="nav-label">收付款批量导入</span></button>';
     html += '<button class="nav-item nav-tool" data-act="shareholder"><span class="nav-badge ghost">报</span><span class="nav-label">经营总结 PPT</span></button>';
     html += '<button class="nav-item nav-tool" data-act="backup"><span class="nav-badge ghost">备</span><span class="nav-label">数据备份与恢复</span></button>';
@@ -1136,6 +1145,7 @@
       case 'reconcile': openReconcile(); break;
       case 'wizard': openWizard(); break;
       case 'monthEnd': openMonthEnd(); break;
+      case 'modules': openModules(); break;
       case 'guide': openGuide(0); break;
       case 'guideOff': FB.setSettings({ guideSeen: true }); render(); break;
       case 'initBook': openInit(); break;
@@ -2070,6 +2080,8 @@
       if (k === 'income' && f.k === 'collected') return;
       // P0-2：账龄 / 逾期天数由日期自动算，不需要手填
       if (f.k === 'ageDays') return;
+      // v15：「损益联动」由补齐动作自动写入，不允许手填
+      if (f.k === 'linkedPnl') return;
       var v = (prefill && prefill[f.k] != null && prefill[f.k] !== '')
         ? prefill[f.k]
         : (rec ? (rec[f.k] == null ? '' : rec[f.k]) : (f.type === 'date' ? ST.month + '-01' : ''));
@@ -3774,39 +3786,107 @@
     render();
   }
 
+  // v15：模块开关 —— 关掉暂时不用的模块，侧栏与总览流程卡不再显示；数据与报表不受影响
+  function openModules() {
+    var all = FB.modules();
+    var rows = all.map(function (m) {
+      var n = (FB.db.records[m.k] || []).length;
+      var on = FB.moduleEnabled(m.k);
+      return '<label class="me-row"><input type="checkbox" class="mod-chk" data-k="' + esc(m.k) + '"' + (on ? ' checked' : '') + '>' +
+        '<span class="me-mod">' + esc(m.badge) + '</span>' +
+        '<span class="me-title">' + esc(FB.moduleName(m.k)) + '</span>' +
+        '<span class="me-gap">' + n + ' 条</span></label>';
+    }).join('');
+    var body =
+      '<p class="modal-text">关掉暂时不用的模块，侧栏和总览流程卡就不再显示它。<b>数据不会删除</b>，报表照常按已有数据计算；要用的时候勾回来即可。</p>' +
+      '<div class="me-list mod-list">' + rows + '</div>' +
+      '<p class="me-hint">「财务总览」固定保留。关掉模块只影响入口与展示，不影响利润表、资产负债表、勾稽校验的口径。</p>';
+    var mask = modal({
+      eyebrow: '模块开关', title: '模块开关',
+      sub: 'v15 新增：15 个模块可单独启用 / 停用',
+      body: body, footer: '<button class="btn primary" data-close>完成</button>'
+    });
+    $$('.mod-chk', mask).forEach(function (c) {
+      c.addEventListener('change', function () {
+        var k = c.getAttribute('data-k');
+        FB.setModuleEnabled(k, c.checked);
+        renderNav();
+        if (ST.mod !== 'overview' && !FB.moduleEnabled(ST.mod)) go('overview');
+        else render();
+        toast(c.checked ? '已启用「' + FB.moduleName(k) + '」' : '已停用「' + FB.moduleName(k) + '」，数据保留');
+      });
+    });
+  }
+
   // E-8/E-9：月末处理入口（损益补齐 + 折旧计提）
+  // v15：补齐清单改成可勾选、折旧按资产列出缺口月份、关账月提前拦截并说清原因
   function openMonthEnd() {
     var m = ST.month;
     var gap = FB.pnlGap(m);
     var links = FB.pnlLinkStatus(m);
     var unlinked = links.filter(function (x) { return !x.linked; });
-    var depPlans = (FB.db.records.asset || []).filter(function (a) {
-      return a.status !== '已作废' && a.source !== 'depreciation' &&
-        !FB.depreciationDone(a.id, m) && FB.depreciationPlan(a.id, m);
-    }).map(function (a) { return FB.depreciationPlan(a.id, m); });
-    var depTotal = depPlans.reduce(function (s, p) { return s + p.amount; }, 0);
+    var closed = FB.isClosed(m);
+    var pend = FB.depreciationPending(m);
+    var pendMonths = pend.reduce(function (s, p) { return s + p.pending; }, 0);
+    var pendAmt = pend.reduce(function (s, p) { return s + p.amount; }, 0);
+    var doneThisMonth = (FB.db.records.asset || []).filter(function (r) {
+      return r.source === 'depreciation' && r.depMonth === m && r.status !== '已作废';
+    });
+    var doneAmt = doneThisMonth.reduce(function (s, r) { return s + (+r.dep || 0); }, 0);
+
+    var closedHint = closed
+      ? '<div class="me-warn">本月已关账：计提与补挂都会被拦截。要改请先到「月结与期初余额」取消关账。</div>'
+      : '';
+
+    var rows = unlinked.slice(0, 80).map(function (x) {
+      return '<label class="me-row"><input type="checkbox" class="me-chk" value="' + esc(x.mod + ':' + x.id) + '" checked>' +
+        '<span class="me-mod ' + (x.mod === 'income' ? 'in' : 'out') + '">' + (x.mod === 'income' ? '收' : '费') + '</span>' +
+        '<span class="me-title">' + esc(x.title || '（无摘要）') + '</span>' +
+        '<span class="me-amt num">' + moneyFmt(x.amount) + '</span></label>';
+    }).join('');
+    var listHTML = unlinked.length
+      ? '<div class="me-list">' + rows + (unlinked.length > 80 ? '<p class="me-hint">只列出前 80 笔，其余用「全部补齐」。</p>' : '') + '</div>'
+      : '<p class="me-hint">本月收入费用都有落点了，没有待补齐的单据。</p>';
+
+    var depRows = pend.map(function (p) {
+      return '<div class="me-row"><span class="me-mod dep">提</span><span class="me-title">' + esc(p.title || '（未命名资产）') + '</span>' +
+        '<span class="me-gap">缺 ' + p.pending + ' 个月' +
+        (p.pending > 1 ? '（' + esc(p.months[0]) + ' ~ ' + esc(p.months[p.months.length - 1]) + '）' : '') + '</span>' +
+        '<span class="me-amt num">' + moneyFmt(p.amount) + '</span></div>';
+    }).join('');
 
     var body =
-      '<p class="modal-text">两件事：把本月<b>没联动资金/往来</b>的收入费用补上落点（E-8），按直线法<b>计提本月折旧</b>（E-9）。都是可选操作，随时能撤销。</p>' +
+      '<p class="modal-text">两件事：把本月<b>没联动资金/往来</b>的收入费用补上落点（E-8），按直线法<b>计提折旧</b>（E-9）。都是可选操作，随时能撤销。</p>' +
+      closedHint +
       '<div class="me-block">' +
       '<div class="me-head"><b>一、损益补齐</b><span class="me-badge' + (Math.abs(gap) > 0.005 ? ' warn' : ' ok') + '">当前平衡差额 ' + moneyFmt(gap) + '</span></div>' +
-      '<p class="me-hint">未补齐 ' + unlinked.length + ' / ' + links.length + ' 笔。补齐方式：按实际收付生成资金流水，或挂应收/应付往来。</p>' +
-      '<div class="me-actions">' +
-      '<button class="btn ghost sm" id="meLinkFund">按资金补齐（' + unlinked.length + ' 笔）</button>' +
-      '<button class="btn ghost sm" id="meLinkArap">按往来补齐（' + unlinked.length + ' 笔）</button>' +
-      '</div><p class="me-warn">提示：演示账套或已手工录过资金流水的单据，补挂会重复计算资产、让差额扩大而非收敛。补齐前请先确认。</p></div>' +
+      '<p class="me-hint">未补齐 ' + unlinked.length + ' / ' + links.length + ' 笔。勾选后补齐：按实际收付生成资金流水，或挂应收/应付往来。</p>' +
+      listHTML +
+      (unlinked.length ? '<div class="me-actions">' +
+        '<button class="btn ghost sm" id="meSelFund">补齐选中 · 资金</button>' +
+        '<button class="btn ghost sm" id="meSelArap">补齐选中 · 往来</button>' +
+        '<button class="btn ghost sm" id="meAllFund">全部补齐 · 资金</button>' +
+        '<button class="btn ghost sm" id="meAllArap">全部补齐 · 往来</button>' +
+        '<button class="btn link sm" id="meSelAll" type="button">全选/取消</button>' +
+        '</div>' : '') +
+      '<p class="me-warn">提示：演示账套或已手工录过资金流水的单据，补挂会重复计算资产、让差额扩大而非收敛。补齐前请先确认。</p></div>' +
+
       '<div class="me-block">' +
-      '<div class="me-head"><b>二、折旧计提</b><span class="me-badge">预计 ' + depPlans.length + ' 台 · ' + moneyFmt(depTotal) + '</span></div>' +
-      '<p class="me-hint">直线法：原值 ÷ 折旧年限 ÷ 12，已提满自动停止。计提记录进固定资产模块，同步进入利润表管理费用与资产负债表累计折旧；折旧非付现，不生成资金流水。</p>' +
-      '<div class="me-actions"><button class="btn ghost sm" id="meDep">计提 ' + U.mLabel(m) + ' 折旧</button>' +
-      '<button class="btn ghost sm" id="meDepUndo">撤销本月计提</button></div></div>' +
+      '<div class="me-head"><b>二、折旧计提</b><span class="me-badge' + (pend.length ? '' : ' ok') + '">' +
+        (pend.length ? '待提 ' + pend.length + ' 台 · 缺 ' + pendMonths + ' 个月 · 约 ' + moneyFmt(pendAmt) : '本月已提清') + '</span></div>' +
+      '<p class="me-hint">直线法：原值 ÷ 折旧年限 ÷ 12。当月增加的资产下月起提，处置当月照提、次月停提；已提满自动停。计提记录进固定资产模块，按「费用归属」进利润表，同步进资产负债表累计折旧；折旧非付现，不生成资金流水。</p>' +
+      (depRows ? '<div class="me-list">' + depRows + '</div>' : '') +
+      '<p class="me-hint">本月已提 ' + doneThisMonth.length + ' 条 · ' + moneyFmt(doneAmt) + '。点「计提」会把历史漏提的月份一并补齐。</p>' +
+      '<div class="me-actions"><button class="btn ghost sm" id="meDep"' + (pend.length ? '' : ' disabled') + '>计提 ' + U.mLabel(m) + ' 折旧</button>' +
+      '<button class="btn ghost sm" id="meDepUndo"' + (doneThisMonth.length ? '' : ' disabled') + '>撤销本次计提</button></div></div>' +
+
       '<div class="me-block"><div class="me-head"><b>最近操作</b></div><div id="meUndo" class="me-undo">' +
       (FB.canUndo() ? esc(FB.undoLabel()) : '暂无可撤销操作') + '</div>' +
       '<button class="btn ghost sm" id="meUndoBtn"' + (FB.canUndo() ? '' : ' disabled') + '>撤销上一步</button></div>';
 
     var mask = modal({
       eyebrow: '月末处理', title: '月末处理 · ' + U.mLabel(m),
-      sub: 'v14 新增：损益补齐与折旧计提，两步都是可选、可撤销。',
+      sub: 'v15：补齐可勾选、折旧补提漏月、关账月提前拦截。两步都是可选、可撤销。',
       body: body, footer: '<button class="btn primary" data-close>完成</button>'
     });
 
@@ -3815,18 +3895,42 @@
       FB.reload();
       openMonthEnd();
     }
-    function link(mode) {
+    function checkedIds() {
+      return $$('.me-chk', mask).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+    }
+    function selLink(mode) {
+      var ids = checkedIds();
+      if (!ids.length) { toast('先勾选要补齐的单据', 'warn'); return; }
+      if (closed) { toast('本月已关账，先取消关账再补齐', 'warn'); return; }
+      var res = FB.linkPnlMany(m, mode, ids);
+      toast('补齐 ' + res.done + ' 笔' + (res.skipped ? '，跳过 ' + res.skipped + ' 笔' : '') +
+        ' · 差额 ' + moneyFmt(FB.pnlGap(m)), res.done ? 'ok' : 'warn');
+      refresh();
+    }
+    function allLink(mode) {
       if (!unlinked.length) { toast('本月没有待补齐的收入费用', 'warn'); return; }
+      if (closed) { toast('本月已关账，先取消关账再补齐', 'warn'); return; }
       var res = FB.linkPnlAll(m, mode);
       toast('补齐 ' + res.done + ' 笔' + (res.skipped ? '，跳过 ' + res.skipped + ' 笔' : '') +
         ' · 差额 ' + moneyFmt(res.gapBefore) + ' → ' + moneyFmt(res.gapAfter), 'ok');
       refresh();
     }
-    $('#meLinkFund', mask).addEventListener('click', function () { link('fund'); });
-    $('#meLinkArap', mask).addEventListener('click', function () { link('arap'); });
+    if ($('#meSelFund', mask)) $('#meSelFund', mask).addEventListener('click', function () { selLink('fund'); });
+    if ($('#meSelArap', mask)) $('#meSelArap', mask).addEventListener('click', function () { selLink('arap'); });
+    if ($('#meAllFund', mask)) $('#meAllFund', mask).addEventListener('click', function () { allLink('fund'); });
+    if ($('#meAllArap', mask)) $('#meAllArap', mask).addEventListener('click', function () { allLink('arap'); });
+    if ($('#meSelAll', mask)) $('#meSelAll', mask).addEventListener('click', function () {
+      var all = $$('.me-chk', mask);
+      var on = all.some(function (c) { return !c.checked; });
+      all.forEach(function (c) { c.checked = on; });
+    });
     $('#meDep', mask).addEventListener('click', function () {
       var res = FB.runDepreciation(m);
-      toast(res.total ? '已计提 ' + res.total + ' 台，合计 ' + moneyFmt(res.amount) : '本月无可计提折旧（已提满或无符合条件的资产）', res.total ? 'ok' : 'warn');
+      if (res.blocked === 'closed') { toast('本月已关账，先取消关账再计提', 'warn'); return; }
+      if (!res.total) { toast('没有可计提的折旧（已提满、未到起提月或资产已停用/处置）', 'warn'); return; }
+      toast('已计提 ' + res.total + ' 条，合计 ' + moneyFmt(res.amount) +
+        (res.backfilled ? '（含补提往月 ' + res.backfilled + ' 个月）' : '') +
+        (res.closedSkipped ? '，' + res.closedSkipped + ' 个月已关账被跳过' : ''), 'ok');
       refresh();
     });
     $('#meDepUndo', mask).addEventListener('click', function () {
@@ -4348,6 +4452,7 @@
       case 'reconcile': openReconcile(); break;
       case 'wizard': openWizard(); break;
       case 'monthEnd': openMonthEnd(); break;
+      case 'modules': openModules(); break;
       case 'guide': openGuide(0); break;
       case 'guideOff': FB.setSettings({ guideSeen: true }); render(); break;
       case 'initBook': openInit(); break;

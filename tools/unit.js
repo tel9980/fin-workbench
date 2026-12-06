@@ -48,7 +48,7 @@ const db = FB.db;
 const recCount = () => Object.keys(db.records).reduce((n, k) => n + db.records[k].length, 0);
 
 group('初始化与结构');
-eq('版本号', FB.version, 14);
+eq('版本号', FB.version, 15);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -502,9 +502,10 @@ FB.initBook({ mode: 'blank', start: '2026-01', name: 'E9折旧',
   opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
 {
   const m = '2026-03';
-  const a = FB.addRecord('asset', { date: '2026-01-05', title: '设备A', original: 120000, dep: 0, life: 10, status: '已完成' });
+  const a = FB.addRecord('asset', { date: '2026-02-05', title: '设备A', original: 120000, dep: 0, life: 10, status: '已完成' });
   FB.undo(); // 撤掉建资产，保持栈干净
-  const asset = FB.addRecord('asset', { date: '2026-01-05', title: '设备A', original: 120000, dep: 0, life: 10, status: '已完成' });
+  // v15：当月增加的固定资产下月起提，所以这里让资产 2 月购入、3 月计提
+  const asset = FB.addRecord('asset', { date: '2026-02-05', title: '设备A', original: 120000, dep: 0, life: 10, status: '已完成' });
 
   const p = FB.depreciationPlan(asset.id, m);
   eq('月折旧 = 原值 ÷ 年限 ÷ 12', p.monthly, 1000);
@@ -535,13 +536,97 @@ FB.initBook({ mode: 'blank', start: '2026-01', name: 'E9折旧',
   FB.initBook({ mode: 'blank', start: '2026-01', name: 'E9封顶',
     opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
   const small = FB.addRecord('asset', { date: '2026-01-05', title: '小设备', original: 300, dep: 0, life: 10, status: '已完成' });
-  eq('月折旧 2.5 元', FB.depreciationPlan(small.id, '2026-01').monthly, 2.5);
-  FB.runDepreciation('2026-01'); FB.runDepreciation('2026-02');
+  eq('当月增加的资产当月不提', FB.depreciationPlan(small.id, '2026-01'), null);
+  eq('月折旧 2.5 元', FB.depreciationPlan(small.id, '2026-02').monthly, 2.5);
+  FB.runDepreciation('2026-02'); FB.runDepreciation('2026-03');
   // 累计提 5 元后剩余 295 元，月折旧仍 2.5 元（未满原值，尚未封顶）
-  eq('累计折旧正确', FB.depreciationPlan(small.id, '2026-03').depBefore, 5);
-  FB.runDepreciation('2026-03'); FB.runDepreciation('2026-04');
+  eq('累计折旧正确', FB.depreciationPlan(small.id, '2026-04').depBefore, 5);
+  FB.runDepreciation('2026-04'); FB.runDepreciation('2026-05');
   // 第 120 月才提满；这里改用大年限封顶不现实，直接验证「已提累计达原值后返回 null」
-  eq('未提满时继续计提', FB.depreciationPlan(small.id, '2026-05').amount, 2.5);
+  eq('未提满时继续计提', FB.depreciationPlan(small.id, '2026-06').amount, 2.5);
+}
+
+group('v15 · 折旧生命周期：购入前 / 补提 / 关账 / 处置（受控账套）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v15生命周期',
+  opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+{
+  const a = FB.addRecord('asset', { date: '2026-06-10', title: '六月设备', original: 120000, dep: 0, life: 10, status: '已完成' });
+  eq('购入前不计提（1 月）', FB.depreciationPlan(a.id, '2026-01'), null);
+  eq('购入当月不计提（6 月）', FB.depreciationPlan(a.id, '2026-06'), null);
+  eq('购入次月起计提（7 月）', FB.depreciationPlan(a.id, '2026-07').amount, 1000);
+  eq('购入前月份计提 0 台', FB.runDepreciation('2026-01').total, 0);
+  eq('购入前不留计提记录', FB.db.records.asset.filter(r => r.source === 'depreciation').length, 0);
+
+  // 漏提补提：只对 8 月点一次，7、8 月应一起补上
+  const run = FB.runDepreciation('2026-08');
+  eq('补提 2 个月', run.total, 2);
+  eq('其中往月 1 个月', run.backfilled, 1);
+  eq('补提合计 2000', run.amount, 2000);
+  eq('累计折旧 -2000', FB.balanceSheet('2026-08').assets.find(x => x.label.includes('累计折旧')).value, '-2,000');
+  eq('8 月管理费用含当月折旧 1000', FB.incomeStatement('2026-08').admin, 1000);
+  eq('7 月管理费用含补提折旧 1000', FB.incomeStatement('2026-07').admin, 1000);
+  eq('按批次撤销（含往月）', FB.undoDepreciation('2026-08').removed, 2);
+  eq('撤销后累计折旧归零', FB.depreciationPlan(a.id, '2026-09').depBefore, 0);
+
+  // 关账月：前置拦截，不再靠 addRecord 静默失败
+  FB.addRecord('asset', { date: '2026-02-01', title: '二月设备', original: 12000, dep: 0, life: 10, status: '已完成' });
+  eq('3 月正常计提', FB.runDepreciation('2026-03').total, 1);
+  FB.closeMonth('2026-04');
+  const blocked = FB.runDepreciation('2026-04');
+  eq('关账月被拦截', blocked.blocked, 'closed');
+  eq('关账月不生成记录', blocked.total, 0);
+  eq('关账月无计提记录', FB.db.records.asset.filter(r => r.source === 'depreciation' && r.depMonth === '2026-04').length, 0);
+  FB.reopenMonth('2026-04');
+  eq('取消关账后可计提', FB.runDepreciation('2026-04').total, 1);
+
+  // 处置：处置当月照提、次月停提
+  const c = FB.addRecord('asset', { date: '2026-01-15', title: '处置设备', original: 12000, dep: 0, life: 10, status: '已完成', disposedAt: '2026-05-20' });
+  eq('处置当月仍计提', FB.depreciationPlan(c.id, '2026-05').amount, 100);
+  eq('处置次月停提', FB.depreciationPlan(c.id, '2026-06'), null);
+  eq('处置后不再产生记录', FB.runDepreciation('2026-06').done.filter(d => d.assetId === c.id).length, 0);
+
+  // 停用：直接停提
+  const d = FB.addRecord('asset', { date: '2026-01-15', title: '停用设备', original: 12000, dep: 0, life: 10, status: '已完成', assetState: '停用' });
+  eq('停用资产不计提', FB.depreciationPlan(d.id, '2026-05'), null);
+  eq('停用资产不进待提清单', FB.depreciationPending('2026-05').some(x => x.assetId === d.id), false);
+}
+
+group('v15 · 折旧费用归属与模块开关（受控账套）');
+{
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v15归属',
+    opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+  FB.addRecord('asset', { date: '2026-01-10', title: '产线设备', original: 120000, dep: 0, life: 10, status: '已完成', budgetItem: '营业成本' });
+  FB.addRecord('asset', { date: '2026-01-10', title: '销售用车', original: 120000, dep: 0, life: 10, status: '已完成', budgetItem: '销售费用' });
+  FB.addRecord('asset', { date: '2026-01-10', title: '办公电脑', original: 120000, dep: 0, life: 10, status: '已完成' });
+  eq('待提清单 3 台', FB.depreciationPending('2026-02').length, 3);
+  FB.runDepreciation('2026-02');
+  const f = FB.incomeStatement('2026-02');
+  eq('营业成本含折旧 1000', f.cost, 1000);
+  eq('销售费用含折旧 1000', f.sell, 1000);
+  eq('未指定归属默认管理费用 1000', f.admin, 1000);
+  eq('期间费用合计 2000', f.expense, 2000);
+  ok('资产模块有费用归属字段', FB.fields('asset').some(x => x.k === 'budgetItem'));
+  ok('资产模块有资产状态字段', FB.fields('asset').some(x => x.k === 'assetState'));
+  ok('资产模块有处置日期字段', FB.fields('asset').some(x => x.k === 'disposedAt'));
+}
+
+{
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v15模块',
+    opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+  eq('默认 15 个模块全启用', FB.enabledModules().length, 15);
+  FB.setModuleEnabled('tax', false);
+  eq('停用后 14 个', FB.enabledModules().length, 14);
+  eq('moduleEnabled 为假', FB.moduleEnabled('tax'), false);
+  eq('侧栏不含停用模块', FB.navList().some(x => x.k === 'tax'), false);
+  eq('总览流程卡不含停用模块', FB.flowNodes('2026-02').some(x => x.k === 'tax'), false);
+  eq('总览固定保留', FB.moduleEnabled('overview'), true);
+  ok('停用模块数据保留', Array.isArray(FB.db.records.tax));
+  eq('停用写入设置', FB.settings().modulesOff.indexOf('tax') >= 0, true);
+  FB.setModuleEnabled('tax', true);
+  eq('重新启用', FB.moduleEnabled('tax'), true);
+  eq('启用后侧栏恢复', FB.navList().some(x => x.k === 'tax'), true);
+  eq('启用后流程卡恢复', FB.flowNodes('2026-02').some(x => x.k === 'tax'), true);
+  eq('不会误停总览', FB.setModuleEnabled('overview', false), false);
 }
 
 console.log('\n' + '='.repeat(46));

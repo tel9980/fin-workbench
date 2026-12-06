@@ -40,6 +40,12 @@ jobs:
         if: env.CF_TOKEN != ''
         run: node build.js
 
+      # 数据层单测跑的是 src/core.js，抓不到「构建拼坏脚本 / 模板 id 被改名 / 入口忘了接」。
+      # 这一步直接检查产出的单文件，不依赖浏览器，秒级完成。
+      - name: 产物冒烟检查
+        if: env.CF_TOKEN != ''
+        run: node tools/smoke-dom.js
+
       - name: 准备发布目录
         if: env.CF_TOKEN != ''
         run: |

@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+/* 财务工作台 · 构建产物冒烟检查（v15）
+ *
+ * 数据层单测（unit.js / shareholder-test.js）跑的是 src/core.js，
+ * 抓不到「构建把某段脚本拼坏」「模板里某个 id 被改名」「某个入口忘了接」这类问题。
+ * 这个脚本不依赖浏览器，直接检查 build.js 产出的单文件：
+ *   1. 文件存在、体积合理、不含裸 </script
+ *   2. 每个可执行 <script> 块都能被 JS 解析（首个 text/plain 的 xlsx 数据块跳过）
+ *   3. 关键 DOM 节点 id 存在
+ *   4. 关键入口 data-act 存在（v15 新增 modules）
+ *   5. 关键函数已进产物（折旧生命周期 / 批量补挂 / 模块开关）
+ *   6. 关键样式类存在
+ *
+ * 用法：node tools/smoke-dom.js
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const HTML = path.join(ROOT, '财务系统.html');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(name, cond, extra) {
+  if (cond) { pass++; console.log('  ✓ ' + name); }
+  else { fail++; fails.push(name + (extra ? '  → ' + extra : '')); console.log('  ✗ ' + name + (extra ? '  → ' + extra : '')); }
+}
+
+console.log('\n— 产物存在性');
+ok('财务系统.html 存在', fs.existsSync(HTML));
+if (!fs.existsSync(HTML)) {
+  console.log('\n✗ 产物不存在，先跑 node build.js');
+  process.exit(1);
+}
+const html = fs.readFileSync(HTML, 'utf8');
+const size = Buffer.byteLength(html, 'utf8');
+ok('体积 > 500 KB', size > 500 * 1024, (size / 1024).toFixed(0) + ' KB');
+ok('体积 < 4 MB', size < 4 * 1024 * 1024, (size / 1024).toFixed(0) + ' KB');
+ok('不含裸 </script', !/<\/script/i.test(html.replace(/<script[\s\S]*?<\/script>/gi, (m) => m.replace(/<\/script/gi, ''))));
+
+console.log('\n— 脚本块可解析');
+const blocks = [];
+const re = /<script([^>]*)>([\s\S]*?)<\/script>/gi;
+let m;
+while ((m = re.exec(html))) blocks.push({ attrs: m[1] || '', code: m[2] || '' });
+ok('脚本块数量 ≥ 5', blocks.length >= 5, blocks.length);
+let exec = 0, badBlock = 0;
+blocks.forEach((b, i) => {
+  if (/type\s*=\s*["']text\/plain/i.test(b.attrs)) return;   // SheetJS 的 base64 数据块
+  if (!b.code.trim()) return;
+  exec++;
+  try { new Function(b.code); }
+  catch (e) { badBlock++; console.log('    ✗ 第 ' + (i + 1) + ' 块语法错误：' + e.message); }
+});
+ok('可执行脚本块全部可解析', badBlock === 0, badBlock + ' 块失败');
+ok('可执行脚本块 ≥ 3', exec >= 3, exec);
+
+console.log('\n— 关键 DOM 节点');
+['id="nav"', 'id="content"', 'id="toolbar"', 'id="toasts"', 'id="pageTitle"', 'id="savePill"'].forEach((t) => {
+  ok('存在 ' + t, html.indexOf(t) >= 0);
+});
+
+console.log('\n— 关键入口');
+['data-act="monthEnd"', 'data-act="modules"', 'data-act="reconcile"', 'data-act="reports"', 'data-act="backup"'].forEach((t) => {
+  ok('存在 ' + t, html.indexOf(t) >= 0);
+});
+
+console.log('\n— 关键函数进产物');
+['depreciationPlan', 'depreciationPending', 'runDepreciation', 'undoDepreciation',
+  'linkPnlMany', 'moduleEnabled', 'setModuleEnabled', 'enabledModules'].forEach((fn) => {
+  ok('含 ' + fn, new RegExp('function\\s+' + fn + '\\b|' + fn + '\\s*:').test(html));
+});
+ok('版本号 = 15', /VERSION\s*=\s*15\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+
+console.log('\n— 关键样式');
+['.me-list', '.mod-list', '.me-row', '.me-chk'].forEach((cls) => {
+  ok('含样式 ' + cls, html.indexOf(cls) >= 0);
+});
+
+console.log('\n' + '='.repeat(46));
+console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
+if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

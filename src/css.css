@@ -417,6 +417,21 @@ input[type=checkbox]{
 .me-actions{display:flex;gap:8px;flex-wrap:wrap}
 .me-undo{font-size:11.5px;color:var(--ink-2);padding:7px 10px;background:var(--surface,#fff);border:1px solid var(--line-2);border-radius:8px;margin:8px 0}
 .me-undo:empty::after{content:'暂无可撤销操作';color:var(--ink-3)}
+/* v15：月末处理补齐清单 / 折旧缺口 / 模块开关 */
+.me-list.mod-list{max-height:440px}
+.me-list{max-height:210px;overflow:auto;border:1px solid var(--line-2);border-radius:9px;background:var(--surface,#fff);margin:8px 0;padding:4px}
+.me-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;font-size:12px;cursor:pointer}
+.me-row:hover{background:var(--surface-2,#f6f8f7)}
+.me-row+.me-row{border-top:1px solid var(--line-3,#eef1f0)}
+.me-chk,.mod-chk{width:14px;height:14px;accent-color:#0f766e;flex:0 0 auto;cursor:pointer}
+.me-mod{flex:0 0 auto;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;font-size:11px;font-weight:600;background:var(--surface-3,#eef2f1);color:var(--ink-2)}
+.me-mod.in{background:#e7f6ef;color:#0f766e}
+.me-mod.out{background:#fdf0e7;color:#a25b16}
+.me-mod.dep{background:#eef0fb;color:#4348a8}
+.me-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.me-gap{flex:0 0 auto;font-size:11px;color:var(--ink-3)}
+.me-amt{flex:0 0 auto;font-size:11.5px;color:var(--ink-2)}
+.btn.link{border:0;background:none;color:#0f766e;text-decoration:underline;padding:4px 2px}
 
 /* 表单 */
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:13px 16px}
