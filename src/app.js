@@ -545,6 +545,11 @@
       if (ST.mod === 'receivable' || ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="arap"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M6 6.5v6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>对账表</button>';
         h += '<button class="btn ghost" data-act="netpos"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 12.5h11M3 9.5l3-3 2.4 2.2L13 4.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>净头寸</button>';
+        h += '<button class="btn ghost" data-act="wobook"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 4.5h9M3.5 8h6M3.5 11.5h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M10.5 8.5l2.5 2.5m0-2.5l-2.5 2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>' + (ST.mod === 'payable' ? '债务豁免' : '坏账核销') + '</button>';
+      }
+      if (ST.mod === 'expense') {
+        h += '<button class="btn ghost" data-act="advance"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 13c0-2 1.6-3.2 3.5-3.2S9.5 11 9.5 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M11.5 6.5h3m-1.5-1.5v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>借支与报销</button>';
+        h += '<button class="btn ghost" data-act="prepaid"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5h10v9H3zM3 6.5h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 9.5h2.5M5.5 11.5h4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>押金与待摊</button>';
       }
       if (ST.mod === 'receivable') {
         h += '<button class="btn ghost" data-act="aging"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h4v3h-4zM2.5 9.5h7v3h-7zM9 4.5h4.5v3H9z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>账龄分析</button>';
@@ -864,6 +869,9 @@
           ((ST.mod === 'receivable' || ST.mod === 'payable')
             ? '<button class="icon-btn" data-act="stmt" data-party="' + esc(FB.partyOf(r)) + '" title="导出这家的对账单（截至本月）">' +
               '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 2.5h5.5L13 6v7.5H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 2.5V6h3.5M6 8.5h4M6 11h2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>' : '') +
+          ((ST.mod === 'receivable' || ST.mod === 'payable') && (+r.openAmt || 0) > 0.005
+            ? '<button class="icon-btn" data-act="writeoff" data-id="' + esc(r.id) + '" title="' + (ST.mod === 'payable' ? '这笔不打算付了：核销（不动现金，进营业外收入）' : '这笔收不回来了：核销（不动现金，进营业外支出）') + '">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 4.5h7M3 8h7M3 11.5h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M10.5 8l3 3m0-3l-3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>' : '') +
           '<button class="icon-btn" data-act="dup" data-id="' + esc(r.id) + '" title="复制一行">' +
           '<svg viewBox="0 0 16 16" width="13" height="13"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 5.5v-2a1 1 0 00-1-1h-6a1 1 0 00-1 1v6a1 1 0 001 1h2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>' +
           '<button class="icon-btn danger" data-act="del" data-id="' + esc(r.id) + '" title="删除">' +
@@ -1562,6 +1570,10 @@
       case 'payplan': openPayPlan(); break;
       case 'collectcal': openCollectCal(); break;
       case 'netpos': openNetPosition(); break;
+      case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
+      case 'writeoff': openWriteOff(ST.mod, id); break;
+      case 'advance': openAdvance(); break;
+      case 'prepaid': openPrepaid(); break;
       case 'shareholder': openShareholder(); break;
       case 'batchCollect': openBatchCollect(); break;
       case 'batchPay': openBatchPay(); break;
@@ -1925,6 +1937,292 @@
         } catch (err) { toast('文件读不出来：' + err.message, 'err'); }
       };
       fr.readAsArrayBuffer(f);
+    });
+  }
+
+  /* ================= v43-2 核销（坏账 / 债务豁免） =================
+     场景：客户欠了三个月，人已经联系不上；或者供应商倒闭、这笔货款不用付了。
+     以前的唯一办法是「删掉这张单」—— 单据没了、审计也没了、下个月对账还对不上。
+     核销要做的是：单据留着、未结余额减掉、现金一分不动、损失进营业外支出。
+     这样逾期清单才会真的变短，账龄也才是真的账龄。 */
+  function openWriteOff(kind, id) {
+    var isPay = kind === 'payable';
+    var rec = FB.records(kind).filter(function (r) { return r.id === id; })[0];
+    if (!rec) { toast('这张单找不到了，刷新一下', 'err'); return; }
+    var open = Math.round((+rec.openAmt || 0) * 100) / 100;
+    var already = Math.round((+rec.writtenOff || 0) * 100) / 100;
+    var who = FB.partyOf(rec) || rec.party || '';
+    var today = new Date().toISOString().slice(0, 10);
+    var reasons = isPay
+      ? ['供应商倒闭，无需再付', '对方已放弃债权', '金额太小长期挂账', '争议已了结，差额不再付', '其他']
+      : ['客户失联，无法收回', '对方已注销/破产', '诉讼败诉无财产可执行', '金额太小长期挂账', '争议已了结，差额不再收', '其他'];
+    var mask = modal({
+      eyebrow: isPay ? '应付账款 · 债务豁免' : '应收账款 · 坏账核销',
+      title: (isPay ? '这笔不用付了' : '这笔收不回来了'),
+      sub: (who || '未指定往来单位') + ' · ' + (rec.title || rec.id),
+      body:
+        '<div class="wo-top">' +
+        '<span>这张单金额 <b>' + moneyFmt(+rec.amount || 0) + '</b></span>' +
+        '<span>未' + (isPay ? '付' : '收') + ' <b>' + moneyFmt(open) + '</b></span>' +
+        (already > 0 ? '<span>已核销 <b>' + moneyFmt(already) + '</b></span>' : '') +
+        '</div>' +
+        '<div class="adv-row">' +
+        '<label class="adv-lb">核销金额</label>' +
+        '<input class="inp" id="woAmt" type="number" step="0.01" min="0" max="' + open + '" value="' + open + '">' +
+        '<span class="adv-hint">默认全额。对方后来还了一部分、只坏一半，就把这里改小。</span>' +
+        '</div>' +
+        '<div class="adv-row">' +
+        '<label class="adv-lb">原因</label>' +
+        '<select class="inp" id="woWhy">' + reasons.map(function (x, i) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('') + '</select>' +
+        '</div>' +
+        '<div class="adv-row">' +
+        '<label class="adv-lb">核销日期</label>' +
+        '<input class="inp" id="woDate" type="date" value="' + today + '">' +
+        '</div>' +
+        '<p class="adv-note">核销<b>不动现金</b>、不生成' + (isPay ? '付款' : '收款') + '单，所以资金台账不会被凭空改动；' +
+        '这笔金额会进利润表的「营业外' + (isPay ? '收入' : '支出') + '」，同时从逾期清单里消失。' +
+        '记错了按 Ctrl+Z 撤销。</p>',
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="woOk">确认核销</button>'
+    });
+    mask.querySelector('#woOk').addEventListener('click', function () {
+      var amt = +mask.querySelector('#woAmt').value || 0;
+      var why = mask.querySelector('#woWhy').value;
+      var d = mask.querySelector('#woDate').value;
+      var r = FB.writeOff(kind, id, amt, why, d);
+      if (!r.ok) { toast(r.msg, 'err'); return; }
+      closeModal(mask);
+      render();
+      toast('已核销 ' + moneyFmt(r.amount) + '，这张单还剩 ' + moneyFmt(r.left), 'ok');
+    });
+  }
+
+  function openWriteOffBook(kind) {
+    var isPay = kind === 'payable';
+    var all = FB.writeOffBook(kind, '');
+    var cur = FB.writeOffBook(kind, ST.month);
+    var tot = 0, curTot = 0;
+    all.forEach(function (x) { tot += x.amount; });
+    cur.forEach(function (x) { curTot += x.amount; });
+    var body =
+      '<div class="rpt-cash rpt-cash-3">' +
+      '<div class="rc-cell"><span>累计核销</span><b>' + moneyFmt(tot) + '</b></div>' +
+      '<div class="rc-cell"><span>' + U.mLabel(ST.month) + '核销</span><b>' + moneyFmt(curTot) + '</b></div>' +
+      '<div class="rc-cell"><span>笔数</span><b>' + all.length + '</b></div>' +
+      '</div>' +
+      (all.length
+        ? '<div class="preview-table wo-scroll"><table class="data compact"><thead><tr><th>核销日期</th><th>' + (isPay ? '供应商' : '客户') +
+          '</th><th>单据</th><th class="num">核销金额</th><th>原因</th><th>操作</th></tr></thead><tbody>' +
+          all.map(function (x) {
+            return '<tr><td>' + esc(x.date || '') + '</td><td>' + esc(x.party) + '</td><td>' + esc(x.title || '') +
+              '</td><td class="num">' + moneyFmt(x.amount) + '</td><td>' + esc(x.reason || '') + '</td>' +
+              '<td><button class="btn ghost sm" data-woundo="' + esc(x.recId) + '" data-idx="' + esc(String(x.id).split('#')[1]) + '">撤销这笔</button></td></tr>';
+          }).join('') + '</tbody></table></div>'
+        : '<p class="me-hint">还没有核销过' + (isPay ? '应付' : '应收') + '。' +
+          '在' + (isPay ? '应付' : '应收') + '列表里点行尾的「✕」图标，就能把这笔收不回来/不用付的钱划掉。</p>') +
+      '<p class="adv-note">核销记录是从单据上的「核销明细」读出来的，删单据时一起消失，不会残留。' +
+      '撤销单笔核销会把未结余额还回去；整单撤销用 Ctrl+Z。</p>';
+    var mask = modal({
+      eyebrow: '台账',
+      title: (isPay ? '债务豁免台账' : '坏账核销台账'),
+      sub: '收不回来的钱划掉，不动现金，进营业外' + (isPay ? '收入' : '支出'),
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-woundo]'), function (b) {
+      b.addEventListener('click', function () {
+        if (!window.confirm('撤销这笔核销？未结余额会还回去，营业外' + (isPay ? '收入' : '支出') + '也会跟着减少。')) return;
+        var okd = FB.undoWriteOff(kind, b.getAttribute('data-woundo'), +b.getAttribute('data-idx'));
+        if (!okd) { toast('撤销失败，刷新一下再试', 'err'); return; }
+        closeModal(mask);
+        render();
+        openWriteOffBook(kind);
+      });
+    });
+  }
+
+  /* ================= v43-3 借支与报销 ================= */
+  function openAdvance() {
+    var adv = FB.staffAdvance('');
+    var staff = FB.partyBook().map(function (x) { return x.name; });
+    adv.list.forEach(function (x) { if (staff.indexOf(x.name) < 0) staff.push(x.name); });
+    var today = new Date().toISOString().slice(0, 10);
+    var body =
+      '<div class="adv-form">' +
+      '<div class="adv-row"><label class="adv-lb">借给谁</label><input class="inp" id="advWho" list="advStaff" placeholder="员工姓名"><datalist id="advStaff">' +
+      staff.map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('') + '</datalist></div>' +
+      '<div class="adv-row"><label class="adv-lb">借出金额</label><input class="inp" id="advAmt" type="number" step="0.01" placeholder="0.00">' +
+      '<span class="adv-hint">借出去只动现金，不进费用 —— 等报销时才按实际花的进损益。</span></div>' +
+      '<div class="adv-row"><label class="adv-lb">借出日期</label><input class="inp" id="advDate" type="date" value="' + today + '">' +
+      '<input class="inp adv-note-inp" id="advNote" placeholder="备注（可空）"></div>' +
+      '<div class="adv-row"><label class="adv-lb"></label><button class="btn primary sm" id="advGo">借出这一笔</button></div>' +
+      '</div>' +
+      '<div class="adv-sum">' +
+      '<span>未还合计 <b>' + moneyFmt(adv.left) + '</b></span>' +
+      '<span>累计借出 ' + moneyFmt(adv.loan) + '</span>' +
+      '<span>已报销冲抵 ' + moneyFmt(adv.used) + '</span>' +
+      '</div>' +
+      (adv.list.length
+        ? '<div class="preview-table adv-scroll"><table class="data compact"><thead><tr><th>员工</th><th class="num">累计借出</th>' +
+          '<th class="num">已冲抵</th><th class="num">未还</th><th>最近</th><th>操作</th></tr></thead><tbody>' +
+          adv.list.map(function (x) {
+            return '<tr><td>' + esc(x.name) + '</td><td class="num">' + moneyFmt(x.loan) + '</td><td class="num">' + moneyFmt(x.used) +
+              '</td><td class="num' + (x.left > 0.005 ? ' neg' : '') + '">' + moneyFmt(x.left) + '</td><td>' + esc(x.last || '') + '</td>' +
+              '<td><button class="btn ghost sm" data-settle="' + esc(x.name) + '">报销冲抵</button></td></tr>';
+          }).join('') + '</tbody></table></div>'
+        : '<p class="me-hint">还没有借支。员工出差借 3000、买料先垫 500，都在上面记一笔，' +
+          '报销的时候点「报销冲抵」，钱就不会被算两遍。</p>') +
+      '<p class="adv-note">借支单的金额 = 借出去多少，现金流出，<b>不进费用</b>；' +
+      '报销时填报销金额和冲抵额，只把「报销金额 − 冲抵额」付给员工，费用按报销金额全额进损益。' +
+      '这样既不会重复付钱，也不会让费用凭空少一块。</p>';
+
+    var mask = modal({
+      eyebrow: '费用报销 · 借支',
+      title: '借支与报销冲抵',
+      sub: '先借出去，报销时冲掉 —— 员工欠公司多少钱，一眼看到',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+
+    mask.querySelector('#advGo').addEventListener('click', function () {
+      var who = mask.querySelector('#advWho').value;
+      var amt = +mask.querySelector('#advAmt').value || 0;
+      var d = mask.querySelector('#advDate').value;
+      var note = mask.querySelector('#advNote').value;
+      var r = FB.addAdvance(who, amt, d, note);
+      if (!r.ok) { toast(r.msg, 'err'); return; }
+      closeModal(mask); render();
+      toast('已借给 ' + who + ' ' + moneyFmt(amt) + '，未还 ' + moneyFmt(r.left), 'ok');
+      openAdvance();
+    });
+
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-settle]'), function (b) {
+      b.addEventListener('click', function () { openAdvanceSettle(b.getAttribute('data-settle')); });
+    });
+  }
+
+  function openAdvanceSettle(name) {
+    var x = FB.staffAdvanceOf(name, '');
+    var left = Math.max(0, Math.round((+x.left || 0) * 100) / 100);
+    var items = ['销售费用', '管理费用', '研发费用', '财务费用', '营业外支出'];
+    var today = new Date().toISOString().slice(0, 10);
+    var mask = modal({
+      eyebrow: '费用报销',
+      title: '报销冲抵：' + name,
+      sub: '当前未还 ' + moneyFmt(left),
+      body:
+        '<div class="adv-row"><label class="adv-lb">报销金额</label><input class="inp" id="stAmt" type="number" step="0.01" placeholder="实际花了多少">' +
+        '<span class="adv-hint">这笔全额进本月费用。</span></div>' +
+        '<div class="adv-row"><label class="adv-lb">冲抵借支</label><input class="inp" id="stOff" type="number" step="0.01" value="' + Math.min(left, 0) + '">' +
+        '<span class="adv-hint">最多冲 ' + moneyFmt(left) + '，不超过报销金额；剩下的实付给员工。</span></div>' +
+        '<div class="adv-row"><label class="adv-lb">费用分类</label><select class="inp" id="stCat">' +
+        items.map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + '</option>'; }).join('') + '</select></div>' +
+        '<div class="adv-row"><label class="adv-lb">报销日期</label><input class="inp" id="stDate" type="date" value="' + today + '">' +
+        '<input class="inp adv-note-inp" id="stTitle" placeholder="事项（可空）"></div>' +
+        '<p class="adv-note">实付给员工 = 报销金额 − 冲抵借支。冲抵部分不再产生现金流出，否则这笔钱会被付两次。</p>',
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="stOk">记报销</button>'
+    });
+    var amtEl = mask.querySelector('#stAmt'), offEl = mask.querySelector('#stOff');
+    amtEl.addEventListener('input', function () {
+      var a = +amtEl.value || 0;
+      offEl.value = Math.round(Math.min(left, a > 0 ? a : 0) * 100) / 100;
+    });
+    mask.querySelector('#stOk').addEventListener('click', function () {
+      var amt = Math.round((+amtEl.value || 0) * 100) / 100;
+      var off = Math.round((+offEl.value || 0) * 100) / 100;
+      if (!(amt > 0)) { toast('报销金额要大于 0', 'err'); return; }
+      if (off < 0) { toast('冲抵不能是负数', 'err'); return; }
+      if (off > amt + 0.005) { toast('冲抵不能大于报销金额', 'err'); return; }
+      if (off > left + 0.005) { toast('冲抵不能超过未还借支 ' + moneyFmt(left), 'err'); return; }
+      var d = mask.querySelector('#stDate').value;
+      var cat = mask.querySelector('#stCat').value;
+      var title = mask.querySelector('#stTitle').value || ('报销 · ' + name);
+      var rec = FB.addRecord('expense', {
+        date: d, title: title, party: name, applicant: name, budgetItem: cat,
+        amount: amt, offset: off, actualOut: Math.round((amt - off) * 100) / 100,
+        status: '已完成'
+      });
+      if (!rec) { toast('没记上（账期可能已关）', 'err'); return; }
+      closeModal(mask); render();
+      toast('已记报销 ' + moneyFmt(amt) + '，冲抵借支 ' + moneyFmt(off) + '，实付 ' + moneyFmt(amt - off), 'ok');
+      openAdvance();
+    });
+  }
+
+  /* ================= v43-4 押金与待摊 ================= */
+  function openPrepaid() {
+    var pp = FB.prepaidSplit(ST.month);
+    var today = new Date().toISOString().slice(0, 10);
+    var items = ['管理费用', '销售费用', '研发费用', '财务费用'];
+    var body =
+      '<div class="adv-form">' +
+      '<div class="adv-row"><label class="adv-lb">事项</label><input class="inp" id="ppTitle" placeholder="例：2026 年下半年房租 / 厂房押金"></div>' +
+      '<div class="adv-row"><label class="adv-lb">金额</label><input class="inp" id="ppAmt" type="number" step="0.01" placeholder="0.00">' +
+      '<input class="inp" id="ppDate" type="date" value="' + today + '"></div>' +
+      '<div class="adv-row"><label class="adv-lb">摊销月数</label><input class="inp" id="ppMonths" type="number" min="0" step="1" value="0">' +
+      '<span class="adv-hint"><b>0</b> = 押金（不摊，挂资产）；<b>1</b> = 当月全进费用；<b>6</b> = 摊 6 个月。</span></div>' +
+      '<div class="adv-row"><label class="adv-lb">费用分类</label><select class="inp" id="ppCat">' +
+      items.map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + '</option>'; }).join('') + '</select>' +
+      '<button class="btn primary sm" id="ppGo">记这一笔</button></div>' +
+      '</div>' +
+      '<div class="adv-sum">' +
+      '<span>押金余额 <b>' + moneyFmt(pp.deposit) + '</b></span>' +
+      '<span>还没摊完 <b>' + moneyFmt(pp.amort) + '</b></span>' +
+      '<span>合计挂账 ' + moneyFmt(pp.total) + '</span>' +
+      '</div>' +
+      (pp.list.length
+        ? '<div class="preview-table adv-scroll"><table class="data compact"><thead><tr><th>事项</th><th>类别</th><th class="num">金额</th>' +
+          '<th class="num">已摊</th><th class="num">剩余</th><th>月数</th><th>起始</th><th>操作</th></tr></thead><tbody>' +
+          pp.list.map(function (x) {
+            return '<tr><td>' + esc(x.title || '') + '</td><td>' + (x.kind === 'deposit' ? '押金' : '待摊') +
+              '</td><td class="num">' + moneyFmt(x.amount) + '</td><td class="num">' + moneyFmt(x.used) +
+              '</td><td class="num">' + moneyFmt(x.left) + '</td><td>' + (x.months || '—') + '</td><td>' + esc(x.start) + '</td>' +
+              '<td><button class="btn ghost sm" data-pponce="' + esc(x.id) + '">' + (x.kind === 'deposit' ? '按费用' : '改一次性') + '</button></td></tr>';
+          }).join('') + '</tbody></table></div>'
+        : '<p class="me-hint">还没有押金或待摊。付了整年房租、买了半年保险、交了几万押金，都在上面记一笔，' +
+          '就不会把一年的钱全压在付钱那个月。</p>') +
+      '<p class="adv-note">押金挂在「其他应收款」，退租时整笔收回、不进费用；待摊按月平均进费用，尾差记在最后一期、摊完为止。' +
+      '两者都会出现在资产负债表上，所以「资产 = 负债 + 权益」不会因为预付而失衡。' +
+      '这个月还没摊完的余额，就是上面「还没摊完」那个数。</p>';
+
+    var mask = modal({
+      eyebrow: '费用报销 · 待摊',
+      title: '押金与待摊',
+      sub: '整年房租、半年保险、押金 —— 别把一年的钱全压在一个月',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+
+    mask.querySelector('#ppGo').addEventListener('click', function () {
+      var title = mask.querySelector('#ppTitle').value.trim();
+      var amt = Math.round((+mask.querySelector('#ppAmt').value || 0) * 100) / 100;
+      var d = mask.querySelector('#ppDate').value;
+      var n = Math.floor(+mask.querySelector('#ppMonths').value || 0);
+      var cat = mask.querySelector('#ppCat').value;
+      if (!title) { toast('写个事项名，方便以后找', 'err'); return; }
+      if (!(amt > 0)) { toast('金额要大于 0', 'err'); return; }
+      if (n < 0) { toast('摊销月数不能是负数', 'err'); return; }
+      if (n === 1) n = 1;
+      var rec = FB.addRecord('expense', {
+        date: d, title: title, party: '', dim: '', budgetItem: cat,
+        amount: amt, actualOut: amt, amortMonths: n, status: '已完成'
+      });
+      if (!rec) { toast('没记上（账期可能已关）', 'err'); return; }
+      closeModal(mask); render();
+      toast(n === 0 ? ('已记押金 ' + moneyFmt(amt) + '（挂账，不进费用）')
+        : (n === 1 ? ('已记费用 ' + moneyFmt(amt))
+          : ('已记待摊 ' + moneyFmt(amt) + '，每月 ' + moneyFmt(amt / n) + '，共 ' + n + ' 个月')), 'ok');
+      openPrepaid();
+    });
+
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-pponce]'), function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-pponce');
+        if (!window.confirm('改成当月一次性进费用？未摊完的部分会全部落到这个月开始的那笔费用上。')) return;
+        FB.updateRecord('expense', id, { amortMonths: 1 });
+        closeModal(mask); render();
+        toast('已改成一次性费用', 'ok');
+        openPrepaid();
+      });
     });
   }
 
@@ -5456,6 +5754,7 @@
       '<div class="rc-cell"><span>本期' + (isPay ? '实付' : '实收') + '</span><b>' + moneyFmt(r.cashTotal) + '</b></div>' +
       '<div class="rc-cell"><span>未' + (isPay ? '付' : '收') + '差额</span><b>' + moneyFmt(r.gap) + '</b></div>' +
       '<div class="rc-cell"><span>单据 / 回款</span><b>' + r.ar + ' / ' + r.cash + '</b></div>' +
+      (r.skipped ? '<div class="rc-cell"><span>没填金额（已跳过）</span><b>' + r.skipped + ' 行</b></div>' : '') +
       '</div>' +
       (det.length
         ? '<div class="rc-scroll"><table class="data mini"><thead><tr><th>#</th><th>' + (isPay ? '供应商' : '客户') +
@@ -7630,20 +7929,32 @@
       mask.querySelector('#arapFile').click();
     });
 
+    // v43：模板改成「名字预填好、你只填金额」。
+    // 以前模板里放的是两行带数字的示例（示例客户A 10000/8000）—— 那不是提示，是真实数据：
+    // 谁忘了删这两行，导进去就凭空多出「示例客户A 应收 ¥10,000」。现在示例说明挪到「填写说明」页，
+    // 数据页只预填账套里已有的往来单位名（按累计金额倒序），金额全留空，空行导入时直接跳过。
     mask.querySelector('#arapMtpl').addEventListener('click', function () {
-      var aoa = [
-        [who, '本期' + (isPay ? '应付' : '应收'), '本期' + (isPay ? '实付' : '实收'), '业务日期', '约定' + (isPay ? '付款' : '回款') + '日', '备注'],
-        ['示例' + who + 'A', 10000, 8000, ST.month + '-05', ST.month + '-31', '本月对账 10000，实' + (isPay ? '付' : '收') + ' 8000'],
-        ['示例' + who + 'B', 25000, 25000, ST.month + '-10', '', '款已收齐']
-      ];
-      saveTemplate((isPay ? '应付' : '应收') + '月度对账模板.xlsx', '月度对账', aoa, [18, 14, 14, 12, 14, 30], [
-        '一行填一个' + who + '，' + who + '名称要和系统里完全一致（这是匹配键）。',
-        '「本期' + (isPay ? '应付' : '应收') + '」填会计对账单上的本期对账金额，会生成一张' + (isPay ? '应付' : '应收') + '单据；',
-        '「本期' + (isPay ? '实付' : '实收') + '」填银行实际' + (isPay ? '付出' : '到账') + '的金额，会自动冲销该' + who + '最早的未' + (isPay ? '付' : '收') + '单据；',
-        '两个数不一样很正常：差额就是还没' + (isPay ? '付' : '收') + '的钱，会留在余额里，账龄照样算。',
-        '「业务日期」留空默认取本月 28 日；「约定' + (isPay ? '付款' : '回款') + '日」留空则按单据日期算账龄。'
+      var parties = [];
+      try { parties = FB.partyBook().map(function (x) { return x.name; }); } catch (e) { parties = []; }
+      var aoa = [[who, '本期' + (isPay ? '应付' : '应收'), '本期' + (isPay ? '实付' : '实收'), '业务日期', '约定' + (isPay ? '付款' : '回款') + '日', '备注']];
+      parties.forEach(function (n) { aoa.push([n, '', '', '', '', '']); });
+      for (var i = 0; i < 5; i++) aoa.push(['', '', '', '', '', '']);
+      saveTemplate((isPay ? '应付' : '应收') + '月度对账模板.xlsx', '月度对账', aoa, [26, 14, 14, 14, 14, 30], [
+        '月度对账模板 · 填写说明',
+        '',
+        '1. 数据页的「' + who + '」已经按你账套里的往来单位预填好了（按累计金额从大到小），你只填金额。',
+        '2. 没填金额的行会自己跳过，不报错、不产生单据 —— 所以整张表只填你这次对过账的那几家就行。',
+        '3. 下面还留了 5 行空白，碰到账套里没有的新' + who + '，直接在空白行写名字。',
+        '4. 「' + who + '」名称要和系统里完全一致（这是匹配键）—— 写错会当成一家新' + who + '，对不上原来的欠款。',
+        '5. 「本期' + (isPay ? '应付' : '应收') + '」填对方对账单上的本期金额，会生成一张' + (isPay ? '应付' : '应收') + '单据；',
+        '6. 「本期' + (isPay ? '实付' : '实收') + '」填银行实际' + (isPay ? '付出' : '到账') + '的钱，会自动冲销这家最早的未' + (isPay ? '付' : '收') + '单据；',
+        '7. 两个数不一样很正常：差额就是还没' + (isPay ? '付' : '收') + '的钱，留在余额里，账龄照样算。',
+        '8. 「业务日期」可以写 2026-08-05、2026/8/5、20260805，也可以只写 2026-08（记到 8 月 28 日），留空默认本月 28 日。',
+        '9. 「约定' + (isPay ? '付款' : '回款') + '日」留空则按单据日期算账龄。',
+        '',
+        '⚠ 同一家、同一个月，别既逐笔开单又填这张对账 —— 应收会算两遍。已经逐笔开过单的月份，这一行留空。'
       ]);
-      toast('月度对账模板已下载');
+      toast('月度对账模板已下载（' + parties.length + ' 个' + who + '名字已预填）');
     });
 
     mask.querySelector('#arapMimport').addEventListener('click', function () {
@@ -7658,7 +7969,8 @@
         return;
       }
       closeModal(mask); render();
-      toast('月度对账已导入：' + r.lines + ' 行，实' + (isPay ? '付' : '收') + ' ' + moneyFmt(r.cashTotal));
+      toast('月度对账已导入：' + r.lines + ' 行，实' + (isPay ? '付' : '收') + ' ' + moneyFmt(r.cashTotal) +
+        (r.skipped ? '；' + r.skipped + ' 行没填金额，已跳过' : ''));
       openReconResult(kind, r);
     }
     mask.querySelector('#arapMpaste').addEventListener('click', function () {
@@ -8185,6 +8497,10 @@
       case 'payplan': openPayPlan(); break;
       case 'collectcal': openCollectCal(); break;
       case 'netpos': openNetPosition(); break;
+      case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
+      case 'writeoff': openWriteOff(ST.mod, t.getAttribute('data-id')); break;
+      case 'advance': openAdvance(); break;
+      case 'prepaid': openPrepaid(); break;
       case 'shareholder': openShareholder(); break;
       case 'selAllFiltered': selAllFiltered(); break;
       case 'dup': duplicateSaved(t.getAttribute('data-id')); break;

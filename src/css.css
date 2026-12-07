@@ -2161,3 +2161,26 @@ table.rpt.bv-tbl td:nth-child(11) { max-width: none; }
 
 tr.pf-row{cursor:pointer}
 tr.pf-row:hover td{background:rgba(31,56,100,.05)}
+
+/* ================= v43：核销 / 借支 / 押金待摊 ================= */
+.wo-top{display:flex;flex-wrap:wrap;gap:14px;padding:10px 12px;margin-bottom:12px;background:#f6f8fb;border-radius:10px;font-size:13px;color:var(--ink-2)}
+.wo-top b{color:var(--ink-1);font-size:15px}
+.wo-scroll{max-height:46vh;overflow:auto}
+.adv-form{display:flex;flex-direction:column;gap:8px;padding:12px;background:#f8fafc;border-radius:10px;margin-bottom:12px}
+.adv-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.adv-lb{flex:0 0 68px;font-size:12.5px;color:var(--ink-3);text-align:right}
+.adv-row .inp{flex:0 0 auto;min-width:120px}
+.adv-note-inp{flex:1 1 140px!important;min-width:0!important}
+.adv-hint{font-size:11.5px;color:var(--ink-3);flex:1 1 160px;min-width:0}
+.adv-hint b{color:var(--ink-1)}
+.adv-note{margin:10px 0 0;padding:9px 12px;background:rgba(201,162,39,.10);border-radius:8px;font-size:12px;line-height:1.7;color:#6b5313}
+.adv-note b{color:#4a3808}
+.adv-sum{display:flex;flex-wrap:wrap;gap:16px;padding:9px 12px;margin-bottom:10px;font-size:12.5px;color:var(--ink-3);border-bottom:1px solid var(--line)}
+.adv-sum b{color:var(--ink-1);font-size:14px}
+.adv-scroll{max-height:42vh;overflow:auto}
+.adv-scroll td.num.neg{color:#C0392B;font-weight:600}
+@media (max-width:760px){
+  .adv-lb{flex:1 1 100%;text-align:left}
+  .adv-row .inp{flex:1 1 100%}
+  .adv-form{padding:10px}
+}

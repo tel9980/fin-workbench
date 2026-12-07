@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 42', await page.evaluate(() => window.FB && FB.version === 42));
+    ok('版本号 43', await page.evaluate(() => window.FB && FB.version === 43));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -1863,6 +1863,247 @@ function loadPlaywright() {
   ok('v42 点客户行打开档案', v42g.title.length > 0 && v42g.tags === 3, JSON.stringify(v42g));
   ok('v42 客户档案有最近交易', v42g.recent >= 1, String(v42g.recent));
   ok('v42 客户档案没有报错条', v42g.crash === false);
+
+  // ---- 19g. v43 核销 / 借支 / 押金与待摊 ----
+  console.log('\n— 19g. v43 核销 / 借支 / 押金与待摊');
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    // 应收演示数据只在某个月里，先把统计月份拨到「第一张还没收齐的单子所在的月」，
+    // 否则列表是空的、行内按钮自然找不到（这一条踩过一次）
+    // 前面的步骤用 initBook 把默认账套换成了空账套（演示数据已经没了），
+    // 这里自建一套受控账套，造一张 5 万的应收来测核销 —— 不依赖演示数据。
+    window.FB.initBook({ mode: 'blank', start: '2026-01', name: 'e2e v43' });
+    window.FB.addRecord('receivable', { date: '2026-03-05', title: 'E2E 核销测试', customer: 'E2E客户', amount: 50000, dueDate: '2026-03-31' });
+    window.FBApp.state.month = '2026-03';
+    window.FBApp.go('receivable');
+  });
+  await page.waitForTimeout(900);
+  const v43a = await page.evaluate(() => {
+    const btns = document.querySelectorAll('.row-actions [data-act="writeoff"]');
+    const b = btns[0];
+    const row = b ? b.closest('tr') : null;
+    const id = b ? b.getAttribute('data-id') : '';
+    const rec = window.FB.records('receivable').filter((r) => r.id === id)[0] || {};
+    return {
+      n: btns.length, id,
+      open: rec.openAmt == null ? rec.amount : rec.openAmt,
+      hasBarBtn: !!document.querySelector('#toolbar [data-act="wobook"]'),
+      diag: JSON.stringify({
+        book: (window.FB.books().filter((x) => x.current)[0] || {}).name,
+        month: window.FBApp.state.month, rows: document.querySelectorAll('tbody tr[data-id]').length,
+        recs: window.FB.records('receivable').length
+      })
+    };
+  });
+  ok('v43 应收行尾有核销按钮', v43a.n > 0, String(v43a.n) + ' ' + v43a.diag);
+  ok('v43 应收工具栏有坏账核销台账', v43a.hasBarBtn);
+
+  // 点核销 → 弹窗 → 填 1000 → 确认
+  await page.evaluate(() => { document.querySelector('.row-actions [data-act="writeoff"]').click(); });
+  await page.waitForTimeout(500);
+  const v43b = await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.modal')].pop();
+    const amt = m ? m.querySelector('#woAmt') : null;
+    const why = m ? m.querySelector('#woWhy') : null;
+    return {
+      has: !!m,
+      title: m ? m.querySelector('h3').textContent.replace(/\s+/g, '') : '',
+      amt: amt ? amt.value : '',
+      opts: why ? why.options.length : 0,
+      note: m ? (m.querySelector('.adv-note') || { textContent: '' }).textContent.replace(/\s+/g, '') : ''
+    };
+  });
+  ok('v43 核销弹窗打开', v43b.has);
+  ok('v43 核销弹窗标题', v43b.title.indexOf('收不回来') >= 0 || v43b.title.indexOf('不用付') >= 0, v43b.title);
+  ok('v43 核销金额默认全额', +v43b.amt > 0, v43b.amt);
+  ok('v43 核销原因有选项', v43b.opts >= 4, String(v43b.opts));
+  ok('v43 核销说明写清不动现金', v43b.note.indexOf('不动现金') >= 0, v43b.note.slice(0, 40));
+
+  await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.modal')].pop();
+    m.querySelector('#woAmt').value = '1000';
+    m.querySelector('#woOk').click();
+  });
+  await page.waitForTimeout(900);
+  const v43c = await page.evaluate((id) => {
+    const rec = window.FB.records('receivable').filter((r) => r.id === id)[0] || {};
+    return {
+      open: rec.openAmt, off: rec.writtenOff || 0,
+      logs: (rec.writeOffLog || []).length,
+      modals: document.querySelectorAll('.modal').length,
+      book: window.FB.writeOffBook('receivable', '').length
+    };
+  }, v43a.id);
+  ok('v43 核销后未结余额减 1000', Math.abs(v43c.open - (v43a.open - 1000)) < 0.02, v43c.open + ' / 原 ' + v43a.open);
+  ok('v43 核销金额记账', v43c.off === 1000, String(v43c.off));
+  ok('v43 核销明细留痕', v43c.logs === 1, String(v43c.logs));
+  ok('v43 核销台账读得到', v43c.book === 1, String(v43c.book));
+  ok('v43 核销后弹窗关闭', v43c.modals === 0, String(v43c.modals));
+
+  // 台账弹窗
+  await page.evaluate(() => { document.querySelector('#toolbar [data-act="wobook"]').click(); });
+  await page.waitForTimeout(600);
+  const v43d = await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.modal')].pop();
+    return {
+      has: !!m,
+      rows: m ? m.querySelectorAll('tbody tr').length : 0,
+      hasUndo: m ? !!m.querySelector('[data-woundo]') : false,
+      sum: m ? m.querySelector('.rpt-cash').innerText.replace(/\s+/g, ' ') : ''
+    };
+  });
+  ok('v43 核销台账弹窗打开', v43d.has);
+  ok('v43 台账有一行', v43d.rows === 1, String(v43d.rows));
+  ok('v43 台账每行可撤销', v43d.hasUndo);
+  ok('v43 台账汇总含累计核销', v43d.sum.indexOf('累计核销') >= 0, v43d.sum.slice(0, 40));
+  await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+
+  // ---- 借支与报销 ----
+  await page.evaluate(() => { window.FBApp.go('expense'); });
+  await page.waitForTimeout(700);
+  const v43e = await page.evaluate(() => ({
+    adv: !!document.querySelector('#toolbar [data-act="advance"]'),
+    pp: !!document.querySelector('#toolbar [data-act="prepaid"]')
+  }));
+  ok('v43 费用工具栏有借支与报销', v43e.adv);
+  ok('v43 费用工具栏有押金与待摊', v43e.pp);
+
+  await page.evaluate(() => { document.querySelector('#toolbar [data-act="advance"]').click(); });
+  await page.waitForTimeout(600);
+  const v43f = await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.modal')].pop();
+    return {
+      has: !!m,
+      who: !!m.querySelector('#advWho'),
+      datalist: m.querySelectorAll('#advStaff option').length,
+      note: m ? (m.querySelector('.adv-note') || { textContent: '' }).textContent.replace(/\s+/g, '') : ''
+    };
+  });
+  ok('v43 借支弹窗打开', v43f.has && v43f.who);
+  ok('v43 借支弹窗说明写清不进费用', v43f.note.indexOf('不进费用') >= 0, v43f.note.slice(0, 40));
+
+  const v43g = await page.evaluate(() => {
+    const before = window.FB.expenseMonthTotal(window.FBApp.state.month);
+    const m = [...document.querySelectorAll('.modal')].pop();
+    m.querySelector('#advWho').value = 'E2E借支员工';
+    m.querySelector('#advAmt').value = '3000';
+    m.querySelector('#advDate').value = '2026-03-10';
+    m.querySelector('#advDate').dispatchEvent(new Event('change', { bubbles: true }));
+    m.querySelector('#advGo').click();
+    return { before };
+  });
+  await page.waitForTimeout(900);
+  const v43h = await page.evaluate((before) => {
+    const adv = window.FB.staffAdvanceOf('E2E借支员工', '');
+    return {
+      left: adv.left,
+      cnt: window.FB.staffAdvance('').count,
+      after: window.FB.expenseMonthTotal(window.FBApp.state.month),
+      before,
+      rows: document.querySelectorAll('.modal tbody tr').length
+    };
+  }, v43g.before);
+  ok('v43 借支记上 3000', v43h.left === 3000, String(v43h.left));
+  ok('v43 借支不进本月费用', Math.abs(v43h.after - v43h.before) < 0.02, v43h.after + ' / ' + v43h.before);
+  ok('v43 借支台账有行', v43h.rows >= 1, String(v43h.rows));
+  ok('v43 借支台账有人', v43h.cnt >= 1, String(v43h.cnt));
+
+  // 报销冲抵
+  await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.modal')].pop();
+    const b = m ? m.querySelector('[data-settle="E2E借支员工"]') : null;
+    window.__stBtn = b ? 1 : 0;
+    window.__stModals = document.querySelectorAll('.modal').length;
+    if (b) b.click();
+  });
+  await page.waitForTimeout(600);
+  const v43i = await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.modal')].pop();
+    const amt = m ? m.querySelector('#stAmt') : null;
+    if (!amt) return { has: false, off: '', btn: window.__stBtn, modals: document.querySelectorAll('.modal').length };
+    if (amt) {
+      amt.value = '2000';
+      amt.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    return {
+      has: !!(m && m.querySelector('#stOff')),
+      off: m && m.querySelector('#stOff') ? m.querySelector('#stOff').value : ''
+    };
+  });
+  ok('v43 报销冲抵弹窗打开', v43i.has, 'btn=' + v43i.btn + ' modals=' + v43i.modals);
+  ok('v43 报销金额联动冲抵', String(v43i.off) === '2000', String(v43i.off));
+  await page.evaluate(() => { document.querySelector('.modal #stOk').click(); });
+  await page.waitForTimeout(900);
+  const v43j = await page.evaluate(() => ({
+    left: window.FB.staffAdvanceOf('E2E借支员工', '').left,
+    used: window.FB.staffAdvanceOf('E2E借支员工', '').used
+  }));
+  ok('v43 报销冲抵后未还 1000', v43j.left === 1000, String(v43j.left));
+  ok('v43 已冲抵 2000', v43j.used === 2000, String(v43j.used));
+  await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+
+  // ---- 押金与待摊 ----
+  await page.evaluate(() => { document.querySelector('#toolbar [data-act="prepaid"]').click(); });
+  await page.waitForTimeout(600);
+  const v43k = await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.modal')].pop();
+    return { has: !!(m && m.querySelector('#ppMonths')), note: m ? (m.querySelector('.adv-note') || { textContent: '' }).textContent.replace(/\s+/g, '') : '' };
+  });
+  ok('v43 押金待摊弹窗打开', v43k.has);
+  ok('v43 待摊说明写清押金不摊', v43k.note.indexOf('押金') >= 0, v43k.note.slice(0, 40));
+
+  await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.modal')].pop();
+    m.querySelector('#ppTitle').value = 'E2E 半年房租';
+    m.querySelector('#ppAmt').value = '36000';
+    m.querySelector('#ppDate').value = '2026-03-01';
+    m.querySelector('#ppMonths').value = '6';
+    m.querySelector('#ppGo').click();
+  });
+  await page.waitForTimeout(900);
+  const v43l = await page.evaluate(() => {
+    const pp = window.FB.prepaidSplit(window.FBApp.state.month);
+    return {
+      left: pp.amort, deposit: pp.deposit, rows: document.querySelectorAll('.modal tbody tr').length,
+      share: window.FB.amortPlan(36000, 6)[0]
+    };
+  });
+  // 起始月本身就摊一期（和单测 36000/3 从 4 月起、4 月末余 24000 同一口径），所以 6 期首月后余 30000
+  ok('v43 待摊余额 = 30000（首月已摊 6000）', v43l.left === 30000, String(v43l.left));
+  ok('v43 每期 6000', v43l.share === 6000, String(v43l.share));
+  ok('v43 待摊台账有行', v43l.rows >= 1, String(v43l.rows));
+  await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+
+  // 押金
+  await page.evaluate(() => { document.querySelector('#toolbar [data-act="prepaid"]').click(); });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.modal')].pop();
+    m.querySelector('#ppTitle').value = 'E2E 厂房押金';
+    m.querySelector('#ppAmt').value = '20000';
+    m.querySelector('#ppDate').value = '2026-03-01';
+    m.querySelector('#ppMonths').value = '0';
+    m.querySelector('#ppGo').click();
+  });
+  await page.waitForTimeout(900);
+  const v43m = await page.evaluate(() => {
+    const pp = window.FB.prepaidSplit(window.FBApp.state.month);
+    const bs = window.FB.balanceSheet(window.FBApp.state.month);
+    const dep = bs.assets.filter((x) => x.label.indexOf('押金') >= 0)[0] || {};
+    return { deposit: pp.deposit, bsDep: dep.value };
+  });
+  ok('v43 押金余额 20000', v43m.deposit === 20000, String(v43m.deposit));
+  ok('v43 押金进资产负债表', v43m.bsDep === 20000, String(v43m.bsDep));
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+
+  const v43n = await page.evaluate(() => ({
+    modal: document.querySelectorAll('.modal').length,
+    ver: window.FB.version
+  }));
+  ok('v43 弹窗都关掉了', v43n.modal === 0, String(v43n.modal));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

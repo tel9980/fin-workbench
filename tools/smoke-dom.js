@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 42', /VERSION\s*=\s*42\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 43', /VERSION\s*=\s*43\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -425,6 +425,28 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v42 · 迁移块在 41 之后', html.indexOf('if (from < 41)') < html.indexOf('if (from < 42)'));
   ok('v42 · v39 迁移块已闭合（回归）', /d\.version = 39;\s*\n\s*\}\s*\n\s*if \(from < 40\)/.test(html));
   ok('v42 · materials 补空回到 v31 块', /if \(!Array\.isArray\(d\.materials\)\) d\.materials = \[\];\s*\n\s*d\.version = 31;/.test(html));
+
+  /* ---------- v43：核销 / 借支 / 押金与待摊 / 对账模板预填 ---------- */
+  ok('v43 · 核销函数', /function writeOff\(kind, id, amount, reason, dateStr\)/.test(html));
+  ok('v43 · 核销台账', /function writeOffBook\(kind, month\)/.test(html));
+  ok('v43 · 核销进营业外', /var wo = writeOffSplit\(month\);/.test(html) && /wo\.loss/.test(html) && /wo\.gain/.test(html));
+  ok('v43 · 已核销状态', /'已核销'/.test(html));
+  ok('v43 · 核销弹窗', /function openWriteOff\(kind, id\)/.test(html) && /id="woAmt"/.test(html));
+  ok('v43 · 核销台账弹窗', /function openWriteOffBook\(kind\)/.test(html));
+  ok('v43 · 核销行内按钮', /data-act="writeoff"/.test(html));
+  ok('v43 · 借支汇总', /function staffAdvance\(month\)/.test(html) && /function addAdvance\(who, amount, date, note\)/.test(html));
+  ok('v43 · 借支弹窗', /function openAdvance\(\)/.test(html) && /id="advGo"/.test(html) && /id="stOff"/.test(html));
+  ok('v43 · 借支不算费用', /if \(r && r\.isAdvance\) return 0;/.test(html));
+  ok('v43 · 摊销计划', /function amortPlan\(amount, n\)/.test(html) && /function amortShareOf\(r, month\)/.test(html));
+  ok('v43 · 押金待摊弹窗', /function openPrepaid\(\)/.test(html) && /id="ppMonths"/.test(html));
+  ok('v43 · 资产负债表有押金与待摊', /其他应收款（押金）/.test(html) && /长期待摊费用/.test(html));
+  ok('v43 · 费用按摊销口径', /var a = amortShareOf\(r, month\);/.test(html));
+  ok('v43 · 手录应收补未结余额', /rec\.openAmt == null && rec\.amount != null/.test(html));
+  ok('v43 · 对账模板预填往来单位', /FB\.partyBook\(\)\.map\(function \(x\) \{ return x\.name; \}\)/.test(html));
+  ok('v43 · 空行静默跳过', /res\.skipped = \(res\.skipped \|\| 0\) \+ 1;/.test(html) && /allBlank/.test(html));
+  ok('v43 · 月份简写日期', /function normMonthDate\(v, baseMonth\)/.test(html));
+  ok('v43 · 迁移块存在', /if \(from < 43\)/.test(html));
+  ok('v43 · 迁移块在 42 之后', html.indexOf('if (from < 42)') < html.indexOf('if (from < 43)'));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
