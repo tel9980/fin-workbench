@@ -1977,3 +1977,9 @@ table.data.compact td.neg{color:#b23b3b;font-weight:600}
 .pa-tbl.pa-multi td{padding:2px 4px;font-size:9.5pt}
 .pa-tbl.pa-multi tr.pa-total td{font-weight:600;border-top:1px solid #999}
 @media (max-width:760px){.ba-sum{grid-template-columns:repeat(2,1fr)}}
+
+/* v35：责任预算趋势 —— 逐月执行率小火花 */
+.spark-row{display:inline-flex;gap:3px;align-items:flex-end}
+.spark{display:inline-block;width:6px;height:16px;border-radius:1.5px;background:rgba(15,107,79,.28)}
+.spark.over{background:#C0392B}
+.spark.none{background:rgba(0,0,0,.07)}

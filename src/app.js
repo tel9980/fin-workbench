@@ -1105,6 +1105,35 @@
     };
   }
 
+  // v35：责任预算执行率走势（整体 + 各部门），画在报表→预算执行页
+  function drawOwnerTrend() {
+    if (!window.Chart) return;
+    var tr = FB.ownerBudgetTrend(ST.month, 6);
+    var labels = tr.months.map(function (m) { return U.mShort(m.month); });
+    var overall = tr.months.map(function (m) { return m.rate == null ? null : Math.round(m.rate * 1000) / 10; });
+    var ds = [{
+      label: '整体执行率', data: overall, borderColor: '#0F6B4F', borderWidth: 2.6,
+      tension: .35, pointRadius: 3, pointBackgroundColor: '#fff', pointBorderWidth: 2, pointBorderColor: '#0F6B4F',
+      fill: false
+    }];
+    var palette = ['#C9A227', '#8B5CF6', '#2563EB', '#DC2626', '#0EA5E9', '#F97316', '#14B8A6'];
+    tr.owners.forEach(function (o, i) {
+      if (!o.hit) return;
+      ds.push({
+        label: o.name, data: o.series.map(function (v) { return v == null ? null : Math.round(v * 1000) / 10; }),
+        borderColor: palette[i % palette.length], borderWidth: 1.6, borderDash: [4, 3],
+        tension: .35, pointRadius: 2, fill: false, spanGaps: false
+      });
+    });
+    var o2 = baseOpts();
+    o2.plugins.legend.display = true;
+    o2.plugins.legend.position = 'bottom';
+    o2.plugins.legend.labels = { boxWidth: 10, font: { size: 10 } };
+    o2.scales.y = { beginAtZero: true, ticks: { maxTicksLimit: 6, callback: function (v) { return v + '%'; } }, grid: { color: 'rgba(0,0,0,.06)' } };
+    o2.scales.y.title = { display: false };
+    mkChart('ownerTrend', { type: 'line', data: { labels: labels, datasets: ds }, options: o2 });
+  }
+
   function drawModuleCharts(M) {
     var TN = ST.trendN || 6;
     var t = FB.trend(ST.mod, ST.month, TN);
@@ -3806,6 +3835,19 @@
         var pb = rptPeriod(range);
         var ob = (pb.from === pb.to) ? FB.ownerBudget(pb.to) : FB.ownerBudgetRange(pb.from, pb.to);
         var pctTxt = function (v) { return v == null ? '—' : U.num(v * 100, 1) + '%'; };
+        // v35：部门趋势（近 6 个月，固定以当前账期为终点，不随区间按钮变）
+        var tr35 = FB.ownerBudgetTrend(ST.month, 6);
+        var trendCls = { '连续超': 'neg', '偶发超': 'warn', '未超': 'ok', '无预算': 'dim' };
+        var bodyTrend = tr35.owners.map(function (o) {
+          var spark = o.series.map(function (v) {
+            return '<i class="spark' + (v == null ? ' none' : (v > 1.0001 ? ' over' : '')) + '" title="' + (v == null ? '无预算' : U.num(v * 100, 1) + '%') + '"></i>';
+          }).join('');
+          return '<tr><td>' + esc(o.name) + '</td><td class="num">' + o.hit + '</td>' +
+            '<td class="num ' + (o.over ? 'neg' : '') + '">' + o.over + '</td>' +
+            '<td class="num">' + (o.avgRate == null ? '—' : U.num(o.avgRate * 100, 1) + '%') + '</td>' +
+            '<td class="' + (trendCls[o.trend] || '') + '">' + esc(o.trend) + '</td>' +
+            '<td><span class="spark-row">' + spark + '</span></td></tr>';
+        }).join('');
         var bodyO = ob.list.map(function (x) {
           return '<tr class="' + (x.over ? 'over' : '') + '">' +
             '<td>' + esc(x.name) + (x.items && x.items.length ? ' <span class="dim">' + esc(x.items.join('、')) + '</span>' : '') + '</td>' +
@@ -3820,18 +3862,24 @@
           '<div class="rpt-cash rpt-cash-3"><div><span>部门预算合计</span><b>' + moneyFmt(ob.totalBudget) + '</b></div>' +
           '<div><span>预算口径实际</span><b>' + moneyFmt(ob.totalActual) + '</b></div>' +
           '<div><span>整体执行率' + (ob.overCount ? '（' + ob.overCount + ' 个部门超）' : '') + '</span><b class="' + (ob.rate != null && ob.rate > 1 ? 'neg' : '') + '">' + pctTxt(ob.rate) + '</b></div></div>' +
+          '<div class="ag-sec"><div class="ag-title">近 6 个月：整体执行率与各部门执行率走势</div>' +
+          '<div class="chart-wrap" style="height:260px"><div class="chart-slot" data-chart="ownerTrend" role="img" aria-label="责任预算执行率走势图"></div></div></div>' +
           '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">预算</th><th class="num">预算口径实际</th>' +
           '<th class="num">执行率</th><th class="num">差额（超支为正）</th><th class="num">部门成本</th><th class="num">部门费用</th></tr></thead>' +
           '<tbody>' + (bodyO || '<tr><td colspan="7" class="dim">这段时间没有预算或部门数据</td></tr>') + '</tbody>' +
           '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(ob.totalBudget) + '</td><td class="num">' + moneyFmt(ob.totalActual) + '</td>' +
           '<td class="num">' + pctTxt(ob.rate) + '</td><td class="num">' + ((ob.totalActual - ob.totalBudget) > 0 ? '+' : '') + moneyFmt(ob.totalActual - ob.totalBudget) + '</td>' +
           '<td class="num">' + moneyFmt(ob.totalCost) + '</td><td class="num">' + moneyFmt(ob.totalExpense) + '</td></tr></tfoot></table></div>' +
+          '<div class="rpt-head rpt-head-2"><h3>部门趋势（近 6 个月）</h3><span>一直超，还是这个月才超</span></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">有预算月数</th><th class="num">超支月数</th>' +
+          '<th class="num">6 个月平均执行率</th><th>判断</th><th>逐月执行率</th></tr></thead><tbody>' + bodyTrend + '</tbody></table></div>' +
           '<div class="rpt-note"><b>两个「实际」不是同一个东西，别混：</b><br>' +
           '· <b>预算口径实际</b>：跟着每个预算项自己的取数口径走（销售预算的自动实际是<b>营业收入</b>，管理预算是<b>管理费用</b>，资本预算是<b>当月新增固定资产原值</b>）。用来判断「目标完成得怎么样」。' +
           '<br>· <b>部门成本 / 部门费用</b>：按成本记录、费用记录里的「业务对象/部门」归集的明细发生额。用来判断「这个部门到底花了多少」。' +
           '<br>所以两列合计天然不相等，这不是错。' +
           (ob.noBudget ? '<br><b>还有 ' + ob.noBudget + ' 个部门只有支出没有预算</b>（如生产中心的成本归集），说明预算还没下达到这个部门——这类部门最容易失控。' : '') +
           '<br>区间口径的预算基数按「月度预算 × 期间自然月数」算，与超支清单一致。</div>';
+        setTimeout(drawOwnerTrend, 60);
       } else if (tab === 'cost') {
         // v29：标准成本 vs 实际 —— 材料 / 人工 / 制造费用三段差异
         var prc = rptPeriod(range);

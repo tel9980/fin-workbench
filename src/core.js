@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 34;                  // v34：责任预算（部门预算 vs 部门实际）与预算执行页签；无新字段
+  var VERSION = 35;                  // v35：责任预算趋势（部门执行率逐月走势）+ 部门维度下钻；无新字段
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1778,6 +1778,7 @@ window.FB = (function () {
       d.version = 33;
     }
     if (from < 34) { /* v34：责任预算按部门归集，纯计算层、没有新增字段 */ d.version = 34; }
+    if (from < 35) { /* v35：责任预算趋势，纯计算层、没有新增字段 */ d.version = 35; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -5937,6 +5938,41 @@ window.FB = (function () {
       overCount: list.filter(function (x) { return x.over; }).length };
   }
 
+  // v35：责任预算趋势 —— 每个部门逐月的执行率，用来回答「这个部门是一直超，还是这个月才超」
+  // 返回 { months:[{month,label,rows:[{name,budget,actual,rate,over}]}], owners:[{name,hit,over,avgRate}], monthsCount }
+  function ownerBudgetTrend(endMonth, n) {
+    n = n || 6;
+    var ms = [];
+    for (var i = n - 1; i >= 0; i--) ms.push(mShift(endMonth, -i));
+    var owners = {}, order = [];
+    var months = ms.map(function (m) {
+      var ob = ownerBudget(m);
+      var rows = ob.list.map(function (x) {
+        if (!owners[x.name]) { owners[x.name] = { name: x.name, hit: 0, over: 0, budgetSum: 0, actualSum: 0, series: [] }; order.push(x.name); }
+        var o = owners[x.name];
+        if (x.rate != null) { o.hit++; if (x.over) o.over++; o.budgetSum += x.budget; o.actualSum += x.actual; }
+        return { name: x.name, budget: x.budget, actual: x.actual, rate: x.rate, over: !!x.over };
+      });
+      // 每个部门在每月都留一个点位（没有预算的月份 rate 记 null），便于画线时断开
+      order.forEach(function (nm) {
+        var hit = rows.filter(function (r) { return r.name === nm; })[0];
+        owners[nm].series.push(hit ? hit.rate : null);
+      });
+      return { month: m, rate: ob.rate, overCount: ob.overCount, rows: rows };
+    });
+    var list = order.map(function (nm) {
+      var o = owners[nm];
+      o.avgRate = o.budgetSum ? o.actualSum / o.budgetSum : null;
+      o.trend = o.over >= 2 ? '连续超' : (o.over === 1 ? '偶发超' : (o.hit ? '未超' : '无预算'));
+      return o;
+    }).sort(function (a, b) {
+      if (b.over !== a.over) return b.over - a.over;
+      var av = a.avgRate == null ? -1 : a.avgRate, bv = b.avgRate == null ? -1 : b.avgRate;
+      return bv - av;
+    });
+    return { endMonth: endMonth, monthsCount: ms.length, months: months, owners: list };
+  }
+
   /* ---------- E-7 银行对账自动匹配 ---------- */
   function bankMatch(month) {
     var rows = liveRows('bankrec', month);
@@ -7337,7 +7373,7 @@ window.FB = (function () {
     periodOf: periodOf, periodMonths: periodMonths, prevPeriodOf: prevPeriodOf,
     samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,
     cashFlowRange: cashFlowRange, structureRange: structureRange,
-    budgetAlertRange: budgetAlertRange, ownerBudget: ownerBudget, ownerBudgetRange: ownerBudgetRange,
+    budgetAlertRange: budgetAlertRange, ownerBudget: ownerBudget, ownerBudgetRange: ownerBudgetRange, ownerBudgetTrend: ownerBudgetTrend,
     quarterRange: quarterRange, ytdRange: ytdRange,
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
     yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,

@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 34', await page.evaluate(() => window.FB && FB.version === 34));
+    ok('版本号 35', await page.evaluate(() => window.FB && FB.version === 35));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -1035,6 +1035,35 @@ function loadPlaywright() {
     ok('v34 责任预算有部门行', v34.rows >= 1, String(v34.rows));
     ok('v34 有汇总卡', v34.sum === true);
     ok('v34 切季度区间不报错', v34.qOK === true);
+
+    console.log('\n— 19c2. v35 责任预算趋势');
+    await page.evaluate(() => {
+      FBApp.go('overview');
+      document.querySelector('[data-act="reports"]').click();
+      document.querySelector('#rptTabs .tab[data-tab="budget"]').click();
+    });
+    await page.waitForTimeout(600);
+    const v35 = await page.evaluate(() => {
+      const out = {};
+      const pane = document.querySelector('#rptPane');
+      out.hasTrendSec = pane ? pane.innerText.indexOf('近 6 个月') >= 0 : false;
+      out.hasTrendTable = pane ? pane.innerText.indexOf('部门趋势') >= 0 : false;
+      out.sparks = pane ? pane.querySelectorAll('.spark').length : 0;
+      const tr = FB.ownerBudgetTrend(FBApp.state.month, 6);
+      out.months = tr.monthsCount;
+      out.owners = tr.owners.length;
+      out.hasOver = tr.owners.filter(o => o.over > 0).length;
+      const cv = document.querySelector('.chart-slot[data-chart="ownerTrend"] canvas');
+      out.canvas = !!cv;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      return out;
+    });
+    ok('v35 有近 6 个月走势区', v35.hasTrendSec === true);
+    ok('v35 有部门趋势表', v35.hasTrendTable === true);
+    ok('v35 逐月执行率火花有内容', v35.sparks > 0, String(v35.sparks));
+    ok('v35 ownerBudgetTrend 返回 6 个月', v35.months === 6, String(v35.months));
+    ok('v35 有部门且有超支', v35.owners >= 1 && v35.hasOver >= 1, JSON.stringify({ o: v35.owners, over: v35.hasOver }));
+    ok('v35 走势图画布已创建', v35.canvas === true);
 
     console.log('\n— 19d. v33 附件内联预览');
     const v33a = await page.evaluate(async () => {

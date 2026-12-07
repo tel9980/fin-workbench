@@ -59,7 +59,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 34);
+eq('版本号', FB.version, 35);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -762,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 34', FB.db.version, 34);
+  eq('迁移后数据版本 = 35', FB.db.version, 35);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1616,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 34', FB.db.version, 34);
+  eq('迁移后版本 = 35', FB.db.version, 35);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1815,6 +1815,58 @@ group('v34 · 责任预算（部门预算 vs 部门实际）');
   eq('演示账套预算合计 72 万', dOb.totalBudget, 720000);
   eq('演示账套产品中心超支', dOb.list.filter(function (x) { return x.name === '产品中心'; })[0].over, true);
   eq('演示账套生产中心无预算有成本 294600', dOb.list.filter(function (x) { return x.name === '生产中心'; })[0].cost, 294600);
+  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+})();
+
+group('v35 · 责任预算趋势（部门执行率逐月）');
+
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v35 受控账套' });
+  // 市场中心：1-3 月每月预算 10 万，实际营业收入逐月递增（第 3 个月超支）
+  ['2026-01', '2026-02', '2026-03'].forEach(function (m, i) {
+    FB.addRecord('budget', { date: m + '-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 100000, actualMode: 'auto', owner: '市场中心', status: '处理中' });
+  });
+  FB.addRecord('income', { date: '2026-01-10', title: 'A', party: '客户甲', dim: '产品销售', amount: 80000, status: '已完成' });
+  FB.addRecord('income', { date: '2026-02-10', title: 'B', party: '客户甲', dim: '产品销售', amount: 90000, status: '已完成' });
+  FB.addRecord('income', { date: '2026-03-10', title: 'C', party: '客户甲', dim: '产品销售', amount: 130000, status: '已完成' });
+  // 职能中心：只有 1 月有预算，实际刚好 100%
+  FB.addRecord('budget', { date: '2026-01-01', title: '管理预算', dim: '管理预算', amount: 0, budgetAmt: 50000, actualMode: 'auto', owner: '职能中心', status: '处理中' });
+  FB.addRecord('expense', { date: '2026-01-15', title: '办公费', party: '职能中心', dim: '管理费用', budgetItem: '管理费用', amount: 50000, status: '已完成' });
+
+  var t = FB.ownerBudgetTrend('2026-03', 3);
+  eq('趋势覆盖 3 个月', t.monthsCount, 3);
+  eq('月份序列正确', t.months.map(function (m) { return m.month; }).join(','), '2026-01,2026-02,2026-03');
+  var mk = t.owners.filter(function (o) { return o.name === '市场中心'; })[0];
+  eq('市场中心 3 个月都有预算', mk.hit, 3);
+  eq('市场中心只有 3 月超支', mk.over, 1);
+  eq('市场中心趋势=偶发超', mk.trend, '偶发超');
+  eq('市场中心逐月执行率 80%', Math.round(mk.series[0] * 1000) / 10, 80);
+  eq('市场中心逐月执行率 90%', Math.round(mk.series[1] * 1000) / 10, 90);
+  eq('市场中心逐月执行率 130%', Math.round(mk.series[2] * 1000) / 10, 130);
+  eq('市场中心 3 个月平均执行率 = 300/300', Math.round(mk.avgRate * 1000) / 1000, 1);
+  var fz = t.owners.filter(function (o) { return o.name === '职能中心'; })[0];
+  eq('职能中心只有 1 个月有预算', fz.hit, 1);
+  eq('职能中心没超', fz.over, 0);
+  eq('职能中心趋势=未超', fz.trend, '未超');
+  eq('职能中心没有预算的月份是 null', fz.series[2], null);
+  eq('排序：超支多的排前面', t.owners[0].name, '市场中心');
+
+  // 连续超：补两个月超支
+  FB.addRecord('income', { date: '2026-02-20', title: 'D', party: '客户甲', dim: '产品销售', amount: 40000, status: '已完成' });
+  var t2 = FB.ownerBudgetTrend('2026-03', 3);
+  var mk2 = t2.owners.filter(function (o) { return o.name === '市场中心'; })[0];
+  eq('市场中心 2 个月超支', mk2.over, 2);
+  eq('市场中心趋势=连续超', mk2.trend, '连续超');
+
+  // 无预算部门
+  FB.addRecord('cost', { date: '2026-03-05', title: '钢材', party: '生产中心', dim: '直接材料', pool: '直接材料', amount: 30000, qty: 100, status: '已完成' });
+  var t3 = FB.ownerBudgetTrend('2026-03', 3);
+  var sc = t3.owners.filter(function (o) { return o.name === '生产中心'; })[0];
+  eq('生产中心 hit=0', sc.hit, 0);
+  eq('生产中心趋势=无预算', sc.trend, '无预算');
+  eq('生产中心 avgRate 为空', sc.avgRate, null);
+  eq('生产中心系列全 null', sc.series.filter(function (v) { return v !== null; }).length, 0);
+  // 演示账套仍正常
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
 })();
 

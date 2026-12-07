@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 34', /VERSION\s*=\s*34\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 35', /VERSION\s*=\s*35\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -305,6 +305,12 @@ ok('v34 · 责任预算进报表包', /'责任预算'/.test(html) && /8 个工�
 ok('v34 · 月报包按钮 8 表', /导出完整月报包（8 表）/.test(html));
 ok('v34 · 责任预算可打印', /责任预算 · 部门预算 vs 部门实际/.test(html));
 ok('v34 · 迁移到 34', /if \(from < 34\)/.test(html));
+// ---- v35 ----
+ok('v35 · ownerBudgetTrend', /function ownerBudgetTrend\(/.test(html));
+ok('v35 · 趋势图 drawOwnerTrend', /function drawOwnerTrend\(/.test(html));
+ok('v35 · 部门趋势表', /部门趋势（近 6 个月）/.test(html));
+ok('v35 · 逐月执行率火花', /\.spark\.over/.test(html) || /spark over/.test(html));
+ok('v35 · 迁移到 35', /if \(from < 35\)/.test(html));
 ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\.drill-mat\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
