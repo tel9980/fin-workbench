@@ -1139,6 +1139,18 @@ window.FB = (function () {
         r.stdUnit = Math.round(amt / q * f * 100) / 100;
       });
     })();
+    // v31：演示账套预置一张物料标准表，打开「物料标准表」就能看到长什么样。
+    // 只给标准单价（不给标准用量），避免给演示数据编出假的耗用量；不影响任何既有数字。
+    (function seedMaterials() {
+      if (Array.isArray(d.materials) && d.materials.length) return;
+      d.materials = [
+        { id: 'mat-demo-1', name: '镀锌钢板', unit: '吨', stdPrice: 4200, stdQty: 0 },
+        { id: 'mat-demo-2', name: '铝型材', unit: '吨', stdPrice: 8600, stdQty: 0 },
+        { id: 'mat-demo-3', name: '注塑粒子', unit: '吨', stdPrice: 9800, stdQty: 0 },
+        { id: 'mat-demo-4', name: '包装纸箱', unit: '个', stdPrice: 3.6, stdQty: 0 },
+        { id: 'mat-demo-5', name: '外协加工', unit: '小时', stdPrice: 85, stdQty: 0 }
+      ];
+    })();
 
     return d;
   }
