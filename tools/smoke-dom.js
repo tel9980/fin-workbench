@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 38', /VERSION\s*=\s*38\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 39', /VERSION\s*=\s*39\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -301,8 +301,8 @@ ok('v33 · 附件预览样式', /\.attv-img\s*\{/.test(html) || /\.attv-img\{/.t
 ok('v34 · ownerBudget', /function ownerBudget\(/.test(html));
 ok('v34 · ownerBudgetRange', /function ownerBudgetRange\(/.test(html));
 ok('v34 · 预算执行页签', /data-tab="budget"/.test(html) && /预算执行<\/button>/.test(html));
-ok('v34 · 责任预算进报表包', /'责任预算'/.test(html) && /9 个工作表/.test(html));
-ok('v34 · 月报包按钮 9 表', /导出完整月报包（9 表）/.test(html));
+ok('v34 · 责任预算进报表包', /'责任预算'/.test(html) && /个工作表/.test(html));
+ok('v34 · 月报包按钮在', /导出完整月报包（\d+ 表）/.test(html));
 ok('v34 · 责任预算可打印', /责任预算 · 部门预算 vs 部门实际/.test(html));
 ok('v34 · 迁移到 34', /if \(from < 34\)/.test(html));
 // ---- v35 ----
@@ -351,9 +351,25 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v38 · 调整记录有操作人输入', /id="bvOp"/.test(html) && /id="bvOpSave"/.test(html));
   ok('v38 · 区间留痕文案', /留痕这个区间/.test(html));
   ok('v38 · 超支预警进报表包', /'超支预警'/.test(html) && /超支预警 · 预算执行偏差/.test(html));
-  ok('v38 · 月报包 9 表', /9 个工作表/.test(html) && /导出完整月报包（9 表）/.test(html));
+  ok('v38 · 月报包涵盖超支预警', /超支预警/.test(html) && /导出完整月报包（\d+ 表）/.test(html));
   ok('v38 · 迁移块存在', /if \(from < 38\)/.test(html));
   ok('v38 · 迁移块在 37 之后', html.indexOf('if (from < 37)') < html.indexOf('if (from < 38)'));
+
+  // v39
+  ok('v39 · 一页纸摘要函数', /function onePager\(month\)/.test(html));
+  ok('v39 · 摘要返回 worst', /worst: worst/.test(html));
+  ok('v39 · 摘要 8 项指标', /items\.push\(\{[\s\S]*?k: 'check'/.test(html));
+  ok('v39 · 去年同期对比函数', /function ownerBudgetYoY\(month\)/.test(html));
+  ok('v39 · 负责人读写', /function setOwnerHead\(name, head\)/.test(html) && /function ownerHead\(name\)/.test(html));
+  ok('v39 · 下钻返回负责人', /head: ownerHead\(name\)/.test(html));
+  ok('v39 · 报表默认经营摘要页', /data-tab="summary">经营摘要/.test(html) && /var tab = 'summary'/.test(html));
+  ok('v39 · 摘要卡片样式', /\.op-grid\s*\{/.test(html) && /\.op-card\s*\{/.test(html));
+  ok('v39 · 负责人输入条', /id="odHead"/.test(html) && /\.head-bar\s*\{/.test(html));
+  ok('v39 · 打印第一页是摘要', /blocks\.push\(\{ title: '经营摘要 · '/.test(html));
+  ok('v39 · 月报包 10 表', /10 个工作表/.test(html) && /导出完整月报包（10 表）/.test(html));
+  ok('v39 · 迁移块存在', /if \(from < 39\)/.test(html));
+  ok('v39 · 迁移块在 38 之后', html.indexOf('if (from < 38)') < html.indexOf('if (from < 39)'));
+  ok('v39 · 责任预算表有负责人列', /<th>负责人<\/th>/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

@@ -2060,6 +2060,53 @@ table.rpt.drill-tbl td.col-check input{width:14px;height:14px;cursor:pointer}
 table.rpt.bv-tbl td, table.rpt.bv-tbl th { font-size: 12px; padding: 6px 6px; white-space: normal; }
 table.rpt.bv-tbl td:nth-child(11) { max-width: none; }
 
+/* v39：一页纸经营摘要 */
+.op-top { border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; border-left: 4px solid var(--ink-3); background: rgba(0,0,0,.02); }
+.op-top.op-ok { border-left-color: #0F6B4F; background: rgba(15,107,79,.06); }
+.op-top.op-warn { border-left-color: #C9A227; background: rgba(201,162,39,.09); }
+.op-top.op-bad { border-left-color: #C0392B; background: rgba(192,57,43,.07); }
+.op-t-label { font-size: 12px; color: var(--ink-3); margin-bottom: 4px; }
+.op-t-verdict { font-size: 14.5px; font-weight: 600; line-height: 1.5; }
+.op-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 4px; }
+.op-card { border: 1px solid rgba(0,0,0,.07); border-radius: 10px; padding: 10px 12px; background: var(--card, #fff); }
+.op-card .op-k { font-size: 12px; color: var(--ink-3); }
+.op-card .op-v { font-size: 20px; font-weight: 700; margin: 3px 0 2px; letter-spacing: -.3px; }
+.op-card .op-s { font-size: 11.5px; color: var(--ink-3); line-height: 1.45; }
+.op-card.op-bad { border-color: rgba(192,57,43,.35); } .op-card.op-bad .op-v { color: #C0392B; }
+.op-card.op-warn { border-color: rgba(201,162,39,.4); } .op-card.op-warn .op-v { color: #9A7A12; }
+.op-card.op-ok .op-v { color: #0F6B4F; }
+.op-verdicts { display: flex; flex-direction: column; gap: 7px; }
+.op-v-item { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.55; padding: 7px 10px; border-radius: 8px; background: rgba(0,0,0,.025); }
+.op-v-item .op-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; background: var(--ink-3); }
+.op-v-item.op-bad .op-dot { background: #C0392B; } .op-v-item.op-bad { background: rgba(192,57,43,.06); }
+.op-v-item.op-warn .op-dot { background: #C9A227; } .op-v-item.op-warn { background: rgba(201,162,39,.08); }
+.op-v-item.op-ok .op-dot { background: #0F6B4F; }
+@media (max-width: 860px) { .op-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 480px) { .op-grid { grid-template-columns: 1fr; } .op-card .op-v { font-size: 18px; } }
+
+/* v39：打印第一页的经营摘要 */
+.pa-one { font-size: 10.5pt; }
+.pa-one-verdict { font-size: 11.5pt; font-weight: 600; line-height: 1.55; padding: 6px 10px; margin-bottom: 8px; border-left: 3px solid #999; background: #f6f6f6; }
+.pa-one.pa-ok .pa-one-verdict { border-left-color: #0F6B4F; background: #f1f7f4; }
+.pa-one.pa-warn .pa-one-verdict { border-left-color: #C9A227; background: #fbf8ec; }
+.pa-one.pa-bad .pa-one-verdict { border-left-color: #C0392B; background: #fbf1f0; }
+.pa-one-tbl { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+.pa-one-tbl th { text-align: left; font-weight: 600; width: 22%; padding: 4px 6px; border-bottom: 1px solid #e2e2e2; }
+.pa-one-tbl td { padding: 4px 6px; border-bottom: 1px solid #e2e2e2; }
+.pa-one-tbl td.pa-num { width: 20%; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.pa-one-tbl td.pa-sub { width: 58%; color: #555; font-size: 9.5pt; }
+.pa-one-h { font-weight: 600; margin: 10px 0 4px; }
+.pa-one-ol { margin: 0; padding-left: 20px; }
+.pa-one-ol li { margin-bottom: 4px; line-height: 1.5; }
+.pa-one-note { margin-top: 10px; font-size: 8.5pt; color: #666; border-top: 1px solid #ddd; padding-top: 4px; }
+
+/* v39：部门负责人 */
+.head-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 10px; border-radius: 9px; background: rgba(0,0,0,.025); }
+.head-bar .head-k { font-size: 12px; color: var(--ink-3); flex: 0 0 auto; }
+.head-bar .head-inp { width: 200px; flex: 0 0 200px; }
+.head-bar .head-hint { font-size: 11.5px; color: var(--ink-3); flex: 1 1 220px; }
+@media (max-width: 760px) { .head-bar .head-inp { width: 100%; flex: 1 1 100%; } }
+
 </style>
 <!-- SheetJS 约 880KB：raw-deflate 压缩后再 base64（约 420KB），首次用到 Excel 功能时同步解压执行。
      放在 head 是因为 shell() 会重建 body，body 里的模板会被清掉。 -->
@@ -2245,7 +2292,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 38;                  // v38：季度/年度累计也能留痕 + 预算调整记操作人 + 超支预警进月报包
+  var VERSION = 39;                  // v39：一页纸经营摘要 + 责任预算去年同期对比 + 部门负责人
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -3064,7 +3111,8 @@ window.FB = (function () {
       wizard: {},                      // 月结向导打勾状态 { '2026-08': { bank: true } }
       yearClose: {},                   // 年末结转记录 { '2025': {at, netProfit, retainedBefore, retainedAfter} }
       undoStack: [],                   // 撤销栈（最近 8 步，随数据落盘）
-      ownerSnaps: {},                  // v36 责任预算按月留痕 { '2026-08': {at, by, list, totals} }
+      ownerSnaps: {},                  // v36 责任预算留痕 { '2026-08' 或 '2026-07~2026-09': {at, by, list, totals} }
+      ownerHeads: {},                  // v39 部门负责人 { '产品中心': '张伟' }
       closings: {},                    // 已关账月份 { '2025-03': {at, by} }
       opening: {                       // 期初余额（年初/建账日）
         cash: 1180000, bank: 1180000, receivable: 760000, payable: 412000,
@@ -4019,6 +4067,11 @@ window.FB = (function () {
     if (from < 38) {
       /* v38：区间留痕（key 形如 2026-07~2026-09，与单月共用 db.ownerSnaps）+ 预算调整记操作人。老库无损 */
       d.version = 38;
+    }
+    if (from < 39) {
+      /* v39：部门负责人映射（db.ownerHeads）。老库补空对象；没有历史可伪造，前端显示"未指定" */
+      if (!d.ownerHeads || typeof d.ownerHeads !== 'object') d.ownerHeads = {};
+      d.version = 39;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -8439,7 +8492,8 @@ window.FB = (function () {
         return { id: r.id, date: r.date, title: r.title || '',
           cat: r.budgetItem || r.dim || '', amount: r2(+r.amount || 0) };
       }).sort(function (a, b) { return b.amount - a.amount; }),
-      costByPool: costByPool, expByCat: expByCat, trend: trend
+      costByPool: costByPool, expByCat: expByCat, trend: trend,
+      head: ownerHead(name)          // v39：部门负责人（没设就是空串）
     };
   }
 
@@ -8548,6 +8602,224 @@ window.FB = (function () {
       onlyA: rows.filter(function (x) { return x.status === '仅 A'; }).length,
       onlyB: rows.filter(function (x) { return x.status === '仅 B'; }).length
     };
+  }
+
+  /* ================= v39：一页纸经营摘要 =================
+     老板不会翻 9 张表。这里给 8 个关键数 + 几句话，一屏看完。
+     每个数字都从既有口径算（利润表 / 现金流量表 / 未结清单据 / 责任预算 /
+     成本差异 / 勾稽），不引入新口径 —— 「摘要跟报表对不上」是最难受的那种 bug。 */
+  function onePager(month) {
+    month = month || DATA_END;
+    var f = monthFigures(month);
+    var prev = monthFigures(mShift(month, -1));
+    var lyM = String(+month.slice(0, 4) - 1) + month.slice(4);
+    var ly = MONTHS.indexOf(lyM) >= 0 ? monthFigures(lyM) : null;
+    var cf = cashFlow(month);
+    var ob = ownerBudget(month);
+    var cs = costStdCompare(month);
+    var rc = reconcileCached(month);
+
+    function openAgg(kind) {
+      var rows = openBook(kind, month), amt = 0, od = 0, odN = 0, maxDays = 0, soon = 0, soonN = 0, noDue = 0;
+      rows.forEach(function (r) {
+        var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+        if (v <= 0.005) return;
+        amt += v;
+        if (!r.dueDate) noDue++;
+        var info = overdueInfo(r, month);
+        if (!info.notDue && info.overdue > 0) {
+          od += v; odN++;
+          if (info.overdue > maxDays) maxDays = info.overdue;
+        } else if (info.leftDays > 0 && info.leftDays <= 7) { soon += v; soonN++; }
+      });
+      return {
+        amt: r2(amt), overdue: r2(od), overdueCount: odN, maxDays: maxDays,
+        soon: r2(soon), soonCount: soonN, noDue: noDue, count: rows.length
+      };
+    }
+    var ar = openAgg('receivable'), ap = openAgg('payable');
+
+    function chg(cur, base) {
+      if (base == null || Math.abs(+base || 0) < 0.005) return null;
+      return (cur - base) / Math.abs(base);
+    }
+    function chgTxt(r, word) {
+      if (r == null) return (word || '环比') + ' 无基数';
+      return (word || '环比') + (r >= 0 ? ' +' : ' ') + pct(r, 1);
+    }
+
+    var netRate = f.rev ? f.netProfit / f.rev : null;
+    var arOdRate = ar.amt ? ar.overdue / ar.amt : null;
+    var revChg = chg(f.rev, prev.rev), revYoy = ly ? chg(f.rev, ly.rev) : null;
+    var netChg = chg(f.netProfit, prev.netProfit), netYoy = ly ? chg(f.netProfit, ly.netProfit) : null;
+
+    var items = [];
+    items.push({
+      k: 'rev', label: '营业收入', value: f.rev, unit: 'money',
+      sub: chgTxt(revChg) + (revYoy == null ? '' : ' · 同比 ' + (revYoy >= 0 ? '+' : '') + pct(revYoy, 1)),
+      tone: revChg == null ? 'info' : (revChg < -0.1 ? 'warn' : 'ok')
+    });
+    items.push({
+      k: 'net', label: '净利润', value: f.netProfit, unit: 'money',
+      sub: (netRate == null ? '无收入' : '净利率 ' + pct(netRate, 1)) + (netYoy == null ? '' : ' · 同比 ' + (netYoy >= 0 ? '+' : '') + pct(netYoy, 1)),
+      tone: f.netProfit < 0 ? 'bad' : (netRate != null && netRate < 0.05 ? 'warn' : 'ok')
+    });
+    items.push({
+      k: 'cash', label: '现金净额', value: cf.net, unit: 'money',
+      sub: '期末余额 ' + num(cf.end, 0) + ' · 经营净额 ' + signed(cf.opNet, 0),
+      tone: cf.net < 0 ? 'warn' : 'ok'
+    });
+    items.push({
+      k: 'ar', label: '应收未收', value: ar.amt, unit: 'money',
+      sub: (ar.overdueCount ? ('其中逾期 ' + num(ar.overdue, 0) + '（' + pct(arOdRate, 1) + ' · ' + ar.overdueCount + ' 笔 · 最长 ' + ar.maxDays + ' 天）') : (ar.amt > 0 ? '全部在信用期内' : '没有未收款项')) +
+        (ar.noDue ? ' · ' + ar.noDue + ' 笔未填约定回款日（按开票日算）' : ''),
+      tone: ar.overdueCount ? (arOdRate > 0.3 ? 'bad' : 'warn') : 'ok'
+    });
+    items.push({
+      k: 'ap', label: '应付未付', value: ap.amt, unit: 'money',
+      sub: (ap.overdueCount ? ('其中已逾期 ' + num(ap.overdue, 0) + ' · ' + ap.overdueCount + ' 笔') : (ap.soonCount ? (ap.soonCount + ' 笔 ' + num(ap.soon, 0) + ' 将在 7 天内到期') : (ap.amt > 0 ? '都在 7 天以上' : '没有未付款项'))) +
+        (ap.noDue ? ' · ' + ap.noDue + ' 笔未填约定付款日' : ''),
+      tone: ap.overdueCount ? 'warn' : 'ok'
+    });
+    items.push({
+      k: 'budget', label: '预算执行率', value: ob.rate == null ? null : Math.round(ob.rate * 1000) / 10, unit: 'pct',
+      sub: ob.count ? (ob.count + ' 个部门 · ' + (ob.overCount ? ob.overCount + ' 个超支' : '没有超支') + (ob.noBudget ? ' · ' + ob.noBudget + ' 个有支出没预算' : '')) : '本月没下达预算',
+      tone: ob.overCount ? 'bad' : (ob.rate != null && ob.rate > 0.9 ? 'warn' : 'ok')
+    });
+    items.push({
+      k: 'cost', label: '成本对标准', value: cs.rate == null ? null : cs.rate, unit: 'pct',
+      sub: cs.standard == null ? '没有标准成本可比' : ('实际 ' + num(cs.actual, 0) + ' / 标准 ' + num(cs.standard, 0) + ' · 差异 ' + signed(cs.variance, 0)),
+      tone: cs.rate == null ? 'info' : (Math.abs(cs.rate) > 5 ? 'warn' : 'ok')
+    });
+    items.push({
+      k: 'check', label: '数据勾稽', value: rc.failedCross || 0, unit: 'count',
+      sub: (rc.failedCross ? (rc.failedCross + ' 项不通过，报表可信度打折') : '全部通过'),
+      tone: rc.failedCross ? 'bad' : 'ok'
+    });
+
+    // —— 一句话判断：只写「需要你决定的那件事」，不写「一切正常」这种废话
+    var verdicts = [];
+    if (f.netProfit < 0) {
+      verdicts.push({ tone: 'bad', text: '本月亏损 ' + num(Math.abs(f.netProfit), 0) + ' 元（净利率 ' + pct(netRate, 1) + '），先看是收入掉了还是成本费用顶上去了。' });
+    } else if (netRate != null && netRate < 0.05) {
+      verdicts.push({ tone: 'warn', text: '净利率只有 ' + pct(netRate, 1) + '，利润薄：毛利率 ' + pct(f.rev ? f.grossProfit / f.rev : 0, 1) + '，三项费用吃掉 ' + pct(f.rev ? f.expense / f.rev : 0, 1) + '。' });
+    } else {
+      verdicts.push({ tone: 'ok', text: '本月盈利 ' + num(f.netProfit, 0) + ' 元，净利率 ' + pct(netRate, 1) + '。' });
+    }
+    if (cf.net < 0) {
+      verdicts.push({ tone: 'warn', text: '现金净流出 ' + num(Math.abs(cf.net), 0) + ' 元，期末还有 ' + num(cf.end, 0) + '；账上有利润但没钱，通常是回款慢了或备货压着。' });
+    }
+    if (ar.overdueCount) {
+      verdicts.push({
+        tone: arOdRate > 0.3 ? 'bad' : 'warn',
+        text: ar.overdueCount + ' 笔应收逾期、合计 ' + num(ar.overdue, 0) + ' 元，占未收 ' + pct(arOdRate, 1) + '，最长逾期 ' + ar.maxDays + ' 天' + (arOdRate > 0.3 ? ' —— 超过三成，该催了。' : '。')
+      });
+    }
+    if (ap.overdueCount) {
+      verdicts.push({ tone: 'warn', text: '自己也有 ' + ap.overdueCount + ' 笔应付逾期、' + num(ap.overdue, 0) + ' 元没付，注意供应商关系。' });
+    }
+    if (ob.overCount) {
+      verdicts.push({ tone: 'bad', text: ob.overCount + ' 个部门预算超支（整体执行率 ' + pct(ob.rate, 1) + '），报表 → 预算执行可看是哪个部门、哪个科目。' });
+    } else if (ob.noBudget) {
+      verdicts.push({ tone: 'warn', text: '整体执行率 ' + pct(ob.rate, 1) + '，但还有 ' + ob.noBudget + ' 个部门只有支出、没有预算 —— 这部分不在任何额度里。' });
+    }
+    if (cs.rate != null && Math.abs(cs.rate) > 5) {
+      verdicts.push({
+        tone: 'warn',
+        text: '成本比标准' + (cs.rate > 0 ? '高' : '低') + ' ' + pct(Math.abs(cs.rate), 1) + '（' + signed(cs.variance, 0) + '）' +
+          (cs.rate > 0 ? '，先看是不是料涨价或用料超了。' : '，省得太多也要确认成本有没有少归集。')
+      });
+    }
+    if (rc.failedCross) {
+      verdicts.push({ tone: 'bad', text: '有 ' + rc.failedCross + ' 项勾稽不通过，先修数据再看经营结论。' });
+    }
+
+    var order = { bad: 0, warn: 1, ok: 2, info: 3 };
+    var worst = 'ok';
+    items.concat(verdicts).forEach(function (x) {
+      if (order[x.tone] < order[worst]) worst = x.tone;
+    });
+
+    // v39：顶部那句话要放最严重的，不能总是「本月盈利」——按严重度稳定排序
+    var RANK_V = { bad: 0, warn: 1, ok: 2, info: 3 };
+    verdicts.sort(function (a, b) {
+      return (RANK_V[a.tone] == null ? 9 : RANK_V[a.tone]) - (RANK_V[b.tone] == null ? 9 : RANK_V[b.tone]);
+    });
+
+    return {
+      month: month, label: mLabel(month),
+      bookName: (db.settings && db.settings.bookName) || '财务工作台',
+      rev: f.rev, netProfit: f.netProfit, netRate: netRate,
+      items: items, verdicts: verdicts, worst: worst
+    };
+  }
+
+  /* ================= v39：去年同期对比（责任预算） =================
+     单看「本月执行率 107%」没意义 —— 去年同月是 88% 还是 120%？
+     这里逐部门给 本月 / 去年同月 的预算、实际、执行率与差值，只列有数的部门。 */
+  function ownerBudgetYoY(month) {
+    month = month || DATA_END;
+    var lyM = String(+month.slice(0, 4) - 1) + month.slice(4);
+    var cur = ownerBudget(month);
+    var hasLy = MONTHS.indexOf(lyM) >= 0;
+    var ly = hasLy ? ownerBudget(lyM) : { list: [], count: 0, rate: null, totalBudget: 0, totalActual: 0 };
+    var map = {};
+    function put(src, tag) {
+      (src.list || []).forEach(function (x) {
+        var o = map[x.name] || (map[x.name] = { name: x.name });
+        o['budget' + tag] = r2(+x.budget || 0);
+        o['actual' + tag] = r2(+x.actual || 0);
+        o['cost' + tag] = r2(+x.cost || 0);
+        o['expense' + tag] = r2(+x.expense || 0);
+        o['rate' + tag] = (x.rate == null ? null : x.rate);
+      });
+    }
+    put(ly, 'Ly');
+    put(cur, 'Cur');
+    var rows = Object.keys(map).map(function (k) {
+      var x = map[k];
+      x.status = (x.budgetCur != null && x.budgetLy != null) ? '共同' : (x.budgetCur == null ? '仅去年' : '仅今年');
+      x.deltaBudget = (x.budgetCur != null && x.budgetLy != null) ? r2(x.budgetCur - x.budgetLy) : null;
+      x.deltaActual = (x.actualCur != null && x.actualLy != null) ? r2(x.actualCur - x.actualLy) : null;
+      x.deltaRate = (x.rateCur != null && x.rateLy != null) ? (x.rateCur - x.rateLy) : null;
+      return x;
+    });
+    rows.sort(function (a, b) {
+      var av = a.actualCur == null ? -1e18 : Math.abs(a.actualCur);
+      var bv = b.actualCur == null ? -1e18 : Math.abs(b.actualCur);
+      return bv - av;
+    });
+    return {
+      month: month, lyMonth: lyM, hasLy: hasLy,
+      rows: rows, count: rows.length,
+      rate: cur.rate, rateLy: ly.rate,
+      deltaRate: (cur.rate != null && ly.rate != null) ? (cur.rate - ly.rate) : null,
+      budget: cur.totalBudget, budgetLy: ly.totalBudget,
+      actual: cur.totalActual, actualLy: ly.totalActual,
+      overCount: cur.overCount, overCountLy: ly.overCount || 0,
+      noBudget: cur.noBudget
+    };
+  }
+
+  /* ================= v39：部门负责人 =================
+     部门名是自由文本，之前只有名字没有「归谁管」。多一个部门 → 负责人的映射，
+     存在 db.ownerHeads（跟着账套走），责任预算表与部门下钻都能看到。 */
+  function ownerHeads() {
+    return Object.assign({}, (db && db.ownerHeads) || {});
+  }
+  function ownerHead(name) {
+    var h = (db && db.ownerHeads) || {};
+    return h[name] || '';
+  }
+  function setOwnerHead(name, head) {
+    if (!name) return false;
+    if (!db.ownerHeads || typeof db.ownerHeads !== 'object') db.ownerHeads = {};
+    var v = String(head == null ? '' : head).trim().slice(0, 20);
+    if (v) db.ownerHeads[name] = v;
+    else delete db.ownerHeads[name];
+    logAudit('ownerHead', null, null, { name: name, head: v });
+    save(true);
+    return true;
   }
 
   /* ---------- E-7 银行对账自动匹配 ---------- */
@@ -9960,6 +10232,8 @@ window.FB = (function () {
     ownerSnapSave: ownerSnapSave, ownerSnapGet: ownerSnapGet, ownerSnapDel: ownerSnapDel, ownerSnapList: ownerSnapList,
     operatorName: operatorName, setOperator: setOperator, snapKeyOf: snapKeyOf, snapIsRange: snapIsRange,
     budgetVersions: budgetVersions, budgetVersionNote: budgetVersionNote, ownerSnapCompare: ownerSnapCompare,
+    onePager: onePager, ownerBudgetYoY: ownerBudgetYoY,
+    ownerHeads: ownerHeads, ownerHead: ownerHead, setOwnerHead: setOwnerHead,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
@@ -14915,8 +15189,26 @@ window.SHAREHOLDER = (function () {
     alertRows.push([]);
     alertRows.push(['说明：取数方式「自动取数」= 跟着业务模块自动算（销售/收入→营业收入、管理/行政→管理费用、研发/技术→研发费用、销售费用→销售费用、资本/投资/设备→当月新增固定资产原值、标准成本/成本→当月归集成本）；「手填」= 记录里手工填的实际发生额。']);
     alertRows.push(['执行率超过 100% 记为超支；季度/年度的预算基数 = 月度预算 × 期间自然月数。']);
-    return { inc: inc, bal: bal, cas: cas, cost: cost, budget: obRows, alert: alertRows, alertData: alr,
-      p: p, is: is, bs: bs, cf: cf, cost3: cst3, costM: cstM, costP: cstP, ob: obp };
+    // v39：一页纸经营摘要作为月报包第一张表 —— 老板打开先看这一张
+    var one = FB.onePager(p.to);
+    var sumRows = [['经营摘要 · ' + p.label, '单位：元'], [],
+      ['账套', one.bookName],
+      ['期间', p.label + (p.from !== p.to ? '（摘要按期间末月 ' + U.mLabel(p.to) + ' 单月口径）' : '')],
+      ['总体判断', one.worst === 'bad' ? '有需要马上处理的问题' : (one.worst === 'warn' ? '有需要关注的地方' : '本月没有明显异常')],
+      [], ['指标', '数值', '说明']];
+    one.items.forEach(function (it) {
+      sumRows.push([it.label, it.value == null ? '—' : it.value, it.sub]);
+    });
+    sumRows.push([], ['需要你决定的事']);
+    if (one.verdicts.length) {
+      one.verdicts.forEach(function (v2, i2) { sumRows.push([(i2 + 1) + '.', v2.text]); });
+    } else {
+      sumRows.push(['', '本月没有需要特别说明的问题。']);
+    }
+    sumRows.push([]);
+    sumRows.push(['说明：摘要里每个数都从既有口径算 —— 营业收入/净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 23 项。']);
+    return { summary: sumRows, inc: inc, bal: bal, cas: cas, cost: cost, budget: obRows, alert: alertRows, alertData: alr,
+      p: p, is: is, bs: bs, cf: cf, cost3: cst3, costM: cstM, costP: cstP, ob: obp, one: one };
   }
   function exportReports(periodKey) {
     try {
@@ -14936,11 +15228,13 @@ window.SHAREHOLDER = (function () {
       var a = reportAoa(periodKey);
       var p = a.p, m = p.to;
       var wb = XL().utils.book_new();
+      // 1 经营摘要（v39：老板打开先看这一张）
+      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.summary), '经营摘要');
       XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.inc), '利润表');
       XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.bal), '资产负债表');
       XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.cas), '现金流量表');
 
-      // 4 本月明细：每个模块一节，横向排列，只放关键列
+      // 本月明细：每个模块一节，横向排列，只放关键列
       var det = [['本月明细 · ' + p.label], []];
       var mods = (FB.navList() || []).filter(function (x) { return x.k !== 'overview'; });
       mods.forEach(function (mod) {
@@ -14990,7 +15284,7 @@ window.SHAREHOLDER = (function () {
       XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.alert), '超支预警');
 
       XL().writeFile(wb, '月度报表包_' + rptFileTag(p) + '.xlsx');
-      toast('已导出完整月报包（9 个工作表：三张表 + 明细 + 勾稽 + 折旧 + 成本差异 + 责任预算 + 超支预警）');
+      toast('已导出完整月报包（10 个工作表：经营摘要 + 三张表 + 明细 + 勾稽 + 折旧 + 成本差异 + 责任预算 + 超支预警）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
 
@@ -15028,6 +15322,30 @@ window.SHAREHOLDER = (function () {
       }
     }
     function slice(title, rows, render) { sliceBody(title, rows.length, render); }
+    // v39：打印第一页 = 经营摘要（老板只看第一页；后面才是三张表和明细）
+    var one39 = a.one;
+    if (one39) {
+      var vt39 = function (it) {
+        if (it.value == null) return '—';
+        if (it.unit === 'money') return '¥' + U.num(it.value, 0);
+        if (it.unit === 'pct') return it.value + '%';
+        return String(it.value);
+      };
+      var h39 = '<div class="pa-one pa-' + one39.worst + '">' +
+        '<div class="pa-one-verdict">' + esc(one39.verdicts.length ? one39.verdicts[0].text : '本月没有需要特别说明的问题。') + '</div>' +
+        '<table class="pa-tbl pa-one-tbl"><tbody>';
+      one39.items.forEach(function (it) {
+        h39 += '<tr><th>' + esc(it.label) + '</th><td class="pa-num">' + esc(vt39(it)) + '</td><td class="pa-sub">' + esc(it.sub) + '</td></tr>';
+      });
+      h39 += '</tbody></table>';
+      if (one39.verdicts.length > 1) {
+        h39 += '<div class="pa-one-h">需要你决定的事</div><ol class="pa-one-ol">';
+        one39.verdicts.forEach(function (v3) { h39 += '<li>' + esc(v3.text) + '</li>'; });
+        h39 += '</ol>';
+      }
+      h39 += '<div class="pa-one-note">摘要口径：营业收入 / 净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 23 项。</div></div>';
+      blocks.push({ title: '经营摘要 · ' + p.label, html: h39, units: 22 });
+    }
     slice('利润表', is.rows, function (off, take) {
       return tblHTML(is.rows.slice(off, off + take));
     });
@@ -15138,9 +15456,10 @@ window.SHAREHOLDER = (function () {
   }
 
   function openReports() {
-    var tab = 'income', range = 'month';
+    var tab = 'summary', range = 'month';
     var body = '<div class="tabs" id="rptTabs">' +
-      '<button class="tab on" data-tab="income">利润表</button>' +
+      '<button class="tab on" data-tab="summary">经营摘要</button>' +
+      '<button class="tab" data-tab="income">利润表</button>' +
       '<button class="tab" data-tab="balance">资产负债表</button>' +
       '<button class="tab" data-tab="cash">现金流量表</button>' +
       '<button class="tab" data-tab="dep">折旧表</button>' +
@@ -15153,7 +15472,7 @@ window.SHAREHOLDER = (function () {
       '<button class="seg-btn" data-r="ytd">本年累计</button>' +
       '<button class="seg-btn" data-r="last">上年同期</button>' +
       '</div>' +
-      '<div class="rpt-tools"><button class="btn primary sm" id="rptPack">导出完整月报包（9 表）</button>' +
+      '<div class="rpt-tools"><button class="btn primary sm" id="rptPack">导出完整月报包（10 表）</button>' +
       '<button class="btn ghost sm" id="rptExport">只导三张表</button>' +
       '<button class="btn ghost sm" id="rptPrint">打印 / 存 PDF</button></div>' +
       '<div id="rptPane"></div>';
@@ -15166,6 +15485,38 @@ window.SHAREHOLDER = (function () {
 
     function pane() {
       var box = mask.querySelector('#rptPane');
+      if (tab === 'summary') {
+        var sp = rptPeriod(range);
+        var one = FB.onePager(sp.to);
+        var vTxt = function (it) {
+          if (it.value == null) return '—';
+          if (it.unit === 'money') return '¥' + U.num(it.value, 0);
+          if (it.unit === 'pct') return it.value + '%';
+          return String(it.value);
+        };
+        var html = '<div class="op-top op-' + one.worst + '">' +
+          '<div class="op-t-label">' + esc(one.bookName) + ' · ' + esc(one.label) + ' 经营摘要</div>' +
+          '<div class="op-t-verdict">' + esc(one.verdicts.length ? one.verdicts[0].text : '本月没有需要特别说明的问题。') + '</div>' +
+          '</div><div class="op-grid">';
+        one.items.forEach(function (it) {
+          html += '<div class="op-card op-' + it.tone + '"><div class="op-k">' + esc(it.label) + '</div>' +
+            '<div class="op-v">' + esc(vTxt(it)) + '</div>' +
+            '<div class="op-s">' + esc(it.sub) + '</div></div>';
+        });
+        html += '</div>';
+        if (one.verdicts.length) {
+          html += '<div class="ag-sec"><div class="ag-title">需要你决定的事</div><div class="op-verdicts">';
+          one.verdicts.forEach(function (v2) {
+            html += '<div class="op-v-item op-' + v2.tone + '"><i class="op-dot"></i>' + esc(v2.text) + '</div>';
+          });
+          html += '</div></div>';
+        }
+        html += '<div class="rpt-note">摘要里每个数都从既有口径算：营业收入 / 净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 23 项。' +
+          (sp.from !== sp.to ? '期间选的是「' + esc(sp.name) + '」，摘要固定按期间末月（' + esc(U.mLabel(sp.to)) + '）的单月口径。' : '') +
+          '一页纸只是提请注意，具体到哪笔、哪个部门，点对应的表看。</div>';
+        box.innerHTML = html;
+        return;   // 不 return 会掉进下面 if/else-if 链的兜底分支（默认渲染折旧表）
+      }
       if (tab === 'income') {
         var p = rptPeriod(range);
         var is = reportData(p).is;
@@ -15281,11 +15632,41 @@ window.SHAREHOLDER = (function () {
             '<td class="' + (trendCls[o.trend] || '') + '">' + esc(o.trend) + '</td>' +
             '<td><span class="spark-row">' + spark + '</span></td></tr>';
         }).join('');
+        // v39：与去年同期对比（只在单月口径下有意义）
+        var yoyBlock = '';
+        if (isM36) {
+          var yo = FB.ownerBudgetYoY(pb.to);
+          if (yo.hasLy) {
+            var yoBody = yo.rows.map(function (x) {
+              var cls = x.deltaRate == null ? '' : (x.deltaRate > 0.0001 ? 'neg' : (x.deltaRate < -0.0001 ? 'ok' : ''));
+              return '<tr><td>' + esc(x.name) + (x.status !== '共同' ? ' <span class="dim">' + esc(x.status) + '</span>' : '') + '</td>' +
+                '<td class="num">' + (x.budgetCur == null ? '—' : moneyFmt(x.budgetCur)) + '</td>' +
+                '<td class="num">' + (x.budgetLy == null ? '—' : moneyFmt(x.budgetLy)) + '</td>' +
+                '<td class="num strong">' + (x.actualCur == null ? '—' : moneyFmt(x.actualCur)) + '</td>' +
+                '<td class="num">' + (x.actualLy == null ? '—' : moneyFmt(x.actualLy)) + '</td>' +
+                '<td class="num">' + (x.rateLy == null ? '—' : pctTxt(x.rateLy)) + ' → ' + (x.rateCur == null ? '—' : pctTxt(x.rateCur)) + '</td>' +
+                '<td class="num ' + cls + '">' + (x.deltaRate == null ? '—' : ((x.deltaRate > 0 ? '+' : '') + U.num(x.deltaRate * 100, 1) + ' pt')) + '</td></tr>';
+            }).join('');
+            yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(U.mLabel(pb.to)) + ' vs ' + esc(U.mLabel(yo.lyMonth)) + ' · 单月口径</span></div>' +
+              '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">今年预算</th><th class="num">去年预算</th>' +
+              '<th class="num">今年实际</th><th class="num">去年实际</th><th class="num">执行率（去年 → 今年）</th><th class="num">变化</th></tr></thead>' +
+              '<tbody>' + (yoBody || '<tr><td colspan="7" class="dim">去年同月没有部门预算数据</td></tr>') + '</tbody>' +
+              '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(yo.budget) + '</td><td class="num">' + moneyFmt(yo.budgetLy) + '</td>' +
+              '<td class="num">' + moneyFmt(yo.actual) + '</td><td class="num">' + moneyFmt(yo.actualLy) + '</td>' +
+              '<td class="num">' + (yo.rateLy == null ? '—' : pctTxt(yo.rateLy)) + ' → ' + (yo.rate == null ? '—' : pctTxt(yo.rate)) + '</td>' +
+              '<td class="num ' + (yo.deltaRate == null ? '' : (yo.deltaRate > 0.0001 ? 'neg' : 'ok')) + '">' + (yo.deltaRate == null ? '—' : ((yo.deltaRate > 0 ? '+' : '') + U.num(yo.deltaRate * 100, 1) + ' pt')) + '</td></tr></tfoot></table></div>' +
+              '<div class="rpt-note">去年同期对比只列<b>今年或去年有预算/有发生额</b>的部门，状态标「仅今年」「仅去年」的说明那个部门只在一边出现（常见于今年新设或去年撤销）。变化列为执行率的百分点差：正 = 今年更接近/更超预算。</div>';
+          } else {
+            yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(yo.lyMonth) + '</span></div>' +
+              '<div class="rpt-note">' + esc(U.mLabel(yo.lyMonth)) + ' 不在这个账套的数据范围内，没有可比的去年同期。</div>';
+          }
+        }
         // v36：每行可点，进部门下钻
         var bodyO = (ob.list || []).map(function (x) {
           return '<tr class="drill-owner' + (x.over ? ' over' : '') + '" data-owner="' + esc(x.name) + '" title="点这一行，看这个部门的预算项 / 成本 / 费用明细">' +
             '<td><span class="own-name">' + esc(x.name) + '</span><span class="drill-i">›</span>' +
             (x.items && x.items.length ? ' <span class="dim">' + esc(x.items.join('、')) + '</span>' : '') + '</td>' +
+            '<td>' + (FB.ownerHead(x.name) ? esc(FB.ownerHead(x.name)) : '<span class="dim">未指定</span>') + '</td>' +
             '<td class="num">' + (x.budget ? moneyFmt(x.budget) : '<span class="dim">未下达</span>') + '</td>' +
             '<td class="num strong">' + (x.budget ? moneyFmt(x.actual) : '<span class="dim">—</span>') + '</td>' +
             '<td class="num ' + (x.over ? 'neg' : '') + '">' + pctTxt(x.rate) + '</td>' +
@@ -15300,15 +15681,16 @@ window.SHAREHOLDER = (function () {
           '<div><span>整体执行率' + (ob.overCount ? '（' + ob.overCount + ' 个部门超）' : '') + '</span><b class="' + (ob.rate != null && ob.rate > 1 ? 'neg' : '') + '">' + pctTxt(ob.rate) + '</b></div></div>' +
           '<div class="ag-sec"><div class="ag-title">近 6 个月：整体执行率与各部门执行率走势</div>' +
           '<div class="chart-wrap" style="height:260px"><div class="chart-slot" data-chart="ownerTrend" role="img" aria-label="责任预算执行率走势图"></div></div></div>' +
-          '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">预算</th><th class="num">预算口径实际</th>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th>负责人</th><th class="num">预算</th><th class="num">预算口径实际</th>' +
           '<th class="num">执行率</th><th class="num">差额（超支为正）</th><th class="num">部门成本</th><th class="num">部门费用</th></tr></thead>' +
-          '<tbody>' + (bodyO || '<tr><td colspan="7" class="dim">这段时间没有预算或部门数据</td></tr>') + '</tbody>' +
-          '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(ob.totalBudget) + '</td><td class="num">' + moneyFmt(ob.totalActual) + '</td>' +
+          '<tbody>' + (bodyO || '<tr><td colspan="8" class="dim">这段时间没有预算或部门数据</td></tr>') + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td></td><td class="num">' + moneyFmt(ob.totalBudget) + '</td><td class="num">' + moneyFmt(ob.totalActual) + '</td>' +
           '<td class="num">' + pctTxt(ob.rate) + '</td><td class="num">' + ((ob.totalActual - ob.totalBudget) > 0 ? '+' : '') + moneyFmt(ob.totalActual - ob.totalBudget) + '</td>' +
           '<td class="num">' + moneyFmt(ob.totalCost) + '</td><td class="num">' + moneyFmt(ob.totalExpense) + '</td></tr></tfoot></table></div>' +
           '<div class="rpt-head rpt-head-2"><h3>部门趋势（近 6 个月）</h3><span>一直超，还是这个月才超</span></div>' +
           '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">有预算月数</th><th class="num">超支月数</th>' +
           '<th class="num">6 个月平均执行率</th><th>判断</th><th>逐月执行率</th></tr></thead><tbody>' + bodyTrend + '</tbody></table></div>' +
+          yoyBlock +
           '<div class="rpt-note"><b>两个「实际」不是同一个东西，别混：</b><br>' +
           '· <b>预算口径实际</b>：跟着每个预算项自己的取数口径走（销售预算的自动实际是<b>营业收入</b>，管理预算是<b>管理费用</b>，资本预算是<b>当月新增固定资产原值</b>）。用来判断「目标完成得怎么样」。' +
           '<br>· <b>部门成本 / 部门费用</b>：按成本记录、费用记录里的「业务对象/部门」归集的明细发生额。用来判断「这个部门到底花了多少」。' +
@@ -17155,7 +17537,10 @@ window.SHAREHOLDER = (function () {
       title: name + ' · ' + U.mLabel(cur),
       sub: '这个部门这个月的预算、成本、费用分别由哪些单据组成 · 单位：元',
       size: 'wide',
-      body: '<div class="rpt-cash rpt-cash-3">' +
+      body: '<div class="head-bar"><span class="head-k">负责人</span>' +
+        '<input class="inp head-inp" id="odHead" maxlength="20" placeholder="填这个部门归谁管（可留空）" value="' + esc(d.head || '') + '">' +
+        '<span class="head-hint">填了就记到账套上，责任预算表和这里都会显示；单人应用没有登录体系，靠这个知道找谁</span></div>' +
+        '<div class="rpt-cash rpt-cash-3">' +
         '<div><span>部门预算</span><b>' + (d.budget ? moneyFmt(d.budget) : '<span class="dim">未下达</span>') + '</b></div>' +
         '<div><span>预算口径实际</span><b class="' + (row && row.over ? 'neg' : '') + '">' + (d.budget ? moneyFmt(d.actual) + ' · ' + pct(d.rate) : '—') + '</b></div>' +
         '<div><span>部门支出合计</span><b>' + moneyFmt(d.spend) + '</b></div></div>' +
@@ -17191,6 +17576,18 @@ window.SHAREHOLDER = (function () {
         '</div>',
       footer: '<button class="btn ghost" id="odExport">导出这个部门</button><button class="btn ghost" data-close>关闭</button>'
     });
+    var headInp = mask2.querySelector('#odHead');
+    if (headInp) {
+      var saveHead = function () {
+        var v = headInp.value;
+        if (v === (d.head || '')) return;
+        FB.setOwnerHead(name, v);
+        d.head = String(v || '').trim();
+        toast(d.head ? ('已把「' + name + '」的负责人设为 ' + d.head) : ('已清空「' + name + '」的负责人'), d.head ? 'ok' : 'warn');
+      };
+      headInp.addEventListener('change', saveHead);
+      headInp.addEventListener('blur', saveHead);
+    }
     Array.prototype.forEach.call(mask2.querySelectorAll('tr[data-omonth]'), function (tr) {
       tr.addEventListener('click', function () {
         var m2 = tr.getAttribute('data-omonth');

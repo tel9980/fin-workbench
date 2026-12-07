@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 38', await page.evaluate(() => window.FB && FB.version === 38));
+    ok('版本号 39', await page.evaluate(() => window.FB && FB.version === 39));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -407,7 +407,7 @@ function loadPlaywright() {
       const wb = XL.read(fs.readFileSync(packPath), { type: 'buffer' });
       sheets = wb.SheetNames;
     } catch (e) { sheets = ['读取失败：' + e.message]; }
-    ok('月报包 9 个工作表', sheets.length === 9, sheets.join('|'));
+    ok('月报包 10 个工作表（含经营摘要）', sheets.length === 10 && sheets[0] === '经营摘要', sheets.join('|'));
     ok('月报包含勾稽与折旧', sheets.indexOf('勾稽校验') >= 0 && sheets.indexOf('固定资产折旧') >= 0, sheets.join('|'));
     ok('月报包含超支预警', sheets.indexOf('超支预警') >= 0, sheets.join('|'));
     try { fs.unlinkSync(packPath); } catch (e) { }
@@ -811,7 +811,7 @@ function loadPlaywright() {
         out.noStd = txt.indexOf('未设标准') >= 0;
         out.hasMat = txt.indexOf('按物料看') >= 0;
         out.hasParty = txt.indexOf('按部门看（承担主体）') >= 0;
-        out.pack8 = ((document.querySelector('#rptPack') || {}).textContent || '').indexOf('9 表') >= 0;
+        out.pack8 = /\d+\s*表/.test((document.querySelector('#rptPack') || {}).textContent || '');
       }
       // 关掉报表弹窗
       const mask = document.querySelector('.mask.on');
@@ -840,7 +840,7 @@ function loadPlaywright() {
     ok('v29 成本差异页签渲染出表', v29.hasHead === true && v29.hasCols === true);
     ok('v33 成本差异有「按物料看」副表', v29.hasMat === true);
     ok('v33 成本差异有「按部门看（承担主体）」副表', v29.hasParty === true);
-    ok('v34 月报包按钮写 9 表', v29.pack8 === true);
+    ok('v34 月报包按钮写着表数', v29.pack8 === true);
     ok('v29 标准 = 单位标准 × 业务量', v29.apiStd === 150000 && v29.apiSrc === 'unit', JSON.stringify({ std: v29.apiStd, src: v29.apiSrc }));
     ok('v29 差异 = 实际 − 标准（超支为正）', v29.apiVar === 8000 && v29.apiActual === 158000, JSON.stringify({ a: v29.apiActual, v: v29.apiVar }));
     ok('v29 切模块中位数 < 20ms（软保存生效）', v29.goMedian < 20, v29.goMedian + 'ms / p90 ' + v29.goP90 + 'ms');
@@ -1008,7 +1008,7 @@ function loadPlaywright() {
     ok('v33 成本按部门有分组', v33.partyCount >= 1, String(v33.partyCount));
     ok('v33 成本按部门金额 > 0', v33.partyAmt > 0, String(v33.partyAmt));
     ok('v33 成本差异 tab 仍正常', v33.costTabOK === true);
-    ok('v34 月报包按钮写 9 表', v33.packLabel.indexOf('9') >= 0, v33.packLabel);
+    ok('v34 月报包按钮写着表数', v33.packLabel.indexOf('表') >= 0, v33.packLabel);
 
     console.log('\n— 19c. v34 责任预算页签');
     const v34 = await page.evaluate(() => {
@@ -1341,7 +1341,7 @@ function loadPlaywright() {
     ok('v38 本季显示区间口径条', v38a.hasBar === true);
     ok('v38 口径条文案说「这个区间」', v38a.isRange === true, v38a.isRange ? '' : '未找到');
     ok('v38 按钮是「留痕这个区间」', v38a.saveTxt.indexOf('留痕这个区间') >= 0, v38a.saveTxt);
-    ok('v38 月报包按钮写 9 表', v38a.packLabel.indexOf('9 表') >= 0, v38a.packLabel);
+    ok('v38 月报包按钮带表数', /\d+ 表/.test(v38a.packLabel), v38a.packLabel);
 
     // 2) 留痕这个区间
     await page.evaluate(() => {
@@ -1448,6 +1448,91 @@ function loadPlaywright() {
       } catch (e) { }
     });
     await page.waitForTimeout(400);
+
+    console.log('\n— 19c6. v39 一页纸摘要 + 去年同期对比 + 部门负责人');
+    await page.evaluate(() => { for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => {
+      const b = document.querySelector('[data-act="reports"]');
+      if (b) b.click();
+    });
+    await page.waitForTimeout(550);
+    const v39a = await page.evaluate(() => {
+      const onTab = document.querySelector('#rptTabs .tab.on');
+      const one = FB.onePager(FBApp.state.month);
+      return {
+        tab: onTab ? onTab.getAttribute('data-tab') : '',
+        cards: document.querySelectorAll('#rptPane .op-card').length,
+        verdicts: document.querySelectorAll('#rptPane .op-v-item').length,
+        topTxt: (document.querySelector('#rptPane .op-top') || {}).innerText || '',
+        n: one.items.length, worst: one.worst, vn: one.verdicts.length,
+        packLabel: (document.querySelector('#rptPack') || {}).textContent || ''
+      };
+    });
+    ok('v39 报表默认打开经营摘要', v39a.tab === 'summary', String(v39a.tab));
+    ok('v39 摘要页有 8 张指标卡', v39a.cards === 8, String(v39a.cards));
+    ok('v39 摘要页有判断条目', v39a.verdicts >= 1, String(v39a.verdicts));
+    ok('v39 摘要顶部有一句话结论', v39a.topTxt.indexOf('经营摘要') >= 0, v39a.topTxt.slice(0, 40));
+    ok('v39 onePager 返回 8 项', v39a.n === 8, String(v39a.n));
+    ok('v39 onePager worst 合法', ['ok', 'warn', 'bad', 'info'].indexOf(v39a.worst) >= 0, String(v39a.worst));
+    ok('v39 月报包按钮写 10 表', v39a.packLabel.indexOf('10 表') >= 0, v39a.packLabel);
+
+    await page.evaluate(() => {
+      const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
+      if (t) t.click();
+    });
+    await page.waitForTimeout(500);
+    const v39b = await page.evaluate(() => {
+      const pane = document.querySelector('#rptPane');
+      const t = pane ? pane.innerText : '';
+      const ths = pane ? [...pane.querySelectorAll('table thead th')].map((x) => x.textContent) : [];
+      const yo = FB.ownerBudgetYoY(FBApp.state.month);
+      return { head: ths.indexOf('负责人') >= 0, yoy: t.indexOf('与去年同期对比') >= 0, hasLy: yo.hasLy, lyMonth: yo.lyMonth, yoyMsg: t.indexOf('不在这个账套的数据范围内') >= 0 };
+    });
+    ok('v39 责任预算表有负责人列', v39b.head === true);
+    ok('v39 有去年同期对比块', v39b.yoy === true);
+    ok('v39 去年同期有结论（有去年数或明确说明不在范围）', v39b.hasLy === true || v39b.yoyMsg === true, String(v39b.lyMonth) + ' hasLy=' + v39b.hasLy);
+
+    await page.evaluate(() => {
+      const tr = document.querySelector('#rptPane tr.drill-owner');
+      if (tr) tr.click();
+    });
+    await page.waitForTimeout(500);
+    const v39c = await page.evaluate(() => {
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      return { hasInp: !!(ms && ms.querySelector('#odHead')), hint: ms ? ms.innerText.indexOf('负责人') >= 0 : false };
+    });
+    ok('v39 部门下钻有负责人输入', v39c.hasInp === true);
+    if (v39c.hasInp) {
+      const okHead = await page.evaluate(async () => {
+        const ms = [...document.querySelectorAll('.modal')].pop();
+        const inp = ms.querySelector('#odHead');
+        inp.value = '张三';
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 320));
+        const name = Object.keys(FB.ownerHeads())[0] || '';
+        const head = name ? FB.ownerHead(name) : '';
+        const detHead = name ? FB.ownerDetail(name, FBApp.state.month).head : '';
+        // 只关掉下钻弹窗：报表弹窗要留着，下面还要点「预算执行」tab 看负责人列
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await new Promise((r) => setTimeout(r, 260));
+        return { name: name, head: head, detHead: detHead };
+      });
+      ok('v39 负责人存进账套', okHead.head === '张三', okHead.head);
+      ok('v39 部门下钻返回负责人', okHead.detHead === '张三', okHead.detHead);
+      await page.evaluate(() => {
+        const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
+        if (t) t.click();
+      });
+      await page.waitForTimeout(420);
+      const shown = await page.evaluate(() => ((document.querySelector('#rptPane') || {}).innerText || '').indexOf('张三') >= 0);
+      ok('v39 责任预算表显示负责人', shown === true);
+      await page.evaluate(() => {
+        Object.keys(FB.ownerHeads()).forEach((k) => FB.setOwnerHead(k, ''));
+        for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      });
+      await page.waitForTimeout(300);
+    }
 
     console.log('\n— 19d. v33 附件内联预览');
     const v33a = await page.evaluate(async () => {

@@ -59,7 +59,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 38);
+eq('版本号', FB.version, 39);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -762,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 38', FB.db.version, 38);
+  eq('迁移后数据版本 = 39', FB.db.version, 39);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1616,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 38', FB.db.version, 38);
+  eq('迁移后版本 = 39', FB.db.version, 39);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1986,7 +1986,7 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   FB.importData(bk);
   ok('老库迁移后有 ownerSnaps', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
   eq('老库迁移后 ownerSnaps 为空', Object.keys(FB.db.ownerSnaps).length, 0);
-  eq('迁移后版本 = 38', FB.db.version, 38);
+  eq('迁移后版本 = 39', FB.db.version, 39);
 
   // 关账自动留痕（独立账套；关账后不能再补单，所以放最后）
   FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 关账留痕' });
@@ -2069,7 +2069,7 @@ group('v37 · 预算调整留痕 + 两个月快照并排比');
   var bk = FB.exportData();
   bk.data.version = 36;
   FB.importData(bk);
-  eq('老库迁移后版本 38', FB.db.version, 38);
+  eq('老库迁移后版本 39', FB.db.version, 39);
   eq('老库迁移后调整记录还在', FB.budgetVersions('').count, 1);
 
   // 撤销：update 类型整体回写 before，调整记录一起退回
@@ -2250,10 +2250,67 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
     localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw }));
   } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 38', FB.db.version, 38);
+  eq('老库迁移后版本 39', FB.db.version, 39);
   ok('迁移补了 ownerSnaps 对象', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
 
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
+})();
+
+(function () {
+  group('v39 · 一页纸经营摘要 + 去年同期对比 + 部门负责人');
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v39 测试账套' });
+  FB.addRecord('income', { date: '2026-02-10', title: '二月销售', party: '甲', amount: 200000 });
+  FB.addRecord('income', { date: '2026-03-10', title: '三月销售', party: '甲', amount: 300000 });
+  FB.addRecord('cost', { date: '2026-03-15', title: '材料', party: 'A', pool: '直接材料', amount: 100000, qty: 10, stdUnit: 11000 });
+  FB.addRecord('expense', { date: '2026-03-20', title: '办公费', party: 'A', budgetItem: '管理费用', amount: 50000 });
+  FB.addRecord('budget', { date: '2026-03-01', title: '销售预算', dim: '销售', owner: 'A', budgetAmt: 100000, actualAmt: 80000, actualMode: 'manual' });
+  FB.addRecord('budget', { date: '2025-03-01', title: '销售预算', dim: '销售', owner: 'A', budgetAmt: 90000, actualAmt: 70000, actualMode: 'manual' });
+  FB.addRecord('income', { date: '2025-03-10', title: '去年三月销售', party: '甲', amount: 200000 });
+  FB.addRecord('receivable', { date: '2026-03-10', title: '三月应收', party: '甲', amount: 120000, dueDate: '2026-03-31', openAmt: 120000 });
+
+  var one = FB.onePager('2026-03');
+  var is1 = FB.incomeStatement('2026-03');
+  eq('摘要 8 个指标', one.items.length, 8);
+  eq('摘要营业收入 = 利润表', one.items.filter(function (x) { return x.k === 'rev'; })[0].value, is1.rev);
+  eq('摘要净利润 = 利润表', one.items.filter(function (x) { return x.k === 'net'; })[0].value, is1.netProfit);
+  ok('摘要 worst 是合法值', ['ok', 'warn', 'bad', 'info'].indexOf(one.worst) >= 0);
+  ok('摘要至少一句话判断', one.verdicts.length >= 1);
+  eq('摘要预算执行率 80', one.items.filter(function (x) { return x.k === 'budget'; })[0].value, 80);
+  eq('摘要应收未收 120000', one.items.filter(function (x) { return x.k === 'ar'; })[0].value, 120000);
+  eq('摘要勾稽项取自 reconcile', one.items.filter(function (x) { return x.k === 'check'; })[0].value, FB.reconcileCached('2026-03').failedCross || 0);
+  ok('摘要 label 是 2026年3月', one.label === '2026年3月');
+
+  var yo = FB.ownerBudgetYoY('2026-03');
+  eq('yoy 去年同月 2025-03', yo.lyMonth, '2025-03');
+  ok('yoy hasLy', yo.hasLy === true);
+  eq('yoy 部门数 1', yo.rows.length, 1);
+  eq('yoy 今年预算 100000', yo.rows[0].budgetCur, 100000);
+  eq('yoy 去年预算 90000', yo.rows[0].budgetLy, 90000);
+  eq('yoy 预算差 10000', yo.rows[0].deltaBudget, 10000);
+  ok('yoy 执行率变化为正（今年更接近预算）', yo.rows[0].deltaRate > 0);
+  eq('yoy 状态共同', yo.rows[0].status, '共同');
+
+  ok('负责人默认空', FB.ownerHead('A') === '');
+  FB.setOwnerHead('A', '  张三  ');
+  eq('负责人存成张三（去空格）', FB.ownerHead('A'), '张三');
+  eq('ownerHeads 里有 A', FB.ownerHeads().A, '张三');
+  eq('部门下钻带负责人', FB.ownerDetail('A', '2026-03').head, '张三');
+  eq('负责人截 20 字', (function () { FB.setOwnerHead('B', '一二三四五六七八九十一二三四五六七八九十多余'); return FB.ownerHead('B').length; })(), 20);
+  FB.setOwnerHead('B', '');
+  ok('清空负责人 = 删掉键', FB.ownerHead('B') === '' && !FB.ownerHeads().B);
+
+  FB.reload();
+  eq('reload 后负责人仍在', FB.ownerHead('A'), '张三');
+  eq('reload 后演示口径未受影响（本账套净利润）', FB.incomeStatement('2026-03').netProfit, is1.netProfit);
+
+  // 迁移：老库（version 38）打开后版本升到 39，补 ownerHeads
+  var raw2 = JSON.parse(JSON.stringify(FB.exportData().data));
+  raw2.version = 38;
+  delete raw2.ownerHeads;
+  try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw2 })); } catch (e) { }
+  FB.reload();
+  eq('老库迁移后版本 39', FB.db.version, 39);
+  ok('迁移补了 ownerHeads 对象', !!FB.db.ownerHeads && typeof FB.db.ownerHeads === 'object');
 })();
 
 console.log('\n' + '='.repeat(46));

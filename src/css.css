@@ -2024,3 +2024,50 @@ table.rpt.drill-tbl td.col-check input{width:14px;height:14px;cursor:pointer}
 .preview-table.bv-wrap table.bv-tbl { min-width: 900px; }
 table.rpt.bv-tbl td, table.rpt.bv-tbl th { font-size: 12px; padding: 6px 6px; white-space: normal; }
 table.rpt.bv-tbl td:nth-child(11) { max-width: none; }
+
+/* v39：一页纸经营摘要 */
+.op-top { border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; border-left: 4px solid var(--ink-3); background: rgba(0,0,0,.02); }
+.op-top.op-ok { border-left-color: #0F6B4F; background: rgba(15,107,79,.06); }
+.op-top.op-warn { border-left-color: #C9A227; background: rgba(201,162,39,.09); }
+.op-top.op-bad { border-left-color: #C0392B; background: rgba(192,57,43,.07); }
+.op-t-label { font-size: 12px; color: var(--ink-3); margin-bottom: 4px; }
+.op-t-verdict { font-size: 14.5px; font-weight: 600; line-height: 1.5; }
+.op-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 4px; }
+.op-card { border: 1px solid rgba(0,0,0,.07); border-radius: 10px; padding: 10px 12px; background: var(--card, #fff); }
+.op-card .op-k { font-size: 12px; color: var(--ink-3); }
+.op-card .op-v { font-size: 20px; font-weight: 700; margin: 3px 0 2px; letter-spacing: -.3px; }
+.op-card .op-s { font-size: 11.5px; color: var(--ink-3); line-height: 1.45; }
+.op-card.op-bad { border-color: rgba(192,57,43,.35); } .op-card.op-bad .op-v { color: #C0392B; }
+.op-card.op-warn { border-color: rgba(201,162,39,.4); } .op-card.op-warn .op-v { color: #9A7A12; }
+.op-card.op-ok .op-v { color: #0F6B4F; }
+.op-verdicts { display: flex; flex-direction: column; gap: 7px; }
+.op-v-item { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.55; padding: 7px 10px; border-radius: 8px; background: rgba(0,0,0,.025); }
+.op-v-item .op-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; background: var(--ink-3); }
+.op-v-item.op-bad .op-dot { background: #C0392B; } .op-v-item.op-bad { background: rgba(192,57,43,.06); }
+.op-v-item.op-warn .op-dot { background: #C9A227; } .op-v-item.op-warn { background: rgba(201,162,39,.08); }
+.op-v-item.op-ok .op-dot { background: #0F6B4F; }
+@media (max-width: 860px) { .op-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 480px) { .op-grid { grid-template-columns: 1fr; } .op-card .op-v { font-size: 18px; } }
+
+/* v39：打印第一页的经营摘要 */
+.pa-one { font-size: 10.5pt; }
+.pa-one-verdict { font-size: 11.5pt; font-weight: 600; line-height: 1.55; padding: 6px 10px; margin-bottom: 8px; border-left: 3px solid #999; background: #f6f6f6; }
+.pa-one.pa-ok .pa-one-verdict { border-left-color: #0F6B4F; background: #f1f7f4; }
+.pa-one.pa-warn .pa-one-verdict { border-left-color: #C9A227; background: #fbf8ec; }
+.pa-one.pa-bad .pa-one-verdict { border-left-color: #C0392B; background: #fbf1f0; }
+.pa-one-tbl { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+.pa-one-tbl th { text-align: left; font-weight: 600; width: 22%; padding: 4px 6px; border-bottom: 1px solid #e2e2e2; }
+.pa-one-tbl td { padding: 4px 6px; border-bottom: 1px solid #e2e2e2; }
+.pa-one-tbl td.pa-num { width: 20%; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.pa-one-tbl td.pa-sub { width: 58%; color: #555; font-size: 9.5pt; }
+.pa-one-h { font-weight: 600; margin: 10px 0 4px; }
+.pa-one-ol { margin: 0; padding-left: 20px; }
+.pa-one-ol li { margin-bottom: 4px; line-height: 1.5; }
+.pa-one-note { margin-top: 10px; font-size: 8.5pt; color: #666; border-top: 1px solid #ddd; padding-top: 4px; }
+
+/* v39：部门负责人 */
+.head-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 10px; border-radius: 9px; background: rgba(0,0,0,.025); }
+.head-bar .head-k { font-size: 12px; color: var(--ink-3); flex: 0 0 auto; }
+.head-bar .head-inp { width: 200px; flex: 0 0 200px; }
+.head-bar .head-hint { font-size: 11.5px; color: var(--ink-3); flex: 1 1 220px; }
+@media (max-width: 760px) { .head-bar .head-inp { width: 100%; flex: 1 1 100%; } }
