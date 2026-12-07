@@ -808,6 +808,9 @@ function loadPlaywright() {
         out.hasHead = txt.indexOf('成本差异分析') >= 0;
         out.hasCols = txt.indexOf('标准成本') >= 0 && txt.indexOf('差异') >= 0;
         out.noStd = txt.indexOf('未设标准') >= 0;
+        out.hasMat = txt.indexOf('按物料看') >= 0;
+        out.hasParty = txt.indexOf('按部门看（承担主体）') >= 0;
+        out.pack7 = ((document.querySelector('#rptPack') || {}).textContent || '').indexOf('7 表') >= 0;
       }
       // 关掉报表弹窗
       const mask = document.querySelector('.mask.on');
@@ -834,6 +837,9 @@ function loadPlaywright() {
     });
     ok('v29 报表有成本差异页签', v29.hasTab === true);
     ok('v29 成本差异页签渲染出表', v29.hasHead === true && v29.hasCols === true);
+    ok('v33 成本差异有「按物料看」副表', v29.hasMat === true);
+    ok('v33 成本差异有「按部门看（承担主体）」副表', v29.hasParty === true);
+    ok('v33 月报包按钮写 7 表', v29.pack7 === true);
     ok('v29 标准 = 单位标准 × 业务量', v29.apiStd === 150000 && v29.apiSrc === 'unit', JSON.stringify({ std: v29.apiStd, src: v29.apiSrc }));
     ok('v29 差异 = 实际 − 标准（超支为正）', v29.apiVar === 8000 && v29.apiActual === 158000, JSON.stringify({ a: v29.apiActual, v: v29.apiVar }));
     ok('v29 切模块中位数 < 20ms（软保存生效）', v29.goMedian < 20, v29.goMedian + 'ms / p90 ' + v29.goP90 + 'ms');

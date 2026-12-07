@@ -14594,6 +14594,18 @@ window.SHAREHOLDER = (function () {
             '<td class="num ' + vCls(g.priceVar) + '">' + (g.priceVar == null ? '—' : sgn(g.priceVar)) + '</td>' +
             '<td class="num ' + vCls(g.qtyVar) + '">' + (g.qtyVar == null ? '—' : sgn(g.qtyVar)) + '</td></tr>';
         }).join('');
+        // v33：按部门（承担主体）汇总 —— 谁在花钱
+        var bp = (prc.from === prc.to) ? FB.costByParty(prc.to) : FB.costByPartyRange(prc.from, prc.to);
+        var bodyP = bp.parties.map(function (g) {
+          return '<tr>' +
+            '<td>' + esc(g.name) + '</td>' +
+            '<td class="num">' + g.count + '</td>' +
+            '<td class="num strong">' + moneyFmt(g.amount) + '</td>' +
+            '<td class="num">' + U.num(g.share * 100, 1) + '%</td>' +
+            '<td class="num">' + moneyFmt(g.qty) + '</td>' +
+            '<td class="num">' + (g.standard == null ? '<span class="dim">未设标准</span>' : moneyFmt(g.standard)) + '</td>' +
+            '<td class="num ' + vCls(g.variance) + '">' + (g.variance == null ? '—' : sgn(g.variance)) + '</td></tr>';
+        }).join('');
         box.innerHTML = '<div class="rpt-head"><h3>成本差异分析</h3><span>' + esc(prc.label) + ' · 单位：元</span></div>' +
           '<div class="rpt-cash rpt-cash-3"><div><span>实际成本</span><b>' + moneyFmt(cc.actual) + '</b></div>' +
           '<div><span>标准成本</span><b>' + (hasStd ? moneyFmt(cc.standard) : '未设标准') + '</b></div>' +
@@ -14611,8 +14623,17 @@ window.SHAREHOLDER = (function () {
           '<td class="num">' + (bm.standard == null ? '—' : moneyFmt(bm.standard)) + '</td>' +
           '<td class="num ' + vCls(bm.variance) + '">' + (bm.variance == null ? '—' : sgn(bm.variance)) + '</td>' +
           '<td colspan="2"></td></tr></tfoot></table></div>' +
+          '<div class="rpt-head mt"><h3>按部门看（承担主体）</h3><span>谁在花钱 · 按归集金额排序</span></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>部门 / 承担主体</th><th class="num">笔数</th>' +
+          '<th class="num">归集成本</th><th class="num">占比</th><th class="num">业务量</th><th class="num">标准成本</th><th class="num">差异</th></tr></thead>' +
+          '<tbody>' + (bodyP || '<tr><td colspan="7" class="dim">这段时间没有成本记录</td></tr>') + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + bp.count + '</td><td class="num">' + moneyFmt(bp.amount) + '</td>' +
+          '<td class="num">100.0%</td><td></td>' +
+          '<td class="num">' + (bp.hasStd ? moneyFmt(bp.parties.reduce(function (a, g) { return a + (g.standard || 0); }, 0)) : '—') + '</td>' +
+          '<td class="num ' + vCls(bp.variance) + '">' + (bp.variance == null ? '—' : sgn(bp.variance)) + '</td></tr></tfoot></table></div>' +
           '<div class="rpt-note">' +
-          '<b>按物料看</b>：事项名里能对上「物料标准表」的物料名（长名优先）就归到这个物料下，对不上的按成本池单列（如「其他 · 直接人工」），<b>不会把不同计量的用量加在一起</b>。点任意一行可以看这个物料下的成本记录。' +
+          '<b>按部门看</b>：按成本记录的「业务对象/部门」归集，回答「哪个部门承担了多少成本」。和「按物料看」是同一批数据的两种切法，合计必然一致。' +
+          '<br><b>按物料看</b>：事项名里能对上「物料标准表」的物料名（长名优先）就归到这个物料下，对不上的按成本池单列（如「其他 · 直接人工」），<b>不会把不同计量的用量加在一起</b>。点任意一行可以看这个物料下的成本记录。' +
           '<br><b>怎么读</b>：差异 = 实际 − 标准。<b>正数 = 超支（不利）</b>，负数 = 低于标准（有利、省钱）。颜色只表示金额高低，不代表责任归属——产量结构变了也会让材料差异变正。' +
           '<br><b>标准从哪来</b>：①成本记录上填了「单位标准成本」→ 标准 = 单位标准 × 当月业务量（本表当前口径：' + (cc.stdSource === 'unit' ? '<b>逐条单位标准</b>' : cc.stdSource === 'budget' ? '<b>预算模块里的标准成本</b>（按各段实际占比拆分，仅供参考）' : '<b>未设标准</b>') + '）；' +
           '②没填就看「预算管理」里业务维度为「标准成本」的那笔数。' +
