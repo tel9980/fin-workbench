@@ -1983,3 +1983,26 @@ table.data.compact td.neg{color:#b23b3b;font-weight:600}
 .spark{display:inline-block;width:6px;height:16px;border-radius:1.5px;background:rgba(15,107,79,.28)}
 .spark.over{background:#C0392B}
 .spark.none{background:rgba(0,0,0,.07)}
+
+/* ---------- v36：责任预算留痕口径条 / 部门下钻 ---------- */
+.snap-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;padding:9px 12px;
+  border:1px solid var(--line);border-left:3px solid #b9b9b9;border-radius:8px;background:#fafafa;font-size:12.5px;color:var(--ink-2)}
+.snap-bar.on{border-left-color:#0F6B4F;background:rgba(15,107,79,.05)}
+.snap-bar b{color:var(--ink-1);font-weight:600}
+.snap-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:#0F6B4F}
+.snap-dot.off{background:#c2c2c2}
+.snap-meta{color:var(--ink-3);font-size:12px}
+.snap-act{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px}
+tr.drill-owner{cursor:pointer}
+tr.drill-owner:hover td{background:rgba(15,107,79,.055)}
+tr.drill-owner.over:hover td{background:rgba(192,57,43,.06)}
+tr.drill-owner .own-name{font-weight:600}
+tr.drill-owner .drill-i{color:var(--ink-3);font-size:11px;margin-left:3px}
+table.drill-month tbody tr{cursor:pointer}
+table.drill-month tbody tr:hover td{background:rgba(15,107,79,.055)}
+table.drill-month tbody tr.on td{background:rgba(15,107,79,.10);font-weight:600}
+@media (max-width:760px){
+  .snap-bar{font-size:12px;padding:8px 10px}
+  .snap-act{margin-left:0;width:100%}
+  .snap-act .btn{flex:1 1 auto}
+}

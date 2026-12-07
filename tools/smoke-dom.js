@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 35', /VERSION\s*=\s*35\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 36', /VERSION\s*=\s*36\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -311,6 +311,19 @@ ok('v35 · 趋势图 drawOwnerTrend', /function drawOwnerTrend\(/.test(html));
 ok('v35 · 部门趋势表', /部门趋势（近 6 个月）/.test(html));
 ok('v35 · 逐月执行率火花', /\.spark\.over/.test(html) || /spark over/.test(html));
 ok('v35 · 迁移到 35', /if \(from < 35\)/.test(html));
+// ---- v36 ----
+ok('v36 · ownerSnapSave', /function ownerSnapSave\(/.test(html));
+ok('v36 · ownerBudgetView', /function ownerBudgetView\(/.test(html));
+ok('v36 · ownerSnapDiff', /function ownerSnapDiff\(/.test(html));
+ok('v36 · ownerDetail', /function ownerDetail\(/.test(html));
+ok('v36 · 留痕字段 ownerSnaps', /ownerSnaps: \{\}/.test(html));
+ok('v36 · 迁移到 36', /if \(from < 36\)/.test(html));
+ok('v36 · 关账自动留痕', /ownerSnapSave\(month, \{ by: 'close' \}\)/.test(html));
+ok('v36 · 取数规则带中文口径名', /label: '营业收入'/.test(html));
+ok('v36 · 留痕口径条', /snap-bar/.test(html) && /data-snap="diff"/.test(html));
+ok('v36 · 部门下钻弹窗', /function openOwnerDrill\(/.test(html) && /function openOwnerSnapList\(/.test(html));
+ok('v36 · 部门行可点', /tr\.drill-owner/.test(html) && /data-owner=/.test(html));
+ok('v36 · 留痕样式就位', /\.snap-bar\.on\{/.test(html) && /\.snap-dot\.off\{/.test(html));
 ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\.drill-mat\{/.test(html));
 
 console.log('\n' + '='.repeat(46));

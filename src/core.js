@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 35;                  // v35：责任预算趋势（部门执行率逐月走势）+ 部门维度下钻；无新字段
+  var VERSION = 36;                  // v35：责任预算趋势（部门执行率逐月走势）+ 部门维度下钻；无新字段
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -838,6 +838,7 @@ window.FB = (function () {
       wizard: {},                      // 月结向导打勾状态 { '2026-08': { bank: true } }
       yearClose: {},                   // 年末结转记录 { '2025': {at, netProfit, retainedBefore, retainedAfter} }
       undoStack: [],                   // 撤销栈（最近 8 步，随数据落盘）
+      ownerSnaps: {},                  // v36 责任预算按月留痕 { '2026-08': {at, by, list, totals} }
       closings: {},                    // 已关账月份 { '2025-03': {at, by} }
       opening: {                       // 期初余额（年初/建账日）
         cash: 1180000, bank: 1180000, receivable: 760000, payable: 412000,
@@ -1779,6 +1780,11 @@ window.FB = (function () {
     }
     if (from < 34) { /* v34：责任预算按部门归集，纯计算层、没有新增字段 */ d.version = 34; }
     if (from < 35) { /* v35：责任预算趋势，纯计算层、没有新增字段 */ d.version = 35; }
+    if (from < 36) {
+      // v36：责任预算按月留痕容器。老库首次打开是空的（没有历史快照很正常，不会伪造）
+      if (!d.ownerSnaps || typeof d.ownerSnaps !== 'object') d.ownerSnaps = {};
+      d.version = 36;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -5623,17 +5629,28 @@ window.FB = (function () {
      认不出维度的预算项仍然用手填的 actualAmt（老账套不受影响；记录上标
      actualMode:'manual' 的也一律用手填值，保证历史数字一个不变）。 */
   var BUDGET_AUTO_RULES = [
-    { keys: ['销售', '收入', '营收'], pick: function (m) { return incomeStatement(m).rev; } },
-    { keys: ['管理', '行政'], pick: function (m) { return expenseBreak(m).admin; } },
-    { keys: ['研发', '技术'], pick: function (m) { return expenseBreak(m).rd; } },
-    { keys: ['销售费用', '营销'], pick: function (m) { return expenseBreak(m).sell; } },
-    { keys: ['资本', '投资', '设备', '资产'], pick: function (m) {
+    { keys: ['销售', '收入', '营收'], label: '营业收入', pick: function (m) { return incomeStatement(m).rev; } },
+    { keys: ['管理', '行政'], label: '管理费用', pick: function (m) { return expenseBreak(m).admin; } },
+    { keys: ['研发', '技术'], label: '研发费用', pick: function (m) { return expenseBreak(m).rd; } },
+    { keys: ['销售费用', '营销'], label: '销售费用', pick: function (m) { return expenseBreak(m).sell; } },
+    { keys: ['资本', '投资', '设备', '资产'], label: '当月新增固定资产原值', pick: function (m) {
       return sum(monthly('asset', m).filter(function (r) {
         return r.source !== 'depreciation' && r.source !== 'disposal';
       }), function (r) { return +r.original || 0; });
     } },
-    { keys: ['标准成本', '成本'], pick: function (m) { return total('cost', m); } }
+    { keys: ['标准成本', '成本'], label: '当月归集成本', pick: function (m) { return total('cost', m); } }
   ];
+  // v36：这条预算是按哪个口径自动取数的（给部门下钻显示用）
+  function budgetAutoRuleName(title, dim) {
+    var tag = String(dim || '') + '|' + String(title || '');
+    for (var i = 0; i < BUDGET_AUTO_RULES.length; i++) {
+      var rule = BUDGET_AUTO_RULES[i];
+      for (var j = 0; j < rule.keys.length; j++) {
+        if (tag.indexOf(rule.keys[j]) >= 0) return rule.label || '';
+      }
+    }
+    return '';
+  }
   function budgetAutoActual(title, dim, month) {
     var tag = String(dim || '') + '|' + String(title || '');
     for (var i = 0; i < BUDGET_AUTO_RULES.length; i++) {
@@ -5971,6 +5988,170 @@ window.FB = (function () {
       return bv - av;
     });
     return { endMonth: endMonth, monthsCount: ms.length, months: months, owners: list };
+  }
+
+  /* ---------- v36：责任预算按月留痕（历史快照） ----------
+     之前 ownerBudget(month) 是纯实时计算：事后往 7 月补一张成本单，7 月的「执行率 82%」会立刻变成 85%，
+     月报上印过的数字和现在看到的对不上。留痕 = 在某个时点把该月结果固化成快照，
+     之后看历史就按当时的数看，实时重算仍可对比，差多少一眼可见。 */
+  function ownerSnapSave(month, opt) {
+    opt = opt || {};
+    if (!db.ownerSnaps) db.ownerSnaps = {};
+    var ob = ownerBudget(month);
+    if (!ob.count) return { ok: false, reason: 'empty', month: month };
+    var existed = !!db.ownerSnaps[month];
+    var snap = {
+      month: month, at: new Date().toISOString(), by: opt.by || 'manual',
+      list: ob.list.map(function (x) {
+        return {
+          name: x.name, budget: x.budget, actual: x.actual, cost: x.cost, expense: x.expense,
+          rate: x.rate, over: !!x.over, gap: x.gap, spend: x.spend, items: (x.items || []).slice(0, 20)
+        };
+      }),
+      totalBudget: ob.totalBudget, totalActual: ob.totalActual, totalCost: ob.totalCost,
+      totalExpense: ob.totalExpense, rate: ob.rate, noBudget: ob.noBudget,
+      overCount: ob.overCount, count: ob.count
+    };
+    db.ownerSnaps[month] = snap;
+    logAudit('ownerSnap', null, null, { month: month, mode: existed ? 'overwrite' : 'new', count: ob.count });
+    save(true);
+    return { ok: true, month: month, count: ob.count, at: snap.at, existed: existed, snap: snap };
+  }
+  function ownerSnapGet(month) { return (db.ownerSnaps && db.ownerSnaps[month]) || null; }
+  function ownerSnapDel(month) {
+    if (!db.ownerSnaps || !db.ownerSnaps[month]) return false;
+    delete db.ownerSnaps[month];
+    logAudit('ownerSnapDel', null, null, { month: month });
+    save(true);
+    return true;
+  }
+  function ownerSnapList() {
+    var o = db.ownerSnaps || {};
+    return Object.keys(o).sort().reverse().map(function (m) {
+      var sn = o[m];
+      return {
+        month: m, at: sn.at, by: sn.by, count: sn.count, rate: sn.rate,
+        totalBudget: sn.totalBudget, totalActual: sn.totalActual,
+        overCount: sn.overCount, noBudget: sn.noBudget
+      };
+    });
+  }
+  // 看某月：有快照就按快照（历史口径），mode='live' 强制实时
+  function ownerBudgetView(month, mode) {
+    var mode2 = mode || 'auto';
+    var snap = ownerSnapGet(month);
+    if (mode2 !== 'live' && snap) {
+      return {
+        month: month, list: snap.list, count: snap.count,
+        totalBudget: snap.totalBudget, totalActual: snap.totalActual,
+        totalCost: snap.totalCost, totalExpense: snap.totalExpense,
+        rate: snap.rate, noBudget: snap.noBudget, overCount: snap.overCount,
+        from: 'snap', snapAt: snap.at, snapBy: snap.by
+      };
+    }
+    var ob = ownerBudget(month);
+    ob.from = 'live';
+    ob.snapAt = snap ? snap.at : null;
+    ob.snapBy = null;
+    return ob;
+  }
+  // 快照 vs 现在重算：留痕之后又动了账，到底差在哪几个部门
+  function ownerSnapDiff(month) {
+    var snap = ownerSnapGet(month);
+    if (!snap) return null;
+    var live = ownerBudget(month);
+    var smap = {}, lmap = {}, order = [];
+    (snap.list || []).forEach(function (x) { smap[x.name] = x; if (order.indexOf(x.name) < 0) order.push(x.name); });
+    (live.list || []).forEach(function (x) { lmap[x.name] = x; if (order.indexOf(x.name) < 0) order.push(x.name); });
+    var rows = order.map(function (nm) {
+      var a = smap[nm], b = lmap[nm];
+      var st;
+      if (!b) st = '已消失';
+      else if (!a) st = '新增';
+      else if (Math.abs((+b.actual || 0) - (+a.actual || 0)) > 0.005 || Math.abs((+b.budget || 0) - (+a.budget || 0)) > 0.005) st = '变了';
+      else st = '没变';
+      return {
+        name: nm, status: st,
+        budgetS: a ? a.budget : null, budgetL: b ? b.budget : null,
+        actualS: a ? a.actual : null, actualL: b ? b.actual : null,
+        rateS: a ? a.rate : null, rateL: b ? b.rate : null,
+        deltaActual: (!a || !b) ? null : r2(b.actual - a.actual),
+        deltaBudget: (!a || !b) ? null : r2(b.budget - a.budget)
+      };
+    }).filter(function (r) { return r.status !== '没变'; });
+    return {
+      month: month, snapAt: snap.at, rows: rows, changed: rows.length,
+      snapRate: snap.rate, liveRate: live.rate,
+      snapActual: snap.totalActual, liveActual: live.totalActual,
+      deltaActual: r2(live.totalActual - snap.totalActual),
+      snapBudget: snap.totalBudget, liveBudget: live.totalBudget
+    };
+  }
+
+  /* ---------- v36：部门下钻（这个部门的数到底由哪些单据组成） ---------- */
+  function ownerDetail(name, month) {
+    name = name || '';
+    var ob = ownerBudget(month);
+    var mine = ob.list.filter(function (x) { return x.name === name; })[0] || null;
+    var buds = liveRows('budget', month).filter(function (r) { return ownerKeyOf(r) === name; });
+    var costs = liveRows('cost', month).filter(function (r) { return (r.party || '未指定部门') === name; });
+    var exps = liveRows('expense', month).filter(function (r) { return (r.party || '未指定部门') === name; });
+
+    var budgetItems = buds.map(function (r) {
+      var act = budgetActualOf(r, month);
+      var bud = +r.budgetAmt || 0;
+      var rule = act.source === 'auto' ? budgetAutoRuleName(r.title, r.dim) : '';
+      return {
+        id: r.id, date: r.date, title: r.title || '', dim: r.dim || r.title || '',
+        budget: r2(bud), actual: act.value, source: act.source, rule: rule,
+        rate: bud ? act.value / bud : null, over: bud ? act.value / bud > 1.0001 : false
+      };
+    }).sort(function (a, b) { return b.budget - a.budget; });
+
+    function groupBy(arr, keyFn, valFn) {
+      var m = {}, order = [];
+      arr.forEach(function (r) {
+        var kk = keyFn(r) || '未分类';
+        if (!m[kk]) { m[kk] = { name: kk, amount: 0, count: 0 }; order.push(kk); }
+        m[kk].amount = r2(m[kk].amount + valFn(r));
+        m[kk].count++;
+      });
+      return order.map(function (kk) { return m[kk]; }).sort(function (a, b) { return b.amount - a.amount; });
+    }
+    var costByPool = groupBy(costs, function (r) { return r.pool || r.dim; }, function (r) { return +r.amount || 0; });
+    var expByCat = groupBy(exps, function (r) { return r.budgetItem || r.dim; }, function (r) { return +r.amount || 0; });
+    var costTotal = r2(costs.reduce(function (s2, r) { return s2 + (+r.amount || 0); }, 0));
+    var expTotal = r2(exps.reduce(function (s2, r) { return s2 + (+r.amount || 0); }, 0));
+    costByPool.forEach(function (g) { g.share = costTotal ? g.amount / costTotal : 0; });
+    expByCat.forEach(function (g) { g.share = expTotal ? g.amount / expTotal : 0; });
+
+    var trend = [];
+    for (var i = 5; i >= 0; i--) {
+      var m2 = mShift(month, -i);
+      var row = ownerBudget(m2).list.filter(function (x) { return x.name === name; })[0];
+      trend.push({
+        month: m2,
+        budget: row ? row.budget : 0, actual: row ? row.actual : 0,
+        cost: row ? row.cost : 0, expense: row ? row.expense : 0,
+        rate: row ? row.rate : null, over: row ? !!row.over : false
+      });
+    }
+
+    return {
+      month: month, name: name, found: !!mine, row: mine,
+      budget: mine ? mine.budget : 0, actual: mine ? mine.actual : 0, rate: mine ? mine.rate : null,
+      spend: r2(costTotal + expTotal), costTotal: costTotal, expTotal: expTotal,
+      budgetItems: budgetItems,
+      costs: costs.map(function (r) {
+        return { id: r.id, date: r.date, title: r.title || '', pool: r.pool || r.dim || '',
+          amount: r2(+r.amount || 0), qty: +r.qty || 0 };
+      }).sort(function (a, b) { return b.amount - a.amount; }),
+      expenses: exps.map(function (r) {
+        return { id: r.id, date: r.date, title: r.title || '',
+          cat: r.budgetItem || r.dim || '', amount: r2(+r.amount || 0) };
+      }).sort(function (a, b) { return b.amount - a.amount; }),
+      costByPool: costByPool, expByCat: expByCat, trend: trend
+    };
   }
 
   /* ---------- E-7 银行对账自动匹配 ---------- */
@@ -6584,8 +6765,14 @@ window.FB = (function () {
   function isClosed(month) { return !!(db.closings && db.closings[month]); }
   function closeMonth(month) {
     if (!db.closings) db.closings = {};
-    db.closings[month] = { at: new Date().toISOString(), count: records ? 0 : 0 };
-    logAudit('close', null, null, { month: month });
+    if (!db.ownerSnaps) db.ownerSnaps = {};
+    // v36：关账时自动留痕一份责任预算快照 —— 关账后再补单会被 guardClosed 拦住，
+    // 所以关账那一刻的数就是「这个月在账上的最终数」，正是最该固化的时点。
+    // 已经有快照就不覆盖（手动留痕的时点更早，保持不动，差异可以在「对比差异」里看到）
+    var snapRes = null;
+    if (!db.ownerSnaps[month]) snapRes = ownerSnapSave(month, { by: 'close' });
+    db.closings[month] = { at: new Date().toISOString(), count: 0, snap: !!(snapRes && snapRes.ok) };
+    logAudit('close', null, null, { month: month, snap: !!(snapRes && snapRes.ok) });
     save(true);
   }
   function reopenMonth(month) {
@@ -7374,6 +7561,8 @@ window.FB = (function () {
     samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,
     cashFlowRange: cashFlowRange, structureRange: structureRange,
     budgetAlertRange: budgetAlertRange, ownerBudget: ownerBudget, ownerBudgetRange: ownerBudgetRange, ownerBudgetTrend: ownerBudgetTrend,
+    ownerSnapSave: ownerSnapSave, ownerSnapGet: ownerSnapGet, ownerSnapDel: ownerSnapDel, ownerSnapList: ownerSnapList,
+    ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
     yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,

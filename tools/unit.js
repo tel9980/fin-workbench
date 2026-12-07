@@ -59,7 +59,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 35);
+eq('版本号', FB.version, 36);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -762,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 35', FB.db.version, 35);
+  eq('迁移后数据版本 = 36', FB.db.version, 36);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1616,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 35', FB.db.version, 35);
+  eq('迁移后版本 = 36', FB.db.version, 36);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1870,6 +1870,138 @@ group('v35 · 责任预算趋势（部门执行率逐月）');
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
 })();
 
-console.log('\n' + '='.repeat(46));console.log('\n' + '='.repeat(46));
+group('v36 · 责任预算按月留痕 + 部门下钻');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 受控账套' });
+  FB.addRecord('budget', { date: '2026-01-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 100000, actualMode: 'auto', owner: '市场中心', status: '处理中' });
+  FB.addRecord('budget', { date: '2026-01-01', title: '管理预算', dim: '管理预算', amount: 0, budgetAmt: 50000, actualMode: 'auto', owner: '职能中心', status: '处理中' });
+  FB.addRecord('income', { date: '2026-01-10', title: 'A', party: '客户甲', dim: '产品销售', amount: 80000, status: '已完成' });
+  FB.addRecord('expense', { date: '2026-01-15', title: '办公费', party: '职能中心', dim: '管理费用', budgetItem: '管理费用', amount: 30000, status: '已完成' });
+  FB.addRecord('cost', { date: '2026-01-20', title: '钢材', party: '生产中心', dim: '直接材料', pool: '直接材料', amount: 20000, qty: 100, status: '已完成' });
+
+  var live1 = FB.ownerBudget('2026-01');
+  eq('留痕前：3 个部门', live1.count, 3);
+  eq('留痕前：预算合计 150000', live1.totalBudget, 150000);
+  eq('留痕前：实际合计 110000', live1.totalActual, 110000);
+
+  eq('没留痕时 view 来自实时', FB.ownerBudgetView('2026-01').from, 'live');
+  eq('没留痕时 diff 为 null', FB.ownerSnapDiff('2026-01'), null);
+  eq('没留痕时清单为空', FB.ownerSnapList().length, 0);
+  eq('空月份留痕返回 ok=false', FB.ownerSnapSave('2025-12').ok, false);
+
+  var sv = FB.ownerSnapSave('2026-01', { by: 'manual' });
+  ok('留痕成功', sv.ok === true);
+  eq('留痕部门数 3', sv.count, 3);
+  eq('首次留痕 existed=false', sv.existed, false);
+  eq('清单 1 条', FB.ownerSnapList().length, 1);
+  eq('清单月份正确', FB.ownerSnapList()[0].month, '2026-01');
+  eq('快照执行率 73.3%', Math.round(FB.ownerSnapGet('2026-01').rate * 1000) / 10, 73.3);
+
+  var v1 = FB.ownerBudgetView('2026-01');
+  eq('留痕后 view 来自快照', v1.from, 'snap');
+  eq('快照实际合计 110000', v1.totalActual, 110000);
+  eq('快照留痕方式=manual', v1.snapBy, 'manual');
+  eq('强制实时返回 110000', FB.ownerBudgetView('2026-01', 'live').totalActual, 110000);
+  eq('强制实时 from=live', FB.ownerBudgetView('2026-01', 'live').from, 'live');
+
+  // 留痕后补单：实时会变，快照不变
+  FB.addRecord('income', { date: '2026-01-25', title: 'B', party: '客户甲', dim: '产品销售', amount: 30000, status: '已完成' });
+  eq('补单后实时实际 140000', FB.ownerBudget('2026-01').totalActual, 140000);
+  eq('补单后快照仍是 110000', FB.ownerBudgetView('2026-01').totalActual, 110000);
+  eq('补单后市场中心执行率 110%', Math.round(FB.ownerBudget('2026-01').list.filter(function (x) { return x.name === '市场中心'; })[0].rate * 1000) / 10, 110);
+
+  var df = FB.ownerSnapDiff('2026-01');
+  ok('差异不为空', !!df);
+  eq('差异涉及 1 个部门', df.changed, 1);
+  eq('差异部门=市场中心', df.rows[0].name, '市场中心');
+  eq('差异状态=变了', df.rows[0].status, '变了');
+  eq('差异实际 +30000', df.deltaActual, 30000);
+  eq('差异行实际差额 30000', df.rows[0].deltaActual, 30000);
+  eq('快照实际仍 110000', df.snapActual, 110000);
+  eq('当前实际 140000', df.liveActual, 140000);
+
+  var sv2 = FB.ownerSnapSave('2026-01', { by: 'manual' });
+  eq('覆盖留痕 existed=true', sv2.existed, true);
+  eq('覆盖后快照实际 140000', FB.ownerSnapGet('2026-01').totalActual, 140000);
+  eq('覆盖后差异为空', FB.ownerSnapDiff('2026-01').changed, 0);
+
+  ok('删除留痕成功', FB.ownerSnapDel('2026-01') === true);
+  eq('删除后快照为空', FB.ownerSnapGet('2026-01'), null);
+  eq('删除后回实时', FB.ownerBudgetView('2026-01').from, 'live');
+  ok('重复删除返回 false', FB.ownerSnapDel('2026-01') === false);
+
+  // ---- 部门下钻 ----
+  var dm = FB.ownerDetail('市场中心', '2026-01');
+  ok('市场中心找到', dm.found === true);
+  eq('市场中心预算 100000', dm.budget, 100000);
+  eq('市场中心实际 110000', dm.actual, 110000);
+  eq('市场中心预算项 1 条', dm.budgetItems.length, 1);
+  eq('预算项取数方式=auto', dm.budgetItems[0].source, 'auto');
+  eq('预算项取数口径=营业收入', dm.budgetItems[0].rule, '营业收入');
+  eq('市场中心无成本记录', dm.costs.length, 0);
+  eq('市场中心无费用记录', dm.expenses.length, 0);
+  eq('市场中心支出合计 0', dm.spend, 0);
+  eq('下钻趋势 6 个月', dm.trend.length, 6);
+  eq('下钻趋势末月=2026-01', dm.trend[5].month, '2026-01');
+  eq('下钻趋势末月预算 100000', dm.trend[5].budget, 100000);
+
+  var dp = FB.ownerDetail('生产中心', '2026-01');
+  ok('生产中心找到', dp.found === true);
+  eq('生产中心预算 0', dp.budget, 0);
+  eq('生产中心成本 20000', dp.costTotal, 20000);
+  eq('生产中心支出合计 20000', dp.spend, 20000);
+  eq('生产中心成本池 1 组', dp.costByPool.length, 1);
+  eq('成本池名称=直接材料', dp.costByPool[0].name, '直接材料');
+  eq('成本池占比 100%', Math.round(dp.costByPool[0].share * 100), 100);
+  eq('生产中心成本明细 1 条', dp.costs.length, 1);
+  eq('成本明细业务量 100', dp.costs[0].qty, 100);
+  eq('生产中心无预算项', dp.budgetItems.length, 0);
+
+  var de = FB.ownerDetail('职能中心', '2026-01');
+  eq('职能中心费用 30000', de.expTotal, 30000);
+  eq('职能中心费用类别=管理费用', de.expByCat[0].name, '管理费用');
+  eq('职能中心预算项取数口径=管理费用', de.budgetItems[0].rule, '管理费用');
+
+  var dn = FB.ownerDetail('不存在部门', '2026-01');
+  eq('不存在部门 found=false', dn.found, false);
+  eq('不存在部门预算 0', dn.budget, 0);
+
+  eq('规则名：销售', FB.budgetAutoRuleName('销售预算', '销售预算'), '营业收入');
+  eq('规则名：研发', FB.budgetAutoRuleName('研发费用预算', '研发'), '研发费用');
+  eq('规则名：资本', FB.budgetAutoRuleName('设备采购预算', '资本支出'), '当月新增固定资产原值');
+  eq('规则名：成本', FB.budgetAutoRuleName('车间成本预算', '标准成本'), '当月归集成本');
+  eq('规则名：认不出返回空', FB.budgetAutoRuleName('杂项', '其他'), '');
+
+  // 落盘 / 重载
+  FB.ownerSnapSave('2026-01', { by: 'manual' });
+  FB.save(true);
+  FB.reload();
+  eq('reload 后留痕还在', FB.ownerSnapList().length, 1);
+  eq('reload 后快照实际 140000', FB.ownerSnapGet('2026-01').totalActual, 140000);
+
+  // 迁移：老库（version 35）没有 ownerSnaps，导入后补空对象
+  var bk = FB.exportData();
+  bk.data.version = 35;
+  delete bk.data.ownerSnaps;
+  FB.importData(bk);
+  ok('老库迁移后有 ownerSnaps', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
+  eq('老库迁移后 ownerSnaps 为空', Object.keys(FB.db.ownerSnaps).length, 0);
+  eq('迁移后版本 = 36', FB.db.version, 36);
+
+  // 关账自动留痕（独立账套；关账后不能再补单，所以放最后）
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 关账留痕' });
+  FB.addRecord('budget', { date: '2026-01-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 100000, actualMode: 'auto', owner: '市场中心', status: '处理中' });
+  FB.addRecord('income', { date: '2026-01-10', title: 'A', party: '客户甲', dim: '产品销售', amount: 60000, status: '已完成' });
+  eq('关账前没有留痕', FB.ownerSnapGet('2026-01'), null);
+  FB.closeMonth('2026-01');
+  ok('关账后自动留痕', !!FB.ownerSnapGet('2026-01'));
+  eq('关账留痕方式=close', FB.ownerSnapGet('2026-01').by, 'close');
+  eq('关账留痕实际 60000', FB.ownerSnapGet('2026-01').totalActual, 60000);
+  ok('closings 里标了 snap', FB.db.closings['2026-01'].snap === true);
+
+  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+})();
+
+console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

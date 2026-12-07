@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 35', await page.evaluate(() => window.FB && FB.version === 35));
+    ok('版本号 36', await page.evaluate(() => window.FB && FB.version === 36));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -1064,6 +1064,107 @@ function loadPlaywright() {
     ok('v35 ownerBudgetTrend 返回 6 个月', v35.months === 6, String(v35.months));
     ok('v35 有部门且有超支', v35.owners >= 1 && v35.hasOver >= 1, JSON.stringify({ o: v35.owners, over: v35.hasOver }));
     ok('v35 走势图画布已创建', v35.canvas === true);
+
+    console.log('\n— 19c3. v36 责任预算留痕 + 部门下钻');
+    await page.evaluate(() => {
+      const m = FBApp.state.month;
+      FB.ownerSnapDel(m);   // 保证从「没留痕」开始，避免覆盖留痕的 confirm 拦路
+      FBApp.go('overview');
+      document.querySelector('[data-act="reports"]').click();
+      document.querySelector('#rptTabs .tab[data-tab="budget"]').click();
+      // 前面的步骤可能把区间切成了「本季」，这里必须切回「本月」——留痕是按单月存的
+      document.querySelector('#rptRange .seg-btn[data-r="month"]').click();
+    });
+    await page.waitForTimeout(450);
+    const v36a = await page.evaluate(() => {
+      const pane = document.querySelector('#rptPane');
+      return {
+        hasBar: !!pane.querySelector('.snap-bar'),
+        barOff: pane.innerText.indexOf('按当前数据实时计算') >= 0,
+        rows: pane.querySelectorAll('tr.drill-owner').length,
+        hasSaveBtn: !!pane.querySelector('[data-snap="save"]')
+      };
+    });
+    ok('v36 留痕口径条在', v36a.hasBar === true);
+    ok('v36 未留痕时说明按当前数据实时算', v36a.barOff === true);
+    ok('v36 部门行可点', v36a.rows >= 1, String(v36a.rows));
+    ok('v36 有留痕按钮', v36a.hasSaveBtn === true);
+
+    await page.evaluate(() => { document.querySelector('#rptPane [data-snap="save"]').click(); });
+    await page.waitForTimeout(550);
+    const curM = await page.evaluate(() => FBApp.state.month);
+    const v36b = await page.evaluate(() => {
+      const m = FBApp.state.month;
+      const pane = document.querySelector('#rptPane');
+      const list = FB.ownerSnapList();
+      const bar = pane.querySelector('.snap-bar');
+      return {
+        n: list.length,
+        month: list[0] && list[0].month,
+        hasSnap: !!FB.ownerSnapGet(m),
+        barOn: !!pane.querySelector('.snap-bar.on'),
+        barTxt: bar ? bar.innerText : '',
+        viewFrom: FB.ownerBudgetView(m).from,
+        snapActual: FB.ownerSnapGet(m) ? FB.ownerSnapGet(m).totalActual : null,
+        liveActual: FB.ownerBudget(m).totalActual
+      };
+    });
+    ok('v36 留痕后清单 1 条', v36b.n === 1, String(v36b.n));
+    ok('v36 留痕月份 = 当前账期', v36b.month === curM, String(v36b.month));
+    ok('v36 留痕后口径条变绿', v36b.barOn === true);
+    ok('v36 留痕后视图取自快照', v36b.viewFrom === 'snap', v36b.viewFrom);
+    ok('v36 快照实际 = 当前实际（刚留完没有差异）', v36b.snapActual === v36b.liveActual, JSON.stringify({ s: v36b.snapActual, l: v36b.liveActual }));
+
+    // 部门下钻
+    await page.evaluate(() => { document.querySelector('#rptPane tr.drill-owner').click(); });
+    await page.waitForTimeout(450);
+    const v36c = await page.evaluate(() => {
+      const t = document.body.innerText;
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      return {
+        has: t.indexOf('部门下钻') >= 0,
+        budgetSec: t.indexOf('预算项（按什么口径算的实际）') >= 0,
+        costSec: t.indexOf('成本明细 · 按成本池') >= 0,
+        expSec: t.indexOf('费用明细 · 按类别') >= 0,
+        trendSec: t.indexOf('这个部门近 6 个月') >= 0,
+        months: ms ? ms.querySelectorAll('tr[data-omonth]').length : 0
+      };
+    });
+    ok('v36 下钻弹窗打开', v36c.has === true);
+    ok('v36 下钻有预算项（带取数口径）', v36c.budgetSec === true);
+    ok('v36 下钻有成本按成本池', v36c.costSec === true);
+    ok('v36 下钻有费用按类别', v36c.expSec === true);
+    ok('v36 下钻有近 6 个月且可点切月', v36c.trendSec === true && v36c.months === 6, JSON.stringify({ t: v36c.trendSec, m: v36c.months }));
+
+    // 关下钻 → 回到报表，点「对比当前数据」
+    await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await page.waitForTimeout(350);
+    await page.evaluate(() => {
+      const b = document.querySelector('#rptPane [data-snap="diff"]');
+      if (b) b.click();
+    });
+    await page.waitForTimeout(450);
+    const v36d = await page.evaluate(() => {
+      const t = document.body.innerText;
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      return {
+        opened: t.indexOf('留痕时的数 · 现在的数') >= 0,
+        same: t.indexOf('两份数完全一致') >= 0,
+        body: ms ? ms.innerText.indexOf('实际差额') >= 0 : false
+      };
+    });
+    ok('v36 对比留痕弹窗打开', v36d.opened === true);
+    ok('v36 没动过账时说明两份数一致', v36d.same === true);
+    ok('v36 对比弹窗有差额列', v36d.body === true);
+
+    // 收尾：关掉弹窗、清掉这次留的痕，别污染后续步骤
+    await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      try { FB.ownerSnapDel(FBApp.state.month); } catch (e) { }
+    });
+    await page.waitForTimeout(300);
 
     console.log('\n— 19d. v33 附件内联预览');
     const v33a = await page.evaluate(async () => {
