@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 28);
+eq('版本号', FB.version, 29);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 28', FB.db.version, 28);
+  eq('迁移后数据版本 = 29', FB.db.version, 29);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1367,6 +1367,74 @@ group('v28 · 按年清理可撤销 / 附件回收失败不静默（受控账套
   ok('大年份清理报告不可撤销', !!info2 && info2.undoable === false, JSON.stringify(info2) + ' bytes=' + (info2 && info2.bytes));
   ok('不可撤销时直接回收附件（此处无附件，钩子可为空数组）', Array.isArray(hookIds));
   FB.setFileHook(null);
+})();
+
+group('v29 · 标准成本与实际对比（材料 / 人工 / 制造费用三段差异）');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v29 成本差异账套' });
+  // 没设标准时：只报实际，绝不编标准（standard/variance 必须为 null）
+  FB.addRecord('cost', { date: '2026-03-05', title: '材料归集', party: '车间', dim: '直接材料', amount: 100000, pool: '直接材料', qty: 2000, status: '已完成' });
+  FB.addRecord('cost', { date: '2026-03-06', title: '人工归集', party: '车间', dim: '直接人工', amount: 60000, pool: '直接人工', qty: 1500, status: '已完成' });
+  FB.addRecord('cost', { date: '2026-03-07', title: '制造费用', party: '车间', dim: '制造费用', amount: 40000, pool: '制造费用', qty: 800, status: '已完成' });
+  var c0 = FB.costStdCompare('2026-03');
+  eq('未设标准：实际 = 20 万', c0.actual, 200000);
+  eq('未设标准：standard 为 null（不编数）', c0.standard, null);
+  eq('未设标准：variance 为 null', c0.variance, null);
+  eq('未设标准：来源标记 none', c0.stdSource, 'none');
+  eq('三段都识别出来了', c0.rows.length, 3);
+  eq('材料段实际 10 万', c0.rows.filter(function (r) { return r.k === 'material'; })[0].actual, 100000);
+  eq('各段未设标准时 std 为 null', c0.rows.filter(function (r) { return r.k === 'material'; })[0].std, null);
+
+  // 按池名归段：不写死池名，靠关键词（「原料」「职工薪酬」「车间水电」都要能归对）
+  eq('原料 → 直接材料', FB.costSegmentOf('原料采购'), 'material');
+  eq('职工薪酬 → 直接人工', FB.costSegmentOf('职工薪酬'), 'labor');
+  eq('车间水电 → 制造费用', FB.costSegmentOf('车间水电'), 'overhead');
+  eq('认不出的池归制造费用（不消失）', FB.costSegmentOf('说不清的池子'), 'overhead');
+
+  // 设上单位标准成本后：标准 = 单位标准 × qty，差异 = 实际 − 标准
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v29 成本差异 2' });
+  FB.addRecord('cost', { date: '2026-04-02', title: '材料', party: '车间', dim: '直接材料', amount: 110000, pool: '直接材料', qty: 1000, stdUnit: 100, status: '已完成' });  // 标准 10 万，实际 11 万 → +1 万 超支
+  FB.addRecord('cost', { date: '2026-04-03', title: '人工', party: '车间', dim: '直接人工', amount: 48000, pool: '直接人工', qty: 1000, stdUnit: 50, status: '已完成' });   // 标准 5 万，实际 4.8 万 → -2000 有利
+  FB.addRecord('cost', { date: '2026-04-04', title: '废料', party: '车间', dim: '制造费用', amount: 9000, pool: '制造费用', qty: 1000, status: '已作废' });                   // 作废单不进统计
+  var c1 = FB.costStdCompare('2026-04');
+  eq('标准合计 = 10 万 + 5 万', c1.standard, 150000);
+  eq('实际合计 = 11 万 + 4.8 万（作废的不算）', c1.actual, 158000);
+  eq('差异 = 实际 − 标准', c1.variance, 8000);
+  eq('差异率 = 8000/150000', c1.rate, 5.3);
+  eq('来源标记 unit', c1.stdSource, 'unit');
+  var mr = c1.rows.filter(function (r) { return r.k === 'material'; })[0];
+  eq('材料段标准 10 万', mr.std, 100000);
+  var lb = c1.rows.filter(function (r) { return r.k === 'labor'; })[0];
+  ok('人工段是有利差异（实际 < 标准）', lb.actual - lb.std === -2000);
+
+  // 只有一段设了标准 → 另两段 std 为 null，合计差异只按有标准的部分算
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v29 成本差异 3' });
+  FB.addRecord('cost', { date: '2026-05-02', title: '材料', party: '车间', dim: '直接材料', amount: 50000, pool: '直接材料', qty: 500, stdUnit: 90, status: '已完成' });  // 标准 45000
+  FB.addRecord('cost', { date: '2026-05-03', title: '人工', party: '车间', dim: '直接人工', amount: 30000, pool: '直接人工', qty: 500, status: '已完成' });                     // 无标准
+  var c2 = FB.costStdCompare('2026-05');
+  eq('只有材料有标准：合计标准 45000', c2.standard, 45000);
+  eq('人工段 std 为 null', c2.rows.filter(function (r) { return r.k === 'labor'; })[0].std, null);
+  eq('合计差异只按有标准的部分算（实际 - 已设标准额）', c2.variance, 80000 - 45000);
+
+  // 退到预算模块的「标准成本」
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v29 成本差异 4' });
+  FB.addRecord('cost', { date: '2026-06-02', title: '材料', party: '车间', dim: '直接材料', amount: 60000, pool: '直接材料', qty: 1000, status: '已完成' });
+  FB.addRecord('budget', { date: '2026-06-01', title: '六月标准成本', party: '财务', dim: '标准成本', amount: 66000, status: '已完成' });
+  var c3 = FB.costStdCompare('2026-06');
+  eq('退到预算标准：来源 budget', c3.stdSource, 'budget');
+  eq('预算标准 66000', c3.standard, 66000);
+  eq('差异 = 60000 - 66000', c3.variance, -6000);
+  ok('合成标准按实际占比拆分（只有一段时全给它）', c3.rows.filter(function (r) { return r.k === 'material'; })[0].std === 66000);
+
+  // 区间累加（同一账套内跨两个月）
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v29 区间' });
+  FB.addRecord('cost', { date: '2026-07-05', title: '7 月材料', party: '车间', dim: '直接材料', amount: 30000, pool: '直接材料', qty: 300, stdUnit: 110, status: '已完成' });  // 标准 33000
+  FB.addRecord('cost', { date: '2026-08-05', title: '8 月材料', party: '车间', dim: '直接材料', amount: 40000, pool: '直接材料', qty: 400, stdUnit: 90, status: '已完成' });   // 标准 36000
+  var cr = FB.costStdCompareRange('2026-07', '2026-08');
+  eq('区间覆盖 2 个月', cr.months, 2);
+  eq('区间实际 = 70000', cr.actual, 70000);
+  eq('区间标准 = 69000', cr.standard, 69000);
+  eq('区间差异 = 1000', cr.variance, 1000);
 })();
 
 console.log('\n' + '='.repeat(46));

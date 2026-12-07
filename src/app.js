@@ -135,7 +135,7 @@
   function rememberView() {
     var base = FB.settings() || {};
     if (base.lastMod === ST.mod && base.lastMonth === ST.month) return;
-    FB.setSettings({ lastMod: ST.mod, lastMonth: ST.month });
+    FB.setSettings({ lastMod: ST.mod, lastMonth: ST.month }, true);   // v29：soft，走防抖
   }
 
   // 调试钩子：URL 带 #debug 时暴露内部状态，方便自动化测试直接驱动视图
@@ -3337,7 +3337,8 @@
       '<button class="tab" data-tab="balance">资产负债表</button>' +
       '<button class="tab" data-tab="cash">现金流量表</button>' +
       '<button class="tab" data-tab="dep">折旧表</button>' +
-      '<button class="tab" data-tab="cmp">同比环比</button></div>' +
+      '<button class="tab" data-tab="cmp">同比环比</button>' +
+      '<button class="tab" data-tab="cost">成本差异</button></div>' +
       '<div class="rpt-range" id="rptRange">' +
       '<button class="seg-btn on" data-r="month">本月</button>' +
       '<button class="seg-btn" data-r="quarter">本季</button>' +
@@ -3423,6 +3424,39 @@
           '<tbody>' + (bodyC || '<tr><td colspan="8" class="dim">本月还没有利润表数据</td></tr>') + '</tbody></table></div>' +
           '<div class="rpt-note">环比 = 本月 − 上月，同比 = 本月 − 上年同期；幅度 = 差额 ÷ 对比期绝对值。<b>颜色只表示数字升降，不表示好坏</b>——收入、利润升是好事，成本、费用升要盯。<br>' +
           '上年同期取 <b>' + esc(U.mLabel(ly0)) + '</b>；该月没有数据时各列为 0，幅度显示「—」。</div>';
+      } else if (tab === 'cost') {
+        // v29：标准成本 vs 实际 —— 材料 / 人工 / 制造费用三段差异
+        var prc = rptPeriod(range);
+        var cc = (prc.from === prc.to) ? FB.costStdCompare(prc.to) : FB.costStdCompareRange(prc.from, prc.to);
+        var hasStd = cc.standard != null;
+        var sgn = function (v) { return (v > 0 ? '+' : '') + moneyFmt(v); };
+        var vCls = function (v) { return v == null ? 'dim' : (Math.abs(v) < 0.5 ? 'dim' : (v > 0 ? 'up' : 'down')); };
+        var body3 = cc.rows.map(function (r) {
+          var v = (r.std == null) ? null : r.actual - r.std;
+          var pct = (r.std == null || !r.std) ? null : (r.actual - r.std) / Math.abs(r.std) * 100;
+          return '<tr><td>' + esc(r.name) + '</td>' +
+            '<td class="num strong">' + moneyFmt(r.actual) + '</td>' +
+            '<td class="num">' + (r.std == null ? '<span class="dim">未设标准</span>' : moneyFmt(r.std)) + '</td>' +
+            '<td class="num ' + vCls(v) + '">' + (v == null ? '—' : sgn(v)) + '</td>' +
+            '<td class="num ' + vCls(v) + '">' + (pct == null ? '—' : (pct > 0 ? '+' : '') + U.num(pct, 1) + '%') + '</td></tr>';
+        }).join('');
+        var totV = cc.variance;
+        box.innerHTML = '<div class="rpt-head"><h3>成本差异分析</h3><span>' + esc(prc.label) + ' · 单位：元</span></div>' +
+          '<div class="rpt-cash rpt-cash-3"><div><span>实际成本</span><b>' + moneyFmt(cc.actual) + '</b></div>' +
+          '<div><span>标准成本</span><b>' + (hasStd ? moneyFmt(cc.standard) : '未设标准') + '</b></div>' +
+          '<div><span>差异' + (hasStd && cc.rate != null ? '（' + (cc.rate > 0 ? '+' : '') + U.num(cc.rate, 1) + '%）' : '') + '</span><b class="' + vCls(totV) + '">' + (hasStd ? sgn(totV) : '—') + '</b></div></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>成本性质</th><th class="num">实际成本</th><th class="num">标准成本</th><th class="num">差异</th><th class="num">幅度</th></tr></thead>' +
+          '<tbody>' + body3 + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(cc.actual) + '</td><td class="num">' + (hasStd ? moneyFmt(cc.standard) : '—') + '</td>' +
+          '<td class="num ' + vCls(totV) + '">' + (hasStd ? sgn(totV) : '—') + '</td>' +
+          '<td class="num ' + vCls(totV) + '">' + (hasStd && cc.rate != null ? (cc.rate > 0 ? '+' : '') + U.num(cc.rate, 1) + '%' : '—') + '</td></tr></tfoot></table></div>' +
+          '<div class="rpt-note">' +
+          '<b>怎么读</b>：差异 = 实际 − 标准。<b>正数 = 超支（不利）</b>，负数 = 低于标准（有利、省钱）。颜色只表示金额高低，不代表责任归属——产量结构变了也会让材料差异变正。' +
+          '<br><b>标准从哪来</b>：①成本记录上填了「单位标准成本」→ 标准 = 单位标准 × 当月业务量（本表当前口径：' + (cc.stdSource === 'unit' ? '<b>逐条单位标准</b>' : cc.stdSource === 'budget' ? '<b>预算模块里的标准成本</b>（按各段实际占比拆分，仅供参考）' : '<b>未设标准</b>') + '）；' +
+          '②没填就看「预算管理」里业务维度为「标准成本」的那笔数。' +
+          '<br><b>没设标准的那一段只显示实际</b>，不参与合计差异，避免把「没设标准」当成「省了钱」。想用起来：在成本模块给每条记录填「单位标准成本」，或到预算模块加一条维度为「标准成本」的月度预算。' +
+          '<br><b>口径</b>：实际成本取成本模块当月归集额（含「折旧归集」那条制造费用，<b>不再叠加折旧计提</b>，否则制造费用会算两遍）。' +
+          '</div>';
       } else {
         // v16：折旧表 —— 每台资产的月折旧、已提累计、净值、剩余月数
         var pd = rptPeriod(range);

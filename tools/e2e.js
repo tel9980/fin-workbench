@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 28', await page.evaluate(() => window.FB && FB.version === 28));
+    ok('版本号 29', await page.evaluate(() => window.FB && FB.version === 29));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -793,6 +793,50 @@ function loadPlaywright() {
     ok('v27 归档带可恢复的 data 壳', v27.shell === true);
     ok('v27 归档能被 importData 直接装回', v27.importable === true, String(v27.importable));
     ok('v27 有 attachCountOfYear 可报附件数', v27.attachN >= 0, String(v27.attachN));
+
+    console.log('\n— 18d. v29 成本差异与切模块提速');
+    const v29 = await page.evaluate(() => {
+      const out = {};
+      // 报表 → 成本差异页签
+      FBApp.go('overview');
+      document.querySelector('[data-act="reports"]').click();
+      const tabBtn = document.querySelector('#rptTabs .tab[data-tab="cost"]');
+      out.hasTab = !!tabBtn;
+      if (tabBtn) {
+        tabBtn.click();
+        const txt = (document.querySelector('#rptPane') || {}).innerText || '';
+        out.hasHead = txt.indexOf('成本差异分析') >= 0;
+        out.hasCols = txt.indexOf('标准成本') >= 0 && txt.indexOf('差异') >= 0;
+        out.noStd = txt.indexOf('未设标准') >= 0;
+      }
+      // 关掉报表弹窗
+      const mask = document.querySelector('.mask.on');
+      if (mask) { const c = mask.querySelector('[data-close]'); if (c) c.click(); }
+      // 前面的用例会往主账套里导数据，别再依赖它 —— 自己建一套受控数据验算法
+      FB.initBook({ mode: 'blank', start: '2026-01', name: 'e2e v29 成本' });
+      FB.setOpening({ cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 0 });
+      FB.addRecord('cost', { date: '2026-08-03', title: '材料', party: '车间', dim: '直接材料', amount: 110000, pool: '直接材料', qty: 1000, stdUnit: 100, status: '已完成' });
+      FB.addRecord('cost', { date: '2026-08-04', title: '人工', party: '车间', dim: '直接人工', amount: 48000, pool: '直接人工', qty: 1000, stdUnit: 50, status: '已完成' });
+      const c8 = FB.costStdCompare('2026-08');
+      out.apiActual = c8.actual;
+      out.apiStd = c8.standard;
+      out.apiVar = c8.variance;
+      out.apiSrc = c8.stdSource;
+      // 切模块性能：连续 20 次取中位数
+      const seq = ['income', 'expense', 'receivable', 'collect', 'fund', 'cost'];
+      for (let w = 0; w < 2; w++) seq.forEach((m) => FBApp.go(m));
+      const ts = [];
+      for (let r = 0; r < 4; r++) seq.forEach((m) => { const s = performance.now(); FBApp.go(m); ts.push(performance.now() - s); });
+      ts.sort((a, b) => a - b);
+      out.goMedian = Math.round(ts[Math.floor(ts.length / 2)] * 10) / 10;
+      out.goP90 = Math.round(ts[Math.floor(ts.length * 0.9)] * 10) / 10;
+      return out;
+    });
+    ok('v29 报表有成本差异页签', v29.hasTab === true);
+    ok('v29 成本差异页签渲染出表', v29.hasHead === true && v29.hasCols === true);
+    ok('v29 标准 = 单位标准 × 业务量', v29.apiStd === 150000 && v29.apiSrc === 'unit', JSON.stringify({ std: v29.apiStd, src: v29.apiSrc }));
+    ok('v29 差异 = 实际 − 标准（超支为正）', v29.apiVar === 8000 && v29.apiActual === 158000, JSON.stringify({ a: v29.apiActual, v: v29.apiVar }));
+    ok('v29 切模块中位数 < 20ms（软保存生效）', v29.goMedian < 20, v29.goMedian + 'ms / p90 ' + v29.goP90 + 'ms');
 
     console.log('\n— 19. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

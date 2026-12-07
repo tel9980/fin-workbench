@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 28', /VERSION\s*=\s*28\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 29', /VERSION\s*=\s*29\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -243,6 +243,18 @@ ok('v28 · 迁移到 28', /if \(from < 28\)/.test(html));
 ok('v27 · 清理确认里报附件数', /这些记录上的 ' \+ files \+ ' 个附件会一起被回收/.test(html));
 ok('v27 · 归档导出提示可直接恢复', /这份文件可以直接从备份恢复/.test(html));
 ok('v27 · 迁移到 27', /if \(from < 27\)/.test(html));
+
+// —— v29：标准成本差异 / 设置项不再整表落盘 ——
+ok('v29 · 成本差异计算', /function costStdCompare\(/.test(html) && /function costStdCompareRange\(/.test(html));
+ok('v29 · 成本池按性质归段', /function costSegmentOf\(/.test(html) && /COST_SEGMENTS/.test(html));
+ok('v29 · 单位标准成本字段', /k: 'stdUnit', label: '单位标准成本'/.test(html));
+ok('v29 · 预算可用标准成本维度', /'标准成本'/.test(html));
+ok('v29 · 报表有成本差异页签', /data-tab="cost"/.test(html) && /成本差异分析/.test(html));
+ok('v29 · 未设标准不编数', /本段没有标准（不编 0 出来）/.test(html));
+ok('v29 · 设置项软保存（不失效索引）', /function save\(immediate, opt\)/.test(html) && /opt\.soft/.test(html));
+ok('v29 · 记住视图走软保存', /lastMonth: ST\.month \}, true\)/.test(html));
+ok('v29 · 演示账套铺了单位标准成本', /function seedStdCost\(/.test(html));
+ok('v29 · 迁移到 29', /if \(from < 29\)/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

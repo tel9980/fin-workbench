@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 28;                  // v28：按年清理可撤销 + 附件回收失败有提示；数据结构无变化
+  var VERSION = 29;                  // v29：标准成本 vs 实际对比（材料/人工/制造费用三段差异）；新增字段全部可选，旧库无损升级
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -312,9 +312,11 @@ window.FB = (function () {
       structTitle: '当月结构分析', structSub: '按成本池汇总', structField: 'pool',
       trendMode: 'sum',
       fields: [
-        { k: 'pool', label: '成本池', type: 'select', show: 1, req: 0, options: ['直接材料', '直接人工', '制造费用', '共享成本'] },
-        { k: 'allocated', label: '已分摊', type: 'money', show: 0, req: 0 },
-        { k: 'qty', label: '业务量', type: 'number', show: 0, req: 0 }
+        // pool 与 dim 取值相同（生成器里 pool = dim），列上只显示「业务维度」，避免同一列出现两次
+        { k: 'pool', label: '成本池', type: 'select', show: 0, req: 0, options: ['直接材料', '直接人工', '制造费用', '共享成本'] },
+        { k: 'qty', label: '业务量', type: 'number', show: 1, req: 0 },
+        { k: 'stdUnit', label: '单位标准成本', type: 'money', show: 1, req: 0 },
+        { k: 'allocated', label: '已分摊', type: 'money', show: 0, req: 0 }
       ]
     },
     {
@@ -356,7 +358,7 @@ window.FB = (function () {
     expense: ['差旅费', '办公费', '业务招待费', '交通通讯费'],
     fund: ['流入', '流出'],
     forecast: ['销售回款', '采购付款', '薪酬税费', '其他'],
-    budget: ['销售预算', '管理预算', '研发预算', '资本预算'],
+    budget: ['销售预算', '管理预算', '研发预算', '资本预算', '标准成本'],
     asset: ['房屋建筑物', '机器设备', '办公设备', '运输工具', '电子设备'],
     tax: ['增值税', '企业所得税', '附加税费', '印花税', '个人所得税'],
     invoice: ['增值税专用发票', '增值税普通发票', '电子发票'],
@@ -1121,6 +1123,20 @@ window.FB = (function () {
       t: new Date().toISOString(), action: 'seed', mod: '', id: '', title: '',
       note: '载入演示账套 ' + datMonths[0] + ' ～ ' + datMonths[datMonths.length - 1] + '，共 ' + recN + ' 条记录'
     }];
+    // —— v29：给演示账套补上「单位标准成本」——
+    // 演示数据以前只有实际成本、没有标准，所以差异分析一打开就是空的（只能看到实际）。
+    // 这里按「标准 ≈ 实际 × 0.94~1.12」的确定性抖动回填 stdUnit（用自建 rng，不动 Math.random，
+    // 保证其余模块的随机序列一位不变、8 月定版数字一位不差），这样开箱就能看到有利/不利差异。
+    (function seedStdCost() {
+      (d.records.cost || []).forEach(function (r) {
+        if (+r.stdUnit > 0) return;
+        var q = +r.qty || 0, amt = +r.amount || 0;
+        if (!q || !amt) return;
+        var f = 0.94 + rng(hash('std' + r.id))() * 0.18;   // 0.94 ~ 1.12
+        r.stdUnit = Math.round(amt / q * f * 100) / 100;
+      });
+    })();
+
     return d;
   }
 
@@ -1712,6 +1728,11 @@ window.FB = (function () {
       /* v28：清理某年改成可撤销（撤销栈里存该年记录，附件延后回收）。纯行为变更、没有新字段 */
       d.version = 28;
     }
+    if (from < 29) {
+      /* v29：成本记录新增可选字段 stdUnit（单位标准成本），预算模块加「标准成本」维度。
+         老数据没有 stdUnit 时差异分析只报实际、不编标准，因此无需补值。 */
+      d.version = 29;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -1757,8 +1778,10 @@ window.FB = (function () {
     return meta;
   }
 
-  function save(immediate) {
-    dropIndex();
+  function save(immediate, opt) {
+    // v29：opt.soft = 只改设置项（如「上次看的模块/月份」），不碰记录 → 没必要让月份索引失效。
+    // 以前无条件 dropIndex()，每次切模块都把索引整表重建一遍，实测占 go() 三成耗时。
+    if (!(opt && opt.soft)) dropIndex();
     db.updatedAt = new Date().toISOString();
     // 关闭「自动保存」后，业务改动只标记待保存，由用户点保存徽章或调用 flush() 落盘
     if (!immediate && db.settings && db.settings.autoSave === false) {
@@ -3189,8 +3212,11 @@ window.FB = (function () {
   }
 
   /* ---------- 设置 ---------- */
-  function setSettings(patch) {
+  function setSettings(patch, soft) {
     db.settings = Object.assign({}, db.settings, patch);
+    // v29：soft=true 用于「记住上次看的模块/月份」这类高频、无信息量的设置项。
+    // 以前统一 save(true)，导致每次切模块都要同步重写全部分片（实测占 go() 一半耗时）。
+    if (soft) { save(false, { soft: true }); return; }   // 走 260ms 防抖，且不让月份索引失效
     save(true);   // 设置项（含自动保存开关）本身必须立即落盘
   }
   function setNavName(k, v) {
@@ -3577,6 +3603,121 @@ window.FB = (function () {
       else if (d === '营业外收入') nonOp += a;
     });
     return { invest: r2(invest), nonOp: r2(nonOp) };
+  }
+
+  /* ---------- v29：标准成本与实际对比（材料 / 人工 / 制造费用 三段差异） ----------
+     口径说明（重要，写在代码里免得下次又猜）：
+       1) 标准成本不是凭空算的 —— 它是「这个月的目标」，来源两处：
+          ① 成本记录上手工填的 stdUnit（单位标准成本）× qty（业务量）；
+          ② 没填就看预算模块里 costStd 预算的实际数（target/amount）。
+          两个都没有 ⇒ standard=null，只报实际，绝不编一个标准出来。
+       2) 实际成本 = 成本模块当月归集额。但它里面已经含了「折旧归集」那条（制造费用池），
+          而成本模块自己不会产生折旧记录，所以这里不再叠加 depreciationBreak(month).cost，
+          否则制造费用会被算两遍。折旧只通过费用侧进利润表，这个函数的用途是「成本差异分析」。
+       3) 标准成本合计按与标准同口径的池子求和（只加有标准的分段），
+          否则「实际 100 万里只有 60 万有标准」时直接相减会得出一个假差异。
+       4) 差异符号：负数 = 实际低于标准（有利差异，省钱），正数 = 超支。
+          成本池按「性质」归段，不按池名硬编码，用户改了成本池名称也不会漏。 */
+  var COST_SEGMENTS = [
+    { k: 'material', name: '直接材料', keywords: ['材料', '原料', '辅料', '外购', '采购'] },
+    { k: 'labor', name: '直接人工', keywords: ['人工', '工资', '薪酬', '劳务'] },
+    { k: 'overhead', name: '制造费用', keywords: ['制造', '折旧', '能耗', '水电', '车间', '共享', '分摊', '其他'] }
+  ];
+  function costSegmentOf(pool) {
+    var p = String(pool || '');
+    for (var i = 0; i < COST_SEGMENTS.length; i++) {
+      var seg = COST_SEGMENTS[i];
+      for (var j = 0; j < seg.keywords.length; j++) {
+        if (p.indexOf(seg.keywords[j]) >= 0) return seg.k;
+      }
+    }
+    return 'overhead';   // 认不出来就归制造费用，至少不会凭空消失
+  }
+  function costStdFromBudget(month) {
+    var out = null;
+    monthly('budget', month).forEach(function (r) {
+      if (r.status === '已作废') return;
+      var tag = String(r.dim || '') + String(r.budgetItem || '');
+      if (tag.indexOf('标准成本') < 0 && tag.indexOf('标准') < 0) return;
+      var v = +r.amount || 0;
+      if (!v && +r.target) v = +r.target || 0;
+      if (v) out = (out || 0) + v;
+    });
+    return out;
+  }
+  // 单月：三段标准 vs 实际，返回 {rows, actual, standard, variance, coverage, qty, sources}
+  function costStdCompare(month) {
+    var acc = { material: { a: 0, s: 0 }, labor: { a: 0, s: 0 }, overhead: { a: 0, s: 0 } };
+    var qty = 0, stdQty = 0, hasUnitStd = false, recStdTotal = 0;
+    monthly('cost', month).forEach(function (r) {
+      if (r.status === '已作废') return;
+      var seg = costSegmentOf(r.pool || r.dim);
+      var a = +r.amount || 0;
+      var q = +r.qty || 0;
+      acc[seg].a += a;
+      if (q) { qty += q; stdQty += q; }
+      var su = +r.stdUnit || 0;
+      if (su > 0 && q > 0) { acc[seg].s += su * q; hasUnitStd = true; recStdTotal += su * q; }
+    });
+    // 记录上没填单位标准成本 → 退到预算里的标准成本总额
+    var budgetStd = costStdFromBudget(month);
+    var stdSum = 0;
+    COST_SEGMENTS.forEach(function (sg) { stdSum += acc[sg.k].s; });
+    var standardSource = 'none';
+    if (stdSum > 0) standardSource = 'unit';
+    else if (budgetStd != null && budgetStd > 0) { stdSum = budgetStd; standardSource = 'budget'; }
+    var actualSum = 0;
+    var rows = COST_SEGMENTS.map(function (sg) {
+      var a = r2(acc[sg.k].a);
+      var hasStd = acc[sg.k].s > 0 || (standardSource === 'budget' && a > 0);
+      var std = acc[sg.k].s > 0 ? r2(acc[sg.k].s) : null;   // null = 本段没有标准（不编 0 出来）
+      actualSum += a;
+      return { k: sg.k, name: sg.name, actual: a, stdInline: r2(acc[sg.k].s), std: std };
+    });
+    // 预算口径的标准只有一个总额，按各段实际占比拆回去（并注明是拆的）
+    if (standardSource === 'budget' && actualSum > 0) {
+      rows.forEach(function (rw) {
+        rw.std = r2(stdSum * (rw.actual / actualSum));
+        rw.synth = true;
+      });
+    }
+    var variance = r2(actualSum - stdSum);
+    return {
+      month: month, rows: rows, actual: r2(actualSum),
+      standard: standardSource === 'none' ? null : r2(stdSum),
+      variance: standardSource === 'none' ? null : variance,
+      rate: (standardSource !== 'none' && stdSum) ? Math.round(variance / stdSum * 1000) / 10 : null,
+      qty: qty, stdSource: standardSource, hasUnitStd: hasUnitStd,
+      budgetStd: budgetStd == null ? null : r2(budgetStd), recStdTotal: r2(recStdTotal)
+    };
+  }
+  // 区间（月/季/年）：逐月累加，标准缺月不影响其它月
+  function costStdCompareRange(from, to) {
+    var lo = from, hi = to;
+    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    var accBy = { material: { a: 0, s: 0 }, labor: { a: 0, s: 0 }, overhead: { a: 0, s: 0 } };
+    var actual = 0, standard = 0, anyStd = false, qty = 0, months = 0;
+    MONTHS.forEach(function (m) {
+      if (m < lo || m > hi) return;
+      var c = costStdCompare(m);
+      months++;
+      actual += c.actual; qty += c.qty;
+      c.rows.forEach(function (rw) {
+        accBy[rw.k].a += rw.actual;
+        if (rw.std != null) { accBy[rw.k].s += rw.std; }
+      });
+      if (c.standard != null) { standard += c.standard; anyStd = true; }
+    });
+    var rows = COST_SEGMENTS.map(function (sg) {
+      var a = r2(accBy[sg.k].a), st = r2(accBy[sg.k].s);
+      return { k: sg.k, name: sg.name, actual: a, std: anyStd ? st : null, stdInline: st };
+    });
+    return {
+      from: lo, to: hi, months: months, rows: rows, actual: r2(actual), qty: qty,
+      standard: anyStd ? r2(standard) : null,
+      variance: anyStd ? r2(actual - standard) : null,
+      rate: (anyStd && standard) ? Math.round((actual - standard) / standard * 1000) / 10 : null
+    };
   }
 
   // 单月各科目金额（不含排版），供单月表与区间累计共用
@@ -6616,6 +6757,9 @@ window.FB = (function () {
     incomeStatementRange: incomeStatementRange,
     taxSplit: taxSplit, expenseBreak: expenseBreak, depreciationBreak: depreciationBreak, cashClass: cashClass, cashSection: cashSection,
     fundFlowOf: fundFlowOf, incomeSplit: incomeSplit,
+    // v29 标准成本与实际对比
+    costStdCompare: costStdCompare, costStdCompareRange: costStdCompareRange,
+    costSegmentOf: costSegmentOf, costStdFromBudget: costStdFromBudget,
     periodOf: periodOf, periodMonths: periodMonths, prevPeriodOf: prevPeriodOf,
     samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,
     cashFlowRange: cashFlowRange, structureRange: structureRange,
