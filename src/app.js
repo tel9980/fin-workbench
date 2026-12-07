@@ -1510,6 +1510,7 @@
       case 'batchCollect': openBatchCollect(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
+      case 'owners': openOwners(); break;
       case 'forecastCalc': openForecast(); break;
       case 'selAllFiltered': selAllFiltered(); break;
     }
@@ -2796,6 +2797,8 @@
     body += '</div>';
     var pl = FB.partyOptions(k, 60);
     if (pl.length) body += '<datalist id="dl_party">' + pl.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
+    var ol = FB.ownerOptions ? FB.ownerOptions() : [];
+    if (ol.length) body += '<datalist id="dl_owner">' + ol.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
     if (k === 'collect') body += '<div class="settle-hint" id="settleHint"></div>';
     if (rec) body += attachHTML(rec);
     else body += '<div class="att-box"><div class="att-head"><span class="att-title">附件</span><span class="att-hint">保存这条记录后，可以在这里添加发票、回单、合同扫描件。</span></div></div>';
@@ -3075,7 +3078,9 @@
     if (f.type === 'percent') {
       return '<input class="inp num" type="number" step="0.01"' + id + ' value="' + esc(v) + '" placeholder="0.00"><span class="suffix">%</span>';
     }
-    var dl = ['party', 'supplier', 'customer', 'applicant'].indexOf(f.k) >= 0 ? ' list="dl_party" autocomplete="off"' : '';
+    var dl = ['party', 'supplier', 'customer', 'applicant'].indexOf(f.k) >= 0
+      ? ' list="dl_party" autocomplete="off"'
+      : (f.k === 'owner' ? ' list="dl_owner" autocomplete="off"' : '');
     return '<input class="inp" type="text"' + id + dl + ' value="' + esc(v) + '">';
   }
 
@@ -4143,6 +4148,8 @@
             '<td class="num">' + (x.expense ? moneyFmt(x.expense) : '—') + '</td></tr>';
         }).join('');
         box.innerHTML = '<div class="rpt-head"><h3>责任预算 · 部门预算 vs 部门实际</h3><span>' + esc(pb.label) + ' · 单位：元</span></div>' +
+          '<div class="dtx-bar"><button class="btn ghost sm" data-act="owners">部门档案（把部门名对齐）</button>' +
+          '<span class="dtx-bar-hint">同一个部门写成两种叫法会散成两行、各自算执行率</span></div>' +
           snapBar +
           '<div class="rpt-cash rpt-cash-3"><div><span>部门预算合计</span><b>' + moneyFmt(ob.totalBudget) + '</b></div>' +
           '<div><span>预算口径实际</span><b>' + moneyFmt(ob.totalActual) + '</b></div>' +
@@ -5394,6 +5401,86 @@
       body: '', footer: '<button class="btn ghost" data-close>关闭</button>'
     });
     render();
+  }
+
+  /* ---------- v41 部门档案 ---------- */
+  // 一张表把「部门到底有几个叫法」摊开：负责人就地改，近义名一键合并。
+  // 合并只改「责任部门」（owner）；cost / payroll 的「业务对象/部门」（party）也改，
+  // 因为这两处的 party 语义就是部门。fund / bankrec 的 party 是账户名，core 里已排除。
+  function openOwners() {
+    function bodyHTML() {
+      var book = FB.ownerBook();
+      var sug = FB.ownerSuggest();
+      var withHead = book.filter(function (x) { return !!x.head; }).length;
+      var totB = 0, totC = 0, totE = 0;
+      book.forEach(function (x) { totB += x.budget; totC += x.cost; totE += x.expense; });
+      var b =
+        '<div class="dtx-top">' +
+        '<span class="dtx-stat">共 <b>' + book.length + '</b> 个部门 · <b>' + withHead + '</b> 个写了负责人 · ' +
+        '预算合计 <b>' + moneyFmt(totB) + '</b> · 部门成本 <b>' + moneyFmt(totC) + '</b> · 部门费用 <b>' + moneyFmt(totE) + '</b></span>' +
+        '</div>' +
+        (sug.length
+          ? '<div class="dtx-dupbox"><div class="dtx-duptitle">疑似同一个部门（' + sug.length + ' 组）—— 合并后报表里才算一个部门</div>' +
+            sug.map(function (x) {
+              return '<div class="dtx-dup"><span class="dtx-duptxt"><b>' + esc(x.a) + '</b> ↔ <b>' + esc(x.b) + '</b><i>' + esc(x.why) + '</i></span>' +
+                '<span class="dtx-dupact"><button class="btn ghost sm" data-omerge="' + esc(x.drop) + '|' + esc(x.keep) + '">合并到「' + esc(x.keep) + '」</button></span></div>';
+            }).join('') + '</div>'
+          : '<div class="dtx-ok">没有发现近义的部门名。</div>') +
+        (book.length
+          ? '<div class="dtx-wrap"><table class="data dtx-tbl"><caption class="sr-only">部门档案</caption>' +
+            '<thead><tr><th scope="col">部门</th><th scope="col">负责人</th><th scope="col">记录数</th><th scope="col">预算</th><th scope="col">成本</th><th scope="col">费用</th><th scope="col">有数月份</th><th scope="col">最近</th></tr></thead><tbody>' +
+            book.map(function (x) {
+              return '<tr data-owner="' + esc(x.name) + '">' +
+                '<td><b>' + esc(x.name) + '</b>' + (x.count ? '' : '<span class="dim"> · 仅在对照表里</span>') + '</td>' +
+                '<td><input class="inp sm dtx-head" data-owner="' + esc(x.name) + '" value="' + esc(x.head || '') + '" placeholder="谁负责" maxlength="20"></td>' +
+                '<td class="num">' + x.count + '</td>' +
+                '<td class="num">' + (x.budget ? moneyFmt(x.budget) : '<span class="dim">—</span>') + '</td>' +
+                '<td class="num">' + (x.cost ? moneyFmt(x.cost) : '<span class="dim">—</span>') + '</td>' +
+                '<td class="num">' + (x.expense ? moneyFmt(x.expense) : '<span class="dim">—</span>') + '</td>' +
+                '<td class="num">' + x.monthCount + '</td>' +
+                '<td class="dim">' + (x.last || '—') + '</td></tr>';
+            }).join('') + '</tbody></table></div>'
+          : '<div class="dtx-ok">还没有任何带部门的数据。录预算、成本、费用时填「责任部门 / 业务对象·部门」，这里就会自动长出来。</div>') +
+        '<div class="dtx-note">' +
+        '<b>为什么要在意部门名写错</b>：报表里的「按部门」「责任预算」「预算执行」全是按这个字段分组的。' +
+        '「产品中心」和「产品部」会被当成两个部门，各自算执行率 —— 合并之后才算一个。' +
+        '合并会改历史记录里的部门字段（不可撤销，建议先「导出备份文件」）。' +
+        '</div>';
+      return b;
+    }
+    var mask = modal({
+      eyebrow: '数据维护', title: '部门档案（把部门名对齐）',
+      sub: '负责人就地改；近义部门名一键合并，合并后报表才算一个部门',
+      size: 'wide', body: bodyHTML(),
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    function rebind() {
+      $$('.dtx-head', mask).forEach(function (inp) {
+        inp.addEventListener('change', function () {
+          var nm = inp.getAttribute('data-owner');
+          var v = inp.value.trim();
+          FB.setOwnerHead(nm, v);
+          toast(v ? '「' + nm + '」的负责人已设为 ' + v : '已清空「' + nm + '」的负责人');
+          render();
+        });
+      });
+      $$('[data-omerge]', mask).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var p = b.getAttribute('data-omerge').split('|');
+          var pre = FB.ownerMerge(p[0], p[1], true);
+          if (!pre.changed) { toast('没有需要改的记录', 'warn'); return; }
+          if (!window.confirm('把「' + p[0] + '」合并进「' + p[1] + '」？\n\n会改 ' + pre.changed + ' 条记录里的部门字段（' +
+            Object.keys(pre.mods).map(function (k) { return (MOD[k] ? MOD[k].name : k) + ' ' + pre.mods[k]; }).join('、') +
+            '）。合并不可撤销，建议先导出备份。')) return;
+          var r = FB.ownerMerge(p[0], p[1]);
+          toast('已合并 ' + r.changed + ' 条：' + p[0] + ' → ' + p[1]);
+          mask.querySelector('.modal-body').innerHTML = bodyHTML();
+          rebind();
+          render();
+        });
+      });
+    }
+    rebind();
   }
 
   function openReconcile() {
@@ -7816,6 +7903,7 @@
       case 'batchCollect': openBatchCollect(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
+      case 'owners': openOwners(); break;
       case 'forecastCalc': openForecast(); break;
       case 'pay': openPay(); break;
       case 'arap': openArAp(ST.mod === 'payable' ? 'payable' : 'receivable'); break;

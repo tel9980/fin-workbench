@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 40', await page.evaluate(() => window.FB && FB.version === 40));
+    ok('版本号 41', await page.evaluate(() => window.FB && FB.version === 41));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -1610,6 +1610,88 @@ function loadPlaywright() {
     ok('v40 区间同比今年执行率 = 区间报表执行率', Math.abs(v40q.rate - v40q.rangeRate) < 0.002, String(v40q.rate) + ' vs ' + String(v40q.rangeRate));
     await page.evaluate(() => { for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
     await page.waitForTimeout(300);
+
+    console.log('\n— 19c8. v41 部门档案（近义部门合并 + 负责人就地改）');
+    const v41seed = await page.evaluate(() => {
+      const add = (owner, title) => FB.addRecord('budget', {
+        date: FBApp.state.month + '-01', title: title, dim: '研发预算', amount: 50000,
+        budgetAmt: 50000, actualAmt: 0, actualMode: 'manual', owner: owner, status: '已完成'
+      });
+      const r1 = add('产品中心', 'E2E 产品中心预算');
+      const r2 = add('产品部', 'E2E 产品部预算');
+      FB.save(true);
+      return { ok: !!r1 && !!r2, ids: [r1 && r1.id, r2 && r2.id], book: FB.ownerBook().length, sug: FB.ownerSuggest().length };
+    });
+    ok('v41 造出两个近义部门', v41seed.ok === true, JSON.stringify(v41seed));
+    ok('v41 部门档案里是两行', v41seed.book >= 2, String(v41seed.book));
+    ok('v41 近义提示至少 1 组', v41seed.sug >= 1, String(v41seed.sug));
+
+    await page.evaluate(() => {
+      for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => { const b = document.querySelector('[data-act="reports"]'); if (b) b.click(); });
+    await page.waitForTimeout(700);
+    await page.evaluate(() => {
+      const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
+      if (t) t.click();
+    });
+    await page.waitForTimeout(700);
+    const v41btn = await page.evaluate(() => {
+      const b = document.querySelector('#rptPane [data-act="owners"]');
+      return { has: !!b, label: b ? b.innerText.trim() : '' };
+    });
+    ok('v41 预算执行页有「部门档案」入口', v41btn.has === true, v41btn.label);
+    await page.evaluate(() => { const b = document.querySelector('#rptPane [data-act="owners"]'); if (b) b.click(); });
+    await page.waitForTimeout(500);
+    const v41mo = await page.evaluate(() => {
+      const md = [...document.querySelectorAll('.modal')].pop();
+      return {
+        title: md ? String(md.innerText || '').slice(0, 60) : '',
+        dups: md ? md.querySelectorAll('[data-omerge]').length : 0,
+        rows: md ? md.querySelectorAll('.dtx-tbl tbody tr').length : 0,
+        heads: md ? md.querySelectorAll('.dtx-head').length : 0
+      };
+    });
+    ok('v41 部门档案弹窗打开', String(v41mo.title).indexOf('部门档案') >= 0, v41mo.title);
+    ok('v41 弹窗里有合并按钮', v41mo.dups >= 1, String(v41mo.dups));
+    ok('v41 弹窗里有负责人输入框', v41mo.heads >= 2, String(v41mo.heads));
+
+    // 负责人就地改
+    await page.evaluate(() => {
+      const inp = [...document.querySelectorAll('.modal .dtx-head')].filter((x) => x.getAttribute('data-owner') === '产品中心')[0];
+      if (inp) { inp.value = 'E2E张三'; inp.dispatchEvent(new Event('change', { bubbles: true })); }
+    });
+    await page.waitForTimeout(350);
+    const v41head = await page.evaluate(() => FB.ownerHead('产品中心'));
+    ok('v41 负责人就地改生效', v41head === 'E2E张三', String(v41head));
+
+    // 合并
+    page.once('dialog', (d) => d.accept());
+    await page.evaluate(() => {
+      const b = [...document.querySelectorAll('.modal [data-omerge]')].filter((x) => String(x.getAttribute('data-omerge')).indexOf('产品部') >= 0)[0];
+      if (b) b.click();
+    });
+    await page.waitForTimeout(600);
+    const v41mg = await page.evaluate(() => {
+      const md = [...document.querySelectorAll('.modal')].pop();
+      const rows = md ? [...md.querySelectorAll('.dtx-tbl tbody tr')].map((tr) => tr.getAttribute('data-owner')) : [];
+      return { rows: rows, book: FB.ownerBook().map((x) => x.name), dups: md ? md.querySelectorAll('[data-omerge]').length : -1 };
+    });
+    ok('v41 合并后只剩一个产品部门', v41mg.book.length === 1, JSON.stringify(v41mg.book));
+    ok('v41 合并后近义提示清空', v41mg.dups === 0, String(v41mg.dups));
+
+    // 清理
+    await page.evaluate(() => {
+      FB.setOwnerHead('产品中心', '');
+      FB.setOwnerHead('产品部', '');
+      ['E2E 产品中心预算', 'E2E 产品部预算'].forEach((t) => {
+        FB.records('budget').filter((r) => r.title === t).forEach((r) => FB.deleteRecord('budget', r.id));
+      });
+      FB.save(true);
+      for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    await page.waitForTimeout(400);
 
     console.log('\n— 19d. v33 附件内联预览');
     const v33a = await page.evaluate(async () => {

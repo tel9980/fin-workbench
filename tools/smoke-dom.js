@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 40', /VERSION\s*=\s*40\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 41', /VERSION\s*=\s*41\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -386,6 +386,23 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v40 · 迁移块存在', /if \(from < 40\)/.test(html));
   ok('v40 · 迁移块在 39 之后', html.indexOf('if (from < 39)') < html.indexOf('if (from < 40)'));
   ok('v40 · 导出两个新函数', /ownerBudgetYoYRange: ownerBudgetYoYRange/.test(html) && /dimSummary: dimSummary/.test(html));
+
+  // v41
+  ok('v41 · 部门档案函数', /function ownerBook\(\)/.test(html));
+  ok('v41 · 近义部门提示函数', /function ownerSuggest\(\)/.test(html));
+  ok('v41 · 部门合并函数', /function ownerMerge\(from, to, dryRun\)/.test(html));
+  ok('v41 · 部门名归一化去后缀', /var OWNER_SUFFIX = \['事业部'/.test(html));
+  ok('v41 · 合并只碰 cost/payroll 的 party', /var OWNER_PARTY_MODS = \['cost', 'payroll'\]/.test(html));
+  ok('v41 · 部门档案只扫部门语义模块', /var OWNER_MODS = \['budget', 'cost', 'expense', 'payroll'\]/.test(html));
+  ok('v41 · 费用报销有责任部门字段', /k: 'owner', label: '责任部门'/.test(html));
+  ok('v41 · cost/expense 归部门用 ownerKeyOf', /costs\.forEach\(function \(r\) \{ var x = agg\(ownerKeyOf\(r\)\)/.test(html));
+  ok('v41 · 部门档案弹窗', /function openOwners\(\)/.test(html) && /部门档案（把部门名对齐）/.test(html));
+  ok('v41 · 部门下拉', /list="dl_owner"/.test(html) && /datalist id="dl_owner"/.test(html));
+  ok('v41 · 预算执行页有入口按钮', /data-act="owners"/.test(html));
+  ok('v41 · 负责人就地编辑', /dtx-head/.test(html));
+  ok('v41 · 迁移块存在', /if \(from < 41\)/.test(html));
+  ok('v41 · 迁移块在 40 之后', html.indexOf('if (from < 40)') < html.indexOf('if (from < 41)'));
+  ok('v41 · 导出部门档案四个函数', /ownerBook: ownerBook/.test(html) && /ownerOptions: ownerOptions/.test(html) && /ownerKeyOfName: ownerKeyOfName/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

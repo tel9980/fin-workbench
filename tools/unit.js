@@ -59,7 +59,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 40);
+eq('版本号', FB.version, 41);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -762,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 40', FB.db.version, 40);
+  eq('迁移后数据版本 = 41', FB.db.version, 41);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1616,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 40', FB.db.version, 40);
+  eq('迁移后版本 = 41', FB.db.version, 41);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1986,7 +1986,7 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   FB.importData(bk);
   ok('老库迁移后有 ownerSnaps', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
   eq('老库迁移后 ownerSnaps 为空', Object.keys(FB.db.ownerSnaps).length, 0);
-  eq('迁移后版本 = 40', FB.db.version, 40);
+  eq('迁移后版本 = 41', FB.db.version, 41);
 
   // 关账自动留痕（独立账套；关账后不能再补单，所以放最后）
   FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 关账留痕' });
@@ -2069,7 +2069,7 @@ group('v37 · 预算调整留痕 + 两个月快照并排比');
   var bk = FB.exportData();
   bk.data.version = 36;
   FB.importData(bk);
-  eq('老库迁移后版本 40', FB.db.version, 40);
+  eq('老库迁移后版本 41', FB.db.version, 41);
   eq('老库迁移后调整记录还在', FB.budgetVersions('').count, 1);
 
   // 撤销：update 类型整体回写 before，调整记录一起退回
@@ -2250,7 +2250,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
     localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw }));
   } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 40', FB.db.version, 40);
+  eq('老库迁移后版本 41', FB.db.version, 41);
   ok('迁移补了 ownerSnaps 对象', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
 
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
@@ -2309,7 +2309,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   delete raw2.ownerHeads;
   try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw2 })); } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 40', FB.db.version, 40);
+  eq('老库迁移后版本 41', FB.db.version, 41);
   ok('迁移补了 ownerHeads 对象', !!FB.db.ownerHeads && typeof FB.db.ownerHeads === 'object');
 })();
 
@@ -2395,8 +2395,90 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   raw3.version = 39;
   try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw3 })); } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 40', FB.db.version, 40);
+  eq('老库迁移后版本 41', FB.db.version, 41);
 })();
+
+group('v41 · 部门档案（近义部门合并 + 负责人跟随）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v41 部门档案账套' });
+FB.addRecord('budget', { date: '2026-03-01', title: '产品预算', dim: '研发预算', amount: 100000, budgetAmt: 100000, actualAmt: 0, actualMode: 'manual', owner: '产品中心', status: '已完成' });
+FB.addRecord('budget', { date: '2026-03-01', title: '产品部预算', dim: '研发预算', amount: 80000, budgetAmt: 80000, actualAmt: 0, actualMode: 'manual', owner: '产品部', status: '已完成' });
+FB.addRecord('cost', { date: '2026-03-05', title: '材料成本', pool: '直接材料', party: '产品部', amount: 30000, qty: 10, status: '已完成' });
+FB.addRecord('expense', { date: '2026-03-06', title: '差旅费', owner: '产品部', amount: 5000, status: '已完成' });
+FB.addRecord('fund', { date: '2026-03-07', title: '银行转账', party: '产品部', amount: 1000, direction: '流入', status: '已完成' });
+
+eq('ownerKeyOfName 产品中心 → 产品', FB.ownerKeyOfName('产品中心'), '产品');
+eq('ownerKeyOfName 产品部 → 产品', FB.ownerKeyOfName('产品部'), '产品');
+eq('ownerKeyOfName 两个字的「中心」不去后缀', FB.ownerKeyOfName('中心'), '中心');
+eq('ownerKeyOfName 事业部 → 事业', FB.ownerKeyOfName('事业部'), '事业');
+eq('ownerKeyOfName 去空格', FB.ownerKeyOfName(' 研发 中心 '), '研发');
+
+var bk41 = FB.ownerBook();
+eq('部门档案 2 个部门（同一个部门散成两个）', bk41.length, 2);
+var byName41 = {};
+bk41.forEach(function (x) { byName41[x.name] = x; });
+ok('部门档案含产品中心', !!byName41['产品中心']);
+ok('部门档案含产品部', !!byName41['产品部']);
+eq('产品中心 记录数 1（只有预算）', byName41['产品中心'].count, 1);
+eq('产品中心 预算 100000', byName41['产品中心'].budget, 100000);
+eq('产品中心 成本 0（成本记在「产品部」名下）', byName41['产品中心'].cost, 0);
+eq('产品部 记录数 3（预算 + 成本 + 费用）', byName41['产品部'].count, 3);
+eq('产品部 预算 80000', byName41['产品部'].budget, 80000);
+eq('产品部 成本 30000（cost 的 party 语义就是部门）', byName41['产品部'].cost, 30000);
+eq('产品部 费用 5000', byName41['产品部'].expense, 5000);
+
+var sug41 = FB.ownerSuggest();
+eq('近义提示 1 组', sug41.length, 1);
+ok('近义提示指向产品部 / 产品中心', (sug41[0].a === '产品部' && sug41[0].b === '产品中心') || (sug41[0].a === '产品中心' && sug41[0].b === '产品部'));
+ok('近义提示说明含「去掉部门后缀后同名」', String(sug41[0].why).indexOf('去掉部门后缀后同名') >= 0);
+ok('近义提示保留记录多的一边（产品部 3 条 > 产品中心 1 条）', sug41[0].keep === '产品部', 'keep=' + sug41[0].keep);
+ok('近义提示丢弃的是产品中心', sug41[0].drop === '产品中心', 'drop=' + sug41[0].drop);
+eq('不会把自己和自己凑成一组', FB.ownerSuggest().filter(function (x) { return x.a === x.b; }).length, 0);
+
+var pre41 = FB.ownerMerge('产品部', '产品中心', true);
+eq('干跑 影响 3 条', pre41.changed, 3);
+eq('干跑 owner 字段 2 条（预算 + 费用）', pre41.owner, 2);
+eq('干跑 party 字段 1 条（cost；fund 不是部门语义，不动）', pre41.party, 1);
+eq('干跑 不改数据', FB.ownerBook().length, 2);
+
+FB.setOwnerHead('产品部', '李四');
+var res41 = FB.ownerMerge('产品部', '产品中心');
+eq('合并 影响 3 条', res41.changed, 3);
+
+var bk241 = FB.ownerBook();
+eq('合并后只剩 1 个部门', bk241.length, 1);
+eq('合并后部门名 产品中心', bk241[0].name, '产品中心');
+eq('合并后 记录数 4', bk241[0].count, 4);
+eq('合并后 预算合计 180000', bk241[0].budget, 180000);
+eq('合并后 成本 30000', bk241[0].cost, 30000);
+eq('合并后 费用 5000', bk241[0].expense, 5000);
+eq('合并后 近义提示清空', FB.ownerSuggest().length, 0);
+
+eq('cost 的 party 被改成 产品中心', FB.records('cost')[0].party, '产品中心');
+eq('fund 的 party 不被改（账户名语义，且不进部门档案）', FB.records('fund')[0].party, '产品部');
+eq('expense 的 owner 被改成 产品中心', FB.records('expense')[0].owner, '产品中心');
+
+eq('负责人跟随搬到 产品中心', FB.ownerHead('产品中心'), '李四');
+eq('源部门负责人已清空', FB.ownerHead('产品部'), '');
+
+ok('ownerOptions 含产品中心', FB.ownerOptions().indexOf('产品中心') >= 0);
+eq('ownerOptions 不再有产品部', FB.ownerOptions().indexOf('产品部'), -1);
+
+var ob41 = FB.ownerBudget('2026-03');
+eq('责任预算只剩 1 个部门', ob41.count, 1);
+eq('责任预算 预算 180000', ob41.list[0].budget, 180000);
+eq('责任预算 部门成本 30000', ob41.list[0].cost, 30000);
+
+FB.reload();
+eq('reload 后部门仍是 1 个', FB.ownerBook().length, 1);
+eq('reload 后负责人还在', FB.ownerHead('产品中心'), '李四');
+
+var raw41 = JSON.parse(JSON.stringify(FB.exportData().data));
+raw41.version = 40;
+try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw41 })); } catch (e) { }
+FB.reload();
+eq('老库迁移后版本 41（部门档案）', FB.db.version, 41);
+eq('迁移后部门档案仍可读', FB.ownerBook().length, 1);
+
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

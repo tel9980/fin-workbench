@@ -2118,6 +2118,31 @@ table.rpt.bv-tbl td:nth-child(11) { max-width: none; }
   .op-dim-h .op-dims .seg-btn { flex: 1 1 auto; }
 }
 
+/* v41 部门档案 */
+.dtx-bar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:-2px 0 9px}
+.dtx-bar-hint{font-size:12px;color:var(--ink-3)}
+.dtx-top{margin-bottom:8px}
+.dtx-stat{font-size:12.5px;color:var(--ink-2)}
+.dtx-stat b{color:var(--ink)}
+.dtx-dupbox{background:#fdf6e8;border:1px solid #f0dcb4;border-radius:9px;padding:9px 11px;margin-bottom:9px}
+.dtx-duptitle{font-size:12.5px;font-weight:600;color:#8a6a1f;margin-bottom:6px}
+.dtx-dup{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;font-size:12.5px}
+.dtx-duptxt b{color:var(--ink)}
+.dtx-duptxt i{font-style:normal;color:var(--ink-3);margin-left:7px;font-size:11.5px}
+.dtx-ok{font-size:12.5px;color:#2d6a4f;background:rgba(45,106,79,.08);border-radius:9px;padding:8px 11px;margin-bottom:9px}
+.dtx-wrap{max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:9px}
+.dtx-tbl{width:100%;min-width:0;table-layout:auto}
+.dtx-tbl th{position:sticky;top:0;background:var(--card);z-index:1}
+.dtx-tbl td,.dtx-tbl th{padding:6px 8px;font-size:12.5px;white-space:nowrap}
+.dtx-tbl .inp.sm{width:100%;min-width:88px;height:26px;font-size:12px;padding:2px 6px}
+.dtx-note{margin-top:9px;font-size:12px;line-height:1.65;color:var(--ink-2);background:var(--bg-2,#f7f9f8);border-radius:9px;padding:9px 11px}
+.dtx-note b{color:var(--ink)}
+@media (max-width:760px){
+  .dtx-dup{flex-wrap:wrap}
+  .dtx-wrap{max-height:none}
+  .dtx-tbl td,.dtx-tbl th{white-space:normal}
+}
+
 </style>
 <!-- SheetJS 约 880KB：raw-deflate 压缩后再 base64（约 420KB），首次用到 Excel 功能时同步解压执行。
      放在 head 是因为 shell() 会重建 body，body 里的模板会被清掉。 -->
@@ -2303,7 +2328,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 40;                  // v40：经营摘要能按部门/客户切 + 去年同期对比支持本季/本年累计
+  var VERSION = 41;                  // v41：部门档案（合并近义部门名）+ 录入端部门下拉；无新字段                  // v40：经营摘要能按部门/客户切 + 去年同期对比支持本季/本年累计
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -2492,6 +2517,9 @@ window.FB = (function () {
       trendMode: 'sum',
       fields: [
         { k: 'applicant', label: '报销人', type: 'text', show: 0, req: 0 },
+        // v41：部门费用要能归到部门，这个字段以前没有 —— 费用报销的「部门」只能靠 seed 硬塞，
+        // 手录的费用永远落在「未指定部门」，责任预算里的「部门费用」那一列就永远是 0。
+        { k: 'owner', label: '责任部门', type: 'text', show: 0, req: 0 },
         { k: 'budgetItem', label: '预算科目', type: 'select', show: 0, req: 0, options: ['销售费用', '管理费用', '研发费用', '财务费用', '营业外支出'] },
         { k: 'invoiceNo', label: '发票张数', type: 'number', show: 0, req: 0 },
         { k: 'actualOut', label: '实际付款金额', type: 'money', show: 1, req: 0 },
@@ -4088,6 +4116,7 @@ window.FB = (function () {
       /* v40：摘要按维度切 + 区间同比，纯计算层、没有新增字段 */
       d.version = 40;
     }
+    if (from < 41) { /* v41：部门档案是纯计算层（从记录聚合），没有新增字段 */ d.version = 41; }
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -8206,8 +8235,10 @@ window.FB = (function () {
       if (act.source === 'auto') x.auto = true; else x.manual = true;
       if (r.dim || r.title) x.items.push(r.dim || r.title);
     });
-    costs.forEach(function (r) { var x = agg(r.party || '未指定部门'); x.cost = r2(x.cost + (+r.amount || 0)); });
-    exps.forEach(function (r) { var x = agg(r.party || '未指定部门'); x.expense = r2(x.expense + (+r.amount || 0)); });
+    // v41：cost / expense 的部门统一走 ownerKeyOf（owner 优先，其次 party），
+    // 与 budget 同口径；否则费用报销新加的「责任部门」永远归不进去。
+    costs.forEach(function (r) { var x = agg(ownerKeyOf(r)); x.cost = r2(x.cost + (+r.amount || 0)); });
+    exps.forEach(function (r) { var x = agg(ownerKeyOf(r)); x.expense = r2(x.expense + (+r.amount || 0)); });
     var list = order.map(function (k2) {
       var x = map[k2];
       x.rate = x.budget ? x.actual / x.budget : null;
@@ -8248,8 +8279,8 @@ window.FB = (function () {
         if (act.source === 'auto') x.auto = true; else x.manual = true;
         if (r.dim || r.title) x.items.push(r.dim || r.title);
       });
-      liveRows('cost', m).forEach(function (r) { var x = agg(r.party || '未指定部门'); x.cost = r2(x.cost + (+r.amount || 0)); });
-      liveRows('expense', m).forEach(function (r) { var x = agg(r.party || '未指定部门'); x.expense = r2(x.expense + (+r.amount || 0)); });
+      liveRows('cost', m).forEach(function (r) { var x = agg(ownerKeyOf(r)); x.cost = r2(x.cost + (+r.amount || 0)); });
+      liveRows('expense', m).forEach(function (r) { var x = agg(ownerKeyOf(r)); x.expense = r2(x.expense + (+r.amount || 0)); });
     });
     var list = order.map(function (k2) {
       var x = map[k2];
@@ -8452,8 +8483,8 @@ window.FB = (function () {
     var ob = ownerBudget(month);
     var mine = ob.list.filter(function (x) { return x.name === name; })[0] || null;
     var buds = liveRows('budget', month).filter(function (r) { return ownerKeyOf(r) === name; });
-    var costs = liveRows('cost', month).filter(function (r) { return (r.party || '未指定部门') === name; });
-    var exps = liveRows('expense', month).filter(function (r) { return (r.party || '未指定部门') === name; });
+    var costs = liveRows('cost', month).filter(function (r) { return ownerKeyOf(r) === name; });
+    var exps = liveRows('expense', month).filter(function (r) { return ownerKeyOf(r) === name; });
 
     var budgetItems = buds.map(function (r) {
       var act = budgetActualOf(r, month);
@@ -9581,6 +9612,125 @@ window.FB = (function () {
     return { changed: changed, mods: mods };
   }
 
+  /* ---------- v41 部门档案 ---------- */
+  // 部门名的「归一化比较键」：去空格 + 去掉末尾一个常见组织后缀。
+  // 只去一个后缀、且剩余至少 2 个字 —— 「产品中心」→「产品」、「产品部」→「产品」，
+  // 但「一部」这种不会变成「」，也不会把「财务」和「财务部」之外的东西凑到一起。
+  var OWNER_SUFFIX = ['事业部', '分公司', '中心', '部门', '组', '部', '科', '室', '处', '团队'];
+  function ownerKeyOfName(name) {
+    var s = normParty(name).replace(/\s+/g, '');
+    for (var i = 0; i < OWNER_SUFFIX.length; i++) {
+      var sfx = OWNER_SUFFIX[i];
+      if (s.length - sfx.length >= 2 && s.slice(-sfx.length) === sfx) {
+        return s.slice(0, s.length - sfx.length);
+      }
+    }
+    return s;
+  }
+  // 一个部门在「记录里」的名字：与 ownerBudget 完全同源（owner 优先，其次 party），不能另立口径
+  function ownerRawOf(r) { return !r ? '' : normParty(String(r.owner || r.party || '')); }
+  // 部门合并时允许改 party 字段的模块：这两处的 party 语义就是部门（structSub 写的是「按部门」），
+  // fund / bankrec 的 party 是账户名，绝不能碰。
+  var OWNER_PARTY_MODS = ['cost', 'payroll'];
+  // 部门档案只统计「部门语义」的模块。fund / bankrec 的 party 是账户名，
+  // income / receivable 的 party 是客户，混进来会把部门档案弄脏。
+  var OWNER_MODS = ['budget', 'cost', 'expense', 'payroll'];
+
+  function ownerBook() {
+    var map = {}, order = [];
+    var heads = ownerHeads();
+    Object.keys(db.records || {}).forEach(function (k) {
+      if (OWNER_MODS.indexOf(k) < 0) return;
+      (db.records[k] || []).forEach(function (r) {
+        if (r.status === '已作废') return;
+        var name = ownerRawOf(r);
+        if (!name) return;
+        var o = map[name];
+        if (!o) { o = map[name] = { name: name, count: 0, mods: {}, budget: 0, cost: 0, expense: 0, amount: 0, last: '', months: {} }; order.push(name); }
+        o.count++;
+        o.mods[k] = (o.mods[k] || 0) + 1;
+        o.amount = round2(o.amount + (+r.amount || 0));
+        if (k === 'budget') o.budget = round2(o.budget + (+r.budgetAmt || 0));
+        if (k === 'cost') o.cost = round2(o.cost + (+r.amount || 0));
+        if (k === 'expense') o.expense = round2(o.expense + (+r.amount || 0));
+        var mk = String(r.date || '').slice(0, 7);
+        if (mk) o.months[mk] = 1;
+        if (mk > o.last) o.last = mk;
+      });
+    });
+    return order.map(function (n) {
+      var o = map[n];
+      o.head = heads[n] || '';
+      o.monthCount = Object.keys(o.months).length;
+      delete o.months;
+      return o;
+    }).sort(function (a, b) {
+      var sa = a.budget + a.cost + a.expense, sb = b.budget + b.cost + b.expense;
+      return sb - sa || b.count - a.count;
+    });
+  }
+  // 疑似同一个部门：①归一化键相同（产品中心 / 产品部）②一个名字完整包含另一个（研发中心 / 研发中心一部）
+  // 不做「差一个字」的模糊匹配 —— 生产中心 / 生产一部 是两个真部门时，误合并代价远大于漏提示。
+  function ownerSuggest() {
+    var book = ownerBook();
+    var cnt = {};
+    book.forEach(function (x) { cnt[x.name] = x.count; });
+    var list = book.map(function (x) { return x.name; });
+    var out = [], seen = {};
+    for (var i = 0; i < list.length; i++) {
+      for (var j = i + 1; j < list.length; j++) {
+        var a = list[i], b = list[j];
+        var ka = ownerKeyOfName(a), kb = ownerKeyOfName(b);
+        var why = '', key = '';
+        if (ka === kb && a !== b) { why = '去掉部门后缀后同名：' + ka; key = 'k|' + ka; }
+        else {
+          var short = a.length <= b.length ? a : b, long = a.length <= b.length ? b : a;
+          if (short.length >= 2 && long.length - short.length <= 6 && long.indexOf(short) >= 0) {
+            why = '「' + short + '」被「' + long + '」包含';
+            key = 'c|' + short + '|' + long;
+          }
+        }
+        if (!key || seen[key]) continue;
+        seen[key] = 1;
+        // 保留哪一边：记录多的那边。提示「合并到只有 2 条的那个」是坏默认。
+        var keep = (cnt[a] || 0) >= (cnt[b] || 0) ? a : b;
+        out.push({ a: a, b: b, why: why, keep: keep, drop: keep === a ? b : a });
+      }
+    }
+    return out;
+  }
+  // 把 from 合并进 to：改所有记录的 owner；只有 cost / payroll 才顺带改 party
+  function ownerMerge(from, to, dryRun) {
+    var f = normParty(String(from || '')), t = normParty(String(to || ''));
+    if (!f || !t || f === t) return { changed: 0, mods: {}, owner: 0, party: 0 };
+    var changed = 0, ownerN = 0, partyN = 0, mods = {};
+    Object.keys(db.records || {}).forEach(function (k) {
+      (db.records[k] || []).forEach(function (r) {
+        var hit = false;
+        if (r.owner && normParty(String(r.owner)) === f) {
+          if (!dryRun) r.owner = t;
+          ownerN++; hit = true;
+        }
+        if (!hit && OWNER_PARTY_MODS.indexOf(k) >= 0 && r.party && normParty(String(r.party)) === f) {
+          if (!dryRun) r.party = t;
+          partyN++; hit = true;
+        }
+        if (hit) { changed++; mods[k] = (mods[k] || 0) + 1; }
+      });
+    });
+    if (!dryRun && changed) {
+      var heads = ownerHeads();
+      if (heads[f] && !heads[t]) setOwnerHead(t, heads[f]);
+      if (heads[f]) setOwnerHead(f, '');
+      logAudit('merge', '', null, { note: '部门合并：' + f + ' → ' + t + '，影响 ' + changed + ' 条（owner ' + ownerN + ' / party ' + partyN + '）' });
+      rebuildMonths();
+      save(true);
+    }
+    return { changed: changed, mods: mods, owner: ownerN, party: partyN };
+  }
+  // 部门下拉的候选：档案里已有的 + 记录里出现过但没进档案的（保证老数据也能选到）
+  function ownerOptions() { return ownerBook().map(function (x) { return x.name; }); }
+
   /* ---------- 月结 / 期初 ---------- */
   function isClosed(month) { return !!(db.closings && db.closings[month]); }
   function closeMonth(month) {
@@ -10339,7 +10489,8 @@ window.FB = (function () {
     kpi: kpi, trend: trend, structure: structure, flowNodes: flowNodes, stats: stats,
     balanceOf: balanceOf, openBook: openBook, cumulativeOpen: cumulativeOpen,
     lastClosedBlock: lastClosedBlock, clearClosedBlock: clearClosedBlock, guardClosed: guardClosed,
-    partyBook: partyBook, partySuggest: partySuggest, partyMerge: partyMerge, normParty: normParty,
+    partyBook: partyBook, partySuggest: partySuggest, partyMerge: partyMerge,
+    ownerBook: ownerBook, ownerSuggest: ownerSuggest, ownerMerge: ownerMerge, ownerOptions: ownerOptions, ownerKeyOfName: ownerKeyOfName, normParty: normParty,
     traceOf: traceOf,
     searchAll: searchAll,
     addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds,
@@ -13273,6 +13424,7 @@ window.SHAREHOLDER = (function () {
       case 'batchCollect': openBatchCollect(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
+      case 'owners': openOwners(); break;
       case 'forecastCalc': openForecast(); break;
       case 'selAllFiltered': selAllFiltered(); break;
     }
@@ -14559,6 +14711,8 @@ window.SHAREHOLDER = (function () {
     body += '</div>';
     var pl = FB.partyOptions(k, 60);
     if (pl.length) body += '<datalist id="dl_party">' + pl.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
+    var ol = FB.ownerOptions ? FB.ownerOptions() : [];
+    if (ol.length) body += '<datalist id="dl_owner">' + ol.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
     if (k === 'collect') body += '<div class="settle-hint" id="settleHint"></div>';
     if (rec) body += attachHTML(rec);
     else body += '<div class="att-box"><div class="att-head"><span class="att-title">附件</span><span class="att-hint">保存这条记录后，可以在这里添加发票、回单、合同扫描件。</span></div></div>';
@@ -14838,7 +14992,9 @@ window.SHAREHOLDER = (function () {
     if (f.type === 'percent') {
       return '<input class="inp num" type="number" step="0.01"' + id + ' value="' + esc(v) + '" placeholder="0.00"><span class="suffix">%</span>';
     }
-    var dl = ['party', 'supplier', 'customer', 'applicant'].indexOf(f.k) >= 0 ? ' list="dl_party" autocomplete="off"' : '';
+    var dl = ['party', 'supplier', 'customer', 'applicant'].indexOf(f.k) >= 0
+      ? ' list="dl_party" autocomplete="off"'
+      : (f.k === 'owner' ? ' list="dl_owner" autocomplete="off"' : '');
     return '<input class="inp" type="text"' + id + dl + ' value="' + esc(v) + '">';
   }
 
@@ -15906,6 +16062,8 @@ window.SHAREHOLDER = (function () {
             '<td class="num">' + (x.expense ? moneyFmt(x.expense) : '—') + '</td></tr>';
         }).join('');
         box.innerHTML = '<div class="rpt-head"><h3>责任预算 · 部门预算 vs 部门实际</h3><span>' + esc(pb.label) + ' · 单位：元</span></div>' +
+          '<div class="dtx-bar"><button class="btn ghost sm" data-act="owners">部门档案（把部门名对齐）</button>' +
+          '<span class="dtx-bar-hint">同一个部门写成两种叫法会散成两行、各自算执行率</span></div>' +
           snapBar +
           '<div class="rpt-cash rpt-cash-3"><div><span>部门预算合计</span><b>' + moneyFmt(ob.totalBudget) + '</b></div>' +
           '<div><span>预算口径实际</span><b>' + moneyFmt(ob.totalActual) + '</b></div>' +
@@ -17157,6 +17315,86 @@ window.SHAREHOLDER = (function () {
       body: '', footer: '<button class="btn ghost" data-close>关闭</button>'
     });
     render();
+  }
+
+  /* ---------- v41 部门档案 ---------- */
+  // 一张表把「部门到底有几个叫法」摊开：负责人就地改，近义名一键合并。
+  // 合并只改「责任部门」（owner）；cost / payroll 的「业务对象/部门」（party）也改，
+  // 因为这两处的 party 语义就是部门。fund / bankrec 的 party 是账户名，core 里已排除。
+  function openOwners() {
+    function bodyHTML() {
+      var book = FB.ownerBook();
+      var sug = FB.ownerSuggest();
+      var withHead = book.filter(function (x) { return !!x.head; }).length;
+      var totB = 0, totC = 0, totE = 0;
+      book.forEach(function (x) { totB += x.budget; totC += x.cost; totE += x.expense; });
+      var b =
+        '<div class="dtx-top">' +
+        '<span class="dtx-stat">共 <b>' + book.length + '</b> 个部门 · <b>' + withHead + '</b> 个写了负责人 · ' +
+        '预算合计 <b>' + moneyFmt(totB) + '</b> · 部门成本 <b>' + moneyFmt(totC) + '</b> · 部门费用 <b>' + moneyFmt(totE) + '</b></span>' +
+        '</div>' +
+        (sug.length
+          ? '<div class="dtx-dupbox"><div class="dtx-duptitle">疑似同一个部门（' + sug.length + ' 组）—— 合并后报表里才算一个部门</div>' +
+            sug.map(function (x) {
+              return '<div class="dtx-dup"><span class="dtx-duptxt"><b>' + esc(x.a) + '</b> ↔ <b>' + esc(x.b) + '</b><i>' + esc(x.why) + '</i></span>' +
+                '<span class="dtx-dupact"><button class="btn ghost sm" data-omerge="' + esc(x.drop) + '|' + esc(x.keep) + '">合并到「' + esc(x.keep) + '」</button></span></div>';
+            }).join('') + '</div>'
+          : '<div class="dtx-ok">没有发现近义的部门名。</div>') +
+        (book.length
+          ? '<div class="dtx-wrap"><table class="data dtx-tbl"><caption class="sr-only">部门档案</caption>' +
+            '<thead><tr><th scope="col">部门</th><th scope="col">负责人</th><th scope="col">记录数</th><th scope="col">预算</th><th scope="col">成本</th><th scope="col">费用</th><th scope="col">有数月份</th><th scope="col">最近</th></tr></thead><tbody>' +
+            book.map(function (x) {
+              return '<tr data-owner="' + esc(x.name) + '">' +
+                '<td><b>' + esc(x.name) + '</b>' + (x.count ? '' : '<span class="dim"> · 仅在对照表里</span>') + '</td>' +
+                '<td><input class="inp sm dtx-head" data-owner="' + esc(x.name) + '" value="' + esc(x.head || '') + '" placeholder="谁负责" maxlength="20"></td>' +
+                '<td class="num">' + x.count + '</td>' +
+                '<td class="num">' + (x.budget ? moneyFmt(x.budget) : '<span class="dim">—</span>') + '</td>' +
+                '<td class="num">' + (x.cost ? moneyFmt(x.cost) : '<span class="dim">—</span>') + '</td>' +
+                '<td class="num">' + (x.expense ? moneyFmt(x.expense) : '<span class="dim">—</span>') + '</td>' +
+                '<td class="num">' + x.monthCount + '</td>' +
+                '<td class="dim">' + (x.last || '—') + '</td></tr>';
+            }).join('') + '</tbody></table></div>'
+          : '<div class="dtx-ok">还没有任何带部门的数据。录预算、成本、费用时填「责任部门 / 业务对象·部门」，这里就会自动长出来。</div>') +
+        '<div class="dtx-note">' +
+        '<b>为什么要在意部门名写错</b>：报表里的「按部门」「责任预算」「预算执行」全是按这个字段分组的。' +
+        '「产品中心」和「产品部」会被当成两个部门，各自算执行率 —— 合并之后才算一个。' +
+        '合并会改历史记录里的部门字段（不可撤销，建议先「导出备份文件」）。' +
+        '</div>';
+      return b;
+    }
+    var mask = modal({
+      eyebrow: '数据维护', title: '部门档案（把部门名对齐）',
+      sub: '负责人就地改；近义部门名一键合并，合并后报表才算一个部门',
+      size: 'wide', body: bodyHTML(),
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    function rebind() {
+      $$('.dtx-head', mask).forEach(function (inp) {
+        inp.addEventListener('change', function () {
+          var nm = inp.getAttribute('data-owner');
+          var v = inp.value.trim();
+          FB.setOwnerHead(nm, v);
+          toast(v ? '「' + nm + '」的负责人已设为 ' + v : '已清空「' + nm + '」的负责人');
+          render();
+        });
+      });
+      $$('[data-omerge]', mask).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var p = b.getAttribute('data-omerge').split('|');
+          var pre = FB.ownerMerge(p[0], p[1], true);
+          if (!pre.changed) { toast('没有需要改的记录', 'warn'); return; }
+          if (!window.confirm('把「' + p[0] + '」合并进「' + p[1] + '」？\n\n会改 ' + pre.changed + ' 条记录里的部门字段（' +
+            Object.keys(pre.mods).map(function (k) { return (MOD[k] ? MOD[k].name : k) + ' ' + pre.mods[k]; }).join('、') +
+            '）。合并不可撤销，建议先导出备份。')) return;
+          var r = FB.ownerMerge(p[0], p[1]);
+          toast('已合并 ' + r.changed + ' 条：' + p[0] + ' → ' + p[1]);
+          mask.querySelector('.modal-body').innerHTML = bodyHTML();
+          rebind();
+          render();
+        });
+      });
+    }
+    rebind();
   }
 
   function openReconcile() {
@@ -19579,6 +19817,7 @@ window.SHAREHOLDER = (function () {
       case 'batchCollect': openBatchCollect(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
+      case 'owners': openOwners(); break;
       case 'forecastCalc': openForecast(); break;
       case 'pay': openPay(); break;
       case 'arap': openArAp(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
@@ -19762,6 +20001,7 @@ window.SHAREHOLDER = (function () {
 
   window.FBApp = { go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker };
 })();
+
 </script>
 </body>
 </html>
