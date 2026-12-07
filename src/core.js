@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 45;                  // v45：流水认领单据（把资金台账和应收应付缝起来）
+  var VERSION = 46;                  // v46：预收/预付（钱到了单还没开）+ 净利润到现金的桥表 + 闭环示例账套
 
 
   /* ---------- 工具 ---------- */
@@ -1831,6 +1831,7 @@ window.FB = (function () {
     }
     if (from < 44) { /* v44：钱在哪 + 两个口径对照，纯计算层、没有新增字段 */ d.version = 44; }
     if (from < 45) { /* v45：流水认领 claims 是可选的，老数据不用改写；只推版本号 */ d.version = 45; }
+    if (from < 46) { /* v46：预收/预付标记 prepaid 也是可选的，老数据不用改写；只推版本号 */ d.version = 46; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -4623,7 +4624,10 @@ window.FB = (function () {
     // 不加这两行会出怪事：付了 36000 房租，现金少 36000、损益只进 12000，
     // 于是「资产 = 负债 + 权益」凭空差 24000，全落进「平衡差额（未联动损益）」那一行。
     var prepaid = prepaidSplit(month);
-    var totalAssets = r2(cash + recv + assetNet + prepaid.total);
+    // v46：预付款项（先付钱、货还没到）也是资产。不加上去，付出去的定金就会
+    // 「现金少了、资产没多」，全落进平衡差额那一行。
+    var ppBook = prepaidBook(month);
+    var totalAssets = r2(cash + recv + assetNet + prepaid.total + ppBook.pfd);
     var payable = balanceOf('payable', month);
     // 应交税费：截至本月「税额 − 已缴」的累计未缴额（增值税、企业所得税、个税都算在内）。
     // 《小企业会计准则》第八十条要求负债类单列「应交税费」，以前只有应付账款一项，
@@ -4635,7 +4639,8 @@ window.FB = (function () {
       taxPayable += (Math.abs(+r.amount || 0) - Math.abs(+r.paid || 0));
     });
     taxPayable = r2(Math.max(0, taxPayable));
-    var totalLiab = r2(payable + taxPayable);
+    // v46：预收款项（先收钱、单还没开）是负债 —— 钱收了，货/服务还欠着客户。
+    var totalLiab = r2(payable + taxPayable + ppBook.adv);
     var equity = r2(totalAssets - totalLiab);
     var paidIn = (db.reports && db.reports.equity) || 0;
     var capReserve = r2((db.reports && db.reports.capitalReserve) || 0);
@@ -4666,11 +4671,13 @@ window.FB = (function () {
         { label: '减：累计折旧', value: '-' + num(assetDep) },
         { label: '固定资产净值', value: assetNet, strong: true },
         { label: '其他应收款（押金）', value: prepaid.deposit },
+        { label: '预付账款', value: ppBook.pfd },
         { label: '长期待摊费用', value: prepaid.amort },
         { label: '资产合计', value: totalAssets, strong: true, total: true }
       ],
       liabs: [
         { label: '应付账款', value: r2(payable) },
+        { label: '预收款项', value: ppBook.adv },
         { label: '应交税费', value: taxPayable },
         { label: '负债合计', value: totalLiab, strong: true, total: true }
       ],
@@ -4685,6 +4692,7 @@ window.FB = (function () {
       ],
       paidIn: r2(paidIn), capReserve: capReserve, surplusReserve: surplusReserve,
       taxPayable: taxPayable,
+      prepaidAdv: ppBook.adv, prepaidPfd: ppBook.pfd,
       curProfit: curProfit, priorRetained: priorRetained,
       openingEquity: openingEquity, equityDerived: equityDerived, equityAdjust: equityAdjust,
       retained: retained, yearClosed: yearClosed(y),
@@ -4784,8 +4792,9 @@ window.FB = (function () {
   // 判断顺序很重要：「设备采购」已由 cashSection 归到投资，「费用报销」不能算进采购。
   function cashClass(r) {
     var t = String(r.title || '');
-    var dir = String(r.direction || r.dim || '');
-    var out = /流出|支出|付款/.test(dir);
+    // v46：手录的资金流水经常不带 direction/dim（只有摘要），以前一律当成「流入」，
+    // 于是现金流量表把付款也算进收入里。flowDirOf 会按摘要里的「付/付/缴」判方向。
+    var out = flowDirOf(r) === 'out';
     if (out) {
       if (/工资|薪酬|奖金|社保|公积金/.test(t)) return 'wageOut';
       if (/税费|纳税|缴税|税款/.test(t)) return 'taxOut';
@@ -4803,8 +4812,8 @@ window.FB = (function () {
     var investIn = 0, investOut = 0, finIn = 0, finOut = 0;
     records('fund').forEach(function (r) {
       if (String(r.date || '').slice(0, 7) !== month) return;
-      var dir = String(r.direction || r.dim || '');
-      var isOut = /流出|支出|付款/.test(dir);
+      // v46：没有 direction/dim 的手录流水，按摘要判方向（与 cashClass 一致）
+      var isOut = flowDirOf(r) === 'out';
       var a = Math.abs(+r.amount || 0);
       if (isOut) outSum += a; else inSum += a;
       var sec = cashSection(r);
@@ -4920,6 +4929,7 @@ window.FB = (function () {
       else if (label.indexOf('固定资产') >= 0) k = 'fa';
       else if (label.indexOf('押金') >= 0) k = 'deposit';
       else if (label.indexOf('待摊') >= 0) k = 'prepaid';
+      else if (label.indexOf('预付') >= 0) k = 'pfd';
       pockets.push({
         k: k, name: label, amount: r2(v),
         share: bs.totalAssets ? Math.round(v / bs.totalAssets * 1000) / 10 : 0,
@@ -4943,6 +4953,10 @@ window.FB = (function () {
       { k: 'ap', name: '欠供应商（应付账款）', amount: r2(balanceOf('payable', month)), note: '这笔钱还没付出去' },
       { k: 'tax', name: '欠税务局（应交税费）', amount: r2(bs.taxPayable || 0), note: '已计提、还没缴' }
     ];
+    // v46：预收款项 = 钱收了、货/服务还没给，是实打实欠客户的
+    if ((bs.prepaidAdv || 0) > 0.005) {
+      owes.push({ k: 'padv', name: '欠客户货（预收款项）', amount: r2(bs.prepaidAdv), note: '钱已经收了，货/服务还没给' });
+    }
 
     // ③ 还没提的折旧：提了利润会更小、但现金一分不变 —— 这正是「赚的和多的」差的一大来源
     var pendRows = [];
@@ -5121,6 +5135,8 @@ window.FB = (function () {
     if (!Array.isArray(f.claims)) f.claims = [];
     f.claims.push({ kind: kind, id: rec.id, amount: take, at: new Date().toISOString() });
     f.claimedAmt = round2(flowClaims(f).sum);
+    // 认领之后这笔钱就挂在单据上了，不再是「预收/预付」
+    if (prepaidTagOf(f)) { f.prepaid = ''; f.prepaidNote = ''; f.prepaidAt = ''; }
     if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
     rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
     rec.openAmt = round2(open - take);
@@ -5203,6 +5219,207 @@ window.FB = (function () {
     };
   }
 
+  /* ---------- v46：预收 / 预付（钱到了、单还没开） ----------
+     以前这两个词只出现在提示文案里：认领面板会说「可能是这笔钱还没开单（预收/预付）」，
+     但账上没有地方落。结果就是「现金多了、负债没多」，全落进资产负债表那行
+     「平衡差额（未联动损益）」里，谁也说不清。
+     现在给资金流水一个标记：prepaid = 'adv'（预收款项，负债）/ 'pfd'（预付账款，资产）。
+     它的语义是「这笔钱还没挂到任何单据上，先按预收/预付挂着」——
+     一旦认领到单据，标记就自动失效（不再计入预收/预付）。 */
+  var PREPAID_KINDS = { adv: '预收款项', pfd: '预付账款' };
+
+  function prepaidTagOf(f) {
+    if (!f) return '';
+    return (f.prepaid === 'adv' || f.prepaid === 'pfd') ? f.prepaid : '';
+  }
+
+  function markPrepaid(fundId, kind, note) {
+    var f = recOf('fund', fundId);
+    if (!f) return { ok: false, msg: '找不到这笔流水' };
+    if (String(f.status || '') === '已作废') return { ok: false, msg: '这笔流水已作废' };
+    var k = (kind === 'pfd') ? 'pfd' : 'adv';
+    var dir = flowDirOf(f);
+    if (k === 'adv' && dir !== 'in') return { ok: false, msg: '只有收款流水才能记成预收（先收钱、单还没开）' };
+    if (k === 'pfd' && dir !== 'out') return { ok: false, msg: '只有付款流水才能记成预付（先付钱、货还没到）' };
+    var fc = flowClaims(f);
+    if (fc.sum > 0.005) return { ok: false, msg: '这笔流水已经认领到单据上了，先撤销认领再记预收/预付' };
+    if (prepaidTagOf(f) === k) return { ok: true, kind: k, already: true };
+    var before = JSON.parse(JSON.stringify(f));
+    f.prepaid = k;
+    f.prepaidNote = String(note || '').trim().slice(0, 40);
+    f.prepaidAt = new Date().toISOString();
+    pushUndo({ type: 'update', mod: 'fund', rec: before, label: PREPAID_KINDS[k] + ' ' + (+f.amount || 0) });
+    logAudit('prepaid', 'fund', f, { note: PREPAID_KINDS[k] + (note ? ('：' + note) : '') });
+    rebuildMonths();
+    save(true);
+    return { ok: true, kind: k };
+  }
+
+  function unmarkPrepaid(fundId) {
+    var f = recOf('fund', fundId);
+    if (!f) return { ok: false, msg: '找不到这笔流水' };
+    if (!prepaidTagOf(f)) return { ok: true, already: true };
+    var before = JSON.parse(JSON.stringify(f));
+    f.prepaid = '';
+    f.prepaidNote = '';
+    f.prepaidAt = '';
+    pushUndo({ type: 'update', mod: 'fund', rec: before, label: '取消预收/预付 ' + (+f.amount || 0) });
+    logAudit('prepaid', 'fund', f, { note: '取消预收/预付标记' });
+    rebuildMonths();
+    save(true);
+    return { ok: true };
+  }
+
+  // 截至某月还挂着预收/预付的流水（已认领的不再计入）
+  function prepaidBook(month) {
+    var adv = 0, pfd = 0, advList = [], pfdList = [];
+    (db.records.fund || []).forEach(function (f) {
+      if (!live(f)) return;
+      var k = prepaidTagOf(f);
+      if (!k) return;
+      if (String(f.date || '').slice(0, 7) > month) return;
+      if (flowClaims(f).sum > 0.005) return;
+      var amt = +f.amount || 0;
+      if (k === 'adv') {
+        adv += amt;
+        advList.push({ id: f.id, date: f.date, title: f.title, party: f.party, amount: amt, note: f.prepaidNote || '' });
+      } else {
+        pfd += amt;
+        pfdList.push({ id: f.id, date: f.date, title: f.title, party: f.party, amount: amt, note: f.prepaidNote || '' });
+      }
+    });
+    var list = advList.concat(pfdList).sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+    return {
+      month: month, label: mLabel(month),
+      adv: r2(adv), pfd: r2(pfd), net: r2(adv - pfd),
+      advList: advList, pfdList: pfdList, list: list, count: list.length
+    };
+  }
+
+  /* ---------- v46：净利润 → 现金 的桥表 ----------
+     一行一行把「账面赚的」调成「卡里多的」：
+       净利润
+       + 折旧与摊销（不动现金的费用）
+       − 应收账款增加（开单了没收到钱）
+       + 应付账款增加（收到货/服务了没付钱）
+       + 预收款项增加（先收钱没开单）
+       − 预付账款增加（先付钱没拿货）
+       = 应该增加多少现金
+     与现金流量表的净额相减 = 还没解释的差额（residual）。
+     自洽的账（闭环示例账套）这一行必须是 0；演示账套不是 0，界面会如实标出来。 */
+  function cashBridge(month) {
+    var pm = mIdx(month) > 0 ? MONTHS[mIdx(month) - 1] : '';
+    function bal(k, m) { return m ? balanceOf(k, m) : 0; }
+    var is = incomeStatement(month);
+    var cf = cashFlow(month);
+    var dbk = depreciationBreak(month);
+    var dep = r2((+dbk.admin || 0) + (+dbk.cost || 0) + (+dbk.sell || 0) + (+dbk.rd || 0));
+    var amort = 0;
+    records('expense').forEach(function (r) {
+      if (!live(r)) return;
+      if (String(r.date || '').slice(0, 7) > month) return;
+      if (amortOf(r) < 2) return;   // 一次性费用已经全额进了损益，不用再加回
+      amort += amortShareOf(r, month);
+    });
+    amort = r2(amort);
+    var pp = prepaidBook(month);
+    var ppB = pm ? prepaidBook(pm) : { adv: 0, pfd: 0 };
+    var dAr = r2(bal('receivable', month) - bal('receivable', pm));
+    var dAp = r2(bal('payable', month) - bal('payable', pm));
+    var dAdv = r2(pp.adv - ppB.adv);
+    var dPfd = r2(pp.pfd - ppB.pfd);
+    // 项目名跟着方向走：应收减少 / 应付减少时写「加」，免得出现「加：应付账款增加 −¥62,400」这种读起来别扭的行
+    function adjName(upWord, downWord, d) { return (d > 0 ? upWord : (d < 0 ? downWord : upWord)); }
+    var terms = [
+      { k: 'net', name: '净利润', amount: r2(is.netProfit), note: '利润表' },
+      { k: 'dep', name: '加：折旧与摊销', amount: r2(dep + amort), note: '不动现金的费用（折旧 ' + num(dep) + ' / 摊销 ' + num(amort) + '）' },
+      { k: 'ar', name: adjName('减：应收账款增加', '加：应收账款减少', dAr), amount: r2(-dAr), note: dAr >= 0 ? '开单了还没收到钱' : '这个月收回来的比开单多' },
+      { k: 'ap', name: adjName('加：应付账款增加', '减：应付账款减少', dAp), amount: dAp, note: dAp >= 0 ? '收到货/服务了还没付钱' : '这个月付出去的比欠的多' },
+      { k: 'adv', name: adjName('加：预收款项增加', '减：预收款项减少', dAdv), amount: dAdv, note: '先收钱、单还没开' },
+      { k: 'pfd', name: adjName('减：预付账款增加', '加：预付账款减少', dPfd), amount: r2(-dPfd), note: '先付钱、货还没到' }
+    ];
+    var total = 0;
+    terms.forEach(function (t) { total += t.amount; });
+    total = r2(total);
+    var cashNet = r2(cf.net);
+    var residual = r2(cashNet - total);
+    return {
+      month: month, label: mLabel(month), prevMonth: pm,
+      terms: terms, total: total, cashNet: cashNet, residual: residual,
+      balanced: Math.abs(residual) < 1,
+      note: Math.abs(residual) < 1
+        ? '每一分钱都能对上：账面赚的经过这几项调整，正好等于卡里多的。'
+        : '还差 ' + num(Math.abs(residual)) + ' 对不上：说明有损益没在这几项里落地（例如期初余额、税金、固定资产、跨期挂账）。账越自洽，这个数越接近 0。'
+    };
+  }
+
+  /* ---------- v46：闭环示例账套 ----------
+     演示账套的 462 笔流水是各模块独立造的，跟单据没有对应关系，
+     所以「净利润 → 现金」永远配不平（v44 实测：差额 31 万）。
+     这里造一套小而自洽的账：3 个月、2 个客户、1 个供应商，
+     每笔收款都认到具体的应收单上，预收/预付各一笔，
+     桥表 residual 必须是 0 —— 用来看「配平长什么样」，也是自测基准。 */
+  function newLoopBook(name) {
+    var nm = String(name || '').trim() || '闭环示例（桥表能配平）';
+    newBook(nm);
+    var M = ['2026-06', '2026-07', '2026-08'];
+    db.meta.bookStart = M[0];
+    db.meta.dataEnd = M[2];
+    db.meta.demo = false;
+    db.meta.seeded = true;
+    db.settings.brand = '单机版 · 闭环示例';
+    db.settings.demo = false;
+    db.opening = { cash: 100000, bank: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 };
+    db.reports = { capitalReserve: 0, surplusReserve: 0, equity: 100000, taxRate: 0 };
+    var opt = { batch: true };
+    function put(k, rec) { return addRecord(k, rec, opt); }
+    var C = '凯达贸易', C2 = '新元科技', S = '恒盛材料';
+    // 6 月
+    put('receivable', { date: '2026-06-05', party: C, title: '6 月货款', amount: 60000, dueDate: '2026-06-30' });
+    put('income', { date: '2026-06-05', party: C, title: '6 月货款', amount: 60000, actualIn: 50000, collected: 50000 });
+    put('cost', { date: '2026-06-20', party: S, title: '原材料', pool: '直接材料', amount: 30000 });
+    put('payable', { date: '2026-06-20', party: S, title: '原材料款', amount: 30000, dueDate: '2026-07-20' });
+    put('expense', { date: '2026-06-28', title: '房租', budgetItem: '管理费用', amount: 8000, actualOut: 8000 });
+    // 7 月
+    put('receivable', { date: '2026-07-05', party: C, title: '7 月货款', amount: 80000, dueDate: '2026-07-31' });
+    put('income', { date: '2026-07-05', party: C, title: '7 月货款', amount: 80000, actualIn: 80000, collected: 80000 });
+    put('cost', { date: '2026-07-20', party: S, title: '原材料', pool: '直接材料', amount: 40000 });
+    var p7 = put('payable', { date: '2026-07-20', party: S, title: '原材料款', amount: 40000, dueDate: '2026-08-20' });
+    put('expense', { date: '2026-07-28', title: '房租', budgetItem: '管理费用', amount: 10000, actualOut: 10000 });
+    var f7 = put('fund', { date: '2026-07-25', title: '付 恒盛材料 货款', party: S, amount: 10000 });
+    // 8 月
+    put('receivable', { date: '2026-08-05', party: C2, title: '8 月货款', amount: 90000, dueDate: '2026-08-31' });
+    put('income', { date: '2026-08-05', party: C2, title: '8 月货款', amount: 90000, actualIn: 60000, collected: 60000 });
+    put('cost', { date: '2026-08-20', party: S, title: '原材料', pool: '直接材料', amount: 45000 });
+    var p8 = put('payable', { date: '2026-08-20', party: S, title: '原材料款', amount: 45000, dueDate: '2026-09-20' });
+    put('expense', { date: '2026-08-28', title: '房租', budgetItem: '管理费用', amount: 12000, actualOut: 12000 });
+    var f8 = put('fund', { date: '2026-08-22', title: '付 恒盛材料 货款', party: S, amount: 45000 });
+    var adv = put('fund', { date: '2026-08-26', title: '预收 华兴包装 定金', party: '华兴包装', amount: 20000 });
+    var pfd = put('fund', { date: '2026-08-27', title: '预付 恒盛材料 定金', party: S, amount: 15000 });
+    // 认领：把「实收 · 6 月货款」等自动生成的收款流水挂到对应应收单上
+    function claimBySource(kind, month, party) {
+      var docs = (db.records[kind] || []).filter(function (r) { return String(r.date || '').slice(0, 7) === month && r.party === party; });
+      var doc = docs[0];
+      if (!doc) return;
+      var fund = (db.records.fund || []).filter(function (f) {
+        return f.source === 'income' && String(f.date || '').slice(0, 7) === month && (!f.claims || !f.claims.length);
+      })[0];
+      if (!fund) return;
+      claimFlow(fund.id, kind, doc.id, null, month === '2026-06');
+    }
+    claimBySource('receivable', '2026-06', C);
+    claimBySource('receivable', '2026-07', C);
+    claimBySource('receivable', '2026-08', C2);
+    if (f7 && p7) claimFlow(f7.id, 'payable', p7.id, 10000, true);
+    if (f8 && p8) claimFlow(f8.id, 'payable', p8.id, 45000, true);
+    if (adv) markPrepaid(adv.id, 'adv', '华兴包装定金');
+    if (pfd) markPrepaid(pfd.id, 'pfd', '恒盛材料定金');
+    rebuildAllSeries();
+    undoStack = [];
+    save(true);
+    return { ok: true, book: curBook, name: nm, months: M, bridge: cashBridge(M[2]) };
+  }
+
   /* ---------- v33：预测准确率 = 预测净额 vs 真实资金净额 ----------
      以前「预测准确率」只是把每条预测项的 confidence 字段加权平均，跟真实结果毫无关系。
      现在逐月把「预测净额」（forecast 模块当月预测项合计）与「真实资金净额」
@@ -5267,6 +5484,7 @@ window.FB = (function () {
     });
     // 承前余额：本月无业务取上月（或最近有值月）余额
     function prevBalOf(kind) {
+      if (kind === 'prepaid') return prepaidBook(mIdx(month) > 0 ? MONTHS[mIdx(month) - 1] : '');
       var i = mIdx(month) - 1;
       if (i < 0) return (db.opening || {})[kind === 'fund' ? 'cash' : kind] || 0;
       return balanceOf(kind, MONTHS[i]);
@@ -5307,8 +5525,9 @@ window.FB = (function () {
 
     // 3. 资金余额 = 上月资金余额 + 本月资金净流量
     var prevBal = prevBalOf('fund');
+    // v46：手录流水没有 dim 时以前一律按流出算，导致本项必报差
     var netFlow = sum(monthly('fund', month), function (r) {
-      return r.dim === '流入' ? (r.amount || 0) : -(r.amount || 0);
+      return flowDirOf(r) === 'out' ? -Math.abs(+r.amount || 0) : Math.abs(+r.amount || 0);
     });
     var it3 = add('3', '资金台账余额 ↔ 上月余额 + 本月资金净流量', r2(prevBal + netFlow), fundBal,
       0.01, '资金管理模块的期末余额必须等于上月余额加本月流入减流出');
@@ -5452,12 +5671,17 @@ window.FB = (function () {
     var dAP = r2(payBal - prevBalOf('payable'));
     var taxBal = balanceOf('tax', month);
     var dTax = r2(taxBal - prevBalOf('tax'));
-    var indirect = r2(is.netProfit + depM - dAR + dAP + dTax);
-    add('21', '间接法核对：经营现金净额 ↔ 净利润 + 折旧 - 应收增加 + 应付增加 + 应交税费增加',
+    // v46：把预收/预付也并进来 —— 否则收了定金/付了定金，这一项必报差。
+    // 口径与报表「钱在哪 → 净利润到现金的桥表」完全一致（同一个 cashBridge），避免两处算法打架。
+    var ppM = prepaidBook(month), ppMPrev = prevBalOf('prepaid');
+    var dAdv = r2(ppM.adv - ppMPrev.adv), dPfd = r2(ppM.pfd - ppMPrev.pfd);
+    var indirect = r2(is.netProfit + depM - dAR + dAP + dTax + dAdv - dPfd);
+    add('21', '间接法核对：经营现金净额 ↔ 净利润 + 折旧 - 应收增加 + 应付增加 + 应交税费增加 + 预收增加 - 预付增加',
       indirect, cf.opNet, 0.01,
-      '现金流量表补充资料的标准勾稽。差额 = ' + num(r2(cf.opNet - indirect)) +
+      '现金流量表补充资料的标准勾稽（与报表「钱在哪 → 桥表」同一算法）。差额 = ' + num(r2(cf.opNet - indirect)) +
       '，说明损益和现金两套账没有完全联动（折旧 ' + num(depM) + '，应收变动 ' + num(dAR) +
-      '，应付变动 ' + num(dAP) + '，应交税费变动 ' + num(dTax) + '）',
+      '，应付变动 ' + num(dAP) + '，应交税费变动 ' + num(dTax) +
+      '，预收变动 ' + num(dAdv) + '，预付变动 ' + num(dPfd) + '）',
       '差额长期存在时，检查是否有收入未开应收单、费用未走应付单、或资金流水手工录入未挂单据',
       'warn');
 
@@ -8447,9 +8671,9 @@ window.FB = (function () {
     records('fund').forEach(function (r) {
       var mm = String(r.date || '').slice(0, 7);
       if (!/^\d{4}-\d{2}$/.test(mm)) return;
-      var dir = String(r.direction || r.dim || '');
       var a = Math.abs(+r.amount || 0);
-      flows[mm] = (flows[mm] || 0) + (/流出|支出|付款/.test(dir) ? -a : a);
+      // v46：同样按摘要判方向，否则手录的付款流水会被当成收入加进余额
+      flows[mm] = (flows[mm] || 0) + (flowDirOf(r) === 'out' ? -a : a);
     });
     var lo = monthAbs(MONTH_START), hi = monthAbs(MONTH_END);
     var run = +((db.opening || {}).cash) || 0;
@@ -9072,6 +9296,8 @@ window.FB = (function () {
     costByParty: costByParty, costByPartyRange: costByPartyRange,
     materials: materialList, materialAdd: materialAdd, materialDel: materialDel, materialFind: materialFind,
     cashReality: cashReality, payrollUnpaid: payrollUnpaid,
+    markPrepaid: markPrepaid, unmarkPrepaid: unmarkPrepaid, prepaidBook: prepaidBook,
+    prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,

@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 45', /VERSION\s*=\s*45\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 46', /VERSION\s*=\s*46\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -486,6 +486,26 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v45 · 认领样式', /\.cl-flow\{/.test(html) && /\.cl-why\{/.test(html));
   ok('v45 · 迁移块存在', /if \(from < 45\)/.test(html));
   ok('v45 · 迁移块在 44 之后', html.indexOf('if (from < 44)') < html.indexOf('if (from < 45)'));
+
+  ok('v46 · 预收/预付标记函数', /function markPrepaid\(fundId, kind, note\)/.test(html) && /function unmarkPrepaid\(fundId\)/.test(html));
+  ok('v46 · 预收/预付余额', /function prepaidBook\(month\)/.test(html));
+  ok('v46 · 桥表函数', /function cashBridge\(month\)/.test(html) && /减：应收账款增加/.test(html) && /加：预收款项增加/.test(html) && /加：应收账款减少/.test(html));
+  ok('v46 · 桥表有残差项', /residual: residual/.test(html) && /还没解释的差额/.test(html));
+  ok('v46 · 资产负债表带预收款项行', /\{ label: '预收款项', value: ppBook\.adv \}/.test(html));
+  ok('v46 · 资产负债表带预付账款行', /\{ label: '预付账款', value: ppBook\.pfd \}/.test(html));
+  ok('v46 · 资产合计含预付', /totalAssets = r2\(cash \+ recv \+ assetNet \+ prepaid\.total \+ ppBook\.pfd\)/.test(html));
+  ok('v46 · 负债合计含预收', /totalLiab = r2\(payable \+ taxPayable \+ ppBook\.adv\)/.test(html));
+  ok('v46 · 认领后清预收标记', /if \(prepaidTagOf\(f\)\) \{ f\.prepaid = ''/.test(html));
+  ok('v46 · 现金流按摘要判方向（cashClass）', /var out = flowDirOf\(r\) === 'out';/.test(html));
+  ok('v46 · 台账余额按摘要判方向', /flows\[mm\] = \(flows\[mm\] \|\| 0\) \+ \(flowDirOf\(r\) === 'out'/.test(html));
+  ok('v46 · 勾稽第 3 项按摘要判方向', /return flowDirOf\(r\) === 'out' \? -Math\.abs/.test(html));
+  ok('v46 · 勾稽第 21 项含预收预付', /var indirect = r2\(is\.netProfit \+ depM - dAR \+ dAP \+ dTax \+ dAdv - dPfd\);/.test(html));
+  ok('v46 · 闭环示例账套函数', /function newLoopBook\(name\)/.test(html) && /闭环示例/.test(html));
+  ok('v46 · 账套弹窗有闭环示例按钮', /id="bkLoop"/.test(html) && /新建闭环示例账套/.test(html));
+  ok('v46 · 认领弹窗有记预收/预付按钮', /data-ppmark="/.test(html) && /data-ppclear="1"/.test(html));
+  ok('v46 · 钱在哪带桥表', /净利润 → 现金：逐项调节/.test(html) && /bg-tbl/.test(html));
+  ok('v46 · 桥表样式', /\.bg-tbl tr\.bg-ok td\{/.test(html) && /\.pp-box\{/.test(html));
+  ok('v46 · 迁移块存在且在 45 之后', /if \(from < 46\)/.test(html) && html.indexOf('if (from < 45)') < html.indexOf('if (from < 46)'));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

@@ -2213,3 +2213,17 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
   .cl-scroll{max-height:42vh}
   .cl-amt-inp{width:88px}
 }
+
+/* ---------- v46：预收/预付 + 净利润→现金 桥表 ---------- */
+.pp-box{margin:10px 0 2px;padding:10px 12px;border-radius:10px;background:rgba(201,162,39,.10);
+  border:1px solid rgba(201,162,39,.28);font-size:12.5px;line-height:1.65;color:#6b5410}
+.pp-box b{color:#5a4708}
+.pp-box .btn{margin-left:8px}
+.bg-tbl td:nth-child(2){white-space:nowrap}
+.bg-tbl tr.bg-first td{font-weight:600}
+.bg-tbl tr.bg-sum td{background:rgba(15,107,79,.05)}
+.bg-tbl tr.bg-ok td{background:rgba(15,107,79,.10);color:#0F6B4F;font-weight:600}
+.bg-tbl tr.bg-diff td{background:rgba(192,57,43,.08);color:#A33125;font-weight:600}
+.bg-tbl td.neg{color:#C0392B}
+.bg-tbl td.pos{color:#0F6B4F}
+@media (max-width:760px){.pp-box .btn{display:block;margin:8px 0 0;width:100%}}

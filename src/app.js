@@ -2338,7 +2338,23 @@
         '</tr>';
     }).join('');
 
-    var body = head +
+    // v46：这笔钱压根没有对应的单（预收/预付）时，给它一个正经的去处
+    var ppTag = (FB.prepaidTagOf && FB.prepaidTagOf(f)) || '';
+    var ppKind = isPay ? 'pfd' : 'adv';
+    var ppName = isPay ? '预付' : '预收';
+    var ppBlock = (left > 0.005)
+      ? '<div class="pp-box">' + (ppTag
+          ? '<b>这笔已记成' + (ppTag === 'adv' ? '预收款项' : '预付账款') + '</b>：钱' + (isPay ? '付' : '收') + '了、单还没开，先挂在' +
+            (ppTag === 'adv' ? '负债（欠客户货）' : '资产（等着收货/服务）') + '上。等单子录进来，直接在上面认领，标记会自动去掉。' +
+            '<button class="btn ghost sm" data-ppclear="1">取消' + ppName + '标记</button>'
+          : '<b>这笔钱没有对应的单？</b>把它记成' + ppName + '，资产负债表上就会' +
+            (isPay ? '多一行「预付账款」（资产）' : '多一行「预收款项」（负债）') +
+            '，「钱在哪」也不会再显示成一笔没有出处的现金。' +
+            '<button class="btn sm" data-ppmark="' + ppKind + '">记成' + ppName + '</button>') +
+        '</div>'
+      : '';
+
+    var body = head + ppBlock +
       (fc.list.length
         ? '<div class="rpt-head mt"><h3>这笔流水已经认过的</h3><span>认错了点「撤销」，未结余额会还回去</span></div>' +
           '<div class="preview-table"><table class="data compact"><thead><tr><th>认领时间</th><th>单据对方</th><th class="num">金额</th><th></th></tr></thead><tbody>' +
@@ -2376,6 +2392,24 @@
         var r = FB.claimFlow(flowId, t.kind, docId, amt == null ? null : amt);
         if (!r.ok) { toast(r.msg || '认领失败', 'err'); return; }
         toast('已认领 ' + moneyFmt(r.take) + (r.left > 0.005 ? '，这笔流水还剩 ' + moneyFmt(r.left) : '，这笔流水认完了'), 'ok');
+        closeModal(mask);
+        setTimeout(function () { openClaimPick(flowId); }, 40);
+      });
+    });
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-ppmark]'), function (b) {
+      b.addEventListener('click', function () {
+        var r = FB.markPrepaid(flowId, b.getAttribute('data-ppmark'), t.flow.title || '');
+        if (!r.ok) { toast(r.msg || '操作失败', 'err'); return; }
+        toast(r.already ? '本来就记成' + ppName + '了' : '已记成' + ppName, 'ok');
+        closeModal(mask);
+        setTimeout(function () { openClaimPick(flowId); }, 40);
+      });
+    });
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-ppclear]'), function (b) {
+      b.addEventListener('click', function () {
+        var r = FB.unmarkPrepaid(flowId);
+        if (!r.ok) { toast(r.msg || '操作失败', 'err'); return; }
+        toast('已取消' + ppName + '标记', 'ok');
         closeModal(mask);
         setTimeout(function () { openClaimPick(flowId); }, 40);
       });
@@ -4891,6 +4925,25 @@
               '<div class="rpt-note-s">这一节是把「钱」和「单」缝起来的地方：认领一笔流水，就是告诉系统这笔钱收的是哪张单、付的是哪张单。' +
               '认完以后应收应付余额直接减、不会再挂一遍，勾稽也会跟着对上。</div>';
           })() +
+          (function () {
+            // v46：净利润 → 现金 的桥表（一行一行把账面利润调成卡里净增）
+            var bg = FB.cashBridge(prm.to);   // 这里在 money 分支里，期间变量是 prm（sp 只在经营摘要分支）
+            var trows = bg.terms.map(function (t, i) {
+              return '<tr' + (i === 0 ? ' class="bg-first"' : '') + '><td>' + esc(t.name) + '</td>' +
+                '<td class="num ' + (t.amount < 0 ? 'neg' : (t.amount > 0 ? 'pos' : '')) + '">' + moneyFmt(t.amount) + '</td>' +
+                '<td class="dim">' + esc(t.note || '') + '</td></tr>';
+            }).join('');
+            return '<div class="rpt-head mt"><h3>净利润 → 现金：逐项调节</h3>' +
+              '<span>' + esc(bg.label) + ' · ' + (bg.balanced ? '正好配上' : '还差 ' + moneyFmt(Math.abs(bg.residual))) + '</span></div>' +
+              '<div class="preview-table"><table class="rpt bg-tbl"><thead><tr><th>项目</th><th class="num">金额</th><th>说明</th></tr></thead><tbody>' +
+              trows +
+              '<tr class="bg-sum"><td>调整后应该是多少现金净增</td><td class="num strong">' + moneyFmt(bg.total) + '</td><td class="dim">上面几项相加</td></tr>' +
+              '<tr class="bg-sum"><td>现金流量表实际净增</td><td class="num strong">' + moneyFmt(bg.cashNet) + '</td><td class="dim">资金台账</td></tr>' +
+              '<tr class="' + (bg.balanced ? 'bg-ok' : 'bg-diff') + '"><td>还没解释的差额</td><td class="num strong">' + moneyFmt(bg.residual) + '</td>' +
+              '<td class="dim">为 0 说明每一分钱都对上了</td></tr>' +
+              '</tbody></table></div>' +
+              '<div class="rpt-note-s">' + esc(bg.note) + '</div>';
+          })() +
           '<div class="rpt-note">' +
           '<b>这张表在看什么</b>：同一段时间，账面上「赚了多少」和卡里「多了多少」通常不是同一个数。' +
           '原因是记账按「该收该付」（开了单就算收入、收到票就算成本），而现金按「实在收到、实在付出」走。' +
@@ -4898,7 +4951,8 @@
           '上面两行（收入 / 成本费用）<b>不能相加减出净额差</b> —— 账面是不含增值税的，现金是含增值税的，还有代扣个税、所得税这些只进一边不进另一边的项。' +
           '<br><b>四条线索不是加总关系</b>：它们各自解释「为什么差」，但加起来不等于差额。' +
           '因为本项目里资金台账（收款/付款流水）和各模块单据（应收、成本、工资）是<b>分开录入</b>的，没有「哪笔流水是哪张单的」这层对应关系，硬凑等式只会凑出假数。' +
-          '想要严格配平，得先做「流水认领单据」——那是另一件事。' +
+          '现在有了「流水认领单据」和上面的桥表：把收付认到具体的单上以后，这一行差额会越来越小；' +
+          '想看「完全配平」长什么样，可以新建一本「闭环示例账套」（账套弹窗里一键生成），那本账的差额是 0。' +
           '<br><b>折旧这条要特别注意</b>：本月还有 ' + cr.pendingCount + ' 项折旧没提（合计 ' + moneyFmt(cr.pendingDep) + '）。' +
           '提了以后账面利润会变小，但卡里一分钱不变 —— 这就是「赚的」和「多的」天然会拉开的地方。' +
           (!isM ? '<br><b>期间</b>：上方数字固定按<b>期间末月（' + esc(cr.label) + '）单月</b>口径；要按区间看得把「本月」切回来。' : '') +
@@ -5373,7 +5427,8 @@
             '</div></div>';
         }).join('') + '</div>' +
         '<div class="bk-new"><input class="inp" id="bkName" placeholder="新账套名称，例如：XX 公司 2026 账" maxlength="30">' +
-        '<button class="btn primary sm" id="bkAdd">新建账套</button></div>' +
+        '<button class="btn primary sm" id="bkAdd">新建账套</button>' +
+        '<button class="btn ghost sm" id="bkLoop" title="3 个月、2 个客户、1 个供应商的小账，每笔收款都认到具体的单上，用来验证「净利润 → 现金」桥表能配平">新建闭环示例账套</button></div>' +
         '<div class="rpt-note">每套账的数据完全独立（各自占用浏览器存储）。切换账套后，页面整体换成那一套；' +
         '「数据备份与恢复」导出的 JSON 只包含当前账套。想搬电脑，先切到对应账套再导出。</div>';
       $$('[data-bksw]', box).forEach(function (b) {
@@ -5426,6 +5481,17 @@
         ST.mod = 'overview'; ST.month = FB.latestMonth(); ST.page = 1; ST.sel = {};
         renderNav(); render();
         toast('已新建并切换到「' + nm + '」');
+      });
+      // v46：一键生成「闭环示例账套」——桥表能配平的那种小账
+      var lpb = $('#bkLoop');
+      if (lpb) lpb.addEventListener('click', function () {
+        if (!window.confirm('新建一本「闭环示例账套」并切过去？\n\n它只有 2026 年 6–8 月、3 个往来单位，' +
+          '每笔收款/付款都认到具体的单上，还各有一笔预收和预付。\n用于验证「净利润 → 现金」的桥表能不能配平（差额应为 0）。')) return;
+        var r = FB.newLoopBook();
+        closeModal();
+        ST.mod = 'overview'; ST.month = r.months ? r.months[r.months.length - 1] : FB.latestMonth(); ST.page = 1; ST.sel = {};
+        renderNav(); render();
+        toast('已切换到「' + r.name + '」：' + (r.bridge && r.bridge.balanced ? '桥表差额 0，正好配上' : '桥表还差 ' + moneyFmt(r.bridge ? r.bridge.residual : 0)), r.bridge && r.bridge.balanced ? 'ok' : 'warn');
       });
     }
     modal({

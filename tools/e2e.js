@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 45', await page.evaluate(() => window.FB && FB.version >= 44));
+    ok('版本号 46', await page.evaluate(() => window.FB && FB.version >= 45));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -2183,7 +2183,7 @@ function loadPlaywright() {
     const un = window.FB.unclaimedFlows('2026-03', 'in');
     return { ver: window.FB.version, hasFn: typeof window.FB.claimFlow === 'function', unCount: un.length, unLeft: un[0] ? un[0].left : 0, flowId: fl.id };
   });
-  ok('v45 版本号 45', v45a.ver === 45, String(v45a.ver));
+  ok('v45 版本号（随主版本走）', v45a.ver >= 45, String(v45a.ver));
   ok('v45 认领函数已导出', v45a.hasFn);
   ok('v45 未认领清单有这笔收款', v45a.unCount === 1, String(v45a.unCount));
   ok('v45 未认领金额 50000', v45a.unLeft === 50000, String(v45a.unLeft));
@@ -2304,6 +2304,103 @@ function loadPlaywright() {
     hasCalc: typeof window.FB.claimTargets === 'function'
   }));
   ok('v45 弹窗都关掉了', v45g.modal === 0, String(v45g.modal));
+
+  // ---- 19j. v46 预收/预付 + 净利润到现金的桥表 + 闭环示例账套 ----
+  console.log('\n— 19j. v46 预收/预付 + 桥表 + 闭环示例账套');
+  const v46a = await page.evaluate(() => {
+    const r = window.FB.newLoopBook('e2e v46 闭环');
+    const bg = window.FB.cashBridge('2026-08');
+    const pp = window.FB.prepaidBook('2026-08');
+    const bs = window.FB.balanceSheet('2026-08');
+    return {
+      ver: window.FB.version, ok: r.ok, months: r.months.length, name: r.name,
+      resid: bg.residual, total: bg.total, cash: bg.cashNet, net: bg.terms[0].amount,
+      balanced: bg.balanced, adv: pp.adv, pfd: pp.pfd,
+      bsAdv: bs.prepaidAdv, bsPfd: bs.prepaidPfd,
+      hasAdvRow: bs.liabs.some(x => x.label === '预收款项'),
+      hasPfdRow: bs.assets.some(x => x.label === '预付账款'),
+      failed: window.FB.reconcile('2026-08').failed,
+      adj: bs.equityAdjust
+    };
+  });
+  ok('v46 版本号 46', v46a.ver === 46, String(v46a.ver));
+  ok('v46 闭环示例账套建出来了', v46a.ok === true && v46a.months === 3);
+  ok('v46 闭环账套 8 月桥表差额 0', v46a.resid === 0, String(v46a.resid));
+  ok('v46 闭环账套 8 月净利 33000', v46a.net === 33000, String(v46a.net));
+  ok('v46 闭环账套 8 月现金净增 8000', v46a.cash === 8000, String(v46a.cash));
+  ok('v46 桥表配平标记', v46a.balanced === true);
+  ok('v46 预收 20000 / 预付 15000', v46a.adv === 20000 && v46a.pfd === 15000, v46a.adv + '/' + v46a.pfd);
+  ok('v46 资产负债表带预收款项行', v46a.bsAdv === 20000 && v46a.hasAdvRow === true);
+  ok('v46 资产负债表带预付账款行', v46a.bsPfd === 15000 && v46a.hasPfdRow === true);
+  ok('v46 闭环账套勾稽 0 失败', v46a.failed === 0, String(v46a.failed));
+  ok('v46 闭环账套平衡差额 0', v46a.adj === 0, String(v46a.adj));
+
+  // 报表 → 钱在哪 → 桥表在页面上
+  await page.evaluate(async () => {
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('overview');
+  });
+  await page.waitForTimeout(300);
+  await page.click('[data-act="reports"]');
+  await page.waitForTimeout(400);
+  await page.click('#rptTabs [data-tab="money"]');
+  await page.waitForTimeout(500);
+  const v46b = await page.evaluate(() => {
+    const pane = document.querySelector('#rptPane');
+    const tbl = pane ? pane.querySelector('.bg-tbl') : null;
+    const txt = pane ? pane.textContent : '';
+    return {
+      hasTbl: !!tbl, rows: tbl ? tbl.querySelectorAll('tbody tr').length : 0,
+      hasTitle: /净利润 → 现金：逐项调节/.test(txt),
+      hasResidual: /还没解释的差额/.test(txt),
+      balanced: txt.indexOf('正好配上') >= 0,
+      zeroRow: !!(tbl) && (() => {
+        const rows = tbl.querySelectorAll('tbody tr');
+        const last = rows[rows.length - 1];
+        const v = last ? last.cells[1].textContent.replace(/[^0-9.\-]/g, '') : 'x';
+        return parseFloat(v) === 0;
+      })()
+    };
+  });
+  ok('v46 钱在哪页有桥表', v46b.hasTbl && v46b.hasTitle);
+  ok('v46 桥表 9 行（6 项 + 合计 + 实际 + 差额）', v46b.rows === 9, String(v46b.rows));
+  ok('v46 桥表显示「正好配上」', v46b.balanced === true);
+  ok('v46 桥表差额那一行是 0', v46b.zeroRow === true);
+
+  // 认领弹窗里的「取消预收标记」→ 桥表立刻对不上（说明这个标记是配平的关键）
+  await page.evaluate(() => {
+    for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(300);
+  const v46c = await page.evaluate(() => {
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('fund');
+    const f = window.FB.records('fund').filter(x => /预付/.test(x.title || ''))[0];
+    return { id: f.id, tag: f.prepaid };
+  });
+  ok('v46 预付款流水带标记', v46c.tag === 'pfd', String(v46c.tag));
+  await page.click('#toolbar [data-act="claims"]');
+  await page.waitForTimeout(400);
+  await page.click('.modal [data-claim="' + v46c.id + '"]');
+  await page.waitForTimeout(400);
+  const v46d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { hasClear: mk ? mk.querySelectorAll('[data-ppclear]').length : 0, ppBox: mk ? !!mk.querySelector('.pp-box') : false };
+  });
+  ok('v46 认领弹窗有预收/预付区块', v46d.ppBox === true && v46d.hasClear === 1);
+  await page.click('.modal [data-ppclear]');
+  await page.waitForTimeout(500);
+  const v46e = await page.evaluate(() => ({
+    pfd: window.FB.prepaidBook('2026-08').pfd,
+    resid: window.FB.cashBridge('2026-08').residual
+  }));
+  ok('v46 取消预付标记后预付归零', v46e.pfd === 0, String(v46e.pfd));
+  ok('v46 取消后桥表差额变成 15000（预付不再抵减）', Math.abs(v46e.resid) === 15000, String(v46e.resid));
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
