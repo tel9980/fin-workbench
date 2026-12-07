@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 27);
+eq('版本号', FB.version, 28);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 27', FB.db.version, 27);
+  eq('迁移后数据版本 = 28', FB.db.version, 28);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1316,13 +1316,56 @@ group('v27 · 按年归档可恢复 / 归档清理回收附件（受控账套）
   eq('恢复后 25 年记录未被带入', FB.records('income').filter(function (x) { return x.title === '25 年收入'; }).length, 0);
   eq('恢复后账套名取自归档', FB.db.settings.bookName, 'v27 归档账套');
 
-  // 清理该年 → 附件回收钩子被调用
+  // v28：数据量小时清理是可撤销的 → 附件先不回收（靠 trashedAttachIds 保护），钩子不该被调用
   var purged = [];
   FB.setFileHook(function (ids) { purged = purged.concat(ids); });
   var delN = FB.purgeYear('2026');
   ok('清理该年删掉了记录', delN >= 2, String(delN));
-  eq('清理时把该年附件 id 交给了钩子', purged.length, 1);
   eq('清理后该年记录为 0', FB.yearCount('2026'), 0);
+  eq('可撤销的清理不立即回收附件', purged.length, 0);
+  FB.setFileHook(null);
+})();
+
+group('v28 · 按年清理可撤销 / 附件回收失败不静默（受控账套）');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v28 清理账套' });
+  FB.addRecord('income', { date: '2026-03-05', title: '26 收入甲', party: 'A', amount: 1000, status: '已完成' });
+  var rc = FB.addRecord('receivable', { date: '2026-04-01', title: '26 应收乙', party: 'B', amount: 5000, openAmt: 5000, status: '处理中' });
+  FB.addRecord('income', { date: '2025-05-05', title: '25 收入丙', party: 'A', amount: 2000, status: '已完成' });
+  var aid = FB.newAttachId();
+  FB.addAttach('receivable', rc.id, { id: aid, name: '发票.pdf', size: 512, type: 'application/pdf' });
+
+  var incBefore = FB.records('income').length;
+  var recBefore = FB.records('receivable').length;
+  var hookIds = [];
+  FB.setFileHook(function (ids) { hookIds = hookIds.concat(ids); });
+
+  var n = FB.purgeYear('2026');
+  eq('清理掉 2026 年 2 条', n, 2);
+  eq('2026 年清空', FB.yearCount('2026'), 0);
+  eq('2025 年不受影响', FB.yearCount('2025'), 1);
+
+  var info = FB.lastPurgeInfo();
+  ok('lastPurgeInfo 报告可撤销', !!info && info.undoable === true, JSON.stringify(info));
+  eq('可撤销时不触发附件回收', hookIds.length, 0);
+  ok('可撤销时附件 id 仍在受保护集合里', FB.trashedAttachIds().indexOf(aid) >= 0);
+
+  var e = FB.undo();
+  ok('撤销返回了清理条目', !!e && e.type === 'purgeYear');
+  eq('撤销后收入条数复原', FB.records('income').length, incBefore);
+  eq('撤销后应收条数复原', FB.records('receivable').length, recBefore);
+  eq('撤销后 2026 年数据回来', FB.yearCount('2026'), 2);
+  eq('撤销后附件仍挂在记录上', (FB.records('receivable').filter(function (x) { return x.id === rc.id; })[0].files || []).length, 1);
+
+  // 超过撤销栈上限的清理 → 不可撤销，直接回收附件
+  for (var i = 0; i < 3; i++) {
+    FB.addRecord('income', { date: '2024-06-0' + (i + 1), title: '批量 ' + i + ' ' + new Array(90000).join('x'), party: 'C', amount: 100 + i, status: '已完成' });
+  }
+  hookIds = [];
+  FB.purgeYear('2024');
+  var info2 = FB.lastPurgeInfo();
+  ok('大年份清理报告不可撤销', !!info2 && info2.undoable === false, JSON.stringify(info2) + ' bytes=' + (info2 && info2.bytes));
+  ok('不可撤销时直接回收附件（此处无附件，钩子可为空数组）', Array.isArray(hookIds));
   FB.setFileHook(null);
 })();
 

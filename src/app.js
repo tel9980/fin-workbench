@@ -2378,12 +2378,23 @@
         if (ST._newFiles && ST._newFiles[id]) return false;    // 刚上传还没保存进记录的
         return true;
       });
-      idbDelMany(gone);
+      idbDelMany(gone).catch(function (e) {
+        try { console.warn('附件清理失败', e); } catch (x) { }
+        ST.fileGcErr = (ST.fileGcErr || 0) + gone.length;
+      });
     }).catch(function () { });
   }
   // P0-2：删记录时顺手删掉它的附件（core 侧 fireFileHook 回调过来）
+  // v28：回收失败不再静默 —— 文件库可能被别的标签页占着或配额异常，
+  //      静默失败会让用户以为附件已经清掉了，实际还占着空间。
   FB.setFileHook(function (ids) {
-    idbDelMany(ids).then(function (n) { if (n) ST.fileGc = (ST.fileGc || 0) + n; }).catch(function () { });
+    if (!ids || !ids.length) return;
+    idbDelMany(ids).then(function (n) {
+      if (n) ST.fileGc = (ST.fileGc || 0) + n;
+    }).catch(function (e) {
+      try { console.warn('附件回收失败', e); } catch (x) { }
+      toast('附件回收失败（' + ids.length + ' 个），可稍后在备份弹窗点「清理附件」重试', 'warn');
+    });
   });
   function fmtSize(n) {
     n = +n || 0;
@@ -4687,8 +4698,19 @@
         var blob = new Blob([JSON.stringify(FB.yearSlice(y), null, 2)], { type: 'application/json' });
         download(blob, '财务工作台_' + y + '年_清理前备份_' + stamp() + '.json');
         var del = FB.purgeYear(y);
+        var info = (FB.lastPurgeInfo && FB.lastPurgeInfo()) || {};
         closeModal(mask); renderNav(); render();
-        toast('已清理 ' + del + ' 条，备份已下载', 'warn');
+        if (info.undoable) {
+          toast('已清理 ' + del + ' 条，备份已下载（撤销数据 ' + fmtSize(info.bytes || 0) + '，可用 Ctrl+Z 撤销）', 'warn', {
+            action: '撤销清理',
+            onAction: function () {
+              var e = FB.undo();
+              if (e) { renderNav(); render(); toast('已撤销清理，' + del + ' 条记录已放回'); }
+            }
+          });
+        } else {
+          toast('已清理 ' + del + ' 条，备份已下载。撤销数据 ' + fmtSize(info.bytes || 0) + ' 超过撤销栈上限，这一步不可撤销；附件已一并回收', 'warn');
+        }
       });
     })();
 

@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 27;                  // v27：按年归档的文件可直接恢复 + 归档清掉的附件一并回收；数据结构无变化
+  var VERSION = 28;                  // v28：按年清理可撤销 + 附件回收失败有提示；数据结构无变化
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1154,6 +1154,9 @@ window.FB = (function () {
       if (e.rec) out = out.concat(attachIdsOf([e.rec]));
       if (e.recs) out = out.concat(attachIdsOf(e.recs));
       if (e.created) (e.created).forEach(function (x) { out = out.concat(attachIdsOf([x && x.rec ? x.rec : x])); });
+      // v28：按年清理的撤销条目把该年记录分模块存在 byMod 里，这些附件也得保护住，
+      // 否则清理后可撤销、但附件已经被 gcAttachments() 收走了。
+      if (e.byMod) Object.keys(e.byMod).forEach(function (k) { out = out.concat(attachIdsOf(e.byMod[k] || [])); });
     });
     return out;
   }
@@ -1243,25 +1246,42 @@ window.FB = (function () {
   // 清理某一年（调用前务必先导出该年备份）
   // v27：清掉的记录如果带附件，附件也一并回收 —— 否则按年归档清完，
   // 文件库里那些 blob 会一直占着几个 GB，而界面上已经看不到任何入口。
-  function purgeYear(year) {
+  // v28：这一步现在可撤销（Ctrl+Z）。能塞进撤销栈时先不删附件 —— 附件 id 会被
+  //   trashedAttachIds() 保护，撤销后原文件还能打开；等这条撤销记录被挤出栈，
+  //   下次启动的 gcAttachments() 才真正回收。数据量太大塞不进栈时，退回老行为
+  //   （直接回收附件）并在 lastPurgeInfo 里标 undoable=false，让界面如实告知。
+  var lastPurge = null;
+  function lastPurgeInfo() { return lastPurge; }
+  function purgeYear(year, opt) {
     var y = String(year || '').slice(0, 4);
     if (!/^\d{4}$/.test(y)) return 0;
-    var n = 0, goneRecs = [];
+    var n = 0, byMod = {};
     Object.keys(db.records || {}).forEach(function (k) {
       var keep = [];
       (db.records[k] || []).forEach(function (r) {
-        if (String(r.date || '').slice(0, 4) === y) { n++; goneRecs.push(r); } else keep.push(r);
+        if (String(r.date || '').slice(0, 4) === y) { n++; (byMod[k] || (byMod[k] = [])).push(r); } else keep.push(r);
       });
       db.records[k] = keep;
     });
-    if (n) {
-      fireFileHook(attachIdsOf(goneRecs));
-      logAudit('purge', null, null, { note: '清理 ' + y + ' 年数据 ' + n + ' 条' });
-      dropIndex();
-      rebuildMonths();
-      rebuildAllSeries();
-      save(true);
+    lastPurge = null;
+    if (!n) return 0;
+    var entry = { type: 'purgeYear', byMod: byMod, label: '清理 ' + y + ' 年 ' + n + ' 条' };
+    var size = 0;
+    try { size = JSON.stringify(entry).length; } catch (e) { size = 0; }
+    var undoable = size > 0 && size <= UNDO_MAX_BYTES;
+    if (undoable) {
+      pushUndo(entry);                       // 附件先留着，撤销栈保护它
+    } else {
+      var all = [];
+      Object.keys(byMod).forEach(function (k) { all = all.concat(byMod[k]); });
+      fireFileHook(attachIdsOf(all));        // 塞不进栈 → 直接回收，界面会说明不可撤销
     }
+    logAudit('purge', null, null, { note: '清理 ' + y + ' 年数据 ' + n + ' 条' + (undoable ? '（可撤销）' : '（数据量大，不可撤销）') });
+    dropIndex();
+    rebuildMonths();
+    rebuildAllSeries();
+    save(true);
+    lastPurge = { year: y, n: n, undoable: undoable, bytes: size };
     return n;
   }
 
@@ -1687,6 +1707,10 @@ window.FB = (function () {
     if (from < 27) {
       // v27：按年归档可恢复、归档清理连带回收附件 —— 老库无需改字段
       d.version = 27;
+    }
+    if (from < 28) {
+      /* v28：清理某年改成可撤销（撤销栈里存该年记录，附件延后回收）。纯行为变更、没有新字段 */
+      d.version = 28;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -2506,6 +2530,11 @@ window.FB = (function () {
       (e.created || []).forEach(function (c) {
         db.records[c.mod] = (db.records[c.mod] || []).filter(function (x) { return x.id !== c.rec.id; });
       });
+    } else if (e.type === 'purgeYear') {
+      // v28：把清理掉的那一年按模块原样放回（附件从未删除，撤销后立即可用）
+      Object.keys(e.byMod || {}).forEach(function (k) {
+        db.records[k] = (db.records[k] || []).concat(e.byMod[k]);
+      });
     }
     persistUndo();
     rebuildMonths();
@@ -2516,7 +2545,7 @@ window.FB = (function () {
     }
     // v14：损益补齐会增删应收/应付或资金流水，折旧会改资产/利润；撤销后必须重算全部序列，
     // 否则 balanceOf() 仍读旧 series，界面显示的钱和记录对不上。
-    if (e.type === 'pnlLink' || e.type === 'depreciation' || e.type === 'monthlyRecon') rebuildAllSeries();
+    if (e.type === 'pnlLink' || e.type === 'depreciation' || e.type === 'monthlyRecon' || e.type === 'purgeYear') rebuildAllSeries();
     save(true);
     return e;
   }
@@ -6562,7 +6591,7 @@ window.FB = (function () {
     addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds,
     attachPrefix: attachPrefix, newAttachId: newAttachId, attachIdsOf: attachIdsOf, trashedAttachIds: trashedAttachIds,
     setFileHook: setFileHook, remapAttachIds: remapAttachIds, takeImportFiles: takeImportFiles,
-    storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, dropIndex: dropIndex,
+    storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, lastPurgeInfo: lastPurgeInfo, dropIndex: dropIndex,
     books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
     saveInterrupted: function () { return saveInterrupted; },
     cashForecast: cashForecast, applyForecast: applyForecast,

@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 27', /VERSION\s*=\s*27\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 28', /VERSION\s*=\s*28\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -231,7 +231,15 @@ ok('v26 · 迁移到 26', /if \(from < 26\)/.test(html));
 ok('v27 · 归档带可恢复的 data 壳', /importedFor: 'year-archive'/.test(html) && /data: \{\s*\n?\s*version: VERSION,/.test(html));
 ok('v27 · 归档保留旧扁平结构', /kind: 'fin-workbench-year'/.test(html));
 ok('v27 · 归档写入本账套名', /settings: Object\.assign\(\{\}, db\.settings \|\| \{\}, \{ bookName: bkName \}\)/.test(html));
-ok('v27 · 归档清理回收附件', /function attachCountOfYear\(/.test(html) && /fireFileHook\(attachIdsOf\(goneRecs\)\)/.test(html));
+ok('v27 · 归档清理回收附件', /function attachCountOfYear\(/.test(html));
+// —— v28：按年清理可撤销 / 附件回收失败不静默 ——
+ok('v28 · 清理可撤销（purgeYear 存撤销条目）', /type: 'purgeYear'/.test(html) && /lastPurgeInfo/.test(html));
+ok('v28 · 撤销分支能放回按模块记录', /e\.type === 'purgeYear'/.test(html) && /Object\.keys\(e\.byMod \|\| \{\}\)/.test(html));
+ok('v28 · 大年份不可撤销时直接回收附件', /undoable = size > 0 && size <= UNDO_MAX_BYTES/.test(html));
+ok('v28 · 撤销栈保护按年清理的附件', /if \(e\.byMod\) Object\.keys\(e\.byMod\)/.test(html));
+ok('v28 · 附件回收失败不再静默', /附件回收失败（/.test(html));
+ok('v28 · 清理后可一键撤销', /撤销清理/.test(html));
+ok('v28 · 迁移到 28', /if \(from < 28\)/.test(html));
 ok('v27 · 清理确认里报附件数', /这些记录上的 ' \+ files \+ ' 个附件会一起被回收/.test(html));
 ok('v27 · 归档导出提示可直接恢复', /这份文件可以直接从备份恢复/.test(html));
 ok('v27 · 迁移到 27', /if \(from < 27\)/.test(html));

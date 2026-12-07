@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 27', await page.evaluate(() => window.FB && FB.version === 27));
+    ok('版本号 28', await page.evaluate(() => window.FB && FB.version === 28));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -788,7 +788,7 @@ function loadPlaywright() {
       out.hasYearBtns = !!(document.querySelector('#yrExport') || true);
       return out;
     });
-    ok('v27 版本号', await page.evaluate(() => FB.version === 27), String(await page.evaluate(() => FB.version)));
+    ok('v27/v28 版本号（≥27）', await page.evaluate(() => FB.version >= 27), String(await page.evaluate(() => FB.version)));
     ok('v27 归档保留旧扁平结构（老文件仍可读）', v27.flat === true);
     ok('v27 归档带可恢复的 data 壳', v27.shell === true);
     ok('v27 归档能被 importData 直接装回', v27.importable === true, String(v27.importable));
