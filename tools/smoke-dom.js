@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 43', /VERSION\s*=\s*43\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 44', /VERSION\s*=\s*44\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -366,7 +366,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v39 · 摘要卡片样式', /\.op-grid\s*\{/.test(html) && /\.op-card\s*\{/.test(html));
   ok('v39 · 负责人输入条', /id="odHead"/.test(html) && /\.head-bar\s*\{/.test(html));
   ok('v39 · 打印第一页是摘要', /blocks\.push\(\{ title: '经营摘要 · '/.test(html));
-  ok('v39 · 月报包 10 表', /10 个工作表/.test(html) && /导出完整月报包（10 表）/.test(html));
+  ok('v39 · 月报包 10 表', /\d+ 个工作表/.test(html) && /导出完整月报包（\d+ 表）/.test(html));
   ok('v39 · 迁移块存在', /if \(from < 39\)/.test(html));
   ok('v39 · 迁移块在 38 之后', html.indexOf('if (from < 38)') < html.indexOf('if (from < 39)'));
   ok('v39 · 责任预算表有负责人列', /<th>负责人<\/th>/.test(html));
@@ -447,6 +447,24 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v43 · 月份简写日期', /function normMonthDate\(v, baseMonth\)/.test(html));
   ok('v43 · 迁移块存在', /if \(from < 43\)/.test(html));
   ok('v43 · 迁移块在 42 之后', html.indexOf('if (from < 42)') < html.indexOf('if (from < 43)'));
+
+  /* ---------- v44：钱在哪（口袋 / 两个口径 / 四条线索） ---------- */
+  ok('v44 · 钱在哪函数', /function cashReality\(month\)/.test(html));
+  ok('v44 · 计提未发工资', /function payrollUnpaid\(month\)/.test(html) && /paidAmt == null \|\| r\.paidAmt === ''/.test(html));
+  ok('v44 · 口袋合计取资产侧', /pockets\.push\(\{/.test(html) && /资产合计/.test(html));
+  ok('v44 · 口袋跳过累计折旧与原值', /indexOf\('累计折旧'\) >= 0\) return;/.test(html) && /indexOf\('固定资产原值'\) >= 0\)/.test(html));
+  ok('v44 · 资产行字符串数值转换', /typeof a\.value === 'number'/.test(html) && /\\[,\\\\s¥\\]/.test(html));
+  ok('v44 · 两个口径三行', /var two = \[/.test(html) && /k: 'net', name: '净额'/.test(html));
+  ok('v44 · 四条线索', /var leads = \[/.test(html) && /k: 'dep', name: '折旧还没提'/.test(html));
+  ok('v44 · 工资单列不进负债合计', /payrollPending: r2\(payrollUnpaid\(month\)\)/.test(html));
+  ok('v44 · 钱在哪页签', /data-tab="money">钱在哪</.test(html) && /tab === 'money'/.test(html));
+  ok('v44 · 钱在哪不承诺配平', /不是加总关系/.test(html) && /没有「哪笔流水是哪张单的」这层对应关系/.test(html));
+  ok('v44 · 月报包 11 表', /导出完整月报包（\d+ 表）/.test(html) && /11 个工作表/.test(html));
+  ok('v44 · 钱在哪进报表包', /aoa_to_sheet\(a\.money\), '钱在哪'/.test(html));
+  ok('v44 · 打印含钱在哪', /title: '钱在哪 · ' \+ crp\.label/.test(html));
+  ok('v44 · 四条线索样式', /\.money-leads\{/.test(html) && /\.rpt-note-s\{/.test(html));
+  ok('v44 · 迁移块存在', /if \(from < 44\)/.test(html));
+  ok('v44 · 迁移块在 43 之后', html.indexOf('if (from < 43)') < html.indexOf('if (from < 44)'));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

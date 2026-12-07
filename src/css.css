@@ -2184,3 +2184,10 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
   .adv-row .inp{flex:1 1 100%}
   .adv-form{padding:10px}
 }
+
+/* v44：钱在哪 —— 四条线索列表 */
+.money-leads{margin:6px 0 0;padding-left:20px;font-size:12.5px;line-height:1.95;color:var(--ink-2)}
+.money-leads li{margin-bottom:3px}
+.money-leads li b{color:var(--ink-1);font-weight:600}
+.money-leads li .dim{color:var(--ink-3)}
+.rpt-note-s{margin:6px 0 0;padding:7px 10px;background:rgba(201,162,39,.10);border-left:2px solid #C9A227;border-radius:5px;font-size:12px;line-height:1.75;color:var(--ink-2)}

@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 43', await page.evaluate(() => window.FB && FB.version === 43));
+    ok('版本号 44', await page.evaluate(() => window.FB && FB.version >= 43));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -407,7 +407,7 @@ function loadPlaywright() {
       const wb = XL.read(fs.readFileSync(packPath), { type: 'buffer' });
       sheets = wb.SheetNames;
     } catch (e) { sheets = ['读取失败：' + e.message]; }
-    ok('月报包 10 个工作表（含经营摘要）', sheets.length === 10 && sheets[0] === '经营摘要', sheets.join('|'));
+    ok('月报包含经营摘要与钱在哪', sheets.length >= 10 && sheets[0] === '经营摘要' && sheets[1] === '钱在哪', sheets.join('|'));
     ok('月报包含勾稽与折旧', sheets.indexOf('勾稽校验') >= 0 && sheets.indexOf('固定资产折旧') >= 0, sheets.join('|'));
     ok('月报包含超支预警', sheets.indexOf('超支预警') >= 0, sheets.join('|'));
     try { fs.unlinkSync(packPath); } catch (e) { }
@@ -1475,7 +1475,7 @@ function loadPlaywright() {
     ok('v39 摘要顶部有一句话结论', v39a.topTxt.indexOf('经营摘要') >= 0, v39a.topTxt.slice(0, 40));
     ok('v39 onePager 返回 8 项', v39a.n === 8, String(v39a.n));
     ok('v39 onePager worst 合法', ['ok', 'warn', 'bad', 'info'].indexOf(v39a.worst) >= 0, String(v39a.worst));
-    ok('v39 月报包按钮写 10 表', v39a.packLabel.indexOf('10 表') >= 0, v39a.packLabel);
+    ok('v39 月报包按钮写 N 表', /\d+ 表/.test(v39a.packLabel), v39a.packLabel);
 
     await page.evaluate(() => {
       const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
@@ -2104,6 +2104,66 @@ function loadPlaywright() {
     ver: window.FB.version
   }));
   ok('v43 弹窗都关掉了', v43n.modal === 0, String(v43n.modal));
+
+  // ---- 19h. v44 钱在哪（口袋 / 两个口径 / 四条线索）----
+  console.log('\n— 19h. v44 钱在哪');
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    document.querySelector('[data-act="reports"]').click();
+  });
+  await page.waitForTimeout(700);
+  const v44a = await page.evaluate(() => {
+    const tabs = [...document.querySelectorAll('#rptTabs .tab')].map((t) => t.dataset.tab);
+    const money = [...document.querySelectorAll('#rptTabs .tab')].filter((t) => t.dataset.tab === 'money')[0];
+    return { tabs, hasMoney: !!money, label: money ? money.textContent.trim() : '' };
+  });
+  ok('v44 报表有钱在哪页签', v44a.hasMoney, v44a.tabs.join(','));
+  ok('v44 页签文案', v44a.label === '钱在哪', v44a.label);
+
+  await page.evaluate(() => {
+    [...document.querySelectorAll('#rptTabs .tab')].filter((t) => t.dataset.tab === 'money')[0].click();
+  });
+  await page.waitForTimeout(600);
+  const v44b = await page.evaluate(() => {
+    const pn = document.querySelector('#rptPane');
+    const cards = [...pn.querySelectorAll('.rpt-cash-3 > div')].map((d) => d.textContent.replace(/\s+/g, ''));
+    const tables = pn.querySelectorAll('table.rpt').length;
+    const leads = pn.querySelectorAll('.money-leads li').length;
+    const note = (pn.querySelector('.rpt-note') || { textContent: '' }).textContent;
+    const cr = window.FB.cashReality(window.FBApp.state.month);
+    return {
+      cards, tables, leads,
+      firstCard: cards[0] || '',
+      thirdCard: cards[2] || '',
+      hasNoBalance: note.indexOf('不是加总关系') >= 0,
+      gaps: cr.gap, net: cr.cash.net,
+      pocketSum: Math.round(cr.pockets.reduce((a, x) => a + x.amount, 0) * 100) / 100,
+      totalAssets: cr.totalAssets,
+      owesSum: Math.round(cr.owes.reduce((a, x) => a + x.amount, 0) * 100) / 100,
+      totalLiab: cr.totalLiab,
+      pack: (document.querySelector('#rptPack') || { textContent: '' }).textContent
+    };
+  });
+  ok('v44 三格汇总卡在', v44b.cards.length === 3, String(v44b.cards.length));
+  ok('v44 第一格写「账面赚了」', v44b.firstCard.indexOf('账面赚') >= 0, v44b.firstCard);
+  ok('v44 第三格写差额', v44b.thirdCard.indexOf('差') >= 0, v44b.thirdCard);
+  ok('v44 三张表（口袋/欠款/两个口径）', v44b.tables >= 3, String(v44b.tables));
+  ok('v44 四条线索都在', v44b.leads === 4, String(v44b.leads));
+  ok('v44 口径说明写明不配平', v44b.hasNoBalance);
+  ok('v44 口袋合计 = 资产合计', Math.abs(v44b.pocketSum - v44b.totalAssets) < 0.02, v44b.pocketSum + ' vs ' + v44b.totalAssets);
+  ok('v44 欠款合计 = 负债合计', Math.abs(v44b.owesSum - v44b.totalLiab) < 0.02, v44b.owesSum + ' vs ' + v44b.totalLiab);
+  ok('v44 月报包写到 11 表', /11 表/.test(v44b.pack), v44b.pack);
+
+  await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+  await page.waitForTimeout(400);
+  const v44c = await page.evaluate(() => ({
+    modal: document.querySelectorAll('.modal').length,
+    ver: window.FB.version,
+    hasFn: typeof window.FB.cashReality === 'function'
+  }));
+  ok('v44 版本号 44', v44c.ver === 44, String(v44c.ver));
+  ok('v44 cashReality 已导出', v44c.hasFn);
+  ok('v44 弹窗关掉了', v44c.modal === 0, String(v44c.modal));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

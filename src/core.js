@@ -19,7 +19,8 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 43;                  // v43：核销（坏账）+ 借支/报销 + 押金与待摊 + 对账模板预填
+  var VERSION = 44;                  // v44：钱在哪（五个口袋）+ 账面赚的和卡里多的差在哪
+
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1828,6 +1829,7 @@ window.FB = (function () {
       // 都是记录上的可选字段，老数据没有就是没有，不用补空 —— 只推版本号
       d.version = 43;
     }
+    if (from < 44) { /* v44：钱在哪 + 两个口径对照，纯计算层、没有新增字段 */ d.version = 44; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -4844,6 +4846,122 @@ window.FB = (function () {
       purchaseOut: purchaseOut, wageOut: wageOut, taxOut: taxOut, otherOut: otherOut,
       investIn: invIn, investOut: invOut, finIn: finIn, finOut: finOut
     };
+  }
+
+  /* ---------- v44：钱在哪 + 这个月赚的和卡里多的差在哪 ----------
+     老板最常问的那句话是「我这个月赚了十几万，怎么卡里只多了几万？」。
+     以前答不了：利润表说「赚了 15.5 万」，现金流量表说「多了 46.7 万」，
+     两张表各自都对，但没人告诉你这两个数为什么不一样、钱到底在哪。
+
+     这个函数只做三件老实事（**刻意不做「净利润 → 现金」的配平等式**）：
+       ① 口袋：钱分别在哪 —— 直接取资产负债表的资产侧，所以合计恒等于资产合计，不会配不平；
+       ② 两个口径：账面赚了多少 / 卡里多了多少，差多少；
+       ③ 差在哪：四条可核对的原因（客户欠、我欠供应商、欠税、还没提的折旧），
+          **明确标注这四条不是加总关系** —— 因为本项目的台账流水（fund）与业务单据
+          （cost/payroll/income…）是两套独立录入，没有「一笔流水认领哪张单据」这层关系。
+          硬凑一个等式只会得出一个假数字，比不给答案更糟。 */
+  function cashReality(month) {
+    var is = incomeStatement(month);
+    var cf = cashFlow(month);
+    var bs = balanceSheet(month);
+    var pp = prepaidSplit(month);
+    var tx = taxSplit(month);
+
+    // ① 口袋：从资产侧逐行取（合计 = 资产合计），累计折旧并入「厂房设备」、
+    //    固定资产原值不单列（否则同一块钱数两遍），合计行跳过
+    var pockets = [];
+    var faGross = 0;
+    (bs.assets || []).forEach(function (a) {
+      var label = String(a.label || '');
+      // 资产行有的值是格式化过的字符串（如「减：累计折旧」是 "-1,450,000"），先转成真数字再算
+      var v = (typeof a.value === 'number') ? a.value : (parseFloat(String(a.value == null ? '' : a.value).replace(/[,\s¥]/g, '')) || 0);
+      if (label.indexOf('资产合计') >= 0) return;
+      if (label.indexOf('累计折旧') >= 0) return;
+      if (label.indexOf('固定资产原值') >= 0) { faGross = v; return; }
+      var k = 'cash';
+      if (label.indexOf('应收账款') >= 0) k = 'ar';
+      else if (label.indexOf('固定资产') >= 0) k = 'fa';
+      else if (label.indexOf('押金') >= 0) k = 'deposit';
+      else if (label.indexOf('待摊') >= 0) k = 'prepaid';
+      pockets.push({
+        k: k, name: label, amount: r2(v),
+        share: bs.totalAssets ? Math.round(v / bs.totalAssets * 1000) / 10 : 0,
+        note: k === 'fa' ? ('原值 ' + num(faGross) + '，已提折旧 ' + num(Math.abs(faGross - v))) : ''
+      });
+    });
+
+    // ② 我还欠的 + 客户还欠我的明细
+    var openAr = openBook('receivable', month);
+    var arOverdue = 0, arCount = 0, arMax = 0, arSoon = 0;
+    openAr.forEach(function (r) {
+      arCount++;
+      var inf = overdueInfo(r, month);
+      var open = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (inf.overdue > 0) { arOverdue += open; if (inf.overdue > arMax) arMax = inf.overdue; }
+      else if (inf.notDue && inf.leftDays <= 7) arSoon += open;
+    });
+    // 只放「资产负债表上真的挂着」的两项：工资是当月费用、发放时才走现金，
+    // 不挂负债（老数据 paidAmt 留空即视为已发），单列在 payrollPending 里说明。
+    var owes = [
+      { k: 'ap', name: '欠供应商（应付账款）', amount: r2(balanceOf('payable', month)), note: '这笔钱还没付出去' },
+      { k: 'tax', name: '欠税务局（应交税费）', amount: r2(bs.taxPayable || 0), note: '已计提、还没缴' }
+    ];
+
+    // ③ 还没提的折旧：提了利润会更小、但现金一分不变 —— 这正是「赚的和多的」差的一大来源
+    var pendRows = [];
+    try { pendRows = depreciationPending(month) || []; } catch (e) { pendRows = []; }
+    var pendDep = 0;
+    pendRows.forEach(function (x) { pendDep += Math.abs(+x.dep || +x.amount || 0); });
+
+    // ④ 两个口径对照
+    var accrualExp = r2(is.cost + is.expense + is.payroll + is.taxSurcharge + is.incomeTax);
+    var two = [
+      { k: 'rev', name: '收入', accrual: r2(is.rev), cash: r2(cf.opIn), note: '账面是「该收的」（不含增值税）；现金是「实收的」（含增值税）' },
+      { k: 'cost', name: '成本费用（含所得税）', accrual: accrualExp, cash: r2(cf.opOut), note: '账面是「该花的」；现金是「真付出去的」' },
+      { k: 'net', name: '净额', accrual: r2(is.netProfit), cash: r2(cf.net), note: '账面净利润 vs 卡里净增加', strong: true }
+    ];
+
+    // ⑤ 差在哪：四条线索（**不是加总关系**）
+    var leads = [
+      { k: 'ar', name: '客户还欠着', amount: r2(balanceOf('receivable', month)),
+        note: arCount + ' 笔未结清' + (arOverdue > 0 ? '，其中逾期 ¥' + num(arOverdue) + '（最长 ' + arMax + ' 天）' : '') + ' —— 这部分已经算进「赚了」，但没进卡里' },
+      { k: 'ap', name: '我还没付出去', amount: r2(balanceOf('payable', month)),
+        note: '这笔已经算进「花的」，但钱还在自己卡里（所以是加项）' },
+      { k: 'tax', name: '欠税还没缴', amount: r2(bs.taxPayable || 0),
+        note: '已计提、未缴纳' },
+      { k: 'dep', name: '折旧还没提', amount: r2(pendDep),
+        note: pendRows.length ? (pendRows.length + ' 项待提：提完账面利润会更小，但现金一分不变') : '本月折旧已提完' }
+    ];
+
+    return {
+      month: month, label: mLabel(month),
+      profit: { rev: r2(is.rev), cost: r2(is.cost), expense: r2(is.expense), payroll: r2(is.payroll),
+        taxSurcharge: r2(is.taxSurcharge), incomeTax: r2(is.incomeTax), netProfit: r2(is.netProfit) },
+      cash: { begin: cf.begin, end: cf.end, net: cf.net, opIn: cf.opIn, opOut: cf.opOut, opNet: cf.opNet,
+        invNet: cf.invNet, finNet: cf.finNet, salesIn: cf.salesIn, otherIn: cf.otherIn,
+        purchaseOut: cf.purchaseOut, wageOut: cf.wageOut, taxOut: cf.taxOut, otherOut: cf.otherOut },
+      gap: r2(cf.net - is.netProfit),
+      pockets: pockets,
+      ar: { amount: r2(balanceOf('receivable', month)), count: arCount, overdue: r2(arOverdue), maxDays: arMax, soon: r2(arSoon) },
+      owes: owes,
+      totalAssets: bs.totalAssets, totalLiab: bs.totalLiab, totalEquity: bs.totalEquity,
+      prepaid: { deposit: pp.deposit, amort: pp.amort },
+      vat: { vat: r2(tx.vat), sur: r2(tx.sur), cit: r2(tx.cit) },
+      payrollPending: r2(payrollUnpaid(month)),
+      pendingDep: r2(pendDep), pendingCount: pendRows.length,
+      two: two, leads: leads
+    };
+  }
+
+  // 本月计提但还没发的工资（payroll 的 paidAmt 留空视为全额已发，与旧数据兼容）
+  function payrollUnpaid(month) {
+    var t = 0;
+    monthly('payroll', month).forEach(function (r) {
+      if (r.status === '已作废') return;
+      if (r.paidAmt == null || r.paidAmt === '') return;   // 没填 = 按已发处理（老数据口径）
+      t += Math.max(0, (+r.amount || 0) - (+r.paidAmt || 0));
+    });
+    return round2(t);
   }
 
   /* ---------- v33：预测准确率 = 预测净额 vs 真实资金净额 ----------
@@ -8707,6 +8825,7 @@ window.FB = (function () {
     costByMaterial: costByMaterial, costByMaterialRange: costByMaterialRange,
     costByParty: costByParty, costByPartyRange: costByPartyRange,
     materials: materialList, materialAdd: materialAdd, materialDel: materialDel, materialFind: materialFind,
+    cashReality: cashReality, payrollUnpaid: payrollUnpaid,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,
     writeOffSplit: writeOffSplit, writtenOffOf: writtenOffOf,
     staffAdvance: staffAdvance, staffAdvanceOf: staffAdvanceOf, addAdvance: addAdvance,
