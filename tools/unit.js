@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 29);
+eq('版本号', FB.version, 30);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 29', FB.db.version, 29);
+  eq('迁移后数据版本 = 30', FB.db.version, 30);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1437,6 +1437,70 @@ group('v29 · 标准成本与实际对比（材料 / 人工 / 制造费用三段
   eq('区间差异 = 1000', cr.variance, 1000);
 })();
 
-console.log('\n' + '='.repeat(46));
+group('v30 · 成本差异下钻（价格差异 / 用量差异）');
+{
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v30 下钻' });
+  FB.setOpening({ cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 0 });
+
+  // ① 标准单价 10 / 标准用量 1000；实际 11000 元、实际用量 1100
+  //    价格差异 = (10 − 10) × 1100 = 0；用量差异 = (1100 − 1000) × 10 = 1000；差异 = 1000
+  FB.addRecord('cost', { date: '2026-03-05', title: '材料A', party: '车间', dim: '直接材料', amount: 11000, pool: '直接材料', qty: 1100, stdPrice: 10, stdQty: 1000, status: '已完成' });
+  // ② 标准单价 10 / 标准用量 1000；实际 13200 元、实际用量 1200
+  //    价格差异 = (11 − 10) × 1200 = 1200；用量差异 = (1200 − 1000) × 10 = 2000；差异 = 3200
+  FB.addRecord('cost', { date: '2026-03-06', title: '材料B', party: '车间', dim: '直接材料', amount: 13200, pool: '直接材料', qty: 1200, stdPrice: 10, stdQty: 1000, status: '已完成' });
+  // ③ 只填单位标准成本 50、业务量 100、实际 4800 → 只能整体比，basis='unit'，不拆
+  FB.addRecord('cost', { date: '2026-03-07', title: '人工C', party: '车间', dim: '直接人工', amount: 4800, pool: '直接人工', qty: 100, stdUnit: 50, status: '已完成' });
+  // ④ 什么标准都没填 → 只算实际
+  FB.addRecord('cost', { date: '2026-03-08', title: '杂费D', party: '行政', dim: '制造费用', amount: 900, pool: '制造费用', status: '已完成' });
+
+  var dm = FB.costStdDetail('2026-03', 'material');
+  eq('材料下钻 2 条记录', dm.count, 2);
+  eq('材料实际合计 24200', dm.amount, 24200);
+  eq('材料标准合计 20000', dm.standard, 20000);
+  eq('材料差异合计 4200', dm.variance, 4200);
+  eq('材料价格差异 1200', dm.priceVar, 1200);
+  eq('材料用量差异 3000', dm.qtyVar, 3000);
+  eq('价格+用量 恰好等于差异（都能拆）', dm.priceVar + dm.qtyVar, dm.variance);
+  // 排序：按 |差异| 倒序，材料B(3200) 在材料A(1000) 前
+  eq('按差异绝对值倒序', dm.rows[0].title, '材料B');
+  eq('材料A 只有用量差异', JSON.stringify([dm.rows[1].priceVar, dm.rows[1].qtyVar]), JSON.stringify([0, 1000]));
+  eq('材料B 实际单价 11', dm.rows[0].actualPrice, 11);
+
+  var dl = FB.costStdDetail('2026-03', 'labor');
+  eq('人工下钻 1 条', dl.count, 1);
+  eq('人工合成标准 5000', dl.standard, 5000);
+  eq('人工差异 -200', dl.variance, -200);
+  eq('人工不拆价格/用量', JSON.stringify([dl.rows[0].priceVar, dl.rows[0].qtyVar]), JSON.stringify([null, null]));
+  eq('人工口径 = 合成标准', dl.rows[0].basis, 'unit');
+
+  var doh = FB.costStdDetail('2026-03', 'overhead');
+  eq('制造费用无标准记录 1 条', doh.count, 1);
+  eq('无标准时 standard 为 0', doh.standard, 0);
+  eq('无标准时计入 noStd', doh.noStd, 1);
+
+  var all = FB.costStdDetail('2026-03');
+  eq('全部成本 4 条', all.count, 4);
+  eq('全部实际 29900', all.amount, 29900);
+  eq('未设标准 1 条', all.noStd, 1);
+
+  // 区间下钻：3 月 + 4 月
+  FB.addRecord('cost', { date: '2026-04-09', title: '材料E', party: '车间', dim: '直接材料', amount: 5000, pool: '直接材料', qty: 500, stdPrice: 10, stdQty: 500, status: '已完成' });
+  var dr = FB.costStdDetailRange('2026-03', '2026-04', 'material');
+  eq('区间材料 3 条', dr.count, 3);
+  eq('区间材料实际 29200', dr.amount, 29200);
+  eq('区间材料差异 4200（4 月这条无差异）', dr.variance, 4200);
+
+  // 标准单价有、标准用量没填 → 只报价格差异（用标准单价×实际用量当标准）
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v30 仅价格' });
+  FB.setOpening({ cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 0 });
+  FB.addRecord('cost', { date: '2026-05-05', title: '仅价格', dim: '直接材料', amount: 12000, pool: '直接材料', qty: 1000, stdPrice: 10, status: '已完成' });
+  var dp = FB.costStdDetail('2026-05', 'material');
+  eq('仅价格：标准 = 标准单价 × 实际用量', dp.standard, 10000);
+  eq('仅价格：价格差异 2000', dp.priceVar, 2000);
+  eq('仅价格：用量差异为空', dp.rows[0].qtyVar, null);   // 未填标准用量，不硬拆
+  eq('仅价格：口径 = price', dp.rows[0].basis, 'price');
+}
+
+console.log('\n' + '='.repeat(46));console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

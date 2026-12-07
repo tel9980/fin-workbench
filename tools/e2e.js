@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 29', await page.evaluate(() => window.FB && FB.version === 29));
+    ok('版本号 30', await page.evaluate(() => window.FB && FB.version === 30));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -837,6 +837,36 @@ function loadPlaywright() {
     ok('v29 标准 = 单位标准 × 业务量', v29.apiStd === 150000 && v29.apiSrc === 'unit', JSON.stringify({ std: v29.apiStd, src: v29.apiSrc }));
     ok('v29 差异 = 实际 − 标准（超支为正）', v29.apiVar === 8000 && v29.apiActual === 158000, JSON.stringify({ a: v29.apiActual, v: v29.apiVar }));
     ok('v29 切模块中位数 < 20ms（软保存生效）', v29.goMedian < 20, v29.goMedian + 'ms / p90 ' + v29.goP90 + 'ms');
+
+    console.log('\n— 18e. v30 成本差异下钻');
+    const v30 = await page.evaluate(() => {
+      const out = {};
+      // 先建一套带「标准单价 + 标准用量」的受控数据，保证下钻能拆出价格/用量
+      FB.initBook({ mode: 'blank', start: '2026-01', name: 'e2e v30' });
+      FB.setOpening({ cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 0 });
+      const curM = FBApp.state.month;   // 报表默认看「本月」，下钻也用这个月
+      FB.addRecord('cost', { date: curM + '-05', title: 'X', dim: '直接材料', amount: 13200, pool: '直接材料', qty: 1200, stdPrice: 10, stdQty: 1000, status: '已完成' });
+      FBApp.go('overview');
+      document.querySelector('[data-act="reports"]').click();
+      document.querySelector('#rptTabs .tab[data-tab="cost"]').click();
+      const tr = document.querySelector('tr.drill[data-costseg="material"]');
+      out.hasDrillRow = !!tr;
+      if (tr) tr.click();
+      const m = [...document.querySelectorAll('.modal')].pop();
+      out.hasModal = !!(m && m.innerText.indexOf('成本差异下钻') >= 0);
+      out.txt = m ? m.innerText : '';
+      out.hasSplit = out.txt.indexOf('其中：价格差异') >= 0 && out.txt.indexOf('其中：用量差异') >= 0;
+      out.hasBasis = out.txt.indexOf('拆分口径') >= 0;
+      const d = FB.costStdDetail(curM, 'material');
+      out.dStd = d.standard; out.dVar = d.variance; out.dPrice = d.priceVar; out.dQty = d.qtyVar; out.dBasis = d.rows[0].basis;
+      return out;
+    });
+    ok('v30 成本差异行可点击下钻', v30.hasDrillRow === true && v30.hasModal === true);
+    ok('v30 下钻弹出价格/用量拆分', v30.hasSplit === true && v30.hasBasis === true, JSON.stringify({ modal: v30.hasModal, split: v30.hasSplit, basis: v30.hasBasis, txt: (v30.txt || '').slice(0, 300) }));
+    ok('v30 价格差异 = (11−10)×1200', v30.dPrice === 1200, String(v30.dPrice));
+    ok('v30 用量差异 = (1200−1000)×10', v30.dQty === 2000, String(v30.dQty));
+    ok('v30 标准金额 = 10×1000', v30.dStd === 10000, String(v30.dStd));
+    ok('v30 两条拆完正好等于差异', (v30.dPrice || 0) + (v30.dQty || 0) === v30.dVar, JSON.stringify({ p: v30.dPrice, q: v30.dQty, v: v30.dVar }));
 
     console.log('\n— 19. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

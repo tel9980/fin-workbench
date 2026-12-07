@@ -1912,3 +1912,12 @@ table.rpt.cmp td.num{white-space:nowrap}
 .stmt-tabs .chip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink);font-weight:600}.rc-err { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(196, 92, 58, .07); border: 1px solid rgba(196, 92, 58, .2); }
 .rc-err b { font-size: 12.5px; color: #a8471f; }
 .rc-err ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-2); line-height: 1.7; }
+
+/* v30：成本差异下钻 */
+tr.drill{cursor:pointer}
+tr.drill:hover td{background:rgba(31,56,100,.05)}
+tr.drill .drill-i{color:var(--ink-3);font-size:11px;margin-left:2px}
+.drill-b{display:inline-block;font-size:10.5px;padding:1px 5px;border-radius:3px;background:#e8eef7;color:#2c4a75;white-space:nowrap}
+.drill-b.dim{background:#f1f1f1;color:#888}
+.drill-split{margin-top:-6px}
+table.drill-tbl td{font-size:12px}

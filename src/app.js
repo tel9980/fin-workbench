@@ -3434,7 +3434,8 @@
         var body3 = cc.rows.map(function (r) {
           var v = (r.std == null) ? null : r.actual - r.std;
           var pct = (r.std == null || !r.std) ? null : (r.actual - r.std) / Math.abs(r.std) * 100;
-          return '<tr><td>' + esc(r.name) + '</td>' +
+          return '<tr class="drill" data-costseg="' + r.k + '" title="点这一行看是哪几条成本记录贡献的差异">' +
+            '<td>' + esc(r.name) + ' <span class="drill-i">›</span></td>' +
             '<td class="num strong">' + moneyFmt(r.actual) + '</td>' +
             '<td class="num">' + (r.std == null ? '<span class="dim">未设标准</span>' : moneyFmt(r.std)) + '</td>' +
             '<td class="num ' + vCls(v) + '">' + (v == null ? '—' : sgn(v)) + '</td>' +
@@ -3456,7 +3457,11 @@
           '②没填就看「预算管理」里业务维度为「标准成本」的那笔数。' +
           '<br><b>没设标准的那一段只显示实际</b>，不参与合计差异，避免把「没设标准」当成「省了钱」。想用起来：在成本模块给每条记录填「单位标准成本」，或到预算模块加一条维度为「标准成本」的月度预算。' +
           '<br><b>口径</b>：实际成本取成本模块当月归集额（含「折旧归集」那条制造费用，<b>不再叠加折旧计提</b>，否则制造费用会算两遍）。' +
+          '<br><b>点上面任意一行</b>可以下钻，看是哪几条成本记录把差异拉开的（有标准单价/标准用量的记录会拆成价格差异与用量差异）。' +
           '</div>';
+        Array.prototype.forEach.call(box.querySelectorAll('tr.drill'), function (tr) {
+          tr.addEventListener('click', function () { openCostDrill(prc, tr.getAttribute('data-costseg')); });
+        });
       } else {
         // v16：折旧表 —— 每台资产的月折旧、已提累计、净值、剩余月数
         var pd = rptPeriod(range);
@@ -5125,6 +5130,75 @@
   /* 下载模板：第一页是数据（字段键行 + 中文表头行），第二页是填写说明。
      字段键行（#date 这种）是回导时的定位依据，别删也别改列名。 */
   // v23：一次写多张表（对账单、差异清单、漏录清单都用它）
+  // v30：成本差异下钻 —— 哪几条记录把这段差异拉开的，能拆的拆成价格/用量
+  function openCostDrill(prc, segKey) {
+    var d = (prc.from === prc.to) ? FB.costStdDetail(prc.to, segKey) : FB.costStdDetailRange(prc.from, prc.to, segKey);
+    var segName = { material: '直接材料', labor: '直接人工', overhead: '制造费用', all: '全部成本' }[segKey] || '全部成本';
+    var sgn = function (v) { return (v > 0 ? '+' : '') + moneyFmt(v); };
+    var cls = function (v) { return v == null ? 'dim' : (Math.abs(v) < 0.5 ? 'dim' : (v > 0 ? 'up' : 'down')); };
+    var body = '';
+    if (!d.rows.length) {
+      body = '<div class="empty-cell">' + esc(prc.label) + ' 没有「' + esc(segName) + '」的成本记录。</div>';
+    } else {
+      body = d.rows.map(function (x) {
+        var bTxt = x.basis === 'price-qty' ? '<span class="drill-b">价格+用量</span>'
+          : x.basis === 'price' ? '<span class="drill-b">仅价格</span>'
+            : x.basis === 'unit' ? '<span class="drill-b dim">合成标准</span>'
+              : '<span class="drill-b dim">无标准</span>';
+        return '<tr>' +
+          '<td>' + esc(String(x.date || '').slice(0, 10)) + '</td>' +
+          '<td>' + esc(x.title || '') + (x.party ? '<span class="dim"> · ' + esc(x.party) + '</span>' : '') + '</td>' +
+          '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+          '<td class="num">' + (x.qty || '—') + '</td>' +
+          '<td class="num">' + (x.std == null ? '<span class="dim">—</span>' : moneyFmt(x.std)) + '</td>' +
+          '<td class="num ' + cls(x.variance) + '">' + (x.variance == null ? '—' : sgn(x.variance)) + '</td>' +
+          '<td class="num ' + cls(x.priceVar) + '">' + (x.priceVar == null ? '—' : sgn(x.priceVar)) + '</td>' +
+          '<td class="num ' + cls(x.qtyVar) + '">' + (x.qtyVar == null ? '—' : sgn(x.qtyVar)) + '</td>' +
+          '<td>' + bTxt + '</td></tr>';
+      }).join('');
+    }
+    var canSplit = (d.priceVar || d.qtyVar);
+    var mask2 = modal({
+      eyebrow: '成本差异下钻',
+      title: segName + ' · ' + prc.label,
+      sub: '按记录列出差异来源；有标准单价与标准用量的记录会拆成价格差异与用量差异',
+      size: 'wide',
+      body: '<div class="rpt-cash rpt-cash-3">' +
+        '<div><span>实际成本</span><b>' + moneyFmt(d.amount) + '</b></div>' +
+        '<div><span>标准成本</span><b>' + (d.standard ? moneyFmt(d.standard) : '未设标准') + '</b></div>' +
+        '<div><span>差异合计</span><b class="' + cls(d.variance) + '">' + (d.standard ? sgn(d.variance) : '—') + '</b></div></div>' +
+        (canSplit ? '<div class="rpt-cash rpt-cash-3 drill-split"><div><span>其中：价格差异</span><b class="' + cls(d.priceVar) + '">' + sgn(d.priceVar) + '</b></div>' +
+          '<div><span>其中：用量差异</span><b class="' + cls(d.qtyVar) + '">' + sgn(d.qtyVar) + '</b></div>' +
+          '<div><span>还差多少没拆</span><b>' + moneyFmt((d.variance || 0) - (d.priceVar || 0) - (d.qtyVar || 0)) + '</b></div></div>' : '') +
+        '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr>' +
+        '<th>日期</th><th>事项</th><th class="num">实际金额</th><th class="num">实际用量</th><th class="num">标准金额</th>' +
+        '<th class="num">差异</th><th class="num">价格差异</th><th class="num">用量差异</th><th>拆分口径</th>' +
+        '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+        '<div class="rpt-note">' +
+        '<b>价格差异</b> =（实际单价 − 标准单价）× 实际用量，看采购价买贵了还是买便宜了。' +
+        '<br><b>用量差异</b> =（实际用量 − 标准用量）× 标准单价，看料工费花多了还是少了。' +
+        '<br>两项相加不等于整条差异时，剩下的那部分来自「只填了单位标准成本、没填标准单价/标准用量」的记录——这种记录只能整体比，硬拆会得出假数，所以标成「合成标准」不拆。' +
+        (d.noStd ? '<br><b>另有 ' + d.noStd + ' 条记录没设任何标准</b>，只显示实际，不参与差异。' : '') +
+        '</div>',
+      footer: '<button class="btn ghost" id="cdExport">导出这张表</button><button class="btn ghost" data-close>关闭</button>'
+    });
+    var ex = mask2.querySelector('#cdExport');
+    ex.addEventListener('click', function () {
+      var aoa = [['日期', '事项', '往来/部门', '实际金额', '实际用量', '标准金额', '差异', '价格差异', '用量差异', '拆分口径']];
+      d.rows.forEach(function (x) {
+        aoa.push([String(x.date || '').slice(0, 10), x.title || '', x.party || '', x.amount, x.qty || '',
+          x.std == null ? '' : x.std, x.variance == null ? '' : x.variance,
+          x.priceVar == null ? '' : x.priceVar, x.qtyVar == null ? '' : x.qtyVar,
+          x.basis === 'price-qty' ? '价格+用量' : x.basis === 'price' ? '仅价格' : x.basis === 'unit' ? '合成标准' : '无标准']);
+      });
+      aoa.push([]);
+      aoa.push(['合计', '', '', d.amount, '', d.standard, d.variance, d.priceVar, d.qtyVar, '']);
+      saveSheets('成本差异下钻_' + segName + '_' + (prc.from === prc.to ? prc.from : prc.from + '至' + prc.to) + '.xlsx',
+        [{ name: '差异下钻', aoa: aoa, cols: [{ wch: 11 }, { wch: 30 }, { wch: 16 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }] }]);
+      toast('已导出差异下钻表');
+    });
+  }
+
   function saveSheets(fileName, sheets) {
     var X = XL();
     var wb = X.utils.book_new();

@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 29', /VERSION\s*=\s*29\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 30', /VERSION\s*=\s*30\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -255,6 +255,16 @@ ok('v29 · 设置项软保存（不失效索引）', /function save\(immediate, 
 ok('v29 · 记住视图走软保存', /lastMonth: ST\.month \}, true\)/.test(html));
 ok('v29 · 演示账套铺了单位标准成本', /function seedStdCost\(/.test(html));
 ok('v29 · 迁移到 29', /if \(from < 29\)/.test(html));
+
+// —— v30：成本差异下钻 ——
+ok('v30 · 差异下钻计算', /function costStdDetail\(/.test(html) && /function costStdDetailRange\(/.test(html));
+ok('v30 · 成本记录有标准单价/标准用量字段', /k: 'stdPrice', label: '标准单价'/.test(html) && /k: 'stdQty', label: '标准用量'/.test(html));
+ok('v30 · 下钻弹窗存在', /function openCostDrill\(/.test(html) && /成本差异下钻/.test(html));
+ok('v30 · 差异行可点', /tr\.drill/.test(html) && /data-costseg=/.test(html));
+ok('v30 · 拆价格与用量', /其中：价格差异/.test(html) && /其中：用量差异/.test(html));
+ok('v30 · 未拆部分有交代', /还差多少没拆/.test(html) && /合成标准/.test(html));
+ok('v30 · 下钻表可导出', /成本差异下钻_/.test(html));
+ok('v30 · 迁移到 30', /if \(from < 30\)/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

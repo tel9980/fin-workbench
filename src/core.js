@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 29;                  // v29：标准成本 vs 实际对比（材料/人工/制造费用三段差异）；新增字段全部可选，旧库无损升级
+  var VERSION = 30;                  // v29：标准成本 vs 实际对比（材料/人工/制造费用三段差异）；新增字段全部可选，旧库无损升级
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -316,6 +316,8 @@ window.FB = (function () {
         { k: 'pool', label: '成本池', type: 'select', show: 0, req: 0, options: ['直接材料', '直接人工', '制造费用', '共享成本'] },
         { k: 'qty', label: '业务量', type: 'number', show: 1, req: 0 },
         { k: 'stdUnit', label: '单位标准成本', type: 'money', show: 1, req: 0 },
+        { k: 'stdPrice', label: '标准单价', type: 'money', show: 0, req: 0 },
+        { k: 'stdQty', label: '标准用量', type: 'number', show: 0, req: 0 },
         { k: 'allocated', label: '已分摊', type: 'money', show: 0, req: 0 }
       ]
     },
@@ -1732,6 +1734,11 @@ window.FB = (function () {
       /* v29：成本记录新增可选字段 stdUnit（单位标准成本），预算模块加「标准成本」维度。
          老数据没有 stdUnit 时差异分析只报实际、不编标准，因此无需补值。 */
       d.version = 29;
+    }
+    if (from < 30) {
+      /* v30：成本记录新增 stdPrice（标准单价）/ stdQty（标准用量），用于把差异拆成价格差异与用量差异。
+         老数据没有这两个字段时，明细下钻只做「标准 = 单位标准 × 业务量」的整体对比，不硬拆。 */
+      d.version = 30;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -3645,6 +3652,82 @@ window.FB = (function () {
     });
     return out;
   }
+  /* ---------- v30：差异下钻 —— 价格差异 / 用量差异 ----------
+     标准成本法的双因素分解（成本记录粒度）：
+       设 ac = 实际金额（amount）、aq = 实际用量（qty）、sp = 标准单价、sq = 标准用量
+       若记录上填了 sp / sq：
+         价格差异 = (实际单价 − 标准单价) × 实际用量，其中实际单价 = ac / aq
+         用量差异 = (实际用量 − 标准用量) × 标准单价
+       若只填了 stdUnit（单位标准成本 = 单价 × 单耗 的合成值）而没有 sp/sq：
+         只能算一个整体差异，标 basis:'unit'，不硬拆（拆出来是假的）
+     符号沿用成本差异表：正数 = 超支（不利），负数 = 省钱（有利）。 */
+  function costStdDetail(month, segKey) {
+    var out = [];
+    monthly('cost', month).forEach(function (r) {
+      if (r.status === '已作废') return;
+      if (segKey && segKey !== 'all' && costSegmentOf(r.pool || r.dim) !== segKey) return;
+      var ac = r2(+r.amount || 0);
+      var aq = +r.qty || 0;
+      var su = +r.stdUnit || 0;
+      var sp = +r.stdPrice || 0;
+      var sq = +r.stdQty || 0;
+      var std = null, priceVar = null, qtyVar = null, basis = 'none';
+      if (sp > 0 && aq > 0) {
+        // 有标准单价：价格差异一定能算；用量差异需要标准用量
+        priceVar = r2((ac / aq - sp) * aq);
+        if (sq > 0) { qtyVar = r2((aq - sq) * sp); std = r2(sp * sq); basis = 'price-qty'; }
+        else { std = r2(sp * aq); basis = 'price'; }
+      } else if (su > 0 && aq > 0) {
+        std = r2(su * aq); basis = 'unit';
+      }
+      var varAmt = (std == null) ? null : r2(ac - std);
+      out.push({
+        id: r.id, date: r.date, title: r.title, party: r.party || '',
+        seg: costSegmentOf(r.pool || r.dim),
+        amount: ac, qty: aq, stdUnit: su > 0 ? su : null,
+        stdPrice: sp > 0 ? sp : null, stdQty: sq > 0 ? sq : null,
+        actualPrice: aq > 0 ? r2(ac / aq) : null,
+        std: std, variance: varAmt,
+        priceVar: priceVar, qtyVar: qtyVar, basis: basis
+      });
+    });
+    out.sort(function (a, b) { return Math.abs((b.variance == null ? 0 : b.variance)) - Math.abs((a.variance == null ? 0 : a.variance)); });
+    var tot = { amount: 0, std: 0, variance: 0, priceVar: 0, qtyVar: 0, noStd: 0 };
+    out.forEach(function (x) {
+      tot.amount += x.amount;
+      if (x.std != null) { tot.std += x.std; tot.variance += (x.variance || 0); }
+      else tot.noStd++;
+      if (x.priceVar != null) tot.priceVar += x.priceVar;
+      if (x.qtyVar != null) tot.qtyVar += x.qtyVar;
+    });
+    return {
+      month: month, seg: segKey || 'all', rows: out,
+      amount: r2(tot.amount), standard: r2(tot.std), variance: r2(tot.variance),
+      priceVar: r2(tot.priceVar), qtyVar: r2(tot.qtyVar), noStd: tot.noStd,
+      count: out.length
+    };
+  }
+
+  // 区间下钻：逐月合并（标准缺月不影响其它月）
+  function costStdDetailRange(from, to, segKey) {
+    var lo = from, hi = to;
+    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    var rows = [], tot = { amount: 0, std: 0, variance: 0, priceVar: 0, qtyVar: 0, noStd: 0 };
+    MONTHS.forEach(function (m) {
+      if (m < lo || m > hi) return;
+      var d = costStdDetail(m, segKey);
+      rows = rows.concat(d.rows);
+      tot.amount += d.amount; tot.std += d.standard; tot.variance += d.variance;
+      tot.priceVar += d.priceVar; tot.qtyVar += d.qtyVar; tot.noStd += d.noStd;
+    });
+    rows.sort(function (a, b) { return Math.abs(b.variance == null ? 0 : b.variance) - Math.abs(a.variance == null ? 0 : a.variance); });
+    return {
+      from: lo, to: hi, seg: segKey || 'all', rows: rows, count: rows.length,
+      amount: r2(tot.amount), standard: r2(tot.std), variance: r2(tot.variance),
+      priceVar: r2(tot.priceVar), qtyVar: r2(tot.qtyVar), noStd: tot.noStd
+    };
+  }
+
   // 单月：三段标准 vs 实际，返回 {rows, actual, standard, variance, coverage, qty, sources}
   function costStdCompare(month) {
     var acc = { material: { a: 0, s: 0 }, labor: { a: 0, s: 0 }, overhead: { a: 0, s: 0 } };
@@ -6758,7 +6841,7 @@ window.FB = (function () {
     taxSplit: taxSplit, expenseBreak: expenseBreak, depreciationBreak: depreciationBreak, cashClass: cashClass, cashSection: cashSection,
     fundFlowOf: fundFlowOf, incomeSplit: incomeSplit,
     // v29 标准成本与实际对比
-    costStdCompare: costStdCompare, costStdCompareRange: costStdCompareRange,
+    costStdCompare: costStdCompare, costStdCompareRange: costStdCompareRange, costStdDetail: costStdDetail, costStdDetailRange: costStdDetailRange,
     costSegmentOf: costSegmentOf, costStdFromBudget: costStdFromBudget,
     periodOf: periodOf, periodMonths: periodMonths, prevPeriodOf: prevPeriodOf,
     samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,
