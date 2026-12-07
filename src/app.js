@@ -555,6 +555,9 @@
         h += '<button class="btn ghost" data-act="aging"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h4v3h-4zM2.5 9.5h7v3h-7zM9 4.5h4.5v3H9z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>账龄分析</button>';
         h += '<button class="btn ghost" data-act="collectcal"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 4.5h10v9H3zM3 7h10M5.5 3v2.4M10.5 3v2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>催收日历</button>';
       }
+      if (ST.mod === 'fund' || ST.mod === 'receivable' || ST.mod === 'payable') {
+        h += '<button class="btn ghost" data-act="claims"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 5.5h5v9h-5zM8.5 2.5h5v9h-5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M7.5 8h1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>流水认领单据</button>';
+      }
       if (ST.mod === 'cost') {
         h += '<button class="btn ghost" data-act="materials"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="4" cy="4.5" r="1.2" fill="currentColor"/><circle cx="12" cy="8" r="1.2" fill="currentColor"/><circle cx="7" cy="11.5" r="1.2" fill="currentColor"/></svg>物料标准表</button>';
       }
@@ -1574,6 +1577,7 @@
       case 'writeoff': openWriteOff(ST.mod, id); break;
       case 'advance': openAdvance(); break;
       case 'prepaid': openPrepaid(); break;
+      case 'claims': openClaims(ST.mod === 'payable' ? 'out' : (ST.mod === 'receivable' ? 'in' : '')); break;
       case 'shareholder': openShareholder(); break;
       case 'batchCollect': openBatchCollect(); break;
       case 'batchPay': openBatchPay(); break;
@@ -2225,6 +2229,170 @@
       });
     });
   }
+
+  /* ---------------- v45：流水认领单据 ---------------- */
+  // 为什么要有这个：资金台账（收到钱 / 付出钱）和应收应付单据是两条平行线，
+  // 认领就是告诉系统「这笔进来的钱，是哪张单收的」。不新建记录、不动现金，
+  // 只把单据的未结余额扣掉 —— 和收款单冲销是同一件事，入口从「单据」换成「真实的钱」。
+  function openClaims(dir) {
+    var s = FB.claimSummary(ST.month);
+    var list = (s.list || []).filter(function (x) { return !dir || x.dir === dir; });
+    var one = dir === 'out' ? { all: s.outAll, claimed: s.outClaimed, left: s.outLeft, n: s.nOut, word: '付款' }
+      : dir === 'in' ? { all: s.inAll, claimed: s.inClaimed, left: s.inLeft, n: s.nIn, word: '收款' }
+      : { all: round2s(s.inAll + s.outAll), claimed: round2s(s.inClaimed + s.outClaimed), left: round2s(s.inLeft + s.outLeft), n: s.count, word: '收付' };
+    var rows = list.map(function (x) {
+      return '<tr>' +
+        '<td>' + esc(x.date || '') + '</td>' +
+        '<td>' + esc(x.title || '') + '</td>' +
+        '<td class="' + (x.dir === 'out' ? 'cl-out' : 'cl-in') + '">' + (x.dir === 'out' ? '付出' : '收到') + '</td>' +
+        '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+        '<td class="num dim">' + (x.claimed ? moneyFmt(x.claimed) : '—') + '</td>' +
+        '<td class="num strong">' + moneyFmt(x.left) + '</td>' +
+        '<td><button class="btn ghost sm" data-claim="' + esc(x.id) + '">认领</button></td>' +
+        '</tr>';
+    }).join('');
+    var body =
+      '<div class="rpt-cash rpt-cash-3">' +
+      '<div class="rc-cell"><span>本月' + one.word + '合计</span><b>' + moneyFmt(one.all) + '</b></div>' +
+      '<div class="rc-cell"><span>已挂到单据</span><b>' + moneyFmt(one.claimed) + '</b></div>' +
+      '<div class="rc-cell"><span>还没挂</span><b class="neg">' + moneyFmt(one.left) + '</b></div>' +
+      '</div>' +
+      '<p class="adv-notefirst">挂接率 <b>' + (s.rate == null ? '—' : U.num(s.rate, 1) + '%') + '</b>' +
+      '　·　还有 <b>' + list.length + '</b> 笔流水没认到单据上' +
+      (one.left > 0 ? '，合计 ' + moneyFmt(one.left) : '') + '。</p>' +
+      (list.length
+        ? '<div class="preview-table cl-scroll"><table class="data compact"><thead><tr><th>日期</th><th>摘要</th><th>方向</th>' +
+          '<th class="num">金额</th><th class="num">已认</th><th class="num">未认</th><th></th></tr></thead><tbody>' +
+          rows + '</tbody></table></div>'
+        : '<p class="me-hint">这个月的流水都挂到单据上了 —— 收的每一笔都知道是哪张单收的，付的每一笔都知道付的是哪张单。</p>') +
+      '<p class="adv-note">' +
+      '<b>认领不新建记录，也不动现金。</b>它只是把「这笔钱」和「这张单」对上：认下来的金额会从应收/应付的未结余额里扣掉，' +
+      '和收款单冲销是同一件事，只是入口从「单据」换成了「真实的钱」。<br>' +
+      '<b>为什么值得做：</b>不挂的话，应收余额永远只能靠收款单冲，而收款单跟真实流水没关系 —— ' +
+      '于是「赚了多少」和「卡里多了多少」永远对不上，也说不出这钱到底是谁给的。<br>' +
+      '<b>对不上就别硬认。</b>候选单据里只有「流水里出现了对方名字」或「金额对得上」的才算推荐，其余只作参考。' +
+      '</p>';
+    var mask = modal({
+      eyebrow: '台账', title: '流水认领单据',
+      sub: U.mLabel(ST.month) + ' · 把真实的收付挂到具体的单上',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-claim]'), function (b) {
+      b.addEventListener('click', function () {
+        var fid = b.getAttribute('data-claim');
+        closeModal(mask);
+        setTimeout(function () { openClaimPick(fid); }, 40);
+      });
+    });
+    return mask;
+  }
+  function round2s(v) { return Math.round((+v || 0) * 100) / 100; }
+
+  function openClaimPick(flowId) {
+    var t = FB.claimTargets(flowId);
+    if (!t.ok) { toast(t.msg || '这笔流水找不到了', 'err'); return; }
+    var isPay = t.kind === 'payable';
+    var f = (FB.records('fund') || []).filter(function (x) { return x.id === flowId; })[0] || {};
+    var fc = FB.flowClaims(f);
+    var left = t.left;
+    var docWord = isPay ? '应付单' : '应收单';
+    var head = '<div class="cl-flow">' +
+      '<span class="cl-d">' + esc(t.flow.date || '') + '</span>' +
+      '<b>' + esc(t.flow.title || '') + '</b>' +
+      '<span class="cl-dir ' + (isPay ? 'out' : 'in') + '">' + (isPay ? '付出' : '收到') + '</span>' +
+      '<span class="cl-amt">' + moneyFmt(t.flow.amount) + '</span>' +
+      '</div>' +
+      '<p class="adv-notefirst">这笔流水还剩 <b>' + moneyFmt(left) + '</b> 没认领' +
+      (fc.list.length ? '（已认领 ' + fc.list.length + ' 笔，合计 ' + moneyFmt(fc.sum) + '）' : '') + '。</p>';
+
+    var claimRows = fc.list.map(function (c) {
+      var d = (FB.records(c.kind) || []).filter(function (x) { return x.id === c.id; })[0] || {};
+      return '<tr><td>' + esc(String(c.at || '').slice(0, 10)) + '</td>' +
+        '<td>' + esc(partyOfRec(d) || c.id) + '</td>' +
+        '<td class="num">' + moneyFmt(c.amount) + '</td>' +
+        '<td><button class="btn ghost sm" data-unclaim="' + esc(c.id) + '" data-kind="' + esc(c.kind) + '">撤销</button></td></tr>';
+    }).join('');
+
+    var cand = t.list.map(function (x, i) {
+      var def = Math.min(left, x.open);
+      return '<tr>' +
+        '<td>' + esc(x.party || '—') + '</td>' +
+        '<td>' + esc(x.date || '') + (x.dueDate ? '<span class="dim"> 到期 ' + esc(x.dueDate) + '</span>' : '') + '</td>' +
+        '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+        '<td class="num strong">' + moneyFmt(x.open) + '</td>' +
+        '<td class="dim">' + x.why.map(function (w) { return '<span class="cl-why">' + esc(w) + '</span>'; }).join('') + '</td>' +
+        '<td><input class="inp cl-amt-inp" id="cla_' + i + '" type="text" value="' + def + '"></td>' +
+        '<td><button class="btn sm" data-docclaim="' + esc(x.id) + '" data-inp="cla_' + i + '">认领</button></td>' +
+        '</tr>';
+    }).join('');
+
+    var weak = (t.weak || []).map(function (x) {
+      var def = Math.min(left, x.open);
+      return '<tr>' +
+        '<td>' + esc(x.party || '—') + '</td>' +
+        '<td>' + esc(x.date || '') + '</td>' +
+        '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+        '<td class="num">' + moneyFmt(x.open) + '<input type="hidden" id="claw_' + esc(x.id) + '" value="' + def + '"></td>' +
+        '<td><button class="btn ghost sm" data-docclaim="' + esc(x.id) + '" data-inp="claw_' + esc(x.id) + '">认领</button></td>' +
+        '</tr>';
+    }).join('');
+
+    var body = head +
+      (fc.list.length
+        ? '<div class="rpt-head mt"><h3>这笔流水已经认过的</h3><span>认错了点「撤销」，未结余额会还回去</span></div>' +
+          '<div class="preview-table"><table class="data compact"><thead><tr><th>认领时间</th><th>单据对方</th><th class="num">金额</th><th></th></tr></thead><tbody>' +
+          claimRows + '</tbody></table></div>'
+        : '') +
+      (t.list.length
+        ? '<div class="rpt-head mt"><h3>对得上的' + docWord + '</h3><span>按名字 / 金额匹配，越靠前越可信</span></div>' +
+          '<div class="preview-table cl-scroll"><table class="data compact"><thead><tr><th>对方</th><th>单据日期</th>' +
+          '<th class="num">单据金额</th><th class="num">未结</th><th>为什么推荐</th><th class="num">认领金额</th><th></th></tr></thead><tbody>' +
+          cand + '</tbody></table></div>'
+        : '<p class="me-hint">没有<b>明确</b>对得上的' + docWord + '（名字或金额对得上才算）。可能是这笔钱还没开单（预收/预付），也可能是单子还没录进来。' +
+          '另外，这笔流水的摘要里没有出现任何' + (isPay ? '供应商' : '客户') + '的名字 —— 记流水时把名字写进摘要有用，' +
+          '比如「收 ' + (isPay ? '某供应商' : '某客户') + ' 货款」，系统就能自动认出是哪张单。</p>') +
+      (weak
+        ? '<div class="rpt-head mt"><h3>本月还没结的其他' + docWord + '（仅供参考）</h3><span>没有明确证据，认之前自己核一下</span></div>' +
+          '<div class="preview-table cl-scroll"><table class="data compact"><thead><tr><th>对方</th><th>单据日期</th>' +
+          '<th class="num">单据金额</th><th class="num">未结</th><th></th></tr></thead><tbody>' + weak + '</tbody></table></div>'
+        : '') +
+      '<p class="adv-note">认领金额默认取「流水剩余」和「单据未结」里小的那个，可以改小做部分认领。' +
+      '认完这笔流水还有剩余，可以接着认到别的单上。<br>' +
+      '整笔撤销用 Ctrl+Z（认领是一次两边同时改的操作，撤销也会两边一起退）。</p>';
+
+    var mask = modal({
+      eyebrow: '认领', title: '这笔钱认到哪张单上',
+      sub: isPay ? '付款流水 → 应付单' : '收款流水 → 应收单',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-docclaim]'), function (b) {
+      b.addEventListener('click', function () {
+        var docId = b.getAttribute('data-docclaim');
+        var inp = document.getElementById(b.getAttribute('data-inp'));
+        var amt = inp ? numInput(inp.value) : null;
+        if (amt != null && !isFinite(amt)) amt = null;
+        var r = FB.claimFlow(flowId, t.kind, docId, amt == null ? null : amt);
+        if (!r.ok) { toast(r.msg || '认领失败', 'err'); return; }
+        toast('已认领 ' + moneyFmt(r.take) + (r.left > 0.005 ? '，这笔流水还剩 ' + moneyFmt(r.left) : '，这笔流水认完了'), 'ok');
+        closeModal(mask);
+        setTimeout(function () { openClaimPick(flowId); }, 40);
+      });
+    });
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-unclaim]'), function (b) {
+      b.addEventListener('click', function () {
+        if (!window.confirm('撤销这次认领？单据的未结余额会还回去。')) return;
+        var r = FB.unclaimFlow(flowId, b.getAttribute('data-kind'), b.getAttribute('data-unclaim'));
+        if (!r.ok) { toast(r.msg || '撤销失败', 'err'); return; }
+        toast('已撤销认领 ' + moneyFmt(r.take), 'ok');
+        closeModal(mask);
+        setTimeout(function () { openClaimPick(flowId); }, 40);
+      });
+    });
+    return mask;
+  }
+  function partyOfRec(r) { return FB.partyOf(r) || ''; }
 
   /* ---------------- 模态框 ---------------- */
   var modalStack = [];
@@ -4704,6 +4872,25 @@
           '<tbody>' + tw + '</tbody></table></div>' +
           '<div class="rpt-head mt"><h3>为什么赚的和多的不是同一个数</h3><span>四条线索，每条都能单独核对</span></div>' +
           '<ul class="money-leads">' + ld + '</ul>' +
+          (function () {
+            // v45：把「钱」和「单」对上 —— 还没挂到单据上的收付在这里能看到并直接认领
+            var uc = cr.unclaimed || { inLeft: 0, outLeft: 0, count: 0, list: [] };
+            var urows = (uc.list || []).slice(0, 6).map(function (x) {
+              return '<tr><td>' + esc(x.date || '') + '</td><td>' + esc(x.title || '') + '</td>' +
+                '<td class="' + (x.dir === 'out' ? 'cl-out' : 'cl-in') + '">' + (x.dir === 'out' ? '付出' : '收到') + '</td>' +
+                '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+                '<td class="num strong">' + moneyFmt(x.left) + '</td>' +
+                '<td><button class="btn ghost sm" data-act="claims">去认领</button></td></tr>';
+            }).join('');
+            return '<div class="rpt-head mt"><h3>还没挂到单据上的收付</h3>' +
+              '<span>收 ' + moneyFmt(uc.inLeft) + ' · 付 ' + moneyFmt(uc.outLeft) + ' · ' + (uc.count || 0) + ' 笔没对上单</span></div>' +
+              ((uc.count || 0)
+                ? '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr><th>日期</th><th>摘要</th><th>方向</th>' +
+                  '<th class="num">金额</th><th class="num">还没认</th><th></th></tr></thead><tbody>' + urows + '</tbody></table></div>'
+                : '<p class="rpt-note-s">这个月的收付都能对上单据了。</p>') +
+              '<div class="rpt-note-s">这一节是把「钱」和「单」缝起来的地方：认领一笔流水，就是告诉系统这笔钱收的是哪张单、付的是哪张单。' +
+              '认完以后应收应付余额直接减、不会再挂一遍，勾稽也会跟着对上。</div>';
+          })() +
           '<div class="rpt-note">' +
           '<b>这张表在看什么</b>：同一段时间，账面上「赚了多少」和卡里「多了多少」通常不是同一个数。' +
           '原因是记账按「该收该付」（开了单就算收入、收到票就算成本），而现金按「实在收到、实在付出」走。' +
@@ -8622,6 +8809,7 @@
       case 'writeoff': openWriteOff(ST.mod, t.getAttribute('data-id')); break;
       case 'advance': openAdvance(); break;
       case 'prepaid': openPrepaid(); break;
+      case 'claims': openClaims(ST.mod === 'payable' ? 'out' : (ST.mod === 'receivable' ? 'in' : '')); break;
       case 'shareholder': openShareholder(); break;
       case 'selAllFiltered': selAllFiltered(); break;
       case 'dup': duplicateSaved(t.getAttribute('data-id')); break;

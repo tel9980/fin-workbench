@@ -59,7 +59,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 44);
+eq('版本号', FB.version, 45);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -762,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 44', FB.db.version, 44);
+  eq('迁移后数据版本 = 45', FB.db.version, 45);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1616,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 44', FB.db.version, 44);
+  eq('迁移后版本 = 45', FB.db.version, 45);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1986,7 +1986,7 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   FB.importData(bk);
   ok('老库迁移后有 ownerSnaps', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
   eq('老库迁移后 ownerSnaps 为空', Object.keys(FB.db.ownerSnaps).length, 0);
-  eq('迁移后版本 = 44', FB.db.version, 44);
+  eq('迁移后版本 = 45', FB.db.version, 45);
 
   // 关账自动留痕（独立账套；关账后不能再补单，所以放最后）
   FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 关账留痕' });
@@ -2069,7 +2069,7 @@ group('v37 · 预算调整留痕 + 两个月快照并排比');
   var bk = FB.exportData();
   bk.data.version = 36;
   FB.importData(bk);
-  eq('老库迁移后版本 44', FB.db.version, 44);
+  eq('老库迁移后版本 45', FB.db.version, 45);
   eq('老库迁移后调整记录还在', FB.budgetVersions('').count, 1);
 
   // 撤销：update 类型整体回写 before，调整记录一起退回
@@ -2250,7 +2250,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
     localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw }));
   } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 44', FB.db.version, 44);
+  eq('老库迁移后版本 45', FB.db.version, 45);
   ok('迁移补了 ownerSnaps 对象', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
 
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
@@ -2309,7 +2309,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   delete raw2.ownerHeads;
   try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw2 })); } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 44', FB.db.version, 44);
+  eq('老库迁移后版本 45', FB.db.version, 45);
   ok('迁移补了 ownerHeads 对象', !!FB.db.ownerHeads && typeof FB.db.ownerHeads === 'object');
 })();
 
@@ -2395,7 +2395,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   raw3.version = 39;
   try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw3 })); } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 44', FB.db.version, 44);
+  eq('老库迁移后版本 45', FB.db.version, 45);
 })();
 
 group('v41 · 部门档案（近义部门合并 + 负责人跟随）');
@@ -2475,7 +2475,7 @@ eq('reload 后负责人还在', FB.ownerHead('产品中心'), '李四');
 var raw41 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw41.version = 41;
 try { FB.importData({ app: '财务工作台', version: 41, data: raw41 }); } catch (e) { }
-eq('老库迁移后版本 44（部门档案）', FB.db.version, 44);
+eq('老库迁移后版本 45（部门档案）', FB.db.version, 45);
 eq('迁移后部门档案仍可读', FB.ownerBook().length, 1);
 
 
@@ -2555,7 +2555,7 @@ var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 41;
 delete raw42.partyTags;
 try { FB.importData({ app: '财务工作台', version: 41, data: raw42 }); } catch (e) { }
-eq('老库迁移后版本 44', FB.db.version, 44);
+eq('老库迁移后版本 45', FB.db.version, 45);
 ok('老库迁移补 partyTags 空对象', FB.db.partyTags && typeof FB.db.partyTags === 'object' && Object.keys(FB.db.partyTags).length === 0);
 var tl42b = FB.todayLine('2026-03');
 ok('迁移后 todayLine 仍可用', typeof tl42b.arOverdue === 'number');
@@ -2564,7 +2564,7 @@ var raw30 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw30.version = 30;
 delete raw30.materials; delete raw30.ownerHeads; delete raw30.partyTags; delete raw30.ownerSnaps;
 try { FB.importData({ app: '财务工作台', version: 30, data: raw30 }); } catch (e) { }
-eq('v30 老库一路迁到 44', FB.db.version, 44);
+eq('v30 老库一路迁到 45', FB.db.version, 45);
 ok('v30 老库迁移补 materials 空数组', Array.isArray(FB.db.materials));
 ok('v30 老库迁移补 ownerHeads 空对象', FB.db.ownerHeads && typeof FB.db.ownerHeads === 'object');
 ok('v30 老库迁移补 partyTags 空对象', FB.db.partyTags && typeof FB.db.partyTags === 'object');
@@ -2716,7 +2716,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 44);
+eq('版本号', FB.version, 45);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -2726,7 +2726,7 @@ raw42.records.receivable = (raw42.records.receivable || []).map(function (r) {
   var c = Object.assign({}, r); delete c.writeOffLog; delete c.writtenOff; return c;
 });
 try { FB.importData({ app: '财务工作台', version: 42, data: raw42 }); } catch (e) { }
-eq('老库 42 迁到 44', FB.db.version, 44);
+eq('老库 42 迁到 45', FB.db.version, 45);
 ok('老库没核销字段也不报错', typeof FB.writeOffBook('receivable', '') === 'object');
 eq('老库 amortMonths 缺省当一次性', FB.amortOf({ amount: 100 }), 1);
 
@@ -2798,6 +2798,140 @@ eq('空账套差额 0', cr44b.gap, 0);
 ok('空账套也有四条线索', cr44b.leads.length === 4);
 
 
+
+// ============================================================
+group('v45 · 流水认领单据（流水 ↔ 应收应付对得上）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v45 认领账套' });
+FB.setSettings({ bookName: 'v45 认领账套' });
+var op45 = FB.opening();
+op45.cash = 300000;
+FB.addRecord('receivable', { date: '2026-03-05', title: '甲客户 / 货款', customer: '甲客户', amount: 80000, dueDate: '2026-03-25', status: '处理中' });
+var rc45a = FB.records('receivable').filter(function (r) { return r.customer === '甲客户'; })[0];
+eq('手录应收补上了未结余额（v43 修的 bug）', rc45a.openAmt, 80000);
+var fl45 = FB.addRecord('fund', { date: '2026-03-08', title: '甲客户 回款', direction: '流入', amount: 50000, status: '已完成' });
+var f45 = FB.records('fund').filter(function (f) { return f.id === fl45.id; })[0];
+eq('新流水还没认领', FB.flowClaims(f45).sum, 0);
+eq('方向判定：流入', FB.flowDirOf(f45), 'in');
+var t45 = FB.claimTargets(fl45.id);
+ok('候选里挑出了甲客户那张单', t45.list.some(function (x) { return x.id === rc45a.id; }), t45.list.length);
+ok('推荐理由里带「流水里出现了客户名」', t45.list.filter(function (x) { return x.id === rc45a.id; })[0].why.join().indexOf('甲客户') >= 0);
+eq('候选方向 = 应收', t45.kind, 'receivable');
+eq('剩余可认 = 50000', t45.left, 50000);
+// 认领
+var r45a = FB.claimFlow(fl45.id, 'receivable', rc45a.id, null);
+ok('认领成功', r45a.ok === true, r45a.msg);
+eq('认领金额取流水剩余与单据未结的较小值', r45a.take, 50000);
+var rc45b = FB.records('receivable').filter(function (r) { return r.id === rc45a.id; })[0];
+eq('单据未结余额扣掉认领额', rc45b.openAmt, 30000);
+eq('单据还没结清，状态不变', rc45b.status, '处理中');
+ok('settledBy 追加了带 fund 的条目', (rc45b.settledBy || []).some(function (x) { return x.fund === fl45.id; }), JSON.stringify(rc45b.settledBy));
+var f45b = FB.records('fund').filter(function (f) { return f.id === fl45.id; })[0];
+eq('流水侧记了认领明细', FB.flowClaims(f45b).sum, 50000);
+eq('流水认完了', FB.flowClaims(f45b).left, 0);
+// 二次认领应拒绝
+var r45b = FB.claimFlow(fl45.id, 'receivable', rc45a.id, null);
+ok('流水认完后不能再认', r45b.ok === false, r45b.msg);
+// 撤销（Ctrl+Z 走的是自定义 claim 分支，两边一起退）
+FB.undo();
+var rc45c = FB.records('receivable').filter(function (r) { return r.id === rc45a.id; })[0];
+eq('撤销后未结余额还原', rc45c.openAmt, 80000);
+eq('撤销后 settledBy 里的 fund 条目被清掉', (rc45c.settledBy || []).filter(function (x) { return x.fund === fl45.id; }).length, 0);
+var f45c = FB.records('fund').filter(function (f) { return f.id === fl45.id; })[0];
+eq('撤销后流水认领明细也清空', FB.flowClaims(f45c).sum, 0);
+// 重做认领：部分认领 + 结清
+var r45c = FB.claimFlow(fl45.id, 'receivable', rc45a.id, 20000);
+eq('可以改小做部分认领', r45c.take, 20000);
+var rc45d = FB.records('receivable').filter(function (r) { return r.id === rc45a.id; })[0];
+eq('部分认领后未结 60000', rc45d.openAmt, 60000);
+var r45d = FB.claimFlow(fl45.id, 'receivable', rc45a.id, null);
+eq('同一笔流水可以接着认同一张单', r45d.take, 30000);
+var rc45e = FB.records('receivable').filter(function (r) { return r.id === rc45a.id; })[0];
+eq('两次认领合计后未结 30000', rc45e.openAmt, 30000);
+// 认领结清：新造一笔正好够的流水
+var fl45b = FB.addRecord('fund', { date: '2026-03-20', title: '甲客户 尾款', direction: '流入', amount: 30000, status: '已完成' });
+var r45e = FB.claimFlow(fl45b.id, 'receivable', rc45a.id, null);
+eq('尾款把单据认结清', r45e.take, 30000);
+var rc45f = FB.records('receivable').filter(function (r) { return r.id === rc45a.id; })[0];
+eq('结清后未结归零', rc45f.openAmt, 0);
+eq('结清后状态变已完成', rc45f.status, '已完成');
+// 撤销部分认领（unclaimFlow）
+var u45 = FB.unclaimFlow(fl45b.id, 'receivable', rc45a.id);
+ok('撤销认领成功', u45.ok === true, u45.msg);
+var rc45g = FB.records('receivable').filter(function (r) { return r.id === rc45a.id; })[0];
+eq('撤销认领后未结回到 30000', rc45g.openAmt, 30000);
+eq('撤销认领后状态回处理中', rc45g.status, '处理中');
+FB.undo();
+var rc45h = FB.records('receivable').filter(function (r) { return r.id === rc45a.id; })[0];
+eq('Ctrl+Z 能把撤销认领再认回来', rc45h.openAmt, 0);
+// 方向限制
+var r45f = FB.claimFlow(fl45b.id, 'payable', rc45a.id, null);
+ok('收款流水不能认到应付单', r45f.ok === false, r45f.msg);
+// 应付侧对称
+FB.addRecord('payable', { date: '2026-03-06', title: '乙供应商 / 原料', supplier: '乙供应商', amount: 40000, dueDate: '2026-03-30', status: '处理中' });
+var py45 = FB.records('payable').filter(function (r) { return r.supplier === '乙供应商'; })[0];
+var fo45 = FB.addRecord('fund', { date: '2026-03-09', title: '乙供应商 付款', direction: '流出', amount: 15000, status: '已完成' });
+var fo45r = FB.records('fund').filter(function (f) { return f.id === fo45.id; })[0];
+eq('方向判定：流出', FB.flowDirOf(fo45r), 'out');
+var r45g = FB.claimFlow(fo45.id, 'payable', py45.id, null);
+ok('付款流水认到应付单', r45g.ok === true, r45g.msg);
+var py45b = FB.records('payable').filter(function (r) { return r.id === py45.id; })[0];
+eq('应付未结扣掉 15000', py45b.openAmt, 25000);
+eq('应付累计已付 +15000', py45b.paid, 15000);
+// 认领后勾稽第 15 项（收款单冲销 + 流水认领 ↔ 应收已冲销）必须仍然过
+var rcchk45 = FB.reconcile('2026-03');
+var it15 = rcchk45.items.filter(function (i) { return i.no === '15'; })[0];
+ok('勾稽第 15 项认领后仍然对得上', it15.ok === true, it15.expect + ' vs ' + it15.actual);
+ok('应收余额 ↔ 未结清应收单合计 仍然对得上', rcchk45.items.filter(function (i) { return i.no === '1'; })[0].ok === true,
+  JSON.stringify(rcchk45.items.filter(function (i) { return i.no === '1'; })[0]));
+// 月份归属：认领不改流水/单据的月份
+eq('流水月份不变', String(FB.records('fund').filter(function (f) { return f.id === fl45.id; })[0].date).slice(0, 7), '2026-03');
+eq('单据月份不变', String(FB.records('receivable').filter(function (r) { return r.id === rc45a.id; })[0].date).slice(0, 7), '2026-03');
+// claimSummary
+var cs45 = FB.claimSummary('2026-03');
+ok('本月流入合计 = 50000 + 30000', cs45.inAll === 80000, cs45.inAll);
+ok('本月流出合计 = 15000', cs45.outAll === 15000, cs45.outAll);
+ok('已认领额 = 80000 + 15000', cs45.inClaimed + cs45.outClaimed === 95000, cs45.inClaimed + '/' + cs45.outClaimed);
+ok('没有没认的流水了', cs45.count === 0, cs45.count);
+ok('挂接率 100%', cs45.rate === 100, cs45.rate);
+// 未认领清单
+var fl45c = FB.addRecord('fund', { date: '2026-03-28', title: '丙客户 回款', direction: '流入', amount: 12000, status: '已完成' });
+var un45 = FB.unclaimedFlows('2026-03', 'in');
+eq('未认领清单里有新流水', un45.length, 1);
+eq('未认领金额', un45[0].left, 12000);
+eq('收/付分开过滤：付款侧已认完', FB.unclaimedFlows('2026-03', 'out').length, 0);
+// cashReality 里的 unclaimed 段
+var cr45 = FB.cashReality('2026-03');
+ok('钱在哪带了「还没挂到单据」的段', !!cr45.unclaimed && typeof cr45.unclaimed.count === 'number');
+eq('里面的未认领笔数', cr45.unclaimed.count, 1);
+eq('里面的未认领收额', cr45.unclaimed.inLeft, 12000);
+// 认领不会凭空造记录
+FB.addRecord('receivable', { date: '2026-03-10', title: '丁客户 / 货款', customer: '丁客户', amount: 20000, dueDate: '2026-04-10', status: '处理中' });
+var rc45i = FB.records('receivable').filter(function (r) { return r.customer === '丁客户'; })[0];
+var cnt45before = FB.records('receivable').length + FB.records('fund').length;
+FB.claimFlow(fl45c.id, 'receivable', rc45i.id, 5000);
+eq('认领不新建任何记录', FB.records('receivable').length + FB.records('fund').length, cnt45before);
+var rc45j = FB.records('receivable').filter(function (r) { return r.id === rc45i.id; })[0];
+eq('部分认领 5000 后未结 15000', rc45j.openAmt, 15000);
+// 关账后不能认领
+FB.closeMonth('2026-03');
+var r45h = FB.claimFlow(fl45c.id, 'receivable', rc45i.id, 1000);
+ok('关账月份不让认领', r45h.ok === false, r45h.msg);
+FB.reopenMonth('2026-03');
+// 老库迁移：44 的库打开后版本升到 45，流水记录不会被改写
+var bk45 = FB.exportData();
+bk45.data.version = 44;
+(FB.records('fund') || []).forEach(function (f) { delete f.claims; });
+FB.importData(bk45);
+eq('老库 44 迁到 45', FB.db.version, 45);
+ok('老库流水没有被塞进空的 claims 数组', (FB.records('fund') || []).every(function (f) { return f.claims === undefined; }));
+// 空账套不炸
+FB.initBook({ mode: 'blank', start: '2026-06', name: 'v45 空账套' });
+var cs45b = FB.claimSummary('2026-06');
+eq('空账套流入 0', cs45b.inAll, 0);
+eq('空账套挂接率 null', cs45b.rate, null);
+var cr45b = FB.cashReality('2026-06');
+eq('空账套未认领 0 笔', cr45b.unclaimed.count, 0);
+ok('空账套也能取未认领清单', Array.isArray(FB.unclaimedFlows('2026-06', 'in')));
 
 
 console.log('\n' + '='.repeat(46));

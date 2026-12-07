@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 44', await page.evaluate(() => window.FB && FB.version >= 43));
+    ok('版本号 45', await page.evaluate(() => window.FB && FB.version >= 44));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -2161,9 +2161,149 @@ function loadPlaywright() {
     ver: window.FB.version,
     hasFn: typeof window.FB.cashReality === 'function'
   }));
-  ok('v44 版本号 44', v44c.ver === 44, String(v44c.ver));
+  ok('v44 版本号（随主版本走）', v44c.ver >= 44, String(v44c.ver));
   ok('v44 cashReality 已导出', v44c.hasFn);
   ok('v44 弹窗关掉了', v44c.modal === 0, String(v44c.modal));
+
+  // ---- 19i. v45 流水认领单据 ----
+  console.log('\n— 19i. v45 流水认领单据');
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(300);
+  const v45a = await page.evaluate(() => {
+    window.FB.initBook({ mode: 'blank', start: '2026-03', name: 'e2e v45' });
+    window.FB.setSettings({ bookName: 'e2e v45' });
+    const op = window.FB.opening();
+    op.cash = 300000;
+    window.FB.addRecord('receivable', { date: '2026-03-05', title: '甲客户 / 货款', customer: '甲客户', amount: 80000, dueDate: '2026-03-25', status: '处理中' });
+    const fl = window.FB.addRecord('fund', { date: '2026-03-08', title: '甲客户 回款', direction: '流入', amount: 50000, status: '已完成' });
+    window.FBApp.state.month = '2026-03';
+    window.FBApp.go('receivable');
+    const un = window.FB.unclaimedFlows('2026-03', 'in');
+    return { ver: window.FB.version, hasFn: typeof window.FB.claimFlow === 'function', unCount: un.length, unLeft: un[0] ? un[0].left : 0, flowId: fl.id };
+  });
+  ok('v45 版本号 45', v45a.ver === 45, String(v45a.ver));
+  ok('v45 认领函数已导出', v45a.hasFn);
+  ok('v45 未认领清单有这笔收款', v45a.unCount === 1, String(v45a.unCount));
+  ok('v45 未认领金额 50000', v45a.unLeft === 50000, String(v45a.unLeft));
+
+  await page.click('[data-act="claims"]');
+  await page.waitForTimeout(500);
+  const v45b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return {
+      modal: document.querySelectorAll('.modal').length,
+      title: mk ? mk.querySelector('.modal-title, h3, .eyebrow').textContent.trim() : '',
+      rows: mk ? mk.querySelectorAll('tbody tr').length : 0,
+      hasClaimBtn: mk ? mk.querySelectorAll('[data-claim]').length : 0,
+      note: mk ? (mk.querySelector('.adv-note') || { textContent: '' }).textContent : ''
+    };
+  });
+  ok('v45 认领弹窗打开了', v45b.modal >= 1, String(v45b.modal));
+  ok('v45 弹窗里有一行流水', v45b.rows >= 1, String(v45b.rows));
+  ok('v45 有「认领」按钮', v45b.hasClaimBtn === 1, String(v45b.hasClaimBtn));
+  ok('v45 弹窗说明不新建记录不动现金', v45b.note.indexOf('认领不新建记录') >= 0, v45b.note.slice(0, 40));
+
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    mk.querySelector('[data-claim]').click();
+  });
+  await page.waitForTimeout(500);
+  const v45c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const rows = [...mk.querySelectorAll('tbody tr')].map((tr) => tr.textContent.replace(/\s+/g, ' ').trim());
+    return {
+      modal: document.querySelectorAll('.modal').length,
+      title: (mk.querySelector('.modal-title') || { textContent: '' }).textContent.trim(),
+      rows: rows,
+      docBtns: mk.querySelectorAll('[data-docclaim]').length,
+      flowAmt: (mk.querySelector('.cl-amt') || { textContent: '' }).textContent.trim()
+    };
+  });
+  ok('v45 认领候选弹窗打开', v45c.modal >= 1, String(v45c.modal));
+  ok('v45 候选里有甲客户那张单', v45c.rows.join('|').indexOf('甲客户') >= 0, v45c.rows.join('|').slice(0, 80));
+  ok('v45 有认领按钮', v45c.docBtns >= 1, String(v45c.docBtns));
+  ok('v45 弹窗顶部显示流水金额', /50,000/.test(v45c.flowAmt), v45c.flowAmt);
+
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    mk.querySelector('[data-docclaim]').click();
+  });
+  await page.waitForTimeout(700);
+  const v45d = await page.evaluate(() => {
+    const rc = (window.FB.records('receivable') || []).filter((r) => r.customer === '甲客户')[0];
+    const f = (window.FB.records('fund') || [])[0];
+    const fc = window.FB.flowClaims(f);
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const body = mk ? mk.textContent : '';
+    return {
+      open: rc ? rc.openAmt : -1,
+      covered: (rc && rc.settledBy ? rc.settledBy.filter((x) => x.fund).length : 0),
+      claimed: fc.sum, left: fc.left,
+      reopened: body.indexOf('这笔流水已经认过的') >= 0,
+      modal: document.querySelectorAll('.modal').length,
+      cs: window.FB.claimSummary('2026-03')
+    };
+  });
+  ok('v45 认领后未结 30000', v45d.open === 30000, String(v45d.open));
+  ok('v45 单据记了一笔 fund 冲销', v45d.covered === 1, String(v45d.covered));
+  ok('v45 流水侧已认 50000', v45d.claimed === 50000, String(v45d.claimed));
+  ok('v45 流水认完了（剩余 0）', v45d.left === 0, String(v45d.left));
+  ok('v45 弹窗重开后显示已认领', v45d.reopened, String(v45d.reopened));
+  ok('v45 挂接率 100%', v45d.cs.rate === 100, String(v45d.cs.rate));
+
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const btn = mk.querySelector('[data-close]');
+    if (btn) btn.click();
+  });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    window.FBApp.go('overview');
+  });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    document.querySelector('[data-act="reports"]').click();
+  });
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.dataset.tab === 'money')[0];
+    if (t) t.click();
+  });
+  await page.waitForTimeout(600);
+  const v45e = await page.evaluate(() => {
+    const pn = document.querySelector('#rptPane');
+    const txt = pn.textContent;
+    const cr = window.FB.cashReality('2026-03');
+    return {
+      hasSec: txt.indexOf('还没挂到单据上的收付') >= 0,
+      ucCount: cr.unclaimed ? cr.unclaimed.count : -1,
+      noBal: (pn.querySelector('.rpt-note') || { textContent: '' }).textContent
+    };
+  });
+  ok('v45 钱在哪有「还没挂到单据」一节', v45e.hasSec);
+  ok('v45 认领后未认笔数归零', v45e.ucCount === 0, String(v45e.ucCount));
+
+  // 撤销认领（Ctrl+Z）两边一起退
+  const v45f = await page.evaluate(() => {
+    window.FB.undo();
+    const rc = (window.FB.records('receivable') || []).filter((r) => r.customer === '甲客户')[0];
+    const f = (window.FB.records('fund') || [])[0];
+    return { open: rc.openAmt, claimed: window.FB.flowClaims(f).sum };
+  });
+  ok('v45 Ctrl+Z 把单据未结退回来', v45f.open === 80000, String(v45f.open));
+  ok('v45 Ctrl+Z 把流水认领也退掉', v45f.claimed === 0, String(v45f.claimed));
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v45g = await page.evaluate(() => ({
+    modal: document.querySelectorAll('.modal').length,
+    hasCalc: typeof window.FB.claimTargets === 'function'
+  }));
+  ok('v45 弹窗都关掉了', v45g.modal === 0, String(v45g.modal));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 44', /VERSION\s*=\s*44\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 45', /VERSION\s*=\s*45\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -465,6 +465,27 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v44 · 四条线索样式', /\.money-leads\{/.test(html) && /\.rpt-note-s\{/.test(html));
   ok('v44 · 迁移块存在', /if \(from < 44\)/.test(html));
   ok('v44 · 迁移块在 43 之后', html.indexOf('if (from < 43)') < html.indexOf('if (from < 44)'));
+
+  /* ---------- v45：流水认领单据 ---------- */
+  ok('v45 · 认领函数', /function claimFlow\(fundId, docKind, docId, amount\)/.test(html) && /function unclaimFlow\(fundId, docKind, docId\)/.test(html));
+  ok('v45 · 候选与未认清单', /function claimTargets\(fundId\)/.test(html) && /function unclaimedFlows\(month, dir\)/.test(html));
+  ok('v45 · 挂接汇总', /function claimSummary\(month\)/.test(html) && /inClaimed/.test(html));
+  ok('v45 · 方向判定', /function flowDirOf\(r\)/.test(html) && /流入\|收入\|收款/.test(html));
+  ok('v45 · 认领写 settledBy 带 fund 字段', /\{ fund: f\.id, at:/.test(html));
+  ok('v45 · 认领扣未结余额并结清改状态', /rec\.openAmt = round2\(open - take\)/.test(html) && /rec\.openAmt <= 0\.005/.test(html));
+  ok('v45 · 应付侧同步累计已付', /rec\.paid = round2\(\(\+rec\.paid \|\| 0\) \+ take\)/.test(html));
+  ok('v45 · 撤销认领独立实现（不复用 revertSettlement）', !/claimFlow[\s\S]{0,1200}revertSettlement/.test(html));
+  ok('v45 · 认领用双向撤销类型', /type: 'claim'/.test(html) && /type: 'unclaim'/.test(html) && /e\.type === 'claim' \|\| e\.type === 'unclaim'/.test(html));
+  ok('v45 · 撤销后重算全部序列', /e\.type === 'claim' \|\| e\.type === 'unclaim'\) rebuildAllSeries\(\)/.test(html));
+  ok('v45 · 勾稽第 15 项含流水认领', /收款单冲销 \+ 流水认领/.test(html) && /sumFundClaim/.test(html));
+  ok('v45 · 钱在哪带未认领段', /unclaimed: claimSummary\(month\)/.test(html));
+  ok('v45 · 认领入口按钮', /data-act="claims"/.test(html) && /case 'claims': openClaims\(/.test(html));
+  ok('v45 · 认领弹窗', /function openClaims\(dir\)/.test(html) && /function openClaimPick\(flowId\)/.test(html));
+  ok('v45 · 认领弹窗说明不新建记录', /认领不新建记录，也不动现金/.test(html));
+  ok('v45 · 钱在哪页未挂到单据区', /还没挂到单据上的收付/.test(html));
+  ok('v45 · 认领样式', /\.cl-flow\{/.test(html) && /\.cl-why\{/.test(html));
+  ok('v45 · 迁移块存在', /if \(from < 45\)/.test(html));
+  ok('v45 · 迁移块在 44 之后', html.indexOf('if (from < 44)') < html.indexOf('if (from < 45)'));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

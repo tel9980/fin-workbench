@@ -2191,3 +2191,25 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
 .money-leads li b{color:var(--ink-1);font-weight:600}
 .money-leads li .dim{color:var(--ink-3)}
 .rpt-note-s{margin:6px 0 0;padding:7px 10px;background:rgba(201,162,39,.10);border-left:2px solid #C9A227;border-radius:5px;font-size:12px;line-height:1.75;color:var(--ink-2)}
+
+/* ---------- v45：流水认领单据 ---------- */
+.cl-flow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;
+  background:linear-gradient(96deg,rgba(15,107,79,.10),rgba(15,107,79,.04));border:1px solid rgba(15,107,79,.18)}
+.cl-flow .cl-d{font-size:12px;color:#5b6b78}
+.cl-flow b{font-size:14px}
+.cl-flow .cl-amt{margin-left:auto;font-size:18px;font-weight:700;color:#0F6B4F}
+.cl-dir{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid transparent}
+.cl-dir.in{background:rgba(15,107,79,.12);color:#0F6B4F;border-color:rgba(15,107,79,.25)}
+.cl-dir.out{background:rgba(192,57,43,.10);color:#C0392B;border-color:rgba(192,57,43,.22)}
+.cl-in{color:#0F6B4F}
+.cl-out{color:#C0392B}
+.cl-why{display:inline-block;font-size:11px;padding:1px 6px;margin:1px 4px 1px 0;border-radius:999px;
+  background:rgba(31,56,100,.08);color:#2c4a75}
+.cl-scroll{max-height:46vh;overflow:auto}
+.cl-amt-inp{width:104px;text-align:right}
+.adv-notefirst{margin:10px 0 6px;font-size:13px;color:#3f5567}
+@media (max-width:760px){
+  .cl-flow .cl-amt{margin-left:0}
+  .cl-scroll{max-height:42vh}
+  .cl-amt-inp{width:88px}
+}
