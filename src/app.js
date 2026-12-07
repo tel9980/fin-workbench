@@ -5167,9 +5167,10 @@
         '<div><span>实际成本</span><b>' + moneyFmt(d.amount) + '</b></div>' +
         '<div><span>标准成本</span><b>' + (d.standard ? moneyFmt(d.standard) : '未设标准') + '</b></div>' +
         '<div><span>差异合计</span><b class="' + cls(d.variance) + '">' + (d.standard ? sgn(d.variance) : '—') + '</b></div></div>' +
-        (canSplit ? '<div class="rpt-cash rpt-cash-3 drill-split"><div><span>其中：价格差异</span><b class="' + cls(d.priceVar) + '">' + sgn(d.priceVar) + '</b></div>' +
-          '<div><span>其中：用量差异</span><b class="' + cls(d.qtyVar) + '">' + sgn(d.qtyVar) + '</b></div>' +
-          '<div><span>还差多少没拆</span><b>' + moneyFmt((d.variance || 0) - (d.priceVar || 0) - (d.qtyVar || 0)) + '</b></div></div>' : '') +
+        '<div class="rpt-cash rpt-cash-3 drill-split">' +
+        '<div><span>其中：价格差异</span><b class="' + cls(d.priceVar) + '">' + (canSplit ? sgn(d.priceVar) : '—') + '</b></div>' +
+        '<div><span>其中：用量差异</span><b class="' + cls(d.qtyVar) + '">' + (canSplit ? sgn(d.qtyVar) : '—') + '</b></div>' +
+        '<div><span>还差多少没拆</span><b>' + moneyFmt((d.variance || 0) - (d.priceVar || 0) - (d.qtyVar || 0)) + '</b></div></div>' +
         '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr>' +
         '<th>日期</th><th>事项</th><th class="num">实际金额</th><th class="num">实际用量</th><th class="num">标准金额</th>' +
         '<th class="num">差异</th><th class="num">价格差异</th><th class="num">用量差异</th><th>拆分口径</th>' +
@@ -5177,6 +5178,7 @@
         '<div class="rpt-note">' +
         '<b>价格差异</b> =（实际单价 − 标准单价）× 实际用量，看采购价买贵了还是买便宜了。' +
         '<br><b>用量差异</b> =（实际用量 − 标准用量）× 标准单价，看料工费花多了还是少了。' +
+        (canSplit ? '' : '<br><b>这批记录都只填了「单位标准成本」，没有标准单价/标准用量，所以拆不出价格与用量</b>——去「字段配置」把这两个字段打开并填写，就能拆细。') +
         '<br>两项相加不等于整条差异时，剩下的那部分来自「只填了单位标准成本、没填标准单价/标准用量」的记录——这种记录只能整体比，硬拆会得出假数，所以标成「合成标准」不拆。' +
         (d.noStd ? '<br><b>另有 ' + d.noStd + ' 条记录没设任何标准</b>，只显示实际，不参与差异。' : '') +
         '</div>',
