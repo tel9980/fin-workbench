@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 30;                  // v29：标准成本 vs 实际对比（材料/人工/制造费用三段差异）；新增字段全部可选，旧库无损升级
+  var VERSION = 31;                  // v31：物料标准表（物料名→标准单价/标准用量），录成本时自动带出；纯新增集合，旧库无损升级
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -832,6 +832,7 @@ window.FB = (function () {
       // —— v3 新增 ——
       audit: [],                       // 审计日志（最近 500 条）
       templates: [],                   // 常用单据模板 [{id,k,name,fields}]
+      materials: [],                   // v31 物料标准表 [{id,name,unit,stdPrice,stdQty}]
       wizard: {},                      // 月结向导打勾状态 { '2026-08': { bank: true } }
       yearClose: {},                   // 年末结转记录 { '2025': {at, netProfit, retainedBefore, retainedAfter} }
       undoStack: [],                   // 撤销栈（最近 8 步，随数据落盘）
@@ -1601,6 +1602,7 @@ window.FB = (function () {
     if (from < 4) {
       // v3→v4：新增常用单据模板与月结向导勾选状态
       if (!Array.isArray(d.templates)) d.templates = [];
+    if (!Array.isArray(d.materials)) d.materials = [];
       if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
       d.version = 4;
     }
@@ -1739,6 +1741,12 @@ window.FB = (function () {
       /* v30：成本记录新增 stdPrice（标准单价）/ stdQty（标准用量），用于把差异拆成价格差异与用量差异。
          老数据没有这两个字段时，明细下钻只做「标准 = 单位标准 × 业务量」的整体对比，不硬拆。 */
       d.version = 30;
+    }
+    if (from < 31) {
+      /* v31：新增「物料标准表」db.materials（物料名称 → 标准单价 / 标准用量 / 单位）。
+         录成本记录时按事项里的物料名自动带出这两个字段，差异表就自动有价格/用量拆分。
+         纯新增集合，老库没有就是空表，不影响任何既有数字。 */
+      d.version = 31;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -3034,6 +3042,8 @@ window.FB = (function () {
     if (!db.records[k]) db.records[k] = [];
     rec.id = rec.id || newId(k);
     if (typeof rec.amount === 'number') rec.amount = round2(rec.amount);
+    // v31：成本记录按物料标准表自动带出标准单价/标准用量（用户自己填了就不动）
+    if (k === 'cost') { try { applyMaterialStd(rec); } catch (e) { } }
     if (k === 'collect' && autoSettleOn()) {
       var cAmt = +(rec.recovered != null ? rec.recovered : rec.amount) || 0;
       if (cAmt > 0) {
@@ -3681,13 +3691,17 @@ window.FB = (function () {
         std = r2(su * aq); basis = 'unit';
       }
       var varAmt = (std == null) ? null : r2(ac - std);
+      // v31：这个标准值是物料标准表带出来的吗？（下钻表打标，让人知道去哪改）
+      var mh = null;
+      try { mh = materialFind(r.title || ''); } catch (e) { mh = null; }
+      var fromMat = !!(mh && ((+mh.stdPrice > 0 && sp === +mh.stdPrice) || (+mh.stdQty > 0 && sq === +mh.stdQty)));
       out.push({
         id: r.id, date: r.date, title: r.title, party: r.party || '',
         seg: costSegmentOf(r.pool || r.dim),
         amount: ac, qty: aq, stdUnit: su > 0 ? su : null,
         stdPrice: sp > 0 ? sp : null, stdQty: sq > 0 ? sq : null,
         actualPrice: aq > 0 ? r2(ac / aq) : null,
-        std: std, variance: varAmt,
+        std: std, variance: varAmt, fromMaterial: fromMat, materialName: fromMat ? mh.name : '',
         priceVar: priceVar, qtyVar: qtyVar, basis: basis
       });
     });
@@ -3801,6 +3815,115 @@ window.FB = (function () {
       variance: anyStd ? r2(actual - standard) : null,
       rate: (anyStd && standard) ? Math.round((actual - standard) / standard * 1000) / 10 : null
     };
+  }
+
+  /* ---------- v31：物料标准表 ----------
+     标准单价 / 标准用量本来要一条条成本记录手填，几十种物料时会很累。
+     这里维护一张「物料 → 标准单价 / 标准用量 / 单位」的表，录成本时按事项里的物料名自动带出。
+     匹配规则：事项名称里包含物料名（长名优先），避免「钢板」抢在「镀锌钢板」前面。 */
+  function materials() {
+    return Array.isArray(db.materials) ? db.materials : (db.materials = []);
+  }
+  function materialList() {
+    return materials().map(function (m) {
+      return { id: m.id, name: m.name || '', unit: m.unit || '', stdPrice: +m.stdPrice || 0, stdQty: +m.stdQty || 0 };
+    });
+  }
+  function materialAdd(row) {
+    row = row || {};
+    var name = String(row.name || '').trim();
+    if (!name) return { error: '物料名称不能为空' };
+    var list = materials();
+    var dup = list.filter(function (m) { return String(m.name || '').trim() === name; })[0];
+    var rec = {
+      id: dup ? dup.id : ('m' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4)),
+      name: name,
+      unit: String(row.unit || '').trim(),
+      stdPrice: +row.stdPrice || 0,
+      stdQty: +row.stdQty || 0,
+      updatedAt: new Date().toISOString()
+    };
+    if (dup) { Object.assign(dup, rec); }
+    else list.push(rec);
+    save();
+    return { ok: true, item: rec, replaced: !!dup };
+  }
+  function materialDel(id) {
+    var list = materials();
+    var before = list.length;
+    db.materials = list.filter(function (m) { return m.id !== id; });
+    if (db.materials.length === before) return { error: '没找到这条物料' };
+    save();
+    return { ok: true };
+  }
+  function materialFind(text) {
+    var t = String(text || '').trim();
+    if (!t) return null;
+    var list = materials().filter(function (m) { return String(m.name || '').trim() && (+m.stdPrice || +m.stdQty); });
+    if (!list.length) return null;
+    // 长名优先，避免短物料名命中长物料名的一部分
+    list.sort(function (a, b) { return String(b.name).length - String(a.name).length; });
+    for (var i = 0; i < list.length; i++) {
+      var nm = String(list[i].name).trim();
+      if (t.indexOf(nm) >= 0) return list[i];
+    }
+    return null;
+  }
+  /* 按物料名给一条成本记录补标准字段：只在用户没自己填时才补，
+     返回补了哪些键（供 UI 提示「已按物料标准表带出」）。 */
+  function applyMaterialStd(rec) {
+    if (!rec || typeof rec !== 'object') return [];
+    var hit = materialFind(rec.title || rec.material || '');
+    if (!hit) return [];
+    var filled = [];
+    if (+hit.stdPrice > 0 && !(+rec.stdPrice > 0)) { rec.stdPrice = +hit.stdPrice; filled.push('stdPrice'); }
+    if (+hit.stdQty > 0 && !(+rec.stdQty > 0)) { rec.stdQty = +hit.stdQty; filled.push('stdQty'); }
+    if (hit.unit && !rec.materialUnit) rec.materialUnit = hit.unit;
+    return filled;
+  }
+  /* 成本记录里哪些条目的标准值来自物料表（下钻表上打标 + 汇总覆盖率） */
+  function materialStdCoverage(month) {
+    var total = 0, fromMat = 0, missing = [];
+    monthly('cost', month).forEach(function (r) {
+      if (r.status === '已作废') return;
+      total++;
+      var hit = materialFind(r.title || r.material || '');
+      if (!hit) { if (!(+r.stdPrice > 0) && !(+r.stdQty > 0)) missing.push(r.title || r.id); return; }
+      if ((+hit.stdPrice > 0 && (+r.stdPrice || 0) === +hit.stdPrice) ||
+          (+hit.stdQty > 0 && (+r.stdQty || 0) === +hit.stdQty)) fromMat++;
+    });
+    return { total: total, fromMaterial: fromMat, missing: missing, materials: materials().length };
+  }
+  /* 批量导入物料标准表：一行一个物料（物料名 / 标准单价 / 标准用量 / 单位） */
+  function importMaterials(rows, opt) {
+    opt = opt || {};
+    var res = { added: 0, replaced: 0, skipped: 0, errors: [] };
+    var head = (rows && rows[0] ? rows[0] : []).map(function (h) { return String(h == null ? '' : h).replace(/\s/g, ''); });
+    function findCol(names) {
+      for (var i = 0; i < names.length; i++) for (var j = 0; j < head.length; j++) if (head[j] === names[i]) return j;
+      for (var q = 0; q < names.length; q++) for (var h = 0; h < head.length; h++) {
+        if (head[h] && (head[h].indexOf(names[q]) >= 0 || names[q].indexOf(head[h]) >= 0)) return h;
+      }
+      return -1;
+    }
+    var cName = findCol(['物料名称', '物料', '品名', '材料名称', '名称', '物料名']);
+    var cPrice = findCol(['标准单价', '单价', '标准价格']);
+    var cQty = findCol(['标准用量', '用量', '标准耗量', '单耗']);
+    var cUnit = findCol(['单位', '计量单位']);
+    if (cName < 0) return { added: 0, replaced: 0, skipped: 0, errors: ['表头里找不到「物料名称」列'] };
+    for (var i = 1; i < rows.length; i++) {
+      var row = rows[i] || [];
+      var name = String(row[cName] == null ? '' : row[cName]).trim();
+      if (!name) { res.skipped++; continue; }
+      var pr = cPrice >= 0 ? parseFloat(String(row[cPrice] == null ? '' : row[cPrice]).replace(/[¥,，\s]/g, '')) : 0;
+      var qt = cQty >= 0 ? parseFloat(String(row[cQty] == null ? '' : row[cQty]).replace(/[,，\s]/g, '')) : 0;
+      var r = materialAdd({ name: name, unit: cUnit >= 0 ? row[cUnit] : '', stdPrice: isNaN(pr) ? 0 : pr, stdQty: isNaN(qt) ? 0 : qt });
+      if (r.error) { res.errors.push('第 ' + (i + 1) + ' 行：' + r.error); continue; }
+      if (r.replaced) res.replaced++; else res.added++;
+    }
+    logAudit('import', 'material', { label: '导入物料标准表 ' + (res.added + res.replaced) + ' 条' });
+    save(true);
+    return res;
   }
 
   // 单月各科目金额（不含排版），供单月表与区间累计共用
@@ -6842,6 +6965,8 @@ window.FB = (function () {
     fundFlowOf: fundFlowOf, incomeSplit: incomeSplit,
     // v29 标准成本与实际对比
     costStdCompare: costStdCompare, costStdCompareRange: costStdCompareRange, costStdDetail: costStdDetail, costStdDetailRange: costStdDetailRange,
+    materials: materialList, materialAdd: materialAdd, materialDel: materialDel, materialFind: materialFind,
+    applyMaterialStd: applyMaterialStd, materialStdCoverage: materialStdCoverage, importMaterials: importMaterials,
     costSegmentOf: costSegmentOf, costStdFromBudget: costStdFromBudget,
     periodOf: periodOf, periodMonths: periodMonths, prevPeriodOf: prevPeriodOf,
     samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,

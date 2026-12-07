@@ -54,7 +54,7 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 
 group('初始化与结构');
-eq('版本号', FB.version, 30);
+eq('版本号', FB.version, 31);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -749,7 +749,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 30', FB.db.version, 30);
+  eq('迁移后数据版本 = 31', FB.db.version, 31);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1499,6 +1499,111 @@ group('v30 · 成本差异下钻（价格差异 / 用量差异）');
   eq('仅价格：价格差异 2000', dp.priceVar, 2000);
   eq('仅价格：用量差异为空', dp.rows[0].qtyVar, null);   // 未填标准用量，不硬拆
   eq('仅价格：口径 = price', dp.rows[0].basis, 'price');
+}
+
+/* ============================================================
+ * v31 · 物料标准表：按物料名自动带出标准单价/标准用量
+ * ============================================================ */
+group('v31 · 物料标准表');
+{
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v31 物料表' });
+  FB.setOpening({ cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 0 });
+
+  eq('初始物料表为空', FB.materials().length, 0);
+
+  // 新增两条
+  var m1 = FB.materialAdd({ name: '镀锌钢板', unit: '吨', stdPrice: 10, stdQty: 1000 });
+  ok('新增物料成功', m1.ok && !m1.replaced, m1);
+  FB.materialAdd({ name: '钢板', unit: '吨', stdPrice: 8, stdQty: 500 });
+  eq('物料表 2 条', FB.materials().length, 2);
+
+  // 同名再添加 = 覆盖，不新增
+  var m3 = FB.materialAdd({ name: '镀锌钢板', unit: '吨', stdPrice: 12, stdQty: 1100 });
+  ok('同名物料是覆盖而非新增', m3.ok && m3.replaced, m3);
+  eq('覆盖后仍 2 条', FB.materials().length, 2);
+  eq('覆盖后标准单价已更新', FB.materials().filter(m => m.name === '镀锌钢板')[0].stdPrice, 12);
+
+  // 空名被拒
+  ok('空物料名被拒', !!FB.materialAdd({ name: '  ' }).error);
+
+  // 长名优先：'镀锌钢板 · 采购部' 应该命中「镀锌钢板」而不是「钢板」
+  var hit = FB.materialFind('镀锌钢板 · 采购部');
+  eq('长名优先匹配到镀锌钢板', hit && hit.name, '镀锌钢板');
+  var hit2 = FB.materialFind('普通钢板采购');
+  eq('短名也能匹配到钢板', hit2 && hit2.name, '钢板');
+  ok('没匹配返回 null', FB.materialFind('办公用品') === null);
+
+  // 录成本记录时自动带出（addRecord 内置钩子）
+  var r1 = FB.addRecord('cost', { date: '2026-02-05', title: '镀锌钢板 · 采购部', dim: '直接材料', amount: 13200, pool: '直接材料', qty: 1200, status: '已完成' });
+  eq('自动带出标准单价', r1.stdPrice, 12);
+  eq('自动带出标准用量', r1.stdQty, 1100);
+
+  // 用户自己填了就不覆盖
+  var r2 = FB.addRecord('cost', { date: '2026-02-06', title: '镀锌钢板 · 二批', dim: '直接材料', amount: 5000, pool: '直接材料', qty: 500, stdPrice: 9, status: '已完成' });
+  eq('用户填的标准单价不被覆盖', r2.stdPrice, 9);
+  eq('用户没填的标准用量仍会带出', r2.stdQty, 1100);
+
+  // 差异下钻里能看到价格/用量拆分 + 物料表标记
+  var dv31 = FB.costStdDetail('2026-02', 'material');
+  eq('下钻 2 条', dv31.count, 2);
+  var row1 = dv31.rows.filter(x => x.id === r1.id)[0];
+  eq('带出后能拆价格+用量', row1.basis, 'price-qty');
+  // 实际单价 13200/1200 = 11，标准 12 → 价格差异 (11-12)*1200 = -1200
+  eq('价格差异 -1200（买便宜了）', row1.priceVar, -1200);
+  // 用量 1200 vs 标准 1100 → (1200-1100)*12 = +1200
+  eq('用量差异 +1200（用多了）', row1.qtyVar, 1200);
+  eq('标准金额 = 12*1100', row1.std, 13200);
+  eq('差异 0', row1.variance, 0);
+  ok('标记为标准值来自物料表', row1.fromMaterial === true, row1);
+  eq('记录物料名', row1.materialName, '镀锌钢板');
+
+  // 覆盖率
+  var cov = FB.materialStdCoverage('2026-02');
+  eq('覆盖率：本月 2 条', cov.total, 2);
+  eq('覆盖率：2 条来自物料表', cov.fromMaterial, 2);
+
+  // 批量导入：同名覆盖 + 新增 + 空行跳过
+  var imp = FB.importMaterials([
+    ['物料名称', '标准单价', '标准用量', '单位'],
+    ['铝型材', '8', '500', '吨'],
+    ['钢板', '8.5', '520', '吨'],
+    ['', '', '', ''],
+    ['外壳件', '3', '', '个']
+  ]);
+  eq('导入新增 2 条（铝型材/外壳件）', imp.added, 2);
+  eq('导入覆盖 1 条（钢板）', imp.replaced, 1);
+  eq('导入跳过空行 1', imp.skipped, 1);
+  eq('物料表共 4 条', FB.materials().length, 4);
+  var gang = FB.materials().filter(m => m.name === '钢板')[0];
+  eq('导入后钢板标准单价 8.5', gang.stdPrice, 8.5);
+  eq('导入后钢板标准用量 520', gang.stdQty, 520);
+
+  // 表头缺列要报错
+  var badImp = FB.importMaterials([['价格', '数量'], ['x', 1]]);
+  ok('缺物料名称列时给错误', badImp.errors && badImp.errors.length > 0, badImp.errors);
+
+  // 删除
+  var mid = FB.materials().filter(m => m.name === '外壳件')[0].id;
+  ok('删除物料成功', FB.materialDel(mid).ok === true);
+  eq('删除后 3 条', FB.materials().length, 3);
+  ok('删除不存在的 id 返回错误', !!FB.materialDel('nope').error);
+
+  // 删除物料不影响已录入记录的标准值
+  var still = FB.records('cost').filter(x => x.id === r1.id)[0];
+  eq('删物料后记录里的标准单价还在', still.stdPrice, 12);
+
+  // 物料表随账套落盘/重载不丢
+  FB.save(true);
+  FB.reload();
+  eq('reload 后物料表仍 3 条', FB.materials().length, 3);
+
+  // 迁移：老库（version 30）没有 materials 字段，导入后自动补空数组
+  var bk = FB.exportData();
+  bk.data.version = 30;
+  delete bk.data.materials;
+  FB.importData(bk);
+  ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
+  eq('迁移后版本 = 31', FB.db.version, 31);
 }
 
 console.log('\n' + '='.repeat(46));console.log('\n' + '='.repeat(46));

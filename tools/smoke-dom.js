@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 30', /VERSION\s*=\s*30\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 31', /VERSION\s*=\s*31\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -265,6 +265,16 @@ ok('v30 · 拆价格与用量', /其中：价格差异/.test(html) && /其中：
 ok('v30 · 未拆部分有交代', /还差多少没拆/.test(html) && /合成标准/.test(html));
 ok('v30 · 下钻表可导出', /成本差异下钻_/.test(html));
 ok('v30 · 迁移到 30', /if \(from < 30\)/.test(html));
+ok('v31 · 物料标准表计算', /function materialFind\(/.test(html) && /function materials\(\)/.test(html) && /function materialList\(/.test(html));
+ok('v31 · 物料增删与批量导入', /function materialAdd\(/.test(html) && /function materialDel\(/.test(html) && /function importMaterials\(/.test(html));
+ok('v31 · 录成本自动带出标准值', /if \(k === 'cost'\) \{ try \{ applyMaterialStd\(rec\); \}/.test(html));
+ok('v31 · 物料标准表弹窗', /function openMaterials\(/.test(html) && /物料标准表/.test(html));
+ok('v31 · 成本页有入口按钮', /data-act="materials"/.test(html));
+ok('v31 · 表单提示已匹配物料', /id="matStdHint"/.test(html) && /已匹配物料/.test(html));
+ok('v31 · 下钻标注物料表来源', /fromMaterial/.test(html) && /drill-b mat/.test(html));
+ok('v31 · 物料模板三列', /物料标准表\.xlsx/.test(html) && /标准用量/.test(html));
+ok('v31 · 迁移到 31', /if \(from < 31\)/.test(html));
+ok('v31 · 样式就位', /\.mat-add\{/.test(html) && /\.mat-scroll\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

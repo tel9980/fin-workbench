@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 30', await page.evaluate(() => window.FB && FB.version === 30));
+    ok('版本号 31', await page.evaluate(() => window.FB && FB.version === 31));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -867,6 +867,58 @@ function loadPlaywright() {
     ok('v30 用量差异 = (1200−1000)×10', v30.dQty === 2000, String(v30.dQty));
     ok('v30 标准金额 = 10×1000', v30.dStd === 10000, String(v30.dStd));
     ok('v30 两条拆完正好等于差异', (v30.dPrice || 0) + (v30.dQty || 0) === v30.dVar, JSON.stringify({ p: v30.dPrice, q: v30.dQty, v: v30.dVar }));
+
+    console.log('\n— 18f. v31 物料标准表：录成本自动带出标准值');
+    const v31 = await page.evaluate(() => {
+      const out = {};
+      FB.initBook({ mode: 'blank', start: '2026-01', name: 'e2e v31' });
+      FB.setOpening({ cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0, equity: 0 });
+      FB.materialAdd({ name: '镀锌钢板', unit: '吨', stdPrice: 12, stdQty: 1100 });
+      out.count = FB.materials().length;
+
+      // 界面上走一遍：成本页 → 工具栏「物料标准表」
+      FBApp.go('cost');
+      const btn = document.querySelector('[data-act="materials"]');
+      out.hasBtn = !!btn;
+      if (btn) btn.click();
+      const m = [...document.querySelectorAll('.modal')].pop();
+      out.modalTitle = m ? (m.querySelector('h3') || {}).textContent : '';
+      out.rowCount = m ? m.querySelectorAll('#matBody tr[data-mid]').length : 0;
+      document.querySelectorAll('.mask.on').forEach((x) => { x.classList.remove('on'); });
+      // 关掉弹窗，避免挡住后面的点击
+      [...document.querySelectorAll('.mask')].forEach((x) => x.remove());
+
+      // 录一条事项里带物料名的成本，看是否自动带出
+      const r = FB.addRecord('cost', { date: FBApp.state.month + '-06', title: '镀锌钢板 · 采购部', dim: '直接材料', amount: 13200, pool: '直接材料', qty: 1200, status: '已完成' });
+      out.stdPrice = r.stdPrice;
+      out.stdQty = r.stdQty;
+      const d = FB.costStdDetail(FBApp.state.month, 'material');
+      const row = d.rows.filter((x) => x.id === r.id)[0];
+      out.basis = row && row.basis;
+      out.priceVar = row && row.priceVar;
+      out.qtyVar = row && row.qtyVar;
+      out.fromMaterial = !!(row && row.fromMaterial);
+      // 打开下钻看有没有「物料表」标记
+      FBApp.go('overview');
+      document.querySelector('[data-act="reports"]').click();
+      document.querySelector('#rptTabs .tab[data-tab="cost"]').click();
+      const tr = document.querySelector('tr.drill[data-costseg="material"]');
+      if (tr) tr.click();
+      const m2 = [...document.querySelectorAll('.modal')].pop();
+      out.drillTxt = m2 ? m2.innerText : '';
+      out.hasMatTag = out.drillTxt.indexOf('物料表') >= 0;
+      return out;
+    });
+    ok('v31 物料表可新增', v31.count === 1, String(v31.count));
+    ok('v31 成本页有「物料标准表」入口', v31.hasBtn === true);
+    ok('v31 弹窗标题正确', v31.modalTitle === '物料标准表', String(v31.modalTitle));
+    ok('v31 弹窗列出 1 条物料', v31.rowCount === 1, String(v31.rowCount));
+    ok('v31 录成本自动带出标准单价 12', v31.stdPrice === 12, String(v31.stdPrice));
+    ok('v31 录成本自动带出标准用量 1100', v31.stdQty === 1100, String(v31.stdQty));
+    ok('v31 带出后可拆价格+用量', v31.basis === 'price-qty', String(v31.basis));
+    ok('v31 价格差异 −1200', v31.priceVar === -1200, String(v31.priceVar));
+    ok('v31 用量差异 +1200', v31.qtyVar === 1200, String(v31.qtyVar));
+    ok('v31 下钻标了「物料表」来源', v31.fromMaterial === true && v31.hasMatTag === true, JSON.stringify({ fm: v31.fromMaterial, tag: v31.hasMatTag }));
 
     console.log('\n— 19. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
