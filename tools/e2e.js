@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 41', await page.evaluate(() => window.FB && FB.version === 41));
+    ok('版本号 42', await page.evaluate(() => window.FB && FB.version === 42));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -1554,7 +1554,7 @@ function loadPlaywright() {
         on: (function () { const b = document.querySelector('#rptPane [data-opdim].on'); return b ? b.getAttribute('data-opdim') : ''; })()
       };
     });
-    ok('v40 摘要页有 3 个维度按钮', v40a.btns === 3, String(v40a.btns));
+    ok('v40 摘要页有 6 个维度按钮（v42 加渠道/行业/区域）', v40a.btns === 6, String(v40a.btns));
     ok('v40 默认全公司口径', v40a.on === 'all', v40a.on);
 
     // 切「按客户」
@@ -1730,7 +1730,141 @@ function loadPlaywright() {
     ok('v33 预览弹窗有内容区', v33a.hasWrap === true);
     ok('v33 预览弹窗显示第几份', v33a.counter.indexOf('1 / 1') >= 0, String(v33a.counter));
 
-    console.log('\n— 20. 运行期无 JS 报错');
+    // ---- 19f. v42 录入护栏 / 今天条 / 客户标签 ----
+  console.log('\n— 19f. v42 今天条 / 记一笔 / 预算余额 / 客户标签');
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    window.FBApp.go('overview');
+    window.scrollTo(0, 0);
+  });
+  await page.waitForTimeout(700);
+  const v42a = await page.evaluate(() => {
+    const bar = document.querySelector('.today-bar');
+    return {
+      hasBar: !!bar,
+      cells: document.querySelectorAll('.today-bar .tb-cell').length,
+      txt: bar ? bar.innerText.replace(/\s+/g, ' ') : '',
+      fab: !!document.querySelector('.fab'),
+      fabAct: (document.querySelector('.fab') || {}).getAttribute ? document.querySelector('.fab').getAttribute('data-act') : ''
+    };
+  });
+  ok('v42 总览有今天条', v42a.hasBar);
+  ok('v42 今天条三格', v42a.cells === 3, String(v42a.cells));
+  ok('v42 今天条含逾期应收', v42a.txt.indexOf('逾期应收') >= 0, v42a.txt.slice(0, 60));
+  ok('v42 有「记一笔」按钮', v42a.fab && v42a.fabAct === 'quickAdd', v42a.fabAct);
+
+  // 点记一笔 → 四个入口
+  await page.evaluate(() => { document.querySelector('.fab').click(); });
+  await page.waitForTimeout(500);
+  const v42b = await page.evaluate(() => {
+    const g = document.querySelector('.qa-grid');
+    return { has: !!g, n: document.querySelectorAll('.qa-cell').length, txt: g ? g.innerText.replace(/\s+/g, ' ') : '' };
+  });
+  ok('v42 记一笔弹窗四格', v42b.has && v42b.n === 4, String(v42b.n));
+  ok('v42 记一笔含收入/费用/收款/应付', v42b.txt.indexOf('收入') >= 0 && v42b.txt.indexOf('费用') >= 0 && v42b.txt.indexOf('收款') >= 0 && (v42b.txt.indexOf('应付') >= 0 || v42b.txt.indexOf('付款') >= 0), v42b.txt.slice(0, 80));
+
+  // 点「记费用」→ 直接进费用新增表单，并检查计算器 + 预算余额提示
+  await page.evaluate(() => { document.querySelectorAll('.qa-cell')[1].click(); });
+  await page.waitForTimeout(900);
+  const v42c = await page.evaluate(() => {
+    const t = document.querySelector('.modal .modal-title') || document.querySelector('.modal h3');
+    const hint = document.querySelector('#budgetHint');
+    const calc = document.querySelector('#calc_amount');
+    return {
+      title: t ? t.textContent.replace(/\s+/g, '') : '',
+      hasHint: !!hint, hasCalc: !!calc,
+      fields: [...document.querySelectorAll('.modal [data-k]')].map((x) => x.getAttribute('data-k')).join(',')
+    };
+  });
+  ok('v42 点记费用直接开新增表单', v42c.title.indexOf('费用') >= 0, v42c.title);
+  ok('v42 费用表单有预算余额提示位', v42c.hasHint);
+  ok('v42 金额框有计算器结果位', v42c.hasCalc);
+
+  const v42d = await page.evaluate(() => {
+    const set = (k, v) => {
+      const el = document.querySelector('.modal [data-k="' + k + '"]');
+      if (!el) return false;
+      el.value = v;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    };
+    set('title', 'E2E 预算提示测试');
+    set('budgetItem', '管理费用');
+    set('amount', '1200*1.13');
+    set('actualOut', '1200*1.13');
+    const calc = document.querySelector('#calc_amount');
+    const hint = document.querySelector('#budgetHint');
+    return {
+      calc: calc ? calc.textContent.replace(/\s+/g, '') : '',
+      calcOn: calc ? calc.className.indexOf('on') >= 0 : false,
+      hint: hint ? hint.textContent.replace(/\s+/g, ' ') : '',
+      hintCls: hint ? hint.className : ''
+    };
+  });
+  ok('v42 计算器把 1200*1.13 算成 1,356', v42d.calc.indexOf('1,356') >= 0 || v42d.calc.indexOf('1356') >= 0, v42d.calc);
+  ok('v42 计算器结果已显示', v42d.calcOn);
+  ok('v42 管理费用显示预算余额', v42d.hint.indexOf('预算') >= 0 || v42d.hint.indexOf('没有匹配') >= 0, v42d.hint.slice(0, 70));
+
+  // 客户标签 + 客户档案
+  const v42e = await page.evaluate(() => {
+    FB.setPartyTag('E2E 客户', 'channel', '直营');
+    FB.setPartyTag('E2E 客户', 'region', '华东');
+    const t = FB.partyTagOf('E2E 客户');
+    const pf = FB.partyProfile('E2E 客户');
+    const m = window.FBApp.state.month;
+    const ts = FB.partyTagSummary(m, 'channel');
+    const direct = ts.list.filter(function (x) { return x.tag === '直营' && x.tagged; }).length === 1;
+    return { has: t.has, ch: t.channel, region: t.region, groups: ts.list.length, direct: direct, pfTags: pf.tags.channel };
+  });
+  ok('v42 客户标签能写能读', v42e.has && v42e.ch === '直营' && v42e.region === '华东', JSON.stringify(v42e));
+  ok('v42 标签汇总有「直营」组', v42e.groups >= 1 && v42e.direct === true, JSON.stringify({ g: v42e.groups, d: v42e.direct }));
+  ok('v42 客户档案带出标签', v42e.pfTags === '直营', String(v42e.pfTags));
+
+  // 摘要按渠道
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    const b = document.querySelector('[data-act="reports"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    const btn = document.querySelector('#rptPane [data-opdim="channel"]');
+    if (btn) btn.click();
+  });
+  await page.waitForTimeout(600);
+  const v42f = await page.evaluate(() => {
+    const pane = document.querySelector('#rptPane');
+    const th = [...pane.querySelectorAll('table.drill-tbl thead th')].map((x) => x.textContent).join('|');
+    return { th, rows: pane.querySelectorAll('table.drill-tbl tbody tr').length, on: (document.querySelector('#rptPane [data-opdim].on') || {}).getAttribute && document.querySelector('#rptPane [data-opdim].on').getAttribute('data-opdim') };
+  });
+  ok('v42 摘要切到按渠道', v42f.on === 'channel', String(v42f.on));
+  ok('v42 渠道表有客户数/逾期率列', v42f.th.indexOf('客户数') >= 0 && v42f.th.indexOf('逾期率') >= 0, v42f.th);
+  ok('v42 渠道表有数据行', v42f.rows >= 1, String(v42f.rows));
+  // 点按客户表的一行 → 客户档案（曾经这里 ReferenceError: mask is not defined）
+  await page.evaluate(() => {
+    const btn = document.querySelector('#rptPane [data-opdim="party"]');
+    if (btn) btn.click();
+  });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => { const tr = document.querySelector('#rptPane tr.pf-row'); if (tr) tr.click(); });
+  await page.waitForTimeout(700);
+  const v42g = await page.evaluate(() => {
+    const ms = document.querySelectorAll('.modal');
+    const last = ms[ms.length - 1];
+    const t = last ? (last.querySelector('.modal-title') || last.querySelector('h3')) : null;
+    return {
+      title: t ? t.textContent.trim() : '',
+      tags: last ? last.querySelectorAll('[data-ptag]').length : 0,
+      recent: last ? last.querySelectorAll('table.drill-tbl tbody tr').length : 0,
+      crash: !!document.querySelector('.crash-bar.on, #crashBar.on')
+    };
+  });
+  ok('v42 点客户行打开档案', v42g.title.length > 0 && v42g.tags === 3, JSON.stringify(v42g));
+  ok('v42 客户档案有最近交易', v42g.recent >= 1, String(v42g.recent));
+  ok('v42 客户档案没有报错条', v42g.crash === false);
+
+  console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

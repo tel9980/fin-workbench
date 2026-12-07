@@ -304,6 +304,9 @@
       '<div class="side-foot"><span class="live-dot"></span>数据保存在本机浏览器</div>' +
       '</aside>' +
       '<div class="scrim" id="scrim"></div>' +
+      '<button class="fab" type="button" data-act="quickAdd" aria-label="记一笔" title="记一笔：收入 / 费用 / 收款 / 付款（Alt+Q）">' +
+      '<svg viewBox="0 0 16 16" width="22" height="22"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' +
+      '<span class="fab-lb">记一笔</span></button>' +
       '<main class="main">' +
       '<header class="topbar">' +
       '<button class="nav-toggle" type="button" data-act="nav" aria-label="展开模块列表" aria-controls="sidebar"><span></span><span></span><span></span></button>' +
@@ -339,7 +342,12 @@
     $('#scrim').addEventListener('click', closeNav);
     $('#nav').addEventListener('click', function (e) {
       var hd = e.target.closest('[data-navgroup]');
-      if (hd) { FB.toggleNavGroup(hd.getAttribute('data-navgroup')); renderNav(); return; }
+      if (hd) {
+        var gk = hd.getAttribute('data-navgroup');
+        // v42：窄屏下工具组是「会话级折叠」的，点一下就解除
+        if ((window.innerWidth || 0) <= 920 && !ST._navToolOpen) ST._navToolOpen = true;
+        FB.toggleNavGroup(gk); renderNav(); return;
+      }
       var b = e.target.closest('[data-mod]');
       if (!b) return;
       go(b.getAttribute('data-mod'));
@@ -396,7 +404,16 @@
     html += navItem('overview', '总', '财务总览');
     html += mods.map(function (g) { return navGroupHtml(g, 'mod'); }).join('');
     html += '<div class="nav-sep"></div>';
-    html += tools.map(function (g) { return navGroupHtml(g, 'tool'); }).join('');
+    // v42 D2：手机上侧栏 34 项、可视只有 11 项 —— 工具组默认收起，先看模块。
+    // 用会话级标记 ST._navToolOpen 而不是存库，免得把桌面端的展开状态也改掉。
+    var narrow = (window.innerWidth || 0) <= 920;
+    html += tools.map(function (g) {
+      var gg = g;
+      if (narrow && !ST._navToolOpen && !(FB.settings().navOpen || {})[g.k]) {
+        gg = { k: g.k, name: g.name, items: g.items, open: false, count: g.count };
+      }
+      return navGroupHtml(gg, 'tool');
+    }).join('');
     $('#nav').innerHTML = html;
     $$('#nav [data-mod]').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mod') === ST.mod);
@@ -584,6 +601,7 @@
         '<button class="icon-btn" data-act="guideOff" title="不再提示" aria-label="不再提示">×</button>' +
         '</div></div>';
     }
+    h += todayBarHTML(month);
     h += '<div class="kpis">' + kpis.map(kpiHTML).join('') + '</div>';
 
     h += '<section class="card flow-card">' +
@@ -606,6 +624,40 @@
       '<div class="chart-wrap tall"><div class="chart-slot" data-chart="chartStruct" role="img" aria-label="结构占比图"></div></div></section>' +
       '</div>';
     return h;
+  }
+
+  /* B1（v42）：今天该做什么 —— 打开就看见，不点弹窗也能知道先处理哪件。
+     三格：逾期应收 / 7 天内要付的 / 本月结没结。数字全部来自 todayLine(month)，
+     与应收应付模块同一口径，不另算。 */
+  function todayBarHTML(month) {
+    var t;
+    try { t = FB.todayLine(month); } catch (e) { return ''; }
+    var cells = [];
+    cells.push({
+      k: 'ar', act: 'todayAr', tone: t.arOverdueCount ? 'bad' : 'ok',
+      t: '逾期应收', v: moneyFmt(t.arOverdue || 0),
+      s: t.arOverdueCount ? t.arOverdueCount + ' 笔 · 最长 ' + t.arMaxDays + ' 天' : '没有逾期'
+    });
+    cells.push({
+      k: 'ap', act: 'todayAp', tone: t.apSoonCount ? 'warn' : 'ok',
+      t: '7 天内要付', v: moneyFmt(t.apSoon || 0),
+      s: t.apSoonCount ? t.apSoonCount + ' 笔（含已逾期）' : '最近没有到期'
+    });
+    cells.push({
+      k: 'close', act: 'todayClose', tone: t.closed ? 'ok' : 'warn',
+      t: t.label + ' 结账', v: t.closed ? '已结账' : '未结账',
+      s: t.closed ? '本月已关账' : '月底记得走一遍月结向导'
+    });
+    return '<div class="today-bar">' +
+      '<div class="tb-lead"><span class="tb-dot"></span>今天该做什么</div>' +
+      cells.map(function (c) {
+        return '<button class="tb-cell tb-' + c.tone + '" data-act="' + c.act + '">' +
+          '<span class="tb-k">' + esc(c.t) + '</span>' +
+          '<span class="tb-v">' + c.v + '</span>' +
+          '<span class="tb-s">' + esc(c.s) + '</span></button>';
+      }).join('') +
+      '<button class="tb-more" data-act="todo">全部待办 ›</button>' +
+      '</div>';
   }
 
   function kpiHTML(k) {
@@ -1444,6 +1496,10 @@
       case 'copyMonth': openCopyMonth(); break;
       case 'undoHistory': openUndoHistory(); break;
       case 'todo': openTodo(); break;
+      case 'quickAdd': openQuickAdd(); break;
+      case 'todayAr': go('receivable'); break;
+      case 'todayAp': go('payable'); break;
+      case 'todayClose': openWizard(); break;
       case 'del': confirmDelete(id); break;
       case 'batch': openBatch(); break;
       case 'exportDetail': exportDetail(); break;
@@ -2236,6 +2292,7 @@
       ['Ctrl / ⌘ + Enter', '在弹窗里直接保存'],
       ['Alt + N', '在当前模块新增一条（连续录入从这里开始）'],
       ['Alt + Enter', '表单里「保存并继续」：上下文留着，只清事项和金额'],
+      ['Alt + Q', '记一笔：收入 / 费用 / 收款 / 付款（手机上点右下角加号）'],
       ['?', '打开这个面板'],
       ['Esc', '关闭弹窗 / 侧栏'],
       ['双击表格行', '行内编辑该条记录']
@@ -2811,6 +2868,12 @@
     if (k === 'cost') {
       body += '<div class="settle-hint" id="matStdHint"></div>';
     }
+    if (k === 'expense' || k === 'budget') {
+      body += '<div class="settle-hint" id="budgetHint"></div>';
+    }
+    if (k === 'income' || k === 'expense') {
+      body += '<div class="settle-hint" id="diffHint"></div>';
+    }
     if (k === 'income' || k === 'expense') {
       var af = rec ? FB.actualFlowOf(k, rec.id) : [];
       var afAmt = af.reduce(function (a, f) { return a + (+f.amount || 0); }, 0);
@@ -2834,6 +2897,8 @@
     });
 
     if (id) bindAttach(mask, k, id);
+    bindCalc(mask, fs);
+    bindGuard(mask, k, fs);
 
     (function bindTpl() {
       var setF = function (key, val) {
@@ -3073,7 +3138,8 @@
       // 用 text + inputmode：既能写「12.5万」「1,200」，又能保证千分位不被 number 类型吃掉
       return '<input class="inp num" type="text" inputmode="' + (f.type === 'money' ? 'decimal' : 'numeric') + '"' + id +
         ' value="' + esc(v === '' || v == null ? '' : (f.type === 'money' ? String(v) : String(v))) + '"' +
-        ' placeholder="' + (f.type === 'money' ? '0.00（可写 12.5万）' : '0（可写 3千）') + '">';
+        ' placeholder="' + (f.type === 'money' ? '0.00（可写 12.5万 / 1200*1.13）' : '0（可写 3千 / 12*8）') + '">' +
+        '<span class="calc-out" id="calc_' + esc(f.k) + '" aria-hidden="true"></span>';
     }
     if (f.type === 'percent') {
       return '<input class="inp num" type="number" step="0.01"' + id + ' value="' + esc(v) + '" placeholder="0.00"><span class="suffix">%</span>';
@@ -3907,7 +3973,7 @@
           html += '</div></div>';
         }
         // v40：按部门 / 按往来单位切
-        var dimBtns = [['all', '全公司'], ['owner', '按部门'], ['party', '按客户']].map(function (d2) {
+        var dimBtns = [['all', '全公司'], ['owner', '按部门'], ['party', '按客户'], ['channel', '按渠道'], ['industry', '按行业'], ['region', '按区域']].map(function (d2) {
           return '<button class="seg-btn' + (opDim === d2[0] ? ' on' : '') + '" data-opdim="' + d2[0] + '">' + d2[1] + '</button>';
         }).join('');
         var dimHtml = '';
@@ -3939,7 +4005,7 @@
         } else if (opDim === 'party') {
           var dsP = FB.dimSummary(sp.to, 'party');
           var bodyP = dsP.rows.map(function (x) {
-            return '<tr><td>' + esc(x.name) + '</td>' +
+            return '<tr class="pf-row" data-pfp="' + esc(x.name) + '"><td>' + esc(x.name) + '<span class="drill-i">›</span></td>' +
               '<td class="num">' + moneyFmt(x.arOpen) + '</td>' +
               '<td class="num">' + (x.share == null ? '—' : U.num(x.share * 100, 1) + '%') + '</td>' +
               '<td class="num ' + (x.arOverdue > 0 ? 'neg' : '') + '">' + (x.arOverdue ? moneyFmt(x.arOverdue) : '—') + '</td>' +
@@ -3958,7 +4024,33 @@
             '<td class="num">' + dsP.totals.ovCount + ' 笔逾期</td>' +
             '<td class="num foot-num" data-label="本月回款">' + moneyFmt(dsP.totals.cashIn) + '</td>' +
             '<td class="num foot-num" data-label="本月收入">' + moneyFmt(dsP.totals.rev) + '</td></tr></tfoot></table></div>' +
-            '<div class="rpt-note">应收未结 = 截至月末还没冲销掉的应收单据金额（与账龄表、未结清单据同一口径）；逾期按约定回款日算，没填回款日的按开票日算；本月回款取「应收催收」里本月记录的回款金额；本月收入取「收入管理」本月发生额。<b>回款和收入不是同一个客户同一个月就该对齐的两个数</b>——回款可能是上月的收入，收入也可能是本月还没收到的，两列并排只是让你看「谁欠着钱、谁在给钱」。</div></div>';
+            '<div class="rpt-note">应收未结 = 截至月末还没冲销掉的应收单据金额（与账龄表、未结清单据同一口径）；逾期按约定回款日算，没填回款日的按开票日算；本月回款取「应收催收」里本月记录的回款金额；本月收入取「收入管理」本月发生额。<b>回款和收入不是同一个客户同一个月就该对齐的两个数</b>——回款可能是上月的收入，收入也可能是本月还没收到的，两列并排只是让你看「谁欠着钱、谁在给钱」。<b>点任意一行打开这个客户的档案</b>（标签、未结、最近往来）。</div></div>';
+        } else if (opDim === 'channel' || opDim === 'industry' || opDim === 'region') {
+          var dsT = FB.partyTagSummary(sp.to, opDim);
+          var tDims = FB.PARTY_TAG_DIMS || [];
+          var tName = opDim;
+          tDims.forEach(function (d4) { if (d4.k === opDim) tName = d4.name; });
+          var bodyT = dsT.list.map(function (x) {
+            return '<tr' + (x.ovRate > 0 ? ' class="over"' : '') + '>' +
+              '<td>' + esc(x.tag) + '</td>' +
+              '<td class="num">' + x.count + '</td>' +
+              '<td class="num">' + moneyFmt(x.arOpen) + '</td>' +
+              '<td class="num ' + (x.arOverdue > 0 ? 'neg' : '') + '">' + (x.arOverdue ? moneyFmt(x.arOverdue) : '—') + '</td>' +
+              '<td class="num ' + (x.ovRate > 0 ? 'neg' : '') + '">' + (x.ovRate == null ? '—' : U.num(x.ovRate * 100, 1) + '%') + '</td>' +
+              '<td class="num">' + (x.cashIn ? moneyFmt(x.cashIn) : '—') + '</td>' +
+              '<td class="num">' + (x.maxDays ? x.maxDays + ' 天' : '—') + '</td></tr>';
+          }).join('') || '<tr><td colspan="7" class="dim">还没有客户打上「' + esc(tName) + '」标签</td></tr>';
+          dimHtml = '<div class="ag-sec"><div class="ag-title op-dim-h">按' + esc(tName) + '看（截至 ' + esc(U.mLabel(sp.to)) + '）' +
+            '<span class="op-dims">' + dimBtns + '</span></div>' +
+            '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>' + esc(tName) + '</th>' +
+            '<th class="num">客户数</th><th class="num">应收未结</th><th class="num">其中逾期</th>' +
+            '<th class="num">逾期率</th><th class="num">本月回款</th><th class="num">最长逾期</th></tr></thead><tbody>' + bodyT + '</tbody>' +
+            '<tfoot><tr><td>合计</td><td class="num">' + dsT.count + ' 组</td>' +
+            '<td class="num foot-num" data-label="应收未结">' + moneyFmt(dsT.totals.arOpen) + '</td>' +
+            '<td class="num foot-num" data-label="其中逾期">' + moneyFmt(dsT.totals.arOverdue) + '</td>' +
+            '<td class="num foot-num" data-label="逾期率">' + (dsT.totals.ovRate == null ? '—' : U.num(dsT.totals.ovRate * 100, 1) + '%') + '</td>' +
+            '<td class="num foot-num" data-label="本月回款">' + moneyFmt(dsT.totals.cashIn) + '</td><td></td></tr></tfoot></table></div>' +
+            '<div class="rpt-note">「' + esc(tName) + '」标签在「往来单位」弹窗里逐个客户打，一个客户可以只打其中几项；没打标签的会单独列成「未打标签」一行，不会混进任何一组。逾期率 = 逾期未收 ÷ 该组应收未结，<b>组越小这个比例越容易被一两笔带偏</b>，所以同时给出「客户数」和「最长逾期天」。点这里只能看趋势，要改标签去「往来单位」。</div></div>';
         } else {
           dimHtml = '<div class="ag-sec op-dim-h op-dim-only"><div class="ag-title">想看「哪个客户拖累了现金流」「哪个部门在超」？' +
             '<span class="op-dims">' + dimBtns + '</span></div></div>';
@@ -3983,6 +4075,11 @@
         Array.prototype.forEach.call(box.querySelectorAll('#rptPane tr.drill-owner, .op-grid + .ag-sec tr.drill-owner'), function (tr) {
           tr.addEventListener('click', function () {
             openOwnerDrill(tr.getAttribute('data-owner'), sp.to);
+          });
+        });
+        Array.prototype.forEach.call(box.querySelectorAll('#rptPane tr.pf-row'), function (tr) {
+          tr.addEventListener('click', function () {
+            openPartyProfile(tr.getAttribute('data-pfp'));
           });
         });
         return;   // 不 return 会掉进下面 if/else-if 链的兜底分支（默认渲染折旧表）
@@ -5056,6 +5153,121 @@
     });
   }
 
+  /* ================= v42：快捷记账 / 录入护栏 ================= */
+  /* D1：手机上侧栏 34 项，记一笔要切模块再点新增。这里给一个四选一。
+     不进 new 模块、不复制表单逻辑 —— 选完直接 go(k) + openRecord(null)。 */
+  function openQuickAdd() {
+    var picks = [
+      { k: 'income', t: '收', name: '收入', sub: '卖出去、开票、确认收入' },
+      { k: 'expense', t: '费', name: '费用', sub: '报销、日常开销' },
+      { k: 'collect', t: '催', name: '收款', sub: '客户回款、冲应收' },
+      { k: 'payable', t: '付', name: '应付', sub: '进货、外包、该付的钱' }
+    ];
+    var mask = modal({
+      eyebrow: '快捷记账', title: '记一笔',
+      sub: '选一类直接进表单，日期默认本月 1 号（可改）。',
+      size: 'narrow',
+      body: '<div class="qa-grid">' + picks.map(function (p) {
+        return '<button class="qa-cell" type="button" data-qa="' + p.k + '">' +
+          '<span class="qa-t">' + p.t + '</span>' +
+          '<span class="qa-n">' + p.name + '</span>' +
+          '<span class="qa-s">' + esc(p.sub) + '</span></button>';
+      }).join('') + '</div>',
+      footer: '<button class="btn ghost" data-close>取消</button>'
+    });
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-qa]'), function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-qa');
+        closeModal();
+        if (ST.mod !== k) go(k);
+        setTimeout(function () { openRecord(null); }, 60);
+      });
+    });
+  }
+
+  /* A2：金额框实时算式预览。
+     算式本身早就在 numInput/calcExpr 里支持了，但没人知道 —— 输入「1200*1.13」时
+     旁边直接显示「= ¥1,356」。纯数字不显示，免得满屏都是等号。 */
+  function bindCalc(mask, fs) {
+    fs.forEach(function (f) {
+      if (f.type !== 'money' && f.type !== 'number') return;
+      var inp = mask.querySelector('[data-k="' + f.k + '"]');
+      var out = mask.querySelector('#calc_' + f.k);
+      if (!inp || !out) return;
+      var upd = function () {
+        var t = String(inp.value || '').trim();
+        if (!t || /^[\d.,\s]+$/.test(t)) { out.textContent = ''; out.className = 'calc-out'; return; }
+        var v = numInput(t);
+        if (!isFinite(v)) { out.textContent = ''; return; }
+        out.textContent = '= ' + (f.type === 'money' ? '¥' + Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : Number(v).toLocaleString('zh-CN'));
+        out.className = 'calc-out on';
+      };
+      inp.addEventListener('input', upd);
+      inp.addEventListener('change', upd);
+      upd();
+    });
+  }
+
+  /* A1 + A3：录入时的两条护栏。
+     A1：选完「预算科目」立刻告诉他这个科目本月还剩多少（超支变红）。
+     A3：金额和实际到账/付款差得太远时问一句，避免整笔挂成未结。 */
+  function bindGuard(mask, k, fs) {
+    var hintB = mask.querySelector('#budgetHint');
+    var hintD = mask.querySelector('#diffHint');
+    if (!hintB && !hintD) return;
+    var amtEl = mask.querySelector('[data-k="amount"]');
+    var actKey = (k === 'income') ? 'actualIn' : (k === 'expense' ? 'actualOut' : '');
+    var actEl = actKey ? mask.querySelector('[data-k="' + actKey + '"]') : null;
+    var biKey = (k === 'expense') ? 'budgetItem' : (k === 'budget' ? 'dim' : '');
+    var biEl = biKey ? mask.querySelector('[data-k="' + biKey + '"]') : null;
+
+    function pctOf(a, b) { return b ? Math.abs(a - b) / b : 0; }
+
+    function updBudget() {
+      if (!hintB || !biEl) return;
+      var word = String(biEl.value || '').trim();
+      if (!word) { hintB.className = 'settle-hint'; hintB.innerHTML = '选一个科目，这里会显示本月这个科目的预算还剩多少。'; return; }
+      var r = FB.budgetLookup(word, ST.month);
+      if (!r || !r.hit) {
+        hintB.className = 'settle-hint';
+        hintB.innerHTML = '「' + esc(word) + '」在预算里没有对得上的科目。要么在「预算管理」里加一条，要么这条不看预算。';
+        return;
+      }
+      var cur = numInput(amtEl ? amtEl.value : '');
+      if (!isFinite(cur)) cur = 0;
+      var after = r.budget - r.actual - (k === 'budget' ? 0 : cur);
+      var cls = after < 0 ? 'bad' : (r.rate >= 0.9 ? 'warn' : 'ok');
+      hintB.className = 'settle-hint sg-' + cls;
+      hintB.innerHTML = '预算「' + esc(r.title || r.dim) + '」本月：预算 <b>' + moneyFmt(r.budget) + '</b> · 已用 <b>' +
+        moneyFmt(r.actual) + '</b>（' + Math.round(r.rate * 100) + '%）' +
+        (k === 'expense' && cur > 0
+          ? ' · 本条 ' + moneyFmt(cur) + ' 后<b class="' + (after < 0 ? 'neg' : '') + '">剩 ' + moneyFmt(after) + '</b>' +
+            (after < 0 ? '（超 ' + moneyFmt(-after) + '）' : '')
+          : '') + '。';
+    }
+
+    function updDiff() {
+      if (!hintD || !amtEl || !actEl) return;
+      var a = numInput(amtEl.value), r = numInput(actEl.value);
+      if (!isFinite(a) || a === 0) { hintD.className = 'settle-hint'; hintD.innerHTML = ''; return; }
+      var hasAct = String(actEl.value || '').trim() !== '' && isFinite(r) && r > 0;
+      if (!hasAct) { hintD.className = 'settle-hint'; hintD.innerHTML = ''; return; }
+      var d = a - r, p = pctOf(r, a);
+      if (p < 0.2) { hintD.className = 'settle-hint'; hintD.innerHTML = ''; return; }
+      hintD.className = 'settle-hint sg-warn';
+      hintD.innerHTML = '金额 ' + moneyFmt(a) + '，实际' + (k === 'income' ? '到账' : '付款') + ' ' + moneyFmt(r) +
+        '，差 <b>' + moneyFmt(d) + '</b>（' + Math.round(p * 100) + '%）。' +
+        (k === 'income'
+          ? '差的部分会留在「未结余额」里，之后用收款单回。确认只收到部分款项？'
+          : '差的部分会留在「未付余额」里，之后用付款冲销。确认只付了部分？');
+    }
+
+    if (biEl) { biEl.addEventListener('change', updBudget); biEl.addEventListener('input', updBudget); }
+    if (amtEl) { amtEl.addEventListener('input', updDiff); amtEl.addEventListener('change', updDiff); }
+    if (actEl) { actEl.addEventListener('input', updDiff); actEl.addEventListener('change', updDiff); }
+    updBudget(); updDiff();
+  }
+
   /* ================= v22：今日待办 ================= */
   function openTodo() {
     var m = ST.month;
@@ -5326,6 +5538,56 @@
   }
 
   /* ---------------- 客户与供应商（v7：往来单位档案） ---------------- */
+  function openPartyProfile(name) {
+    var dims = FB.PARTY_TAG_DIMS || [];
+    var mk = modal({
+      eyebrow: 'PARTY', title: name, sub: '把一个客户的账、标签、最近往来放在一页',
+      size: 'wide',
+      body: '<div id="pfBody"></div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    function render() {
+      var pf = FB.partyProfile(name);
+      var tagRows = dims.map(function (d) {
+        var cur = pf.tags[d.k] || '';
+        var vals = FB.partyTagValues(d.k);
+        return '<label class="pf-f"><span class="pf-fk">' + esc(d.name) + '</span>' +
+          '<input class="inp pf-in" data-ptag="' + esc(d.k) + '" list="dl_ptag_' + esc(d.k) + '" maxlength="20" ' +
+          'placeholder="如 ' + esc(vals[0] || '未填') + '" value="' + esc(cur) + '">' +
+          '<datalist id="dl_ptag_' + esc(d.k) + '">' +
+          vals.map(function (v) { return '<option value="' + esc(v) + '">'; }).join('') +
+          '</datalist></label>';
+      }).join('');
+      var recent = pf.recent.map(function (r) {
+        return '<tr><td>' + esc(r.date) + '</td><td>' + esc(FB.moduleName(r.k)) + '</td>' +
+          '<td>' + esc(r.title || '—') + '</td><td class="num">' + moneyFmt(r.amount) + '</td></tr>';
+      }).join('') || '<tr><td colspan="4" class="dim">这个单位还没有任何单据</td></tr>';
+      var body = '<div class="rpt-cash rpt-cash-3">' +
+        '<div><span>累计单据</span><b>' + pf.count + ' 笔 · ' + moneyFmt(pf.amount) + '</b></div>' +
+        '<div><span>应收未结' + (pf.arOverdue ? '（其中逾期）' : '') + '</span><b>' + moneyFmt(pf.ar) +
+        (pf.arOverdue ? ' <i class="neg">其中逾期 ' + moneyFmt(pf.arOverdue) + '</i>' : '') + '</b></div>' +
+        '<div><span>应付未付</span><b>' + moneyFmt(pf.ap) + '</b></div>' +
+        '</div>' +
+        '<div class="pf-tags"><div class="pf-tags-h">分类标签<span class="pf-tags-s">用来在摘要里按渠道 / 行业 / 区域看，留空就是「未打标签」</span></div>' + tagRows + '</div>' +
+        (pf.ovCount ? '<div class="rpt-note">这个单位有 ' + pf.ovCount + ' 笔逾期，最长 ' + pf.maxDays + ' 天，平均已挂 ' + Math.round(pf.avgLeft) + ' 天。</div>' : '') +
+        '<div class="ag-sec"><div class="ag-title">最近 ' + Math.min(pf.recent.length, 30) + ' 笔</div>' +
+        '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>日期</th><th>模块</th><th>事项</th><th class="num">金额</th></tr></thead><tbody>' + recent + '</tbody></table></div></div>';
+      mk.querySelector('#pfBody').innerHTML = body;
+      Array.prototype.forEach.call(mk.querySelectorAll('[data-ptag]'), function (inp2) {
+        inp2.addEventListener('change', function () {
+          var dk = inp2.getAttribute('data-ptag');
+          FB.setPartyTag(name, dk, inp2.value);
+          var dn = dk;
+          dims.forEach(function (d) { if (d.k === dk) dn = d.name; });
+          toast(inp2.value ? '已保存「' + name + '」的' + dn + '：' + inp2.value : '已清空「' + name + '」的' + dn, 'ok');
+          render();
+          if (ST.mod) render();
+        });
+      });
+    }
+    render();
+  }
+
   function openParties() {
     var q = '';
     function render() {
@@ -5347,15 +5609,18 @@
               '<span class="pt-dupact"><button class="btn ghost sm" data-merge="' + esc(x.a) + '|' + esc(x.b) + '">合并到「' + esc(x.b) + '」</button></span></div>';
           }).join('') + '</div>' : '<div class="pt-ok">没有发现重复的往来单位名称。</div>') +
         '<div class="pt-table-wrap"><table class="data pt-table"><caption class="sr-only">客户与供应商档案</caption>' +
-        '<thead><tr><th scope="col">名称</th><th scope="col">记录数</th><th scope="col">应收余额</th><th scope="col">应付余额</th><th scope="col">累计金额</th><th scope="col">最近</th><th scope="col">操作</th></tr></thead><tbody>' +
+        '<thead><tr><th scope="col">名称</th><th scope="col">标签</th><th scope="col">记录数</th><th scope="col">应收余额</th><th scope="col">应付余额</th><th scope="col">累计金额</th><th scope="col">最近</th><th scope="col">操作</th></tr></thead><tbody>' +
         (list.length ? list.map(function (x) {
-          return '<tr><td><b>' + esc(x.name) + '</b></td><td class="num">' + x.count + '</td>' +
+          var tg = FB.partyTagOf(x.name);
+          var tgHtml = [tg.channel, tg.industry, tg.region].filter(function (v) { return v; })
+            .map(function (v) { return '<span class="pf-tag">' + esc(v) + '</span>'; }).join('') || '<span class="dim">—</span>';
+          return '<tr><td><button class="link-btn pt-name" data-pf="' + esc(x.name) + '">' + esc(x.name) + '</button></td><td>' + tgHtml + '</td><td class="num">' + x.count + '</td>' +
             '<td class="num">' + (x.ar ? moneyFmt(x.ar) : '<span class="dim">—</span>') + '</td>' +
             '<td class="num">' + (x.ap ? moneyFmt(x.ap) : '<span class="dim">—</span>') + '</td>' +
             '<td class="num">' + moneyFmt(x.amount) + '</td>' +
             '<td class="dim">' + (x.last || '—') + '</td>' +
             '<td><button class="link-btn" data-stmt="' + esc(x.name) + '">对账单</button></td></tr>';
-        }).join('') : '<tr><td colspan="7"><div class="empty small"><p>没有匹配的往来单位。</p></div></td></tr>') +
+        }).join('') : '<tr><td colspan="8"><div class="empty small"><p>没有匹配的往来单位。</p></div></td></tr>') +
         '</tbody></table></div>' +
         '<div class="pt-merge">' +
         '<span class="pt-merge-lbl">手动合并：把</span>' +
@@ -5377,6 +5642,11 @@
       $$('[data-stmt]').forEach(function (b) {
         b.addEventListener('click', function () {
           openPartyStatement(b.getAttribute('data-stmt'));
+        });
+      });
+      $$('[data-pf]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          openPartyProfile(b.getAttribute('data-pf'));
         });
       });
       var pm = $('#ptMerge');
@@ -7864,6 +8134,10 @@
       case 'month-latest': ST.month = FB.DATA_END; ST.page = 1; ST.sel = {}; render(); break;
       case 'month-pick': openMonthPicker(); break;
       case 'todo': openTodo(); break;
+      case 'quickAdd': openQuickAdd(); break;
+      case 'todayAr': go('receivable'); break;
+      case 'todayAp': go('payable'); break;
+      case 'todayClose': openWizard(); break;
       case 'copyMonth': openCopyMonth(); break;
       case 'undoHistory': openUndoHistory(); break;
       case 'editBrand': openBrand(); break;
@@ -8019,6 +8293,12 @@
       if (ST.mod === 'overview' || !FB.fields(ST.mod).length) return;
       e.preventDefault();
       openRecord(null);
+      return;
+    }
+    if (kk === 'q') {
+      if (document.querySelector('.mask.on')) return;
+      e.preventDefault();
+      openQuickAdd();
       return;
     }
     if (e.key === 'Enter') {

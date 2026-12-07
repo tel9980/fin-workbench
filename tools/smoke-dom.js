@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 41', /VERSION\s*=\s*41\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 42', /VERSION\s*=\s*42\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -403,6 +403,28 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v41 · 迁移块存在', /if \(from < 41\)/.test(html));
   ok('v41 · 迁移块在 40 之后', html.indexOf('if (from < 40)') < html.indexOf('if (from < 41)'));
   ok('v41 · 导出部门档案四个函数', /ownerBook: ownerBook/.test(html) && /ownerOptions: ownerOptions/.test(html) && /ownerKeyOfName: ownerKeyOfName/.test(html));
+
+  // v42
+  ok('v42 · 预算余额查询函数', /function budgetLookup\(word, month\)/.test(html));
+  ok('v42 · 今天条函数', /function todayLine\(month\)/.test(html));
+  ok('v42 · 客户标签读写', /function setPartyTag\(name, dim, value\)/.test(html) && /function partyTagOf\(name\)/.test(html));
+  ok('v42 · 标签三维度', /PARTY_TAG_DIMS\s*=\s*\[/.test(html) && /k: 'channel'/.test(html) && /k: 'region'/.test(html));
+  ok('v42 · 标签汇总函数', /function partyTagSummary\(month, dim\)/.test(html));
+  ok('v42 · 客户档案函数', /function partyProfile\(name\)/.test(html));
+  ok('v42 · 记一笔弹窗', /function openQuickAdd\(\)/.test(html) && /data-act="quickAdd"/.test(html));
+  ok('v42 · 计算器预览绑定', /function bindCalc\(mask, fs\)/.test(html) && /id="calc_' \+ esc\(f\.k\)/.test(html));
+  ok('v42 · 预算余额提示绑定', /function bindGuard\(mask, k, fs\)/.test(html) && /id="budgetHint"/.test(html));
+  ok('v42 · 差额提示', /id="diffHint"/.test(html));
+  ok('v42 · 今天条样式', /\.today-bar\s*\{/.test(html) && /\.tb-cell\s*\{/.test(html));
+  ok('v42 · 悬浮记一笔样式', /\.fab\s*\{/.test(html) && /\.fab-lb\s*\{/.test(html));
+  ok('v42 · 客户标签样式', /\.pf-tag\s*\{/.test(html) && /\.pf-tags\s*\{/.test(html));
+  ok('v42 · Alt+Q 快捷键', /kk === 'q'/.test(html) && /Alt \+ Q/.test(html));
+  ok('v42 · 摘要按标签维度', /opDim === 'channel' \|\| opDim === 'industry'/.test(html));
+  ok('v42 · 客户列表有标签列', /<th scope="col">标签<\/th>/.test(html));
+  ok('v42 · 迁移块存在', /if \(from < 42\)/.test(html));
+  ok('v42 · 迁移块在 41 之后', html.indexOf('if (from < 41)') < html.indexOf('if (from < 42)'));
+  ok('v42 · v39 迁移块已闭合（回归）', /d\.version = 39;\s*\n\s*\}\s*\n\s*if \(from < 40\)/.test(html));
+  ok('v42 · materials 补空回到 v31 块', /if \(!Array\.isArray\(d\.materials\)\) d\.materials = \[\];\s*\n\s*d\.version = 31;/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

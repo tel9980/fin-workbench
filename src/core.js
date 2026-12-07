@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 41;                  // v41：部门档案（合并近义部门名）+ 录入端部门下拉；无新字段                  // v40：经营摘要能按部门/客户切 + 去年同期对比支持本季/本年累计
+  var VERSION = 42;                  // v42：录入护栏（预算余额/差额提示）+ 今天条 + 客户标签                  // v40：经营摘要能按部门/客户切 + 去年同期对比支持本季/本年累计
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -837,7 +837,8 @@ window.FB = (function () {
       // —— v3 新增 ——
       audit: [],                       // 审计日志（最近 500 条）
       templates: [],                   // 常用单据模板 [{id,k,name,fields}]
-      materials: [],                   // v31 物料标准表 [{id,name,unit,stdPrice,stdQty}]
+      materials: [],
+    partyTags: {},                    // v42 客户标签 { '华东商贸': { channel:'直营', industry:'零售', region:'华东' } }                   // v31 物料标准表 [{id,name,unit,stdPrice,stdQty}]
       wizard: {},                      // 月结向导打勾状态 { '2026-08': { bank: true } }
       yearClose: {},                   // 年末结转记录 { '2025': {at, netProfit, retainedBefore, retainedAfter} }
       undoStack: [],                   // 撤销栈（最近 8 步，随数据落盘）
@@ -1622,7 +1623,6 @@ window.FB = (function () {
     if (from < 4) {
       // v3→v4：新增常用单据模板与月结向导勾选状态
       if (!Array.isArray(d.templates)) d.templates = [];
-    if (!Array.isArray(d.materials)) d.materials = [];
       if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
       d.version = 4;
     }
@@ -1766,6 +1766,7 @@ window.FB = (function () {
       /* v31：新增「物料标准表」db.materials（物料名称 → 标准单价 / 标准用量 / 单位）。
          录成本记录时按事项里的物料名自动带出这两个字段，差异表就自动有价格/用量拆分。
          纯新增集合，老库没有就是空表，不影响任何既有数字。 */
+      if (!Array.isArray(d.materials)) d.materials = [];
       d.version = 31;
     }
     if (from < 32) {
@@ -1802,12 +1803,16 @@ window.FB = (function () {
       /* v39：部门负责人映射（db.ownerHeads）。老库补空对象；没有历史可伪造，前端显示"未指定" */
       if (!d.ownerHeads || typeof d.ownerHeads !== 'object') d.ownerHeads = {};
       d.version = 39;
-
+    }
     if (from < 40) {
       /* v40：摘要按维度切 + 区间同比，纯计算层、没有新增字段 */
       d.version = 40;
     }
     if (from < 41) { /* v41：部门档案是纯计算层（从记录聚合），没有新增字段 */ d.version = 41; }
+    if (from < 42) {
+      // v42：客户标签（渠道/行业/区域）按客户名存在 db.partyTags 里，不动历史记录
+      if (!d.partyTags || typeof d.partyTags !== 'object') d.partyTags = {};
+      d.version = 42;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -6696,6 +6701,193 @@ window.FB = (function () {
     return true;
   }
 
+  /* ---------- v42：今天该做什么 / 预算余额护栏 / 客户标签 ---------- */
+
+  /* A1：录费用或预算时，按「预算科目 / 维度」找对应的预算行，算出还剩多少。
+     匹配口径与 budgetAutoActual 一致：把 word 去掉「费用/支出/成本」后缀，再去对应
+     预算行的「维度 + 科目」里找。找不到就老实地返回 hit:false，不编一个 0。 */
+  function budgetLookup(word, month) {
+    var w = normParty(String(word == null ? '' : word).replace(/费用|支出|成本/g, ''));
+    if (!w) return { hit: false, word: String(word || '') };
+    var a = budgetAlert(month || DATA_END);
+    for (var i = 0; i < a.list.length; i++) {
+      var x = a.list[i];
+      var tag = normParty(String(x.dim || '') + '|' + String(x.title || ''));
+      if (tag.indexOf(w) >= 0) {
+        return {
+          hit: true, word: String(word || ''), title: x.title, dim: x.dim, owner: x.owner,
+          budget: x.budget, actual: x.actual, rate: x.rate, over: !!x.over,
+          left: r2(x.budget - x.actual)
+        };
+      }
+    }
+    return { hit: false, word: String(word || '') };
+  }
+
+  /* B1：总览顶部「今天」条 —— 一个人打开系统最该先看到的三件事。
+     口径与应收/应付模块完全一致（都用 openBook + overdueInfo），不另算一套。 */
+  function todayLine(month) {
+    var m = month || DATA_END;
+    var arOv = 0, arN = 0, maxD = 0;
+    openBook('receivable', m).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      var info = overdueInfo(r, m);
+      if (info.notDue || !(info.overdue > 0)) return;
+      arOv += v; arN++;
+      if (info.overdue > maxD) maxD = info.overdue;
+    });
+    var apSoon = 0, apN = 0;
+    openBook('payable', m).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      var info = overdueInfo(r, m);
+      if (!info.valid) return;
+      if (info.overdue > 0 || (info.notDue && info.leftDays <= 7)) { apSoon += v; apN++; }
+    });
+    return {
+      month: m, label: mLabel(m),
+      arOverdue: r2(arOv), arOverdueCount: arN, arMaxDays: maxD,
+      apSoon: r2(apSoon), apSoonCount: apN,
+      closed: isClosed(m)
+    };
+  }
+
+  /* C1：客户标签（渠道 / 行业 / 区域）。
+     存在 db.partyTags 里、按客户名索引 —— 不动历史记录，删标签也不影响任何金额。 */
+  var PARTY_TAG_DIMS = [
+    { k: 'channel', name: '渠道' },
+    { k: 'industry', name: '行业' },
+    { k: 'region', name: '区域' }
+  ];
+  function partyTagMap() {
+    if (!db) return {};
+    if (!db.partyTags || typeof db.partyTags !== 'object') db.partyTags = {};
+    return db.partyTags;
+  }
+  function partyTagOf(name) {
+    var n = normParty(name);
+    var t = partyTagMap()[n] || {};
+    var out = {};
+    PARTY_TAG_DIMS.forEach(function (d) { out[d.k] = t[d.k] || ''; });
+    out.has = !!(out.channel || out.industry || out.region);
+    return out;
+  }
+  function setPartyTag(name, dim, value) {
+    var n = normParty(name);
+    if (!n) return false;
+    var ok = false;
+    for (var i = 0; i < PARTY_TAG_DIMS.length; i++) if (PARTY_TAG_DIMS[i].k === dim) ok = true;
+    if (!ok) return false;
+    var v = String(value == null ? '' : value).trim().slice(0, 20);
+    var map = partyTagMap();
+    var t = map[n] || (map[n] = {});
+    if (v) t[dim] = v; else delete t[dim];
+    if (!Object.keys(t).length) delete map[n];
+    logAudit('partyTag', '', null, { note: '客户标签：' + n + ' · ' + dim + ' = ' + (v || '（清空）') });
+    save(true);
+    return true;
+  }
+  // 某个维度下已经用过的值（做下拉候选，避免同一渠道写成「直营 / 直销」）
+  function partyTagValues(dim) {
+    var map = partyTagMap(), out = {};
+    Object.keys(map).forEach(function (n) {
+      var v = map[n] && map[n][dim];
+      if (v) out[v] = (out[v] || 0) + 1;
+    });
+    return Object.keys(out).sort(function (a, b) { return out[b] - out[a]; });
+  }
+
+  /* C2：按标签汇总「哪个渠道的账最难收」。
+     底层复用 dimSummary(month,'party') —— 客户明细口径不变，这里只做一层归并。 */
+  function partyTagSummary(month, dim) {
+    dim = dim || 'channel';
+    var d = dimSummary(month, 'party');
+    var map = {}, list = [];
+    d.rows.forEach(function (x) {
+      var t = partyTagOf(x.name);
+      var tag = t[dim] || '未打标签';
+      var o = map[tag];
+      if (!o) {
+        o = map[tag] = {
+          tag: tag, count: 0, names: [], arOpen: 0, arOverdue: 0, ovCount: 0,
+          cashIn: 0, rev: 0, maxDays: 0, tagged: tag !== '未打标签'
+        };
+        list.push(o);
+      }
+      o.count++;
+      o.names.push(x.name);
+      o.arOpen += (+x.arOpen || 0);
+      o.arOverdue += (+x.arOverdue || 0);
+      o.ovCount += (+x.ovCount || 0);
+      o.cashIn += (+x.cashIn || 0);
+      o.rev += (+x.rev || 0);
+      if ((+x.maxDays || 0) > o.maxDays) o.maxDays = +x.maxDays || 0;
+    });
+    var tAr = 0, tOv = 0, tCash = 0;
+    list.forEach(function (o) {
+      o.arOpen = r2(o.arOpen); o.arOverdue = r2(o.arOverdue);
+      o.cashIn = r2(o.cashIn); o.rev = r2(o.rev);
+      o.ovRate = o.arOpen > 0 ? o.arOverdue / o.arOpen : null;
+      tAr += o.arOpen; tOv += o.arOverdue; tCash += o.cashIn;
+    });
+    list.sort(function (a, b) {
+      var ra = a.arOpen > 0 ? a.arOverdue / a.arOpen : -1;
+      var rb = b.arOpen > 0 ? b.arOverdue / b.arOpen : -1;
+      if (rb !== ra) return rb - ra;
+      return b.arOpen - a.arOpen;
+    });
+    return {
+      month: d.month, dim: dim, list: list, count: list.length,
+      totals: { arOpen: r2(tAr), arOverdue: r2(tOv), cashIn: r2(tCash), ovRate: tAr > 0 ? tOv / tAr : null }
+    };
+  }
+
+  /* C3：客户档案 —— 一张表看全一个客户：标签、笔数、未收、逾期、账期、最近交易 */
+  function partyProfile(name) {
+    var n = normParty(name);
+    var bk = partyBook().filter(function (x) { return x.name === n; })[0] || null;
+    var t = partyTagOf(n);
+    var arOpen = 0, arCount = 0, ovAmt = 0, ovCount = 0, maxDays = 0, leftSum = 0;
+    openBook('receivable', DATA_END).forEach(function (r) {
+      if (partyOf(r) !== n) return;
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      arOpen += v; arCount++;
+      var info = overdueInfo(r, DATA_END);
+      if (!info.notDue && info.overdue > 0) {
+        ovAmt += v; ovCount++;
+        if (info.overdue > maxDays) maxDays = info.overdue;
+      }
+      leftSum += info.notDue ? info.leftDays : 0;
+    });
+    var apOpen = 0, apCount = 0;
+    openBook('payable', DATA_END).forEach(function (r) {
+      if (partyOf(r) !== n) return;
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      apOpen += v; apCount++;
+    });
+    var recent = [];
+    Object.keys(db.records || {}).forEach(function (k) {
+      (db.records[k] || []).forEach(function (r) {
+        if (partyOf(r) !== n) return;
+        if (r.status === '已作废') return;
+        recent.push({ k: k, mod: moduleName(k), date: r.date || '', title: r.title || '', amount: +r.amount || 0 });
+      });
+    });
+    recent.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    return {
+      name: n, tags: t, found: !!bk,
+      count: bk ? bk.count : recent.length,
+      amount: bk ? bk.amount : sum(recent, function (r) { return r.amount; }),
+      last: bk ? bk.last : (recent[0] ? String(recent[0].date).slice(0, 7) : ''),
+      mods: bk ? bk.mods : {},
+      ar: r2(arOpen), arCount: arCount, arOverdue: r2(ovAmt), ovCount: ovCount,
+      maxDays: maxDays, avgLeft: arCount ? Math.round(leftSum / arCount) : null,
+      ap: r2(apOpen), apCount: apCount,
+      recent: recent.slice(0, 30)
+    };
+  }
+
   /* ---------- E-7 银行对账自动匹配 ---------- */
   function bankMatch(month) {
     var rows = liveRows('bankrec', month);
@@ -8226,6 +8418,9 @@ window.FB = (function () {
     ownerSnapSave: ownerSnapSave, ownerSnapGet: ownerSnapGet, ownerSnapDel: ownerSnapDel, ownerSnapList: ownerSnapList,
     operatorName: operatorName, setOperator: setOperator, snapKeyOf: snapKeyOf, snapIsRange: snapIsRange,
     budgetVersions: budgetVersions, budgetVersionNote: budgetVersionNote, ownerSnapCompare: ownerSnapCompare,
+    budgetLookup: budgetLookup, todayLine: todayLine,
+    partyTagOf: partyTagOf, setPartyTag: setPartyTag, partyTagValues: partyTagValues,
+    partyTagSummary: partyTagSummary, partyProfile: partyProfile, PARTY_TAG_DIMS: PARTY_TAG_DIMS,
     onePager: onePager, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
     ownerHeads: ownerHeads, ownerHead: ownerHead, setOwnerHead: setOwnerHead,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,

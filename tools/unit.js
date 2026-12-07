@@ -59,7 +59,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 41);
+eq('版本号', FB.version, 42);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -762,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 41', FB.db.version, 41);
+  eq('迁移后数据版本 = 42', FB.db.version, 42);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1616,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 41', FB.db.version, 41);
+  eq('迁移后版本 = 42', FB.db.version, 42);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1986,7 +1986,7 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   FB.importData(bk);
   ok('老库迁移后有 ownerSnaps', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
   eq('老库迁移后 ownerSnaps 为空', Object.keys(FB.db.ownerSnaps).length, 0);
-  eq('迁移后版本 = 41', FB.db.version, 41);
+  eq('迁移后版本 = 42', FB.db.version, 42);
 
   // 关账自动留痕（独立账套；关账后不能再补单，所以放最后）
   FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 关账留痕' });
@@ -2069,7 +2069,7 @@ group('v37 · 预算调整留痕 + 两个月快照并排比');
   var bk = FB.exportData();
   bk.data.version = 36;
   FB.importData(bk);
-  eq('老库迁移后版本 41', FB.db.version, 41);
+  eq('老库迁移后版本 42', FB.db.version, 42);
   eq('老库迁移后调整记录还在', FB.budgetVersions('').count, 1);
 
   // 撤销：update 类型整体回写 before，调整记录一起退回
@@ -2250,7 +2250,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
     localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw }));
   } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 41', FB.db.version, 41);
+  eq('老库迁移后版本 42', FB.db.version, 42);
   ok('迁移补了 ownerSnaps 对象', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
 
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
@@ -2309,7 +2309,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   delete raw2.ownerHeads;
   try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw2 })); } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 41', FB.db.version, 41);
+  eq('老库迁移后版本 42', FB.db.version, 42);
   ok('迁移补了 ownerHeads 对象', !!FB.db.ownerHeads && typeof FB.db.ownerHeads === 'object');
 })();
 
@@ -2395,7 +2395,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   raw3.version = 39;
   try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw3 })); } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 41', FB.db.version, 41);
+  eq('老库迁移后版本 42', FB.db.version, 42);
 })();
 
 group('v41 · 部门档案（近义部门合并 + 负责人跟随）');
@@ -2473,11 +2473,103 @@ eq('reload 后部门仍是 1 个', FB.ownerBook().length, 1);
 eq('reload 后负责人还在', FB.ownerHead('产品中心'), '李四');
 
 var raw41 = JSON.parse(JSON.stringify(FB.exportData().data));
-raw41.version = 40;
-try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw41 })); } catch (e) { }
-FB.reload();
-eq('老库迁移后版本 41（部门档案）', FB.db.version, 41);
+raw41.version = 41;
+try { FB.importData({ app: '财务工作台', version: 41, data: raw41 }); } catch (e) { }
+eq('老库迁移后版本 42（部门档案）', FB.db.version, 42);
 eq('迁移后部门档案仍可读', FB.ownerBook().length, 1);
+
+
+group('v42 · 录入护栏（预算余额 / 差额提示）+ 今天条 + 客户标签');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v42 护栏与标签账套' });
+FB.addRecord('budget', { date: '2026-03-05', title: '管理预算执行', dim: '管理预算', owner: '职能中心', budgetAmt: 100000, actualAmt: 20000, actualMode: 'manual' });
+FB.addRecord('expense', { date: '2026-03-12', title: '办公用品', budgetItem: '管理费用', owner: '职能中心', amount: 30000 });
+var bl42 = FB.budgetLookup('管理费用', '2026-03');
+eq('预算匹配命中', bl42.hit, true);
+eq('预算匹配 预算数', bl42.budget, 100000);
+eq('预算匹配 已用（manual 固定值）', bl42.actual, 20000);
+eq('预算匹配 剩余', bl42.left, 80000);
+eq('预算匹配 执行率 20%', Math.round(bl42.rate * 100), 20);
+eq('预算匹配 未超', bl42.over, false);
+eq('预算匹配 带出责任部门', bl42.owner, '职能中心');
+var bl42b = FB.budgetLookup('差旅费', '2026-03');
+eq('认不出的预算科目不命中', bl42b.hit, false);
+var bl42c = FB.budgetLookup('研发费用支出', '2026-03');
+eq('去掉「费用/支出」后缀后仍认不出', bl42c.hit, false);
+
+// 今天条：应收逾期 + 应付 7 天内到期
+FB.addRecord('receivable', { date: '2026-02-01', title: '货款', customer: '甲客户', amount: 50000, dueDate: '2026-02-20' });
+FB.addRecord('payable', { date: '2026-03-01', title: '采购款', supplier: '乙供应商', amount: 30000, dueDate: '2026-03-20' });
+var tl42 = FB.todayLine('2026-03');
+eq('今天条 应收逾期金额', tl42.arOverdue, 50000);
+eq('今天条 应收逾期笔数', tl42.arOverdueCount, 1);
+ok('今天条 应收最长逾期 > 0', tl42.arMaxDays > 0, 'max=' + tl42.arMaxDays);
+ok('今天条 应付 7 天内到期含本月末到期的 30000', tl42.apSoon >= 30000, 'apSoon=' + tl42.apSoon);
+eq('今天条 月份标签', tl42.label, '2026年3月');
+
+// 客户标签
+var t42 = FB.partyTagOf('甲客户');
+eq('甲客户 初始无标签', t42.has, false);
+FB.setPartyTag('甲客户', 'channel', '直营');
+FB.setPartyTag('甲客户', 'industry', '制造业');
+var t42b = FB.partyTagOf('甲客户');
+eq('打标签后 has=true', t42b.has, true);
+eq('标签 渠道=直营', t42b.channel, '直营');
+eq('标签 行业=制造业', t42b.industry, '制造业');
+var long42 = '一二三四五六七八九十一二三四五六七八九十一二三四五';
+FB.setPartyTag('甲客户', 'region', long42);
+eq('标签超长截到 20 字', FB.partyTagOf('甲客户').region.length, 20);
+FB.setPartyTag('甲客户', 'region', '');
+eq('清空标签后该维度为空', FB.partyTagOf('甲客户').region, '');
+ok('清空标签后键被删', !(FB.exportData().data.partyTags['甲客户'] || {}).region);
+ok('渠道候选值含直营', FB.partyTagValues('channel').indexOf('直营') >= 0);
+
+// 标签汇总
+FB.addRecord('receivable', { date: '2026-03-02', title: '货款', customer: '丙客户', amount: 70000, dueDate: '2026-04-30' });
+var ts42 = FB.partyTagSummary('2026-03', 'channel');
+ok('渠道汇总 ≥2 组（直营 + 未打标签）', ts42.list.length >= 2, 'n=' + ts42.list.length);
+var tDirect42 = null, tNone42 = null;
+ts42.list.forEach(function (x) { if (x.tag === '直营') tDirect42 = x; if (x.tagged === false) tNone42 = x; });
+ok('渠道汇总有「直营」组', !!tDirect42);
+ok('渠道汇总有「未打标签」组', !!tNone42);
+eq('直营组 应收未结 = 甲客户 50000', tDirect42.arOpen, 50000);
+eq('未打标签组 含丙客户 70000', tNone42.arOpen, 70000);
+eq('渠道汇总 应收合计 120000', ts42.totals.arOpen, 120000);
+ok('漏打标签的客户数被统计', ts42.list.filter(function (x) { return x.tagged === false; })[0].count === 1);
+
+// 客户档案
+var pf42 = FB.partyProfile('甲客户');
+eq('客户档案 找得到', pf42.found, true);
+eq('客户档案 记录数 1（只有一条应收）', pf42.count, 1);
+eq('客户档案 带标签', pf42.tags.channel, '直营');
+eq('客户档案 应收未结 50000', pf42.ar, 50000);
+ok('客户档案 有最近交易', pf42.recent.length >= 1);
+ok('客户档案 最近交易模块是应收', pf42.recent.filter(function (r) { return r.k === 'receivable'; }).length >= 1, JSON.stringify(pf42.recent));
+var pf42b = FB.partyProfile('不存在的客户');
+eq('客户档案 查不到时 found=false', pf42b.found, false);
+eq('客户档案 查不到时数据为空', pf42b.count, 0);
+
+// 标签不影响金额与统计
+FB.setPartyTag('甲客户', 'channel', '分销');
+eq('改标签不影响应收未结', FB.partyProfile('甲客户').ar, 50000);
+var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
+raw42.version = 41;
+delete raw42.partyTags;
+try { FB.importData({ app: '财务工作台', version: 41, data: raw42 }); } catch (e) { }
+eq('老库迁移后版本 42', FB.db.version, 42);
+ok('老库迁移补 partyTags 空对象', FB.db.partyTags && typeof FB.db.partyTags === 'object' && Object.keys(FB.db.partyTags).length === 0);
+var tl42b = FB.todayLine('2026-03');
+ok('迁移后 todayLine 仍可用', typeof tl42b.arOverdue === 'number');
+// 回归：v39–v42 的迁移块必须真的执行（曾经因为少一个 } 全被嵌进 if (from < 39) 里，老库停在 41）
+var raw30 = JSON.parse(JSON.stringify(FB.exportData().data));
+raw30.version = 30;
+delete raw30.materials; delete raw30.ownerHeads; delete raw30.partyTags; delete raw30.ownerSnaps;
+try { FB.importData({ app: '财务工作台', version: 30, data: raw30 }); } catch (e) { }
+eq('v30 老库一路迁到 42', FB.db.version, 42);
+ok('v30 老库迁移补 materials 空数组', Array.isArray(FB.db.materials));
+ok('v30 老库迁移补 ownerHeads 空对象', FB.db.ownerHeads && typeof FB.db.ownerHeads === 'object');
+ok('v30 老库迁移补 partyTags 空对象', FB.db.partyTags && typeof FB.db.partyTags === 'object');
+ok('v30 老库迁移补 ownerSnaps', FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
+
 
 
 console.log('\n' + '='.repeat(46));
