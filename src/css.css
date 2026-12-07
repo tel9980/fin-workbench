@@ -2227,3 +2227,8 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
 .bg-tbl td.neg{color:#C0392B}
 .bg-tbl td.pos{color:#0F6B4F}
 @media (max-width:760px){.pp-box .btn{display:block;margin:8px 0 0;width:100%}}
+
+/* v47：自动认领的预演提示行 */
+.cl-auto-line{margin:2px 0 10px;font-size:12.5px;color:#2c4a75;background:rgba(31,56,100,.06);border-left:3px solid #2c4a75;padding:7px 10px;border-radius:0 6px 6px 0}
+.cl-auto-line b{color:#1e3a5f}
+@media (max-width:760px){.cl-auto-line{font-size:12px}}

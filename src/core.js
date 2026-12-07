@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 46;                  // v46：预收/预付（钱到了单还没开）+ 净利润到现金的桥表 + 闭环示例账套
+  var VERSION = 47;                  // v47：批量/自动认领（一次认一批，认前先预演）+ 认领进待办/今天条/侧栏徽标
 
 
   /* ---------- 工具 ---------- */
@@ -1832,6 +1832,7 @@ window.FB = (function () {
     if (from < 44) { /* v44：钱在哪 + 两个口径对照，纯计算层、没有新增字段 */ d.version = 44; }
     if (from < 45) { /* v45：流水认领 claims 是可选的，老数据不用改写；只推版本号 */ d.version = 45; }
     if (from < 46) { /* v46：预收/预付标记 prepaid 也是可选的，老数据不用改写；只推版本号 */ d.version = 46; }
+    if (from < 47) { /* v47：批量认领是行为与界面，claims 结构不变；只推版本号 */ d.version = 47; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -2656,6 +2657,29 @@ window.FB = (function () {
       (e.created || []).forEach(function (c) {
         db.records[c.mod] = (db.records[c.mod] || []).filter(function (x) { return x.id !== c.rec.id; });
       });
+    } else if (e.type === 'claimBatch') {
+      // v47：批量认领也是一条撤销记录，倒序逐笔退回（流水的 claims 与单据的 settledBy 都要退）
+      (e.list || []).slice().reverse().forEach(function (c) {
+        var bf = recOf('fund', c.fundId);
+        if (bf && Array.isArray(bf.claims)) {
+          for (var bi = bf.claims.length - 1; bi >= 0; bi--) {
+            if (bf.claims[bi].id === c.docId && Math.abs((+bf.claims[bi].amount || 0) - c.take) < 0.005) { bf.claims.splice(bi, 1); break; }
+          }
+          bf.claimedAmt = round2(flowClaims(bf).sum);
+        }
+        var br = recOf(c.mod, c.docId);
+        if (br) {
+          var bsb = Array.isArray(br.settledBy) ? br.settledBy : [];
+          for (var bj = bsb.length - 1; bj >= 0; bj--) {
+            if (bsb[bj].fund === c.fundId && Math.abs((+bsb[bj].amt || 0) - c.take) < 0.005) { bsb.splice(bj, 1); break; }
+          }
+          br.settledBy = bsb;
+          br.openAmt = round2((br.openAmt == null ? 0 : +br.openAmt || 0) + c.take);
+          if (c.status0 != null) br.status = c.status0;
+          else if (br.openAmt > 0.005 && br.status === '已完成') br.status = '处理中';
+          if (c.mod === 'payable') br.paid = round2(Math.max(0, (+br.paid || 0) - c.take));
+        }
+      });
     } else if (e.type === 'claim' || e.type === 'unclaim') {
       // v45：认领是「流水 + 单据」两边一起动的，撤销要两边一起退/一起补
       var uf = recOf('fund', e.fundId);
@@ -2707,7 +2731,7 @@ window.FB = (function () {
     // v14：损益补齐会增删应收/应付或资金流水，折旧会改资产/利润；撤销后必须重算全部序列，
     // 否则 balanceOf() 仍读旧 series，界面显示的钱和记录对不上。
     if (e.type === 'pnlLink' || e.type === 'depreciation' || e.type === 'monthlyRecon' || e.type === 'purgeYear' ||
-        e.type === 'claim' || e.type === 'unclaim') rebuildAllSeries();
+        e.type === 'claim' || e.type === 'unclaim' || e.type === 'claimBatch') rebuildAllSeries();
     save(true);
     return e;
   }
@@ -3829,6 +3853,11 @@ window.FB = (function () {
     out.push({ k: 'coverage', mod: 'receivable', name: month + ' 未录的往来单位', count: cov.length,
       amount: cov.reduce(function (a, x) { return a + num(x.balance); }, 0),
       hint: cov.length ? ('本月一条单都没有：' + cov.slice(0, 2).map(function (x) { return x.party; }).join('、') + (cov.length > 2 ? ' 等' : '')) : '' });
+    // 9 有收付没挂到单据（v47）—— 钱对不上单，应收应付和现金就会各说各的话
+    var unc = unclaimedFlows(month, '');
+    out.push({ k: 'claims', mod: 'fund', name: month + ' 有收付没挂到单据', count: unc.length,
+      amount: unc.reduce(function (a, f) { return a + (+f.left || 0); }, 0),
+      hint: unc.length ? ('最早一笔 ' + unc[0].date + '（' + (unc[0].title || '') + '）还没认到单上') : '' });
     return out.filter(function (x) { return x.count > 0; });
   }
 
@@ -3860,6 +3889,8 @@ window.FB = (function () {
     c.verify = monthly('verify', month).filter(function (r) {
       return live(r) && (+r.deductible || 0) > 0.005 && (+r.verified || 0) < (+r.deductible || 0) - 0.005;
     }).length;
+    // 资金：本月还没挂到单据上的收付笔数（v47）
+    try { c.fund = unclaimedFlows(month, '').filter(function (f) { return (+f.left || 0) > 0.005; }).length; } catch (e) { c.fund = 0; }
     // 勾稽：失败项数（唯一用红色的一项）
     try { c.reconcile = reconcileCached(month).failedCross || 0; } catch (e) { c.reconcile = 0; }
     // 月末处理：未补损益笔数 + 待提折旧台数
@@ -5108,6 +5139,26 @@ window.FB = (function () {
     };
   }
 
+  // 认领的纯改动部分（不 pushUndo、不 save）—— 单笔和批量共用，避免两套口径
+  function claimCore(f, kind, rec, take) {
+    var status0 = rec.status;
+    var open = rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0);
+    if (!Array.isArray(f.claims)) f.claims = [];
+    f.claims.push({ kind: kind, id: rec.id, amount: take, at: new Date().toISOString() });
+    f.claimedAmt = round2(flowClaims(f).sum);
+    // 认领之后这笔钱就挂在单据上了，不再是「预收/预付」
+    if (prepaidTagOf(f)) { f.prepaid = ''; f.prepaidNote = ''; f.prepaidAt = ''; }
+    if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
+    rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
+    rec.openAmt = round2(open - take);
+    if (rec.openAmt <= 0.005) {
+      rec.openAmt = 0;
+      rec.status = '已完成';
+    }
+    if (kind === 'payable') rec.paid = round2((+rec.paid || 0) + take);
+    return status0;
+  }
+
   function claimFlow(fundId, docKind, docId, amount) {
     var f = recOf('fund', fundId);
     if (!f) return { ok: false, msg: '找不到这笔流水' };
@@ -5131,20 +5182,7 @@ window.FB = (function () {
       return { ok: false, msg: (fc.left <= 0.005) ? '这笔流水已经认领完了' : '这张单已经结清了' };
     }
     // status0 一定要记：演示/老数据的应收单本来就写着「已完成」，撤销时不能一律改回「处理中」
-    var status0 = rec.status;
-    if (!Array.isArray(f.claims)) f.claims = [];
-    f.claims.push({ kind: kind, id: rec.id, amount: take, at: new Date().toISOString() });
-    f.claimedAmt = round2(flowClaims(f).sum);
-    // 认领之后这笔钱就挂在单据上了，不再是「预收/预付」
-    if (prepaidTagOf(f)) { f.prepaid = ''; f.prepaidNote = ''; f.prepaidAt = ''; }
-    if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
-    rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
-    rec.openAmt = round2(open - take);
-    if (rec.openAmt <= 0.005) {
-      rec.openAmt = 0;
-      rec.status = '已完成';
-    }
-    if (kind === 'payable') rec.paid = round2((+rec.paid || 0) + take);
+    var status0 = claimCore(f, kind, rec, take);
 
     // 认领跨两张记录（流水 + 单据），用 update 型撤销只能退回一边，必须自己记一条双向的
     pushUndo({ type: 'claim', mod: kind, docId: rec.id, fundId: f.id, take: take, status0: status0,
@@ -5155,6 +5193,87 @@ window.FB = (function () {
     syncCollected(String(rec.date || '').slice(0, 7));
     save(true);
     return { ok: true, take: take, left: flowClaims(f).left, mod: kind, id: rec.id };
+  }
+
+  // 批量认领的「预演」：只挑有硬证据的，宁可少认也不瞎猜
+  function claimPlan(month, opt) {
+    opt = opt || {};
+    var flows = unclaimedFlows(month, opt.dir || '');
+    var items = [], skipped = [];
+    flows.forEach(function (fl) {
+      var t = claimTargets(fl.id);
+      if (!t.ok || !t.list.length) {
+        skipped.push({ fundId: fl.id, date: fl.date, title: fl.title, amount: fl.amount, why: '找不到对得上的单据' });
+        return;
+      }
+      var best = t.list[0];
+      var whyTxt = (best.why || []).join('；');
+      var nameHit = whyTxt.indexOf('流水里出现了') >= 0;
+      var exact = whyTxt.indexOf('一分不差') >= 0;
+      var near = whyTxt.indexOf('相差不到') >= 0;
+      var conf = (nameHit && (exact || near)) ? 'high' : (exact ? 'mid' : '');
+      if (!conf) {
+        skipped.push({ fundId: fl.id, date: fl.date, title: fl.title, amount: fl.amount, why: '只有同月，名字和金额都对不上' });
+        return;
+      }
+      // 同一分数有多个候选时说明证据不够排他，交给人挑
+      var same = t.list.filter(function (x) { return x.score === best.score; }).length;
+      if (same > 1) {
+        skipped.push({ fundId: fl.id, date: fl.date, title: fl.title, amount: fl.amount, why: '有 ' + same + ' 张单一样可疑，自己挑' });
+        return;
+      }
+      var take = round2(Math.min(t.left, best.open));
+      if (!(take > 0.005)) return;
+      items.push({
+        fundId: fl.id, date: fl.date, title: fl.title, amount: round2(+fl.amount || 0), left: round2(t.left),
+        docKind: t.kind, docId: best.id, docParty: best.party || '', docDate: best.date, docOpen: best.open,
+        take: take, why: best.why || [], conf: conf
+      });
+    });
+    var total = 0;
+    items.forEach(function (x) { total += x.take; });
+    return {
+      month: month, items: items, count: items.length, total: round2(total),
+      high: items.filter(function (x) { return x.conf === 'high'; }).length,
+      skipped: skipped, skipCount: skipped.length
+    };
+  }
+
+  // 批量执行（一次撤销能把整批退回去）
+  function claimApplyMany(items, opt) {
+    opt = opt || {};
+    if (!Array.isArray(items) || !items.length) return { ok: false, msg: '没有要认领的流水', done: [] };
+    var done = [], failed = [], months = {};
+    items.forEach(function (it) {
+      var f = recOf('fund', it.fundId);
+      if (!f) { failed.push({ fundId: it.fundId, msg: '找不到这笔流水' }); return; }
+      if (String(f.status || '') === '已作废') { failed.push({ fundId: it.fundId, msg: '流水已作废' }); return; }
+      var kind = flowDirOf(f) === 'out' ? 'payable' : 'receivable';
+      var rec = recOf(kind, it.docId);
+      if (!rec) { failed.push({ fundId: it.fundId, msg: '找不到单据' }); return; }
+      if (String(rec.status || '') === '已作废') { failed.push({ fundId: it.fundId, msg: '单据已作废' }); return; }
+      if (!guardClosed(kind, rec.date, '认领')) { failed.push({ fundId: it.fundId, msg: String(rec.date || '').slice(0, 7) + ' 已关账' }); return; }
+      var fc = flowClaims(f);
+      var open = rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0);
+      var take = round2(Math.min((+it.take || fc.left), fc.left, open));
+      if (!(take > 0.005)) { failed.push({ fundId: it.fundId, msg: '已经认领完 / 单据已结清' }); return; }
+      var status0 = claimCore(f, kind, rec, take);
+      months[String(rec.date || '').slice(0, 7)] = 1;
+      done.push({ fundId: f.id, mod: kind, docId: rec.id, take: take, status0: status0, party: partyOf(rec) || '' });
+    });
+    if (done.length) {
+      var total = 0;
+      done.forEach(function (x) { total += x.take; });
+      pushUndo({ type: 'claimBatch', list: done, label: '批量认领 ' + done.length + ' 笔 ' + money(round2(total)) });
+      logAudit('claimBatch', 'fund', null, { note: '批量认领 ' + done.length + ' 笔，合计 ' + money(round2(total)) });
+      rebuildMonths();
+      rebuildRecvPaySeries();
+      Object.keys(months).forEach(function (m) { syncCollected(m); });
+      save(true);
+    }
+    var sum = 0;
+    done.forEach(function (x) { sum += x.take; });
+    return { ok: done.length > 0, done: done, count: done.length, total: round2(sum), failed: failed };
   }
 
   function unclaimFlow(fundId, docKind, docId) {
@@ -7608,10 +7727,19 @@ window.FB = (function () {
       if (!info.valid) return;
       if (info.overdue > 0 || (info.notDue && info.leftDays <= 7)) { apSoon += v; apN++; }
     });
+    // v47：本月还没挂到单据上的收付（今天条与待办都要用）
+    var uncN = 0, uncAmt = 0;
+    try {
+      unclaimedFlows(m, '').forEach(function (f) {
+        var l = +f.left || 0;
+        if (l > 0.005) { uncN++; uncAmt += l; }
+      });
+    } catch (e) { uncN = 0; uncAmt = 0; }
     return {
       month: m, label: mLabel(m),
       arOverdue: r2(arOv), arOverdueCount: arN, arMaxDays: maxD,
       apSoon: r2(apSoon), apSoonCount: apN,
+      unclaimed: r2(uncAmt), unclaimedCount: uncN,
       closed: isClosed(m)
     };
   }
@@ -9298,7 +9426,7 @@ window.FB = (function () {
     cashReality: cashReality, payrollUnpaid: payrollUnpaid,
     markPrepaid: markPrepaid, unmarkPrepaid: unmarkPrepaid, prepaidBook: prepaidBook,
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
-    claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimTargets: claimTargets,
+    claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,

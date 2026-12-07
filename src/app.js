@@ -651,6 +651,13 @@
       t: '7 天内要付', v: moneyFmt(t.apSoon || 0),
       s: t.apSoonCount ? t.apSoonCount + ' 笔（含已逾期）' : '最近没有到期'
     });
+    if (t.unclaimedCount) {
+      cells.push({
+        k: 'claims', act: 'todayClaims', tone: 'warn',
+        t: '收付没挂单', v: moneyFmt(t.unclaimed || 0),
+        s: t.unclaimedCount + ' 笔流水还没认到单上'
+      });
+    }
     cells.push({
       k: 'close', act: 'todayClose', tone: t.closed ? 'ok' : 'warn',
       t: t.label + ' 结账', v: t.closed ? '已结账' : '未结账',
@@ -1511,6 +1518,7 @@
       case 'todayAr': go('receivable'); break;
       case 'todayAp': go('payable'); break;
       case 'todayClose': openWizard(); break;
+      case 'todayClaims': openClaims(''); break;
       case 'del': confirmDelete(id); break;
       case 'batch': openBatch(); break;
       case 'exportDetail': exportDetail(); break;
@@ -2236,6 +2244,8 @@
   // 只把单据的未结余额扣掉 —— 和收款单冲销是同一件事，入口从「单据」换成「真实的钱」。
   function openClaims(dir) {
     var s = FB.claimSummary(ST.month);
+    var plan = null;
+    try { plan = FB.claimPlan(ST.month, { dir: dir || '' }); } catch (e) { plan = null; }
     var list = (s.list || []).filter(function (x) { return !dir || x.dir === dir; });
     var one = dir === 'out' ? { all: s.outAll, claimed: s.outClaimed, left: s.outLeft, n: s.nOut, word: '付款' }
       : dir === 'in' ? { all: s.inAll, claimed: s.inClaimed, left: s.inLeft, n: s.nIn, word: '收款' }
@@ -2260,6 +2270,14 @@
       '<p class="adv-notefirst">挂接率 <b>' + (s.rate == null ? '—' : U.num(s.rate, 1) + '%') + '</b>' +
       '　·　还有 <b>' + list.length + '</b> 笔流水没认到单据上' +
       (one.left > 0 ? '，合计 ' + moneyFmt(one.left) : '') + '。</p>' +
+      (plan && (plan.count || plan.skipCount)
+        ? '<p class="cl-auto-line">' +
+          (plan.count
+            ? '能自动认领 <b>' + plan.count + '</b> 笔（合计 <b>' + moneyFmt(plan.total) + '</b>），因为它们「流水里出现了对方名字」或「金额一分不差」。'
+            : '这次没有能自动认领的流水。') +
+          (plan.skipCount ? '剩下的 <b>' + plan.skipCount + '</b> 笔证据不够，得自己挑。' : '') +
+          '</p>'
+        : '') +
       (list.length
         ? '<div class="preview-table cl-scroll"><table class="data compact"><thead><tr><th>日期</th><th>摘要</th><th>方向</th>' +
           '<th class="num">金额</th><th class="num">已认</th><th class="num">未认</th><th></th></tr></thead><tbody>' +
@@ -2276,8 +2294,16 @@
       eyebrow: '台账', title: '流水认领单据',
       sub: U.mLabel(ST.month) + ' · 把真实的收付挂到具体的单上',
       size: 'wide', body: body,
-      footer: '<button class="btn ghost" data-close>关闭</button>'
+      footer: (plan && plan.count ? '<button class="btn primary" id="clAuto">自动认领 ' + plan.count + ' 笔</button>' : '') +
+        '<button class="btn ghost" data-close>关闭</button>'
     });
+    var autoBtn = mask.querySelector('#clAuto');
+    if (autoBtn) {
+      autoBtn.addEventListener('click', function () {
+        closeModal(mask);
+        setTimeout(function () { openClaimAuto(dir); }, 40);
+      });
+    }
     Array.prototype.forEach.call(mask.querySelectorAll('[data-claim]'), function (b) {
       b.addEventListener('click', function () {
         var fid = b.getAttribute('data-claim');
@@ -2288,6 +2314,73 @@
     return mask;
   }
   function round2s(v) { return Math.round((+v || 0) * 100) / 100; }
+
+  /* v47：自动认领的预演页 —— 先把「能自动认的」摊开给人看，点一下才真的认 */
+  function openClaimAuto(dir) {
+    var plan = FB.claimPlan(ST.month, { dir: dir || '' });
+    if (!plan.items.length) { toast('这次没有能自动认领的流水', 'warn'); return; }
+    var rows = plan.items.map(function (x) {
+      return '<tr>' +
+        '<td>' + esc(x.date || '') + '</td>' +
+        '<td>' + esc(x.title || '') + '</td>' +
+        '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+        '<td>' + esc(x.docParty || '（没写对方）') + '<span class="dim"> · ' + esc(x.docDate || '') + '</span></td>' +
+        '<td class="num">' + moneyFmt(x.docOpen) + '</td>' +
+        '<td class="num strong">' + moneyFmt(x.take) + '</td>' +
+        '<td>' + (x.conf === 'high' ? '<span class="cl-why">名字 + 金额</span>' : '<span class="cl-why">金额一分不差</span>') + '</td>' +
+        '</tr>';
+    }).join('');
+    var skip = plan.skipped.slice(0, 8).map(function (x) {
+      return '<tr><td>' + esc(x.date || '') + '</td><td>' + esc(x.title || '') + '</td>' +
+        '<td class="num">' + moneyFmt(x.amount) + '</td><td class="dim">' + esc(x.why) + '</td></tr>';
+    }).join('');
+    var body =
+      '<div class="rpt-cash rpt-cash-3">' +
+      '<div class="rc-cell"><span>能自动认领</span><b>' + plan.count + ' 笔</b></div>' +
+      '<div class="rc-cell"><span>合计金额</span><b>' + moneyFmt(plan.total) + '</b></div>' +
+      '<div class="rc-cell"><span>证据最硬的</span><b>' + plan.high + ' 笔</b></div>' +
+      '</div>' +
+      '<p class="adv-notefirst">下面是系统自己配出来的，<b>认之前请看一眼</b>。规则很保守：只有「流水摘要里出现对方名字」或「金额一分不差」才会放进来；' +
+      '同一个分数有多张单一样可疑的，一律不猜，留给下面那张表。</p>' +
+      '<div class="preview-table cl-scroll"><table class="data compact"><thead><tr>' +
+      '<th>流水日期</th><th>摘要</th><th class="num">流水金额</th><th>认到这张单</th>' +
+      '<th class="num">单据未结</th><th class="num">认领金额</th><th>依据</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (plan.skipCount
+        ? '<p class="ag-title mt">没自动认的（' + plan.skipCount + ' 笔，证据不够）</p>' +
+          '<div class="preview-table cl-scroll"><table class="data compact"><thead><tr>' +
+          '<th>流水日期</th><th>摘要</th><th class="num">金额</th><th>为什么没认</th></tr></thead><tbody>' + skip + '</tbody></table></div>' +
+          (plan.skipCount > 8 ? '<p class="rpt-note-s">只列了前 8 笔。</p>' : '')
+        : '') +
+      '<p class="adv-note">' +
+      '<b>这一下会改动 ' + plan.count + ' 张单的未结余额和 ' + plan.count + ' 笔流水的认领关系。</b>' +
+      '想反悔不用一笔笔退：认完按一次 <b>Ctrl+Z</b> 整批退回去（批量认领只占一条撤销记录）。<br>' +
+      '<b>金额按小的那个算：</b>流水剩 ¥100、单据未结 ¥80，就认 ¥80，流水还能接着认别的单。' +
+      '</p>';
+    var mask = modal({
+      eyebrow: '台账', title: '自动认领 · 认之前看一眼',
+      sub: U.mLabel(ST.month) + ' · 只有名字或金额对得上才会放进来',
+      size: 'wide', body: body,
+      footer: '<button class="btn primary" id="clGoAll">全部认领（' + plan.count + ' 笔）</button>' +
+        (plan.high > 0 && plan.high < plan.count ? '<button class="btn ghost" id="clGoHigh">只认证据最硬的 ' + plan.high + ' 笔</button>' : '') +
+        '<button class="btn ghost" data-close>先不认</button>'
+    });
+    function apply(items) {
+      var r = FB.claimApplyMany(items);
+      closeModal(mask);
+      if (!r.ok) { toast((r.failed && r.failed[0] && r.failed[0].msg) || '一笔都没认上', 'err'); return; }
+      toast('已认领 ' + r.count + ' 笔，合计 ' + moneyFmt(r.total) +
+        (r.failed && r.failed.length ? '；' + r.failed.length + ' 笔没认上' : '') +
+        '（Ctrl+Z 可整批退回）', 'ok');
+      ST.fileGc = ST.fileGc || 0;
+      setTimeout(function () { render(); openClaims(dir); }, 120);
+    }
+    mask.querySelector('#clGoAll').addEventListener('click', function () { apply(plan.items); });
+    var hi = mask.querySelector('#clGoHigh');
+    if (hi) hi.addEventListener('click', function () {
+      apply(plan.items.filter(function (x) { return x.conf === 'high'; }));
+    });
+    return mask;
+  }
 
   function openClaimPick(flowId) {
     var t = FB.claimTargets(flowId);
@@ -5959,7 +6052,7 @@
         '<p class="me-hint">换个还没收尾的月份看看 —— 用顶部「统计月份」切。</p>';
     var mask = modal({
       eyebrow: '待办', title: '今日待办 · ' + U.mLabel(m),
-      sub: '逾期未收 / 到期应付 / 承诺回款 / 待补损益 / 待提折旧 / 待认证 / 勾稽',
+      sub: '逾期未收 / 到期应付 / 承诺回款 / 待补损益 / 待提折旧 / 待认证 / 勾稽 / 收付没挂单',
       body: body, footer: '<button class="btn primary" data-close>知道了</button>'
     });
     $$('[data-td-mod]', mask).forEach(function (b) {
@@ -5968,6 +6061,7 @@
         var tk = b.getAttribute('data-td-k');
         closeModal(mask);
         if (tk === 'coverage') { openCoverage(); return; }
+        if (tk === 'claims') { openClaims(''); return; }
         if (mod === 'reconcile') { document.querySelector('#nav [data-act="reconcile"]').click(); return; }
         var gk = FB.navGroupOf(mod);
         if (gk && !FB.isNavOpen(gk)) FB.setNavOpen(gk, true);
@@ -8824,6 +8918,7 @@
       case 'todayAr': go('receivable'); break;
       case 'todayAp': go('payable'); break;
       case 'todayClose': openWizard(); break;
+      case 'todayClaims': openClaims(''); break;
       case 'copyMonth': openCopyMonth(); break;
       case 'undoHistory': openUndoHistory(); break;
       case 'editBrand': openBrand(); break;

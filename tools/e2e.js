@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 46', await page.evaluate(() => window.FB && FB.version >= 45));
+    ok('版本号 47', await page.evaluate(() => window.FB && FB.version >= 45));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -2323,7 +2323,7 @@ function loadPlaywright() {
       adj: bs.equityAdjust
     };
   });
-  ok('v46 版本号 46', v46a.ver === 46, String(v46a.ver));
+  ok('v46 版本号（随主版本走）', v46a.ver >= 46, String(v46a.ver));
   ok('v46 闭环示例账套建出来了', v46a.ok === true && v46a.months === 3);
   ok('v46 闭环账套 8 月桥表差额 0', v46a.resid === 0, String(v46a.resid));
   ok('v46 闭环账套 8 月净利 33000', v46a.net === 33000, String(v46a.net));
@@ -2401,6 +2401,109 @@ function loadPlaywright() {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
   await page.waitForTimeout(400);
+
+  // ---- 19k. v47 批量/自动认领 + 认领进今天条/待办/侧栏 ----
+  console.log('\n— 19k. v47 批量自动认领');
+  const v47a = await page.evaluate(() => {
+    window.FB.initBook({ mode: 'blank', start: '2026-04', name: 'e2e v47' });
+    window.FB.setSettings({ bookName: 'e2e v47' });
+    window.FB.opening().cash = 200000;
+    window.FB.addRecord('receivable', { date: '2026-04-06', title: '乙客户 / 货款', customer: '乙客户', amount: 60000, dueDate: '2026-05-06', status: '处理中' });
+    window.FB.addRecord('fund', { date: '2026-04-20', title: '乙客户 回款', direction: '流入', amount: 60000, status: '已完成' });
+    window.FBApp.state.month = '2026-04';
+    window.FBApp.go('overview');
+    const pl = window.FB.claimPlan('2026-04');
+    return {
+      ver: window.FB.version,
+      hasFns: typeof window.FB.claimPlan === 'function' && typeof window.FB.claimApplyMany === 'function',
+      planCount: pl.count, planTotal: pl.total, conf: pl.items[0] ? pl.items[0].conf : '',
+      badge: window.FB.navCounts('2026-04').fund,
+      todo: window.FB.todoSummary('2026-04').filter((x) => x.k === 'claims').length,
+      today: window.FB.todayLine('2026-04').unclaimedCount
+    };
+  });
+  ok('v47 版本号（随主版本走）', v47a.ver >= 47, String(v47a.ver));
+  ok('v47 自动认领函数已导出', v47a.hasFns);
+  ok('v47 预演挑出 1 笔', v47a.planCount === 1, String(v47a.planCount));
+  ok('v47 预演金额 60000', v47a.planTotal === 60000, String(v47a.planTotal));
+  ok('v47 名字+金额都对算高把握', v47a.conf === 'high', v47a.conf);
+  ok('v47 侧栏资金徽标有未认笔数', v47a.badge === 1, String(v47a.badge));
+  ok('v47 待办里有收付没挂单', v47a.todo === 1, String(v47a.todo));
+  ok('v47 今天条有未认笔数', v47a.today === 1, String(v47a.today));
+
+  const v47b = await page.evaluate(() => {
+    const cell = document.querySelector('.today-bar [data-act="todayClaims"]');
+    if (!cell) return { hasCell: false };
+    cell.click();
+    return { hasCell: true };
+  });
+  ok('v47 今天条有「收付没挂单」格', v47b.hasCell === true);
+  await page.waitForTimeout(500);
+  const v47c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return {
+      modal: document.querySelectorAll('.modal').length,
+      hasAuto: !!mk.querySelector('#clAuto'),
+      tip: (mk.querySelector('.cl-auto-line') || { textContent: '' }).textContent
+    };
+  });
+  ok('v47 从今天条能点进认领页', v47c.modal >= 1, String(v47c.modal));
+  ok('v47 认领页有自动认领按钮', v47c.hasAuto === true);
+  ok('v47 认领页写了能自动认几笔', /能自动认领/.test(v47c.tip), v47c.tip.slice(0, 40));
+
+  await page.click('#clAuto');
+  await page.waitForTimeout(600);
+  const v47d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return {
+      title: (mk.querySelector('.modal-title, h3, .eyebrow') || { textContent: '' }).textContent.trim(),
+      bodyTxt: mk.textContent,
+      rows: mk.querySelectorAll('tbody tr').length,
+      hasAll: !!mk.querySelector('#clGoAll'),
+      note: (mk.querySelector('.adv-note') || { textContent: '' }).textContent
+    };
+  });
+  ok('v47 自动认领预演弹窗打开', v47d.bodyTxt.indexOf('自动认领') >= 0, v47d.title);
+  ok('v47 预演里有流水 + 单据', v47d.rows >= 1, String(v47d.rows));
+  ok('v47 预演有全部认领按钮', v47d.hasAll === true);
+  ok('v47 预演说明能一次撤销', v47d.note.indexOf('Ctrl+Z') >= 0, v47d.note.slice(0, 40));
+
+  await page.click('#clGoAll');
+  await page.waitForTimeout(900);
+  const v47e = await page.evaluate(() => {
+    const rc = (window.FB.records('receivable') || []).filter((r) => r.customer === '乙客户')[0];
+    const fl = (window.FB.records('fund') || [])[0];
+    return {
+      open: rc.openAmt, status: rc.status,
+      claims: (fl.claims || []).length,
+      left: window.FB.flowClaims(fl).left,
+      plan2: window.FB.claimPlan('2026-04').count,
+      failed: window.FB.reconcile('2026-04').failed,
+      modals: document.querySelectorAll('.modal').length
+    };
+  });
+  ok('v47 批量认领后未结 0', v47e.open === 0, String(v47e.open));
+  ok('v47 批量认领后状态已完成', v47e.status === '已完成', v47e.status);
+  ok('v47 批量认领记了认领关系', v47e.claims === 1, String(v47e.claims));
+  ok('v47 流水认完没剩', v47e.left === 0, String(v47e.left));
+  ok('v47 认完再预演 0 笔', v47e.plan2 === 0, String(v47e.plan2));
+  ok('v47 批量认领后勾稽仍通过', v47e.failed === 0, String(v47e.failed));
+
+  const v47f = await page.evaluate(() => {
+    window.FB.undo();
+    const rc = (window.FB.records('receivable') || []).filter((r) => r.customer === '乙客户')[0];
+    const fl = (window.FB.records('fund') || [])[0];
+    return { open: rc.openAmt, status: rc.status, claims: (fl.claims || []).length, left: window.FB.flowClaims(fl).left };
+  });
+  ok('v47 Ctrl+Z 整批退回（未结回来）', v47f.open === 60000, String(v47f.open));
+  ok('v47 Ctrl+Z 整批退回（认领清空）', v47f.claims === 0 && v47f.left === 60000, JSON.stringify(v47f));
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v47g = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v47 弹窗都关掉了', v47g.modal === 0, String(v47g.modal));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

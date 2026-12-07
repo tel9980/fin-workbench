@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 46', /VERSION\s*=\s*46\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 47', /VERSION\s*=\s*47\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -476,7 +476,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v45 · 应付侧同步累计已付', /rec\.paid = round2\(\(\+rec\.paid \|\| 0\) \+ take\)/.test(html));
   ok('v45 · 撤销认领独立实现（不复用 revertSettlement）', !/claimFlow[\s\S]{0,1200}revertSettlement/.test(html));
   ok('v45 · 认领用双向撤销类型', /type: 'claim'/.test(html) && /type: 'unclaim'/.test(html) && /e\.type === 'claim' \|\| e\.type === 'unclaim'/.test(html));
-  ok('v45 · 撤销后重算全部序列', /e\.type === 'claim' \|\| e\.type === 'unclaim'\) rebuildAllSeries\(\)/.test(html));
+  ok('v45 · 撤销后重算全部序列', /e\.type === 'claim' \|\| e\.type === 'unclaim' \|\| e\.type === 'claimBatch'\) rebuildAllSeries\(\)/.test(html));
   ok('v45 · 勾稽第 15 项含流水认领', /收款单冲销 \+ 流水认领/.test(html) && /sumFundClaim/.test(html));
   ok('v45 · 钱在哪带未认领段', /unclaimed: claimSummary\(month\)/.test(html));
   ok('v45 · 认领入口按钮', /data-act="claims"/.test(html) && /case 'claims': openClaims\(/.test(html));
@@ -506,6 +506,26 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v46 · 钱在哪带桥表', /净利润 → 现金：逐项调节/.test(html) && /bg-tbl/.test(html));
   ok('v46 · 桥表样式', /\.bg-tbl tr\.bg-ok td\{/.test(html) && /\.pp-box\{/.test(html));
   ok('v46 · 迁移块存在且在 45 之后', /if \(from < 46\)/.test(html) && html.indexOf('if (from < 45)') < html.indexOf('if (from < 46)'));
+
+  ok('v47 · 自动认领预演函数', /function claimPlan\(month, opt\)/.test(html));
+  ok('v47 · 批量认领函数', /function claimApplyMany\(items, opt\)/.test(html));
+  ok('v47 · 单笔与批量共用 claimCore', /function claimCore\(f, kind, rec, take\)/.test(html) && /var status0 = claimCore\(f, kind, rec, take\);/.test(html));
+  ok('v47 · 批量认领记一条撤销', /type: 'claimBatch'/.test(html) && /label: '批量认领 '/.test(html));
+  ok('v47 · 撤销分支能整批退回', /e\.type === 'claimBatch'/.test(html));
+  ok('v47 · 批量撤销也重建序列', /e\.type === 'claim' \|\| e\.type === 'unclaim' \|\| e\.type === 'claimBatch'\) rebuildAllSeries\(\);/.test(html));
+  ok('v47 · 预演只收硬证据', /var conf = \(nameHit && \(exact \|\| near\)\) \? 'high' : \(exact \? 'mid' : ''\);/.test(html));
+  ok('v47 · 分数相同不猜', /有 ' \+ same \+ ' 张单一样可疑/.test(html));
+  ok('v47 · 待办加收付没挂单', /name: month \+ ' 有收付没挂到单据'/.test(html) && /k: 'claims'/.test(html));
+  ok('v47 · 侧栏资金徽标', /c\.fund = unclaimedFlows\(month, ''\)/.test(html));
+  ok('v47 · 今天条有未认领数', /unclaimed: r2\(uncAmt\), unclaimedCount: uncN/.test(html) && /收付没挂单/.test(html));
+  ok('v47 · 今天条按钮与开关', /act: 'todayClaims'/.test(html) && /case 'todayClaims': openClaims\(''\); break;/.test(html));
+  ok('v47 · 待办点进认领弹窗', /if \(tk === 'claims'\) \{ openClaims\(''\); return; \}/.test(html));
+  ok('v47 · 认领页有自动认领按钮', /id="clAuto"/.test(html) && /自动认领 ' \+ plan\.count \+ ' 笔/.test(html));
+  ok('v47 · 自动认领预演弹窗', /function openClaimAuto\(dir\)/.test(html) && /自动认领 · 认之前看一眼/.test(html));
+  ok('v47 · 预演可只认高把握的', /id="clGoHigh"/.test(html) && /只认证据最硬的/.test(html));
+  ok('v47 · 预演把没自动认的摊开', /没自动认的（/.test(html) && /为什么没认/.test(html));
+  ok('v47 · 自动认领提示行样式', /\.cl-auto-line\{/.test(html));
+  ok('v47 · 迁移块存在且在 46 之后', /if \(from < 47\)/.test(html) && html.indexOf('if (from < 46)') < html.indexOf('if (from < 47)'));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
