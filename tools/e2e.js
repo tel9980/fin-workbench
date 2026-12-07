@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 39', await page.evaluate(() => window.FB && FB.version === 39));
+    ok('版本号 40', await page.evaluate(() => window.FB && FB.version === 40));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -1487,11 +1487,17 @@ function loadPlaywright() {
       const t = pane ? pane.innerText : '';
       const ths = pane ? [...pane.querySelectorAll('table thead th')].map((x) => x.textContent) : [];
       const yo = FB.ownerBudgetYoY(FBApp.state.month);
-      return { head: ths.indexOf('负责人') >= 0, yoy: t.indexOf('与去年同期对比') >= 0, hasLy: yo.hasLy, lyMonth: yo.lyMonth, yoyMsg: t.indexOf('不在这个账套的数据范围内') >= 0 };
+      return {
+        head: ths.indexOf('负责人') >= 0,
+        yoy: t.indexOf('与去年同期对比') >= 0,
+        // 有表格（表头含「今年预算」）或明确写了「没有可比的去年同期」都算块渲染成功
+        yoyBody: ths.indexOf('今年预算') >= 0 || t.indexOf('去年同期没有部门预算数据') >= 0 || t.indexOf('没有可比的去年同期') >= 0,
+        hasLy: yo.hasLy, lyMonth: yo.lyMonth
+      };
     });
     ok('v39 责任预算表有负责人列', v39b.head === true);
     ok('v39 有去年同期对比块', v39b.yoy === true);
-    ok('v39 去年同期有结论（有去年数或明确说明不在范围）', v39b.hasLy === true || v39b.yoyMsg === true, String(v39b.lyMonth) + ' hasLy=' + v39b.hasLy);
+    ok('v39 去年同期块有内容（表格或说明）', v39b.yoy === true && v39b.yoyBody === true, String(v39b.lyMonth) + ' body=' + v39b.yoyBody);
 
     await page.evaluate(() => {
       const tr = document.querySelector('#rptPane tr.drill-owner');
@@ -1533,6 +1539,77 @@ function loadPlaywright() {
       });
       await page.waitForTimeout(300);
     }
+
+    console.log('\n— 19c7. v40 摘要按维度切 + 去年同期支持本季');
+    await page.evaluate(() => {
+      const b = document.querySelector('[data-act="reports"]');
+      if (b) b.click();
+    });
+    await page.waitForTimeout(700);
+    const v40a = await page.evaluate(() => {
+      const onTab = document.querySelector('#rptTabs .tab.on');
+      return {
+        tab: onTab ? onTab.getAttribute('data-tab') : '',
+        btns: document.querySelectorAll('#rptPane [data-opdim]').length,
+        on: (function () { const b = document.querySelector('#rptPane [data-opdim].on'); return b ? b.getAttribute('data-opdim') : ''; })()
+      };
+    });
+    ok('v40 摘要页有 3 个维度按钮', v40a.btns === 3, String(v40a.btns));
+    ok('v40 默认全公司口径', v40a.on === 'all', v40a.on);
+
+    // 切「按客户」
+    await page.evaluate(() => { document.querySelectorAll('#rptPane [data-opdim]')[2].click(); });
+    await page.waitForTimeout(600);
+    const v40p = await page.evaluate(() => {
+      const pane = document.querySelector('#rptPane');
+      const ths = [...pane.querySelectorAll('table.drill-tbl thead th')].map((x) => x.textContent);
+      const trs = pane.querySelectorAll('table.drill-tbl tbody tr');
+      return { n: trs.length, first: trs[0] ? trs[0].innerText.replace(/\s+/g, ' ') : '', ths: ths.join('|'), on: (document.querySelector('#rptPane [data-opdim].on') || {}).getAttribute && document.querySelector('#rptPane [data-opdim].on').getAttribute('data-opdim') };
+    });
+    ok('v40 按客户表有数据', v40p.n >= 1, String(v40p.n));
+    ok('v40 按客户表有「本月回款」列', v40p.ths.indexOf('本月回款') >= 0, v40p.ths);
+    ok('v40 按客户表有「逾期情况」列', v40p.ths.indexOf('逾期情况') >= 0, v40p.ths);
+    ok('v40 切到按客户后按钮高亮', v40p.on === 'party', v40p.on);
+
+    // 切「按部门」
+    await page.evaluate(() => { document.querySelectorAll('#rptPane [data-opdim]')[1].click(); });
+    await page.waitForTimeout(650);
+    const v40o = await page.evaluate(() => {
+      const pane = document.querySelector('#rptPane');
+      const ths = [...pane.querySelectorAll('table.drill-tbl thead th')].map((x) => x.textContent);
+      return { n: pane.querySelectorAll('table.drill-tbl tbody tr').length, drill: pane.querySelectorAll('tr.drill-owner').length, ths: ths.join('|') };
+    });
+    ok('v40 按部门表有数据', v40o.n >= 1, String(v40o.n));
+    ok('v40 按部门表有负责人列', v40o.ths.indexOf('负责人') >= 0, v40o.ths);
+    ok('v40 按部门行可下钻', v40o.drill >= 1, String(v40o.drill));
+
+    // 区间同比：预算执行 + 本季
+    await page.evaluate(() => {
+      const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
+      if (t) t.click();
+    });
+    await page.waitForTimeout(650);
+    await page.evaluate(() => { const r = document.querySelector('#rptRange .seg-btn[data-r="quarter"]'); if (r) r.click(); });
+    await page.waitForTimeout(800);
+    const v40q = await page.evaluate(() => {
+      const t = (document.querySelector('#rptPane') || {}).innerText || '';
+      const i = t.indexOf('与去年同期对比');
+      const yr = FB.ownerBudgetYoYRange('2026-07', '2026-09');
+      return {
+        has: i >= 0,
+        seg: i >= 0 ? t.slice(i, i + 90).replace(/\s+/g, ' ') : '',
+        cum: t.indexOf('个月累计') >= 0,
+        nMonths: yr.nMonths, hasLy: yr.hasLy, count: yr.count,
+        rate: yr.rate, rateLy: yr.rateLy, rangeRate: FB.ownerBudgetRange('2026-07', '2026-09').rate
+      };
+    });
+    ok('v40 区间也显示去年同期对比', v40q.has === true);
+    ok('v40 区间同比标题写「N 个月累计」', v40q.cum === true, v40q.seg);
+    ok('v40 区间同比返回 3 个月', v40q.nMonths === 3, String(v40q.nMonths));
+    ok('v40 区间同比有去年数据', v40q.hasLy === true && v40q.count >= 1, String(v40q.count));
+    ok('v40 区间同比今年执行率 = 区间报表执行率', Math.abs(v40q.rate - v40q.rangeRate) < 0.002, String(v40q.rate) + ' vs ' + String(v40q.rangeRate));
+    await page.evaluate(() => { for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await page.waitForTimeout(300);
 
     console.log('\n— 19d. v33 附件内联预览');
     const v33a = await page.evaluate(async () => {

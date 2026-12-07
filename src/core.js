@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 39;                  // v39：一页纸经营摘要 + 责任预算去年同期对比 + 部门负责人
+  var VERSION = 40;                  // v40：经营摘要能按部门/客户切 + 去年同期对比支持本季/本年累计
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1799,6 +1799,11 @@ window.FB = (function () {
       /* v39：部门负责人映射（db.ownerHeads）。老库补空对象；没有历史可伪造，前端显示"未指定" */
       if (!d.ownerHeads || typeof d.ownerHeads !== 'object') d.ownerHeads = {};
       d.version = 39;
+
+    if (from < 40) {
+      /* v40：摘要按维度切 + 区间同比，纯计算层、没有新增字段 */
+      d.version = 40;
+    }
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -6481,6 +6486,142 @@ window.FB = (function () {
     };
   }
 
+  /* ================= v40：去年同期对比（支持本季 / 本年累计） =================
+     v39 只做了单月。累计数的「去年同期」不能拿单月数糊弄：预算基数要按月数放大，
+     实际也要取去年同区间的合计，否则「本季 59%」会被拿去跟「去年 8 月 80%」比。 */
+  function ownerBudgetYoYRange(from, to) {
+    var ms = periodMonths(from, to);
+    var nMonths = ms.length;
+    var lyFrom = mShift(from, -12), lyTo = mShift(to, -12);
+    var lyMs = periodMonths(lyFrom, lyTo);
+    var hasLy = MONTHS.indexOf(lyFrom) >= 0 && MONTHS.indexOf(lyTo) >= 0;
+    var cur = ownerBudgetRange(from, to);
+    var ly = hasLy ? ownerBudgetRange(lyFrom, lyTo) : null;
+    var map = {}, order = [];
+    function slot(name) {
+      if (!map[name]) {
+        map[name] = {
+          name: name, budgetCur: 0, budgetLy: 0, actualCur: 0, actualLy: 0,
+          costCur: 0, costLy: 0, rateCur: null, rateLy: null,
+          deltaBudget: null, deltaActual: null, deltaRate: null, status: '共同'
+        };
+        order.push(name);
+      }
+      return map[name];
+    }
+    (cur.list || []).forEach(function (x) {
+      var o = slot(x.name);
+      o.budgetCur = r2(x.budget || 0); o.actualCur = r2(x.actual || 0);
+      o.costCur = r2(x.cost == null ? 0 : x.cost);
+      o.rateCur = x.rate == null ? null : Math.round(x.rate * 1000) / 1000;
+      o._inCur = true;
+    });
+    if (ly) {
+      (ly.list || []).forEach(function (x) {
+        var o = slot(x.name);
+        o.budgetLy = r2(x.budget || 0); o.actualLy = r2(x.actual || 0);
+        o.costLy = r2(x.cost == null ? 0 : x.cost);
+        o.rateLy = x.rate == null ? null : Math.round(x.rate * 1000) / 1000;
+        o._inLy = true;
+      });
+    }
+    var totalB = 0, totalBLy = 0, totalA = 0, totalALy = 0, overCur = 0, overLy = 0, noB = 0;
+    order.forEach(function (nm) {
+      var o = map[nm];
+      if (o._inCur && !o._inLy) o.status = '仅今年';
+      else if (!o._inCur && o._inLy) o.status = '仅去年';
+      if (o.budgetCur > 0) o.deltaBudget = r2(o.budgetCur - o.budgetLy);
+      if (o._inCur || o._inLy) o.deltaActual = r2(o.actualCur - o.actualLy);
+      if (o.rateCur != null && o.rateLy != null) o.deltaRate = Math.round((o.rateCur - o.rateLy) * 1000) / 1000;
+      delete o._inCur; delete o._inLy;
+      totalB += o.budgetCur; totalBLy += o.budgetLy;
+      totalA += o.actualCur; totalALy += o.actualLy;
+      if (o.rateCur != null && o.rateCur > 1.0001) overCur++;
+      if (o.rateLy != null && o.rateLy > 1.0001) overLy++;
+      if (!o.budgetCur && o.actualCur) noB++;
+    });
+    order.sort(function (a, b) { return Math.abs(map[b].actualCur) - Math.abs(map[a].actualCur); });
+    var rows = order.map(function (k) { return map[k]; });
+    var rateCur = totalB ? Math.round((totalA / totalB) * 1000) / 1000 : null;
+    var rateLy = totalBLy ? Math.round((totalALy / totalBLy) * 1000) / 1000 : null;
+    return {
+      month: (from === to ? to : null), range: true, from: from, to: to,
+      lyFrom: lyFrom, lyTo: lyTo, lyMonth: (from === to ? lyFrom : null),
+      nMonths: nMonths, lyMonths: lyMs.length, hasLy: hasLy,
+      rows: rows, count: rows.length,
+      rate: rateCur, rateLy: rateLy,
+      deltaRate: (rateCur != null && rateLy != null) ? Math.round((rateCur - rateLy) * 1000) / 1000 : null,
+      budget: r2(totalB), budgetLy: r2(totalBLy),
+      actual: r2(totalA), actualLy: r2(totalALy),
+      overCount: overCur, overCountLy: overLy, noBudget: noB
+    };
+  }
+
+  /* ================= v40：经营摘要按维度切（部门 / 往来单位） =================
+     全公司口径回答不了「哪个客户拖累了现金流」。这里给两张按主体的表：
+     - owner：直接复用 ownerBudget（预算 / 预算口径实际 / 部门成本 / 部门费用）+ 负责人
+     - party：按应收未结 / 逾期 / 本月回款 / 本月收入归集，按未结金额倒序
+     口径与 onePager、openBook、ownerBudget 完全一致，不新造算法。 */
+  function dimSummary(month, kind) {
+    month = month || DATA_END;
+    kind = (kind === 'owner') ? 'owner' : 'party';
+    if (kind === 'owner') {
+      var ob = ownerBudget(month);
+      var rowsO = (ob.list || []).map(function (x) {
+        return {
+          name: x.name, head: ownerHead(x.name),
+          budget: x.budget, actual: x.actual, rate: x.rate, over: !!x.over,
+          cost: x.cost, expense: x.expense, spend: x.spend, items: x.items
+        };
+      });
+      return {
+        month: month, kind: 'owner', rows: rowsO, count: rowsO.length,
+        totals: {
+          budget: ob.totalBudget, actual: ob.totalActual, cost: ob.totalCost,
+          expense: ob.totalExpense, rate: ob.rate, overCount: ob.overCount, noBudget: ob.noBudget
+        }
+      };
+    }
+    var agg = {}, list = [];
+    function slot(name) {
+      var nm = name || '未指定往来单位';
+      if (!agg[nm]) {
+        agg[nm] = {
+          name: nm, arOpen: 0, arCount: 0, arOverdue: 0, ovCount: 0, maxDays: 0,
+          cashIn: 0, rev: 0, share: null, avgLeft: null
+        };
+        list.push(agg[nm]);
+      }
+      return agg[nm];
+    }
+    openBook('receivable', month).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      var x = slot(partyOf(r));
+      x.arOpen += v; x.arCount++;
+      var info = overdueInfo(r, month);
+      if (!info.notDue && info.overdue > 0) {
+        x.arOverdue += v; x.ovCount++;
+        if (info.overdue > x.maxDays) x.maxDays = info.overdue;
+      }
+    });
+    liveRows('collect', month).forEach(function (r) { slot(partyOf(r)).cashIn += (+r.amount || 0); });
+    liveRows('income', month).forEach(function (r) { slot(partyOf(r)).rev += (+r.amount || 0); });
+    var tAr = 0, tOd = 0, tCash = 0, tRev = 0, tOvN = 0;
+    list.forEach(function (x) {
+      x.arOpen = r2(x.arOpen); x.arOverdue = r2(x.arOverdue);
+      x.cashIn = r2(x.cashIn); x.rev = r2(x.rev);
+      x.avgLeft = x.arCount ? Math.round((x.arOpen / x.arCount) * 100) / 100 : null;
+      tAr += x.arOpen; tOd += x.arOverdue; tCash += x.cashIn; tRev += x.rev; tOvN += x.ovCount;
+    });
+    list.forEach(function (x) { x.share = tAr ? Math.round((x.arOpen / tAr) * 1000) / 1000 : null; });
+    list.sort(function (a, b) { return b.arOpen - a.arOpen; });
+    return {
+      month: month, kind: 'party', rows: list, count: list.length,
+      totals: { arOpen: r2(tAr), arOverdue: r2(tOd), cashIn: r2(tCash), rev: r2(tRev), ovCount: tOvN }
+    };
+  }
+
   /* ================= v39：去年同期对比（责任预算） =================
      单看「本月执行率 107%」没意义 —— 去年同月是 88% 还是 120%？
      这里逐部门给 本月 / 去年同月 的预算、实际、执行率与差值，只列有数的部门。 */
@@ -7959,7 +8100,7 @@ window.FB = (function () {
     ownerSnapSave: ownerSnapSave, ownerSnapGet: ownerSnapGet, ownerSnapDel: ownerSnapDel, ownerSnapList: ownerSnapList,
     operatorName: operatorName, setOperator: setOperator, snapKeyOf: snapKeyOf, snapIsRange: snapIsRange,
     budgetVersions: budgetVersions, budgetVersionNote: budgetVersionNote, ownerSnapCompare: ownerSnapCompare,
-    onePager: onePager, ownerBudgetYoY: ownerBudgetYoY,
+    onePager: onePager, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
     ownerHeads: ownerHeads, ownerHead: ownerHead, setOwnerHead: setOwnerHead,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,

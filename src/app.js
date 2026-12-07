@@ -3877,6 +3877,7 @@
       if (tab === 'summary') {
         var sp = rptPeriod(range);
         var one = FB.onePager(sp.to);
+        var opDim = ST.opDim || 'all';
         var vTxt = function (it) {
           if (it.value == null) return '—';
           if (it.unit === 'money') return '¥' + U.num(it.value, 0);
@@ -3900,10 +3901,85 @@
           });
           html += '</div></div>';
         }
+        // v40：按部门 / 按往来单位切
+        var dimBtns = [['all', '全公司'], ['owner', '按部门'], ['party', '按客户']].map(function (d2) {
+          return '<button class="seg-btn' + (opDim === d2[0] ? ' on' : '') + '" data-opdim="' + d2[0] + '">' + d2[1] + '</button>';
+        }).join('');
+        var dimHtml = '';
+        if (opDim === 'owner') {
+          var dsO = FB.dimSummary(sp.to, 'owner');
+          var bodyD = dsO.rows.map(function (x) {
+            var hd = x.head ? esc(x.head) : '<span class="dim">未指定</span>';
+            return '<tr class="drill-owner' + (x.over ? ' over' : '') + '" data-owner="' + esc(x.name) + '">' +
+              '<td>' + esc(x.name) + '<span class="drill-i">›</span></td>' +
+              '<td>' + hd + '</td>' +
+              '<td class="num">' + (x.budget ? moneyFmt(x.budget) : '<span class="dim">未下达</span>') + '</td>' +
+              '<td class="num">' + (x.budget ? moneyFmt(x.actual) : '—') + '</td>' +
+              '<td class="num ' + (x.over ? 'neg' : '') + '">' + (x.rate == null ? '—' : U.num(x.rate * 100, 1) + '%') + '</td>' +
+              '<td class="num">' + (x.cost ? moneyFmt(x.cost) : '—') + '</td>' +
+              '<td class="num">' + (x.expense ? moneyFmt(x.expense) : '—') + '</td></tr>';
+          }).join('') || '<tr><td colspan="7" class="dim">这个月没有部门数据</td></tr>';
+          dimHtml = '<div class="ag-sec"><div class="ag-title op-dim-h">按部门看（' + esc(U.mLabel(sp.to)) + '）' +
+            '<span class="op-dims">' + dimBtns + '</span></div>' +
+            '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>责任部门</th><th>负责人</th>' +
+            '<th class="num">预算</th><th class="num">预算口径实际</th><th class="num">执行率</th>' +
+            '<th class="num">部门成本</th><th class="num">部门费用</th></tr></thead><tbody>' + bodyD + '</tbody>' +
+            '<tfoot><tr><td>合计</td><td>' + dsO.totals.overCount + ' 个超支</td>' +
+            '<td class="num foot-num" data-label="预算">' + moneyFmt(dsO.totals.budget) + '</td>' +
+            '<td class="num foot-num" data-label="预算口径实际">' + moneyFmt(dsO.totals.actual) + '</td>' +
+            '<td class="num foot-num" data-label="执行率">' + (dsO.totals.rate == null ? '—' : U.num(dsO.totals.rate * 100, 1) + '%') + '</td>' +
+            '<td class="num foot-num" data-label="部门成本">' + moneyFmt(dsO.totals.cost) + '</td>' +
+            '<td class="num foot-num" data-label="部门费用">' + moneyFmt(dsO.totals.expense) + '</td></tr></tfoot></table></div>' +
+            '<div class="rpt-note">和「预算执行」页签同一个口径：预算口径实际按每个预算项自己的取数规则算（销售预算 = 营业收入等），部门成本 / 部门费用是按成本与费用记录里的「业务对象/部门」归集的明细发生额，两者不是同一个东西，合计天然不相等。点任意一行可下钻看那张单据。</div></div>';
+        } else if (opDim === 'party') {
+          var dsP = FB.dimSummary(sp.to, 'party');
+          var bodyP = dsP.rows.map(function (x) {
+            return '<tr><td>' + esc(x.name) + '</td>' +
+              '<td class="num">' + moneyFmt(x.arOpen) + '</td>' +
+              '<td class="num">' + (x.share == null ? '—' : U.num(x.share * 100, 1) + '%') + '</td>' +
+              '<td class="num ' + (x.arOverdue > 0 ? 'neg' : '') + '">' + (x.arOverdue ? moneyFmt(x.arOverdue) : '—') + '</td>' +
+              '<td class="num">' + (x.ovCount ? x.ovCount + ' 笔 · 最长 ' + x.maxDays + ' 天' : '—') + '</td>' +
+              '<td class="num">' + (x.cashIn ? moneyFmt(x.cashIn) : '—') + '</td>' +
+              '<td class="num">' + (x.rev ? moneyFmt(x.rev) : '—') + '</td></tr>';
+          }).join('') || '<tr><td colspan="7" class="dim">这个月没有往来单位数据</td></tr>';
+          dimHtml = '<div class="ag-sec"><div class="ag-title op-dim-h">按客户看（截至 ' + esc(U.mLabel(sp.to)) + '）' +
+            '<span class="op-dims">' + dimBtns + '</span></div>' +
+            '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>往来单位</th>' +
+            '<th class="num">应收未结</th><th class="num">占比</th><th class="num">其中逾期</th>' +
+            '<th class="num">逾期情况</th><th class="num">本月回款</th><th class="num">本月收入</th></tr></thead><tbody>' + bodyP + '</tbody>' +
+            '<tfoot><tr><td>合计</td>' +
+            '<td class="num foot-num" data-label="应收未结">' + moneyFmt(dsP.totals.arOpen) + '</td><td>100.0%</td>' +
+            '<td class="num foot-num" data-label="其中逾期">' + moneyFmt(dsP.totals.arOverdue) + '</td>' +
+            '<td class="num">' + dsP.totals.ovCount + ' 笔逾期</td>' +
+            '<td class="num foot-num" data-label="本月回款">' + moneyFmt(dsP.totals.cashIn) + '</td>' +
+            '<td class="num foot-num" data-label="本月收入">' + moneyFmt(dsP.totals.rev) + '</td></tr></tfoot></table></div>' +
+            '<div class="rpt-note">应收未结 = 截至月末还没冲销掉的应收单据金额（与账龄表、未结清单据同一口径）；逾期按约定回款日算，没填回款日的按开票日算；本月回款取「应收催收」里本月记录的回款金额；本月收入取「收入管理」本月发生额。<b>回款和收入不是同一个客户同一个月就该对齐的两个数</b>——回款可能是上月的收入，收入也可能是本月还没收到的，两列并排只是让你看「谁欠着钱、谁在给钱」。</div></div>';
+        } else {
+          dimHtml = '<div class="ag-sec op-dim-h op-dim-only"><div class="ag-title">想看「哪个客户拖累了现金流」「哪个部门在超」？' +
+            '<span class="op-dims">' + dimBtns + '</span></div></div>';
+        }
+        html += dimHtml;
         html += '<div class="rpt-note">摘要里每个数都从既有口径算：营业收入 / 净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 23 项。' +
           (sp.from !== sp.to ? '期间选的是「' + esc(sp.name) + '」，摘要固定按期间末月（' + esc(U.mLabel(sp.to)) + '）的单月口径。' : '') +
           '一页纸只是提请注意，具体到哪笔、哪个部门，点对应的表看。</div>';
         box.innerHTML = html;
+        Array.prototype.forEach.call(box.querySelectorAll('[data-opdim]'), function (b3) {
+          b3.addEventListener('click', function () {
+            var v3 = b3.getAttribute('data-opdim');
+            if (v3 === opDim) return;
+            ST.opDim = v3;
+            pane();
+            if (v3 !== 'all') {
+              var sec = box.querySelector('.ag-sec.op-dim-h') || box.querySelector('.ag-sec');
+              if (sec) setTimeout(function () { sec.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 80);
+            }
+          });
+        });
+        Array.prototype.forEach.call(box.querySelectorAll('#rptPane tr.drill-owner, .op-grid + .ag-sec tr.drill-owner'), function (tr) {
+          tr.addEventListener('click', function () {
+            openOwnerDrill(tr.getAttribute('data-owner'), sp.to);
+          });
+        });
         return;   // 不 return 会掉进下面 if/else-if 链的兜底分支（默认渲染折旧表）
       }
       if (tab === 'income') {
@@ -4021,34 +4097,37 @@
             '<td class="' + (trendCls[o.trend] || '') + '">' + esc(o.trend) + '</td>' +
             '<td><span class="spark-row">' + spark + '</span></td></tr>';
         }).join('');
-        // v39：与去年同期对比（只在单月口径下有意义）
+        // v39 → v40：与去年同期对比（单月 / 本季 / 本年累计都支持）
         var yoyBlock = '';
-        if (isM36) {
-          var yo = FB.ownerBudgetYoY(pb.to);
-          if (yo.hasLy) {
-            var yoBody = yo.rows.map(function (x) {
-              var cls = x.deltaRate == null ? '' : (x.deltaRate > 0.0001 ? 'neg' : (x.deltaRate < -0.0001 ? 'ok' : ''));
-              return '<tr><td>' + esc(x.name) + (x.status !== '共同' ? ' <span class="dim">' + esc(x.status) + '</span>' : '') + '</td>' +
-                '<td class="num">' + (x.budgetCur == null ? '—' : moneyFmt(x.budgetCur)) + '</td>' +
-                '<td class="num">' + (x.budgetLy == null ? '—' : moneyFmt(x.budgetLy)) + '</td>' +
-                '<td class="num strong">' + (x.actualCur == null ? '—' : moneyFmt(x.actualCur)) + '</td>' +
-                '<td class="num">' + (x.actualLy == null ? '—' : moneyFmt(x.actualLy)) + '</td>' +
-                '<td class="num">' + (x.rateLy == null ? '—' : pctTxt(x.rateLy)) + ' → ' + (x.rateCur == null ? '—' : pctTxt(x.rateCur)) + '</td>' +
-                '<td class="num ' + cls + '">' + (x.deltaRate == null ? '—' : ((x.deltaRate > 0 ? '+' : '') + U.num(x.deltaRate * 100, 1) + ' pt')) + '</td></tr>';
-            }).join('');
-            yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(U.mLabel(pb.to)) + ' vs ' + esc(U.mLabel(yo.lyMonth)) + ' · 单月口径</span></div>' +
-              '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">今年预算</th><th class="num">去年预算</th>' +
-              '<th class="num">今年实际</th><th class="num">去年实际</th><th class="num">执行率（去年 → 今年）</th><th class="num">变化</th></tr></thead>' +
-              '<tbody>' + (yoBody || '<tr><td colspan="7" class="dim">去年同月没有部门预算数据</td></tr>') + '</tbody>' +
-              '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(yo.budget) + '</td><td class="num">' + moneyFmt(yo.budgetLy) + '</td>' +
-              '<td class="num">' + moneyFmt(yo.actual) + '</td><td class="num">' + moneyFmt(yo.actualLy) + '</td>' +
-              '<td class="num">' + (yo.rateLy == null ? '—' : pctTxt(yo.rateLy)) + ' → ' + (yo.rate == null ? '—' : pctTxt(yo.rate)) + '</td>' +
-              '<td class="num ' + (yo.deltaRate == null ? '' : (yo.deltaRate > 0.0001 ? 'neg' : 'ok')) + '">' + (yo.deltaRate == null ? '—' : ((yo.deltaRate > 0 ? '+' : '') + U.num(yo.deltaRate * 100, 1) + ' pt')) + '</td></tr></tfoot></table></div>' +
-              '<div class="rpt-note">去年同期对比只列<b>今年或去年有预算/有发生额</b>的部门，状态标「仅今年」「仅去年」的说明那个部门只在一边出现（常见于今年新设或去年撤销）。变化列为执行率的百分点差：正 = 今年更接近/更超预算。</div>';
-          } else {
-            yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(yo.lyMonth) + '</span></div>' +
-              '<div class="rpt-note">' + esc(U.mLabel(yo.lyMonth)) + ' 不在这个账套的数据范围内，没有可比的去年同期。</div>';
-          }
+        var yo = FB.ownerBudgetYoYRange(pb.from, pb.to);
+        var yoTitle = (pb.from === pb.to)
+          ? (U.mLabel(pb.to) + ' vs ' + U.mLabel(yo.lyFrom) + ' · 单月口径')
+          : (U.mLabel(pb.from) + ' → ' + U.mLabel(pb.to) + ' vs ' + U.mLabel(yo.lyFrom) + ' → ' + U.mLabel(yo.lyTo) + ' · ' + yo.nMonths + ' 个月累计');
+        if (yo.hasLy) {
+          var yoBody = yo.rows.map(function (x) {
+            var cls = x.deltaRate == null ? '' : (x.deltaRate > 0.0001 ? 'neg' : (x.deltaRate < -0.0001 ? 'ok' : ''));
+            return '<tr><td>' + esc(x.name) + (x.status !== '共同' ? ' <span class="dim">' + esc(x.status) + '</span>' : '') + '</td>' +
+              '<td class="num">' + (x.budgetCur == null ? '—' : moneyFmt(x.budgetCur)) + '</td>' +
+              '<td class="num">' + (x.budgetLy == null ? '—' : moneyFmt(x.budgetLy)) + '</td>' +
+              '<td class="num strong">' + (x.actualCur == null ? '—' : moneyFmt(x.actualCur)) + '</td>' +
+              '<td class="num">' + (x.actualLy == null ? '—' : moneyFmt(x.actualLy)) + '</td>' +
+              '<td class="num">' + (x.rateLy == null ? '—' : pctTxt(x.rateLy)) + ' → ' + (x.rateCur == null ? '—' : pctTxt(x.rateCur)) + '</td>' +
+              '<td class="num ' + cls + '">' + (x.deltaRate == null ? '—' : ((x.deltaRate > 0 ? '+' : '') + U.num(x.deltaRate * 100, 1) + ' pt')) + '</td></tr>';
+          }).join('');
+          yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(yoTitle) + '</span></div>' +
+            '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">今年预算</th><th class="num">去年预算</th>' +
+            '<th class="num">今年实际</th><th class="num">去年实际</th><th class="num">执行率（去年 → 今年）</th><th class="num">变化</th></tr></thead>' +
+            '<tbody>' + (yoBody || '<tr><td colspan="7" class="dim">去年同期没有部门预算数据</td></tr>') + '</tbody>' +
+            '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(yo.budget) + '</td><td class="num">' + moneyFmt(yo.budgetLy) + '</td>' +
+            '<td class="num">' + moneyFmt(yo.actual) + '</td><td class="num">' + moneyFmt(yo.actualLy) + '</td>' +
+            '<td class="num">' + (yo.rateLy == null ? '—' : pctTxt(yo.rateLy)) + ' → ' + (yo.rate == null ? '—' : pctTxt(yo.rate)) + '</td>' +
+            '<td class="num ' + (yo.deltaRate == null ? '' : (yo.deltaRate > 0.0001 ? 'neg' : 'ok')) + '">' + (yo.deltaRate == null ? '—' : ((yo.deltaRate > 0 ? '+' : '') + U.num(yo.deltaRate * 100, 1) + ' pt')) + '</td></tr></tfoot></table></div>' +
+            '<div class="rpt-note">去年同期对比只列<b>今年或去年有预算/有发生额</b>的部门，状态标「仅今年」「仅去年」的说明那个部门只在一边出现（常见于今年新设或去年撤销）。变化列为执行率的百分点差：正 = 今年更接近/更超预算。' +
+            (pb.from === pb.to ? '' : '<br>区间口径的去年预算 = 去年同区间各月预算相加（今年预算同理），所以「预算自己也被放大」，两边同倍放大才可比；差的是<b>执行率</b>，不是绝对金额。') +
+            '</div>';
+        } else {
+          yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(U.mLabel(yo.lyFrom)) + '</span></div>' +
+            '<div class="rpt-note">' + esc(U.mLabel(yo.lyFrom)) + ' 不在这个账套的数据范围内，没有可比的去年同期。</div>';
         }
         // v36：每行可点，进部门下钻
         var bodyO = (ob.list || []).map(function (x) {

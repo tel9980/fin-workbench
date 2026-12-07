@@ -2071,3 +2071,14 @@ table.rpt.bv-tbl td:nth-child(11) { max-width: none; }
 .head-bar .head-inp { width: 200px; flex: 0 0 200px; }
 .head-bar .head-hint { font-size: 11.5px; color: var(--ink-3); flex: 1 1 220px; }
 @media (max-width: 760px) { .head-bar .head-inp { width: 100%; flex: 1 1 100%; } }
+
+/* v40：摘要维度切换 */
+.op-dim-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.op-dim-h .op-dims { margin-left: auto; display: inline-flex; gap: 4px; }
+.op-dim-only .ag-title { font-size: 13px; color: var(--ink-2); }
+.op-dim-only .op-dims { margin-left: 8px; }
+.op-dim-h + .preview-table { margin-top: 8px; }
+@media (max-width: 760px) {
+  .op-dim-h .op-dims { margin-left: 0; width: 100%; }
+  .op-dim-h .op-dims .seg-btn { flex: 1 1 auto; }
+}

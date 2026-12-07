@@ -59,7 +59,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 39);
+eq('版本号', FB.version, 40);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -762,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 39', FB.db.version, 39);
+  eq('迁移后数据版本 = 40', FB.db.version, 40);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1616,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 39', FB.db.version, 39);
+  eq('迁移后版本 = 40', FB.db.version, 40);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1986,7 +1986,7 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   FB.importData(bk);
   ok('老库迁移后有 ownerSnaps', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
   eq('老库迁移后 ownerSnaps 为空', Object.keys(FB.db.ownerSnaps).length, 0);
-  eq('迁移后版本 = 39', FB.db.version, 39);
+  eq('迁移后版本 = 40', FB.db.version, 40);
 
   // 关账自动留痕（独立账套；关账后不能再补单，所以放最后）
   FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 关账留痕' });
@@ -2069,7 +2069,7 @@ group('v37 · 预算调整留痕 + 两个月快照并排比');
   var bk = FB.exportData();
   bk.data.version = 36;
   FB.importData(bk);
-  eq('老库迁移后版本 39', FB.db.version, 39);
+  eq('老库迁移后版本 40', FB.db.version, 40);
   eq('老库迁移后调整记录还在', FB.budgetVersions('').count, 1);
 
   // 撤销：update 类型整体回写 before，调整记录一起退回
@@ -2250,7 +2250,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
     localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw }));
   } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 39', FB.db.version, 39);
+  eq('老库迁移后版本 40', FB.db.version, 40);
   ok('迁移补了 ownerSnaps 对象', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
 
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
@@ -2309,8 +2309,93 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   delete raw2.ownerHeads;
   try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw2 })); } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 39', FB.db.version, 39);
+  eq('老库迁移后版本 40', FB.db.version, 40);
   ok('迁移补了 ownerHeads 对象', !!FB.db.ownerHeads && typeof FB.db.ownerHeads === 'object');
+})();
+
+(function () {
+  group('v40 · 摘要按维度切 + 去年同期支持本季/本年累计');
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v40 测试账套' });
+  [1, 2, 3].forEach(function (i) {
+    var mm = '0' + i;
+    FB.addRecord('income', { date: '2026-' + mm + '-10', title: '销售' + i, customer: '甲', amount: 100000 });
+    FB.addRecord('budget', { date: '2026-' + mm + '-01', title: '销售预算', dim: '销售', owner: 'A', budgetAmt: 50000, actualAmt: 40000, actualMode: 'manual' });
+    FB.addRecord('income', { date: '2025-' + mm + '-10', title: '去年销售' + i, customer: '甲', amount: 100000 });
+    FB.addRecord('budget', { date: '2025-' + mm + '-01', title: '销售预算', dim: '销售', owner: 'A', budgetAmt: 40000, actualAmt: 30000, actualMode: 'manual' });
+  });
+  FB.addRecord('receivable', { date: '2026-02-10', title: '二月应收', customer: '甲', amount: 80000, dueDate: '2026-02-28', openAmt: 80000 });
+  FB.addRecord('collect', { date: '2026-03-05', title: '三月回款', customer: '甲', amount: 30000 });
+  FB.setOwnerHead('A', '张三');
+
+  // ---- 区间同比（本季）
+  var yr = FB.ownerBudgetYoYRange('2026-01', '2026-03');
+  eq('区间同比 范围', yr.from + '~' + yr.to, '2026-01~2026-03');
+  eq('区间同比 去年区间', yr.lyFrom + '~' + yr.lyTo, '2025-01~2025-03');
+  eq('区间同比 3 个月', yr.nMonths, 3);
+  ok('区间同比 hasLy', yr.hasLy === true);
+  eq('区间同比 部门数', yr.count, 1);
+  eq('区间同比 今年预算 150000', yr.budget, 150000);
+  eq('区间同比 去年预算 120000', yr.budgetLy, 120000);
+  eq('区间同比 今年实际 120000', yr.actual, 120000);
+  eq('区间同比 去年实际 90000', yr.actualLy, 90000);
+  eq('区间同比 今年执行率 0.8', yr.rate, 0.8);
+  eq('区间同比 去年执行率 0.75', yr.rateLy, 0.75);
+  eq('区间同比 变化 +0.05', yr.deltaRate, 0.05);
+  eq('区间同比 首行预算 150000', yr.rows[0].budgetCur, 150000);
+  eq('区间同比 首行去年预算 120000', yr.rows[0].budgetLy, 120000);
+  eq('区间同比 首行 预算差 30000', yr.rows[0].deltaBudget, 30000);
+
+  // ---- 单月：Range 版与 v39 的 ownerBudgetYoY 必须同口径
+  var y1 = FB.ownerBudgetYoYRange('2026-03', '2026-03');
+  var y0 = FB.ownerBudgetYoY('2026-03');
+  eq('单月 Range 版 lyMonth', y1.lyMonth, '2025-03');
+  eq('单月两版预算一致', y1.budget, y0.budget);
+  eq('单月两版去年预算一致', y1.budgetLy, y0.budgetLy);
+  eq('单月两版执行率一致', y1.rate, y0.rate);
+  eq('单月两版去年执行率一致', y1.rateLy, y0.rateLy);
+
+  // ---- 去年同月没有任何预算（月份在范围内、但没有数据）
+  // 注意：mShift 会 clamp 到 MONTHS 首尾，所以不能用超范围月份造「无去年」。
+  var none = FB.ownerBudgetYoYRange('2026-04', '2026-04');
+  ok('去年同月无预算时 hasLy 仍为 true（月份在范围内）', none.hasLy === true);
+  eq('去年同月无预算 部门数 0', none.count, 0);
+  eq('去年同月无预算 去年预算 0', none.budgetLy, 0);
+  eq('去年同月无预算 去年执行率 null', none.rateLy, null);
+
+  // ---- 按部门
+  var do1 = FB.dimSummary('2026-03', 'owner');
+  eq('按部门 kind', do1.kind, 'owner');
+  eq('按部门 部门数', do1.count, 1);
+  eq('按部门 名字', do1.rows[0].name, 'A');
+  eq('按部门 负责人', do1.rows[0].head, '张三');
+  eq('按部门 预算 50000', do1.rows[0].budget, 50000);
+  eq('按部门 实际 40000', do1.rows[0].actual, 40000);
+  eq('按部门 合计率 0.8', do1.totals.rate, 0.8);
+
+  // ---- 按往来单位
+  var dp = FB.dimSummary('2026-03', 'party');
+  eq('按客户 kind', dp.kind, 'party');
+  eq('按客户 单位数', dp.count, 1);
+  // 80000 应收被 30000 回款冲销 → 截至 3 月底未结 50000（与账龄表同口径）
+  eq('按客户 应收未结 50000（80000 − 30000 回款）', dp.rows[0].arOpen, 50000);
+  eq('按客户 逾期金额 50000（未结部分全逾期）', dp.rows[0].arOverdue, 50000);
+  eq('按客户 逾期笔数 1', dp.rows[0].ovCount, 1);
+  ok('按客户 最长逾期 > 0', dp.rows[0].maxDays > 0);
+  eq('按客户 本月回款 30000', dp.rows[0].cashIn, 30000);
+  eq('按客户 本月收入 100000', dp.rows[0].rev, 100000);
+  eq('按客户 占比 1', dp.rows[0].share, 1);
+  eq('按客户 合计应收 50000', dp.totals.arOpen, 50000);
+  eq('按客户 合计逾期笔数 1', dp.totals.ovCount, 1);
+
+  FB.reload();
+  eq('reload 后按客户仍有数据', FB.dimSummary('2026-03', 'party').count, 1);
+
+  // 迁移：老库（version 39）打开后版本升到 40
+  var raw3 = JSON.parse(JSON.stringify(FB.exportData().data));
+  raw3.version = 39;
+  try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw3 })); } catch (e) { }
+  FB.reload();
+  eq('老库迁移后版本 40', FB.db.version, 40);
 })();
 
 console.log('\n' + '='.repeat(46));

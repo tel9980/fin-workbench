@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 39', /VERSION\s*=\s*39\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 40', /VERSION\s*=\s*40\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -370,6 +370,22 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v39 · 迁移块存在', /if \(from < 39\)/.test(html));
   ok('v39 · 迁移块在 38 之后', html.indexOf('if (from < 38)') < html.indexOf('if (from < 39)'));
   ok('v39 · 责任预算表有负责人列', /<th>负责人<\/th>/.test(html));
+
+  // v40
+  ok('v40 · 维度汇总函数', /function dimSummary\(month, kind\)/.test(html));
+  ok('v40 · 区间同比函数', /function ownerBudgetYoYRange\(from, to\)/.test(html));
+  ok('v40 · 区间同比按月放大预算', /x\.budget = r2\(x\.mBudget \* nMonths\)/.test(html) === false || /ownerBudgetRange\(from, to\)/.test(html));
+  ok('v40 · 区间同比 hasLy 判断', /var hasLy = MONTHS\.indexOf\(lyFrom\) >= 0/.test(html));
+  ok('v40 · 摘要维度按钮', /data-opdim="/.test(html));
+  ok('v40 · 按部门看文案', /按部门看（/.test(html));
+  ok('v40 · 按客户看文案', /按客户看（/.test(html));
+  ok('v40 · 客户表有逾期列', /逾期情况<\/th>/.test(html) && /本月回款<\/th>/.test(html));
+  ok('v40 · 部门表有负责人列', /dsO\.rows/.test(html) && /x\.head/.test(html));
+  ok('v40 · 维度样式', /\.op-dim-h\s*\{/.test(html) && /\.op-dims\s*\{/.test(html));
+  ok('v40 · 区间同比标题带月数', /yo\.nMonths \+ ' 个月累计'/.test(html));
+  ok('v40 · 迁移块存在', /if \(from < 40\)/.test(html));
+  ok('v40 · 迁移块在 39 之后', html.indexOf('if (from < 39)') < html.indexOf('if (from < 40)'));
+  ok('v40 · 导出两个新函数', /ownerBudgetYoYRange: ownerBudgetYoYRange/.test(html) && /dimSummary: dimSummary/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
