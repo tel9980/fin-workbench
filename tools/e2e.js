@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 31', await page.evaluate(() => window.FB && FB.version === 31));
+    ok('版本号 32', await page.evaluate(() => window.FB && FB.version === 32));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -920,7 +920,47 @@ function loadPlaywright() {
     ok('v31 用量差异 +1200', v31.qtyVar === 1200, String(v31.qtyVar));
     ok('v31 下钻标了「物料表」来源', v31.fromMaterial === true && v31.hasMatTag === true, JSON.stringify({ fm: v31.fromMaterial, tag: v31.hasMatTag }));
 
-    console.log('\n— 19. 运行期无 JS 报错');
+    console.log('\n— 19. v32 按物料汇总与下钻');
+    const v32 = await page.evaluate(() => {
+      const out = {};
+      document.querySelectorAll('.mask').forEach((x) => x.remove());
+      const m = FBApp.state.month;
+      FB.materialAdd({ name: 'E2E合金料', unit: '件', stdPrice: 10, stdQty: 0 });
+      FB.addRecord('cost', { date: m + '-03', title: 'E2E合金料 · 测试批', dim: '直接材料', amount: 1200, pool: '直接材料', qty: 120, stdPrice: 10, stdQty: 100, status: '已完成' });
+      const bm = FB.costByMaterial(m);
+      out.count = bm.count;
+      out.amount = bm.amount;
+      const g = bm.groups.filter((x) => x.name === 'E2E合金料')[0];
+      out.name = g && g.name;
+      out.priceVar = g && g.priceVar;
+      out.qtyVar = g && g.qtyVar;
+      out.variance = g && g.variance;
+      out.unit = g && g.unit;
+      FBApp.go('overview');
+      document.querySelector('[data-act="reports"]').click();
+      document.querySelector('#rptTabs .tab[data-tab="cost"]').click();
+      out.hasMatHead = !!(document.querySelector('.rpt-head.mt') && document.querySelector('.rpt-head.mt').innerText.indexOf('按物料看') >= 0);
+      const tr = document.querySelector('tr.drill-mat');
+      out.rowCount = document.querySelectorAll('tr.drill-mat').length;
+      if (tr) tr.click();
+      const md = [...document.querySelectorAll('.modal')].pop();
+      out.modalTitle = md ? (md.querySelector('h3') || {}).innerText || '' : '';
+      out.drillTxt = md ? md.innerText : '';
+      out.hasActualPrice = out.drillTxt.indexOf('实际单价') >= 0;
+      return out;
+    });
+    ok('v32 按物料有分组', v32.count >= 2, String(v32.count));
+    ok('v32 能定位到「E2E合金料」', v32.name === 'E2E合金料', String(v32.name));
+    ok('v32 单位取物料表', v32.unit === '件', String(v32.unit));
+    ok('v32 价格差异 0（买价=标准价）', v32.priceVar === 0, String(v32.priceVar));
+    ok('v32 用量差异 200（多用 20 件 × 10）', v32.qtyVar === 200, String(v32.qtyVar));
+    ok('v32 差异 200', v32.variance === 200, String(v32.variance));
+    ok('v32 报表有「按物料看」副表', v32.hasMatHead === true);
+    ok('v32 按物料行可点', v32.rowCount >= 2, String(v32.rowCount));
+    ok('v32 下钻弹窗标题带物料名', v32.modalTitle.indexOf('E2E合金料') >= 0, v32.modalTitle);
+    ok('v32 下钻表有实际单价列', v32.hasActualPrice === true);
+
+    console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));

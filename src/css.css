@@ -755,6 +755,15 @@ table.data tfoot .foot-num{font-variant-numeric:tabular-nums;text-align:right;wh
 .rpt-check.bad{background:var(--red-100);color:#b23c39}
 .rpt-note{margin-top:12px;font-size:12px;line-height:1.7;color:var(--ink-3);background:var(--bg);padding:10px 12px;border-radius:8px}
 .rpt-cash{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:6px 0}
+.rpt-cash.rpt-cash-2{grid-template-columns:repeat(2,1fr)}
+table.rpt.mat-sum{font-size:12.5px;table-layout:auto}
+table.rpt.mat-sum th,table.rpt.mat-sum td{padding-left:6px;padding-right:6px}
+table.rpt.mat-sum td:first-child{min-width:130px}
+table.rpt.mat-sum .drill-i{color:var(--ink-3)}
+.rpt-head.mt{margin-top:20px}
+tr.drill-mat{cursor:pointer}
+tr.drill-mat:hover td{background:rgba(45,106,79,.05)}
+
 .rpt-cash>div{background:var(--bg);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px}
 .rpt-cash span{font-size:12px;color:var(--ink-3)}
 .rpt-cash b{font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}

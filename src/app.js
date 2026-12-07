@@ -3613,6 +3613,19 @@
             '<td class="num ' + vCls(v) + '">' + (pct == null ? '—' : (pct > 0 ? '+' : '') + U.num(pct, 1) + '%') + '</td></tr>';
         }).join('');
         var totV = cc.variance;
+        // v32：按物料汇总 —— 哪种料超支最多、是买贵了还是用多了
+        var bm = (prc.from === prc.to) ? FB.costByMaterial(prc.to) : FB.costByMaterialRange(prc.from, prc.to);
+        var bodyM = bm.groups.map(function (g) {
+          return '<tr class="drill-mat" data-mat="' + esc(g.name) + '" title="点这一行看这个物料下的成本记录">' +
+            '<td>' + esc(g.name) + (g.matched ? '' : ' <span class="dim">未匹配物料表</span>') + ' <span class="drill-i">›</span></td>' +
+            '<td class="num">' + (g.qty ? g.qty + (g.unit ? ' ' + esc(g.unit) : '') : '—') +
+              (g.stdQty ? '<span class="dim"> / ' + g.stdQty + '</span>' : '') + '</td>' +
+            '<td class="num strong">' + moneyFmt(g.amount) + '</td>' +
+            '<td class="num">' + (g.standard == null ? '<span class="dim">未设标准</span>' : moneyFmt(g.standard)) + '</td>' +
+            '<td class="num ' + vCls(g.variance) + '">' + (g.variance == null ? '—' : sgn(g.variance)) + '</td>' +
+            '<td class="num ' + vCls(g.priceVar) + '">' + (g.priceVar == null ? '—' : sgn(g.priceVar)) + '</td>' +
+            '<td class="num ' + vCls(g.qtyVar) + '">' + (g.qtyVar == null ? '—' : sgn(g.qtyVar)) + '</td></tr>';
+        }).join('');
         box.innerHTML = '<div class="rpt-head"><h3>成本差异分析</h3><span>' + esc(prc.label) + ' · 单位：元</span></div>' +
           '<div class="rpt-cash rpt-cash-3"><div><span>实际成本</span><b>' + moneyFmt(cc.actual) + '</b></div>' +
           '<div><span>标准成本</span><b>' + (hasStd ? moneyFmt(cc.standard) : '未设标准') + '</b></div>' +
@@ -3622,8 +3635,17 @@
           '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(cc.actual) + '</td><td class="num">' + (hasStd ? moneyFmt(cc.standard) : '—') + '</td>' +
           '<td class="num ' + vCls(totV) + '">' + (hasStd ? sgn(totV) : '—') + '</td>' +
           '<td class="num ' + vCls(totV) + '">' + (hasStd && cc.rate != null ? (cc.rate > 0 ? '+' : '') + U.num(cc.rate, 1) + '%' : '—') + '</td></tr></tfoot></table></div>' +
+          '<div class="rpt-head mt"><h3>按物料看</h3><span>哪种料超支最多 · 按差异绝对值排序</span></div>' +
+          '<div class="preview-table"><table class="rpt mat-sum"><thead><tr><th>物料</th><th class="num">实际 / 标准用量</th>' +
+          '<th class="num">实际金额</th><th class="num">标准金额</th><th class="num">差异</th><th class="num">价格差异</th><th class="num">用量差异</th></tr></thead>' +
+          '<tbody>' + (bodyM || '<tr><td colspan="7" class="dim">这段时间没有成本记录</td></tr>') + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td></td><td class="num">' + moneyFmt(bm.amount) + '</td>' +
+          '<td class="num">' + (bm.standard == null ? '—' : moneyFmt(bm.standard)) + '</td>' +
+          '<td class="num ' + vCls(bm.variance) + '">' + (bm.variance == null ? '—' : sgn(bm.variance)) + '</td>' +
+          '<td colspan="2"></td></tr></tfoot></table></div>' +
           '<div class="rpt-note">' +
-          '<b>怎么读</b>：差异 = 实际 − 标准。<b>正数 = 超支（不利）</b>，负数 = 低于标准（有利、省钱）。颜色只表示金额高低，不代表责任归属——产量结构变了也会让材料差异变正。' +
+          '<b>按物料看</b>：事项名里能对上「物料标准表」的物料名（长名优先）就归到这个物料下，对不上的按成本池单列（如「其他 · 直接人工」），<b>不会把不同计量的用量加在一起</b>。点任意一行可以看这个物料下的成本记录。' +
+          '<br><b>怎么读</b>：差异 = 实际 − 标准。<b>正数 = 超支（不利）</b>，负数 = 低于标准（有利、省钱）。颜色只表示金额高低，不代表责任归属——产量结构变了也会让材料差异变正。' +
           '<br><b>标准从哪来</b>：①成本记录上填了「单位标准成本」→ 标准 = 单位标准 × 当月业务量（本表当前口径：' + (cc.stdSource === 'unit' ? '<b>逐条单位标准</b>' : cc.stdSource === 'budget' ? '<b>预算模块里的标准成本</b>（按各段实际占比拆分，仅供参考）' : '<b>未设标准</b>') + '）；' +
           '②没填就看「预算管理」里业务维度为「标准成本」的那笔数。' +
           '<br><b>没设标准的那一段只显示实际</b>，不参与合计差异，避免把「没设标准」当成「省了钱」。想用起来：在成本模块给每条记录填「单位标准成本」，或到预算模块加一条维度为「标准成本」的月度预算。' +
@@ -3632,6 +3654,11 @@
           '</div>';
         Array.prototype.forEach.call(box.querySelectorAll('tr.drill'), function (tr) {
           tr.addEventListener('click', function () { openCostDrill(prc, tr.getAttribute('data-costseg')); });
+        });
+        Array.prototype.forEach.call(box.querySelectorAll('tr.drill-mat'), function (tr) {
+          var nm = tr.getAttribute('data-mat');
+          var grp = bm.groups.filter(function (g) { return g.name === nm; })[0];
+          tr.addEventListener('click', function () { openMaterialDrill(prc, nm, grp ? grp.ids : []); });
         });
       } else {
         // v16：折旧表 —— 每台资产的月折旧、已提累计、净值、剩余月数
@@ -5371,6 +5398,74 @@
       saveSheets('成本差异下钻_' + segName + '_' + (prc.from === prc.to ? prc.from : prc.from + '至' + prc.to) + '.xlsx',
         [{ name: '差异下钻', aoa: aoa, cols: [{ wch: 11 }, { wch: 30 }, { wch: 16 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }] }]);
       toast('已导出差异下钻表');
+    });
+  }
+
+  // v32：按物料下钻 —— 这个物料底下的成本记录
+  function openMaterialDrill(prc, name, ids) {
+    var idSet = {};
+    (ids || []).forEach(function (i) { idSet[i] = 1; });
+    var d = (prc.from === prc.to) ? FB.costStdDetail(prc.to) : FB.costStdDetailRange(prc.from, prc.to);
+    var rows = d.rows.filter(function (x) { return idSet[x.id]; });
+    var sgn = function (v) { return (v > 0 ? '+' : '') + moneyFmt(v); };
+    var cls = function (v) { return v == null ? 'dim' : (Math.abs(v) < 0.5 ? 'dim' : (v > 0 ? 'up' : 'down')); };
+    var body = rows.length ? rows.map(function (x) {
+      var bTxt = x.basis === 'price-qty' ? '<span class="drill-b">价格+用量</span>'
+        : x.basis === 'price' ? '<span class="drill-b">仅价格</span>'
+          : x.basis === 'unit' ? '<span class="drill-b dim">合成标准</span>'
+            : '<span class="drill-b dim">无标准</span>';
+      return '<tr><td>' + esc(String(x.date || '').slice(0, 10)) + '</td>' +
+        '<td>' + esc(x.title || '') + (x.party ? '<span class="dim"> · ' + esc(x.party) + '</span>' : '') + '</td>' +
+        '<td class="num">' + moneyFmt(x.amount) + '</td><td class="num">' + (x.qty || '—') + '</td>' +
+        '<td class="num">' + moneyFmt(x.actualPrice) + '</td>' +
+        '<td class="num">' + (x.stdPrice || '—') + '</td><td class="num">' + (x.stdQty || '—') + '</td>' +
+        '<td class="num">' + (x.std == null ? '<span class="dim">—</span>' : moneyFmt(x.std)) + '</td>' +
+        '<td class="num ' + cls(x.variance) + '">' + (x.variance == null ? '—' : sgn(x.variance)) + '</td>' +
+        '<td class="num ' + cls(x.priceVar) + '">' + (x.priceVar == null ? '—' : sgn(x.priceVar)) + '</td>' +
+        '<td class="num ' + cls(x.qtyVar) + '">' + (x.qtyVar == null ? '—' : sgn(x.qtyVar)) + '</td>' +
+        '<td>' + bTxt + '</td></tr>';
+    }).join('') : '<tr><td colspan="12" class="empty-cell">这个物料下没有可显示的成本记录。</td></tr>';
+    var sumAmt = rows.reduce(function (a, x) { return a + (x.amount || 0); }, 0);
+    var sumStd = rows.reduce(function (a, x) { return a + (x.std == null ? 0 : x.std); }, 0);
+    var sumVar = rows.reduce(function (a, x) { return a + (x.variance == null ? 0 : x.variance); }, 0);
+    var sumPv = rows.reduce(function (a, x) { return a + (x.priceVar == null ? 0 : x.priceVar); }, 0);
+    var sumQv = rows.reduce(function (a, x) { return a + (x.qtyVar == null ? 0 : x.qtyVar); }, 0);
+    var hasStd = rows.some(function (x) { return x.std != null; });
+    var canSplit = rows.some(function (x) { return x.priceVar != null; });
+    var m = modal({
+      eyebrow: '按物料 · 差异下钻',
+      title: name + ' · ' + prc.label,
+      sub: '这个物料下的成本记录；拆得出价格差异与用量差异的会分开列',
+      size: 'wide',
+      body: '<div class="rpt-cash rpt-cash-3">' +
+        '<div><span>实际金额</span><b>' + moneyFmt(sumAmt) + '</b></div>' +
+        '<div><span>标准金额</span><b>' + (hasStd ? moneyFmt(sumStd) : '未设标准') + '</b></div>' +
+        '<div><span>差异合计</span><b class="' + cls(hasStd ? sumVar : null) + '">' + (hasStd ? sgn(sumVar) : '—') + '</b></div></div>' +
+        '<div class="rpt-cash rpt-cash-2 drill-split">' +
+        '<div><span>其中：价格差异</span><b class="' + cls(canSplit ? sumPv : null) + '">' + (canSplit ? sgn(sumPv) : '—') + '</b></div>' +
+        '<div><span>其中：用量差异</span><b class="' + cls(canSplit ? sumQv : null) + '">' + (canSplit ? sgn(sumQv) : '—') + '</b></div></div>' +
+        '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>日期</th><th>事项</th><th class="num">实际金额</th><th class="num">实际用量</th>' +
+        '<th class="num">实际单价</th><th class="num">标准单价</th><th class="num">标准用量</th><th class="num">标准金额</th>' +
+        '<th class="num">差异</th><th class="num">价格差异</th><th class="num">用量差异</th><th>拆分口径</th></tr></thead><tbody>' + body + '</tbody></table></div>' +
+        '<div class="rpt-note"><b>价格差异</b> =（实际单价 − 标准单价）× 实际用量；<b>用量差异</b> =（实际用量 − 标准用量）× 标准单价。' +
+        (canSplit ? '' : '<br><b>这些记录只填了「单位标准成本」，没有标准单价/标准用量，所以拆不出价格与用量</b>。') +
+        '<br>标准值可以在成本页工具栏「物料标准表」里一次维护、长期复用。</div>',
+      footer: '<button class="btn ghost" id="mdExport">导出这张表</button><button class="btn ghost" data-close>关闭</button>'
+    });
+    var ex = m.querySelector('#mdExport');
+    ex.addEventListener('click', function () {
+      var aoa = [['日期', '事项', '实际金额', '实际用量', '实际单价', '标准单价', '标准用量', '标准金额', '差异', '价格差异', '用量差异', '拆分口径']];
+      rows.forEach(function (x) {
+        aoa.push([String(x.date || '').slice(0, 10), x.title || '', x.amount, x.qty || '', x.actualPrice || '',
+          x.stdPrice || '', x.stdQty || '', x.std == null ? '' : x.std, x.variance == null ? '' : x.variance,
+          x.priceVar == null ? '' : x.priceVar, x.qtyVar == null ? '' : x.qtyVar,
+          x.basis === 'price-qty' ? '价格+用量' : x.basis === 'price' ? '仅价格' : x.basis === 'unit' ? '合成标准' : '无标准']);
+      });
+      aoa.push([]);
+      aoa.push(['合计', '', sumAmt, '', '', '', '', hasStd ? sumStd : '', hasStd ? sumVar : '', canSplit ? sumPv : '', canSplit ? sumQv : '', '']);
+      saveSheets('成本按物料下钻_' + String(name).replace(/[\\/:*?"<>|]/g, '_') + '_' + (prc.from === prc.to ? prc.from : prc.from + '至' + prc.to) + '.xlsx',
+        [{ name: '按物料下钻', aoa: aoa, cols: [{ wch: 11 }, { wch: 30 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }] }]);
+      toast('已导出物料差异表');
     });
   }
 

@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 31', /VERSION\s*=\s*31\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 32', /VERSION\s*=\s*32\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -275,6 +275,15 @@ ok('v31 · 下钻标注物料表来源', /fromMaterial/.test(html) && /drill-b m
 ok('v31 · 物料模板三列', /物料标准表\.xlsx/.test(html) && /标准用量/.test(html));
 ok('v31 · 迁移到 31', /if \(from < 31\)/.test(html));
 ok('v31 · 样式就位', /\.mat-add\{/.test(html) && /\.mat-scroll\{/.test(html));
+
+ok('v32 · 成本按物料汇总计算', /function costByMaterial\(/.test(html) && /function costByMaterialRange\(/.test(html));
+ok('v32 · 三段标准认标准单价×标准用量', /spc > 0 && sqc > 0/.test(html) && /acc\[seg\]\.s \+= spc \* sqc/.test(html));
+ok('v32 · 按物料报表副表', /按物料看/.test(html) && /tr\.drill-mat/.test(html));
+ok('v32 · 按物料下钻弹窗', /function openMaterialDrill\(/.test(html) && /按物料 · 差异下钻/.test(html));
+ok('v32 · 未匹配按成本池单列', /其他 · '/.test(html) && /未匹配物料表/.test(html));
+ok('v32 · 演示账套钢板记录带标准单价', /title: '镀锌钢板 · 采购部'/.test(html) && /stdPrice: 40, stdQty: 4041\.45/.test(html));
+ok('v32 · 迁移到 32', /if \(from < 32\)/.test(html));
+ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\.drill-mat\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

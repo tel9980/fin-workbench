@@ -52,13 +52,23 @@ const demoDepIds = demoAssetRows.filter(r => r.source === 'depreciation').map(r 
 const demoSchedIds = FB.depreciationSchedule('2026-08').map(x => x.assetId);
 const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId);
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
+const demoCostByMat = FB.costByMaterial('2026-08');
+const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 31);
+eq('版本号', FB.version, 32);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
 ok('有审计日志', FB.auditLog(5).length > 0);
+// v32：演示账套 8 月按物料汇总 —— 镀锌钢板是唯一能对上物料表的，买价恰等于标准价
+ok('演示账套 8 月按物料有「镀锌钢板」一组', !!demoCostGang.name, JSON.stringify(demoCostByMat.groups.map(g => g.name)));
+eq('演示账套 8 月按物料金额 = 426800', demoCostByMat.amount, 426800);
+eq('演示账套 8 月按物料标准 = 442589（与三段一致）', demoCostByMat.standard, 442589);
+eq('演示账套 8 月钢板价格差异 0', demoCostGang.priceVar, 0);
+eq('演示账套 8 月钢板用量差异 +6342', demoCostGang.qtyVar, 6342);
+eq('演示账套 8 月钢板实际用量 4200', demoCostGang.qty, 4200);
+eq('演示账套 8 月钢板标准用量 4041.45', demoCostGang.stdQty, 4041.45);
 
 group('勾稽 / 三大报表（全月份）');
 let bad = [];
@@ -749,7 +759,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 31', FB.db.version, 31);
+  eq('迁移后数据版本 = 32', FB.db.version, 32);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1603,8 +1613,71 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 31', FB.db.version, 31);
+  eq('迁移后版本 = 32', FB.db.version, 32);
 }
+
+group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v32 按物料' });
+  // 物料标准表先建好
+  FB.materialAdd({ name: '镀锌钢板', unit: '吨', stdPrice: 40, stdQty: 0 });
+  FB.materialAdd({ name: '铝型材', unit: '吨', stdPrice: 80, stdQty: 0 });
+
+  // 钢板：标准单价 40、标准用量 4000 → 标准 16 万；实际 168000 / 4200 → 价格差 0、用量差 8000
+  FB.addRecord('cost', { date: '2026-03-03', title: '镀锌钢板 · 采购部', dim: '直接材料', amount: 168000, pool: '直接材料', qty: 4200, stdPrice: 40, stdQty: 4000, status: '已完成' });
+  // 铝型材：标准单价 80、标准用量 500 → 标准 4 万；实际 44000 / 500 → 实际单价 88 → 价格差 4000、用量差 0
+  FB.addRecord('cost', { date: '2026-03-10', title: '铝型材 · 二车间', dim: '直接材料', amount: 44000, pool: '直接材料', qty: 500, stdPrice: 80, stdQty: 500, status: '已完成' });
+  // 人工：只填单位标准成本，整体比（拆不出来）
+  FB.addRecord('cost', { date: '2026-03-12', title: '生产人工成本', dim: '直接人工', amount: 60000, pool: '直接人工', qty: 1000, stdUnit: 55, status: '已完成' });
+
+  var bm = FB.costByMaterial('2026-03');
+  eq('按物料：金额合计 = 全部成本', bm.amount, 272000);
+  eq('按物料：分组数 3（钢板/铝型材/其他·直接人工）', bm.count, 3);
+  eq('按物料：匹配到物料表 2 组', bm.matched, 2);
+  eq('按物料：未匹配 1 组', bm.unmatched, 1);
+  eq('按差异绝对值排序，钢板 8000 第一', bm.groups[0].name, '镀锌钢板');
+  eq('钢板差异 8000', bm.groups[0].variance, 8000);
+  eq('钢板价格差异 0', bm.groups[0].priceVar, 0);
+  eq('钢板用量差异 8000', bm.groups[0].qtyVar, 8000);
+  eq('钢板单位取物料表', bm.groups[0].unit, '吨');
+  var al = bm.groups.filter(function (g) { return g.name === '铝型材'; })[0];
+  eq('铝型材差异 4000', al.variance, 4000);
+  eq('铝型材价格差异 4000', al.priceVar, 4000);
+  eq('铝型材用量差异 0', al.qtyVar, 0);
+  var others = bm.groups.filter(function (g) { return !g.matched; });
+  eq('未匹配组按成本池命名', others[0].name, '其他 · 直接人工');
+  ok('未匹配组拆不出价格/用量', others[0].priceVar == null && others[0].qtyVar == null);
+  eq('未匹配组的合成标准差异 = 60000-55000', others[0].variance, 5000);
+  eq('按物料总额 = 三段实际总额', bm.amount, FB.costStdCompare('2026-03').actual);
+  eq('按物料标准合计与三段一致', bm.standard, FB.costStdCompare('2026-03').standard);
+
+  // 三段标准成本：v32 起认「标准单价 × 标准用量」
+  var cc = FB.costStdCompare('2026-03');
+  eq('三段标准：材料 = 16 万 + 4 万', cc.rows.filter(function (r) { return r.k === 'material'; })[0].std, 200000);
+  eq('三段标准：人工 = 55 × 1000', cc.rows.filter(function (r) { return r.k === 'labor'; })[0].std, 55000);
+  eq('三段标准合计', cc.standard, 255000);
+  eq('三段差异合计', cc.variance, 272000 - 255000);
+
+  // 作废单不进按物料汇总
+  FB.addRecord('cost', { date: '2026-03-20', title: '镀锌钢板 · 报废批', dim: '直接材料', amount: 99999, pool: '直接材料', qty: 1, stdPrice: 40, stdQty: 1, status: '已作废' });
+  eq('作废记录不进按物料汇总', FB.costByMaterial('2026-03').amount, 272000);
+
+  // 区间汇总
+  FB.addRecord('cost', { date: '2026-04-03', title: '镀锌钢板 · 四月', dim: '直接材料', amount: 80000, pool: '直接材料', qty: 2000, stdPrice: 40, stdQty: 2000, status: '已完成' });
+  var bmr = FB.costByMaterialRange('2026-03', '2026-04');
+  eq('区间按物料金额 = 272000 + 80000', bmr.amount, 352000);
+  eq('区间里钢板合到一组', bmr.groups.filter(function (g) { return g.name === '镀锌钢板'; })[0].amount, 248000);
+  eq('区间钢板差异 = 8000 + 0', bmr.groups.filter(function (g) { return g.name === '镀锌钢板'; })[0].variance, 8000);
+
+  // 没有物料标准表也能用：全都落到「其他 · xx」
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v32 空物料表' });
+  FB.addRecord('cost', { date: '2026-05-05', title: '随便什么料', dim: '直接材料', amount: 10000, pool: '直接材料', qty: 100, stdUnit: 90, status: '已完成' });
+  var bm0 = FB.costByMaterial('2026-05');
+  eq('没物料表也能按池汇总', bm0.count, 1);
+  eq('没物料表时名字带成本池', bm0.groups[0].name, '其他 · 直接材料');
+  eq('没物料表时 matched 0', bm0.matched, 0);
+
+})();
 
 console.log('\n' + '='.repeat(46));console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

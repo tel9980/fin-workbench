@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 31;                  // v31：物料标准表（物料名→标准单价/标准用量），录成本时自动带出；纯新增集合，旧库无损升级
+  var VERSION = 32;                  // v32：成本按物料汇总 + 三段标准也认「标准单价×标准用量」；纯计算与演示数据变更，无新字段
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -552,7 +552,7 @@ window.FB = (function () {
       { date: '2026-08-24', title: '待认证发票', party: '恒达服务', dim: '增值税普通发票', amount: 86800, status: '待审核', deductible: 2449, verified: 0, certDate: '' }
     ],
     cost: [
-      { date: '2026-08-03', title: '原材料成本池', party: '生产中心', dim: '直接材料', amount: 168000, status: '已完成', pool: '直接材料', allocated: 168000, qty: 4200 },
+      { date: '2026-08-03', title: '镀锌钢板 · 采购部', party: '生产中心', dim: '直接材料', amount: 168000, status: '已完成', pool: '直接材料', allocated: 168000, qty: 4200, stdPrice: 40, stdQty: 4041.45 },
       { date: '2026-08-10', title: '生产人工成本', party: '生产中心', dim: '直接人工', amount: 126600, status: '已完成', pool: '直接人工', allocated: 126600, qty: 3100 },
       { date: '2026-08-18', title: '设备折旧归集', party: '运营中心', dim: '制造费用', amount: 78000, status: '处理中', pool: '制造费用', allocated: 72000, qty: 1600 },
       { date: '2026-08-26', title: '共享服务分摊', party: '职能中心', dim: '共享成本', amount: 54200, status: '待审核', pool: '共享成本', allocated: 32000, qty: 1100 }
@@ -1133,6 +1133,7 @@ window.FB = (function () {
     (function seedStdCost() {
       (d.records.cost || []).forEach(function (r) {
         if (+r.stdUnit > 0) return;
+        if (+r.stdPrice > 0 && +r.stdQty > 0) return;   // v32：已经有标准单价/用量的不再合成 stdUnit
         var q = +r.qty || 0, amt = +r.amount || 0;
         if (!q || !amt) return;
         var f = 0.94 + rng(hash('std' + r.id))() * 0.18;   // 0.94 ~ 1.12
@@ -1759,6 +1760,11 @@ window.FB = (function () {
          录成本记录时按事项里的物料名自动带出这两个字段，差异表就自动有价格/用量拆分。
          纯新增集合，老库没有就是空表，不影响任何既有数字。 */
       d.version = 31;
+    }
+    if (from < 32) {
+      /* v32：没有新字段。只是三段标准成本的计算口径补上「标准单价 × 标准用量」，
+         以及演示账套两条成本记录改成像样的物料名并补上标准单价/标准用量。 */
+      d.version = 32;
     }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
@@ -3766,7 +3772,12 @@ window.FB = (function () {
       acc[seg].a += a;
       if (q) { qty += q; stdQty += q; }
       var su = +r.stdUnit || 0;
-      if (su > 0 && q > 0) { acc[seg].s += su * q; hasUnitStd = true; recStdTotal += su * q; }
+      var spc = +r.stdPrice || 0, sqc = +r.stdQty || 0;
+      if (spc > 0 && sqc > 0) {                     // v32：整条标准 = 标准单价 × 标准用量（物料标准表带出的就是这两个）
+        acc[seg].s += spc * sqc; hasUnitStd = true; recStdTotal += spc * sqc;
+      } else if (su > 0 && q > 0) {
+        acc[seg].s += su * q; hasUnitStd = true; recStdTotal += su * q;
+      }
     });
     // 记录上没填单位标准成本 → 退到预算里的标准成本总额
     var budgetStd = costStdFromBudget(month);
@@ -3826,6 +3837,96 @@ window.FB = (function () {
       standard: anyStd ? r2(standard) : null,
       variance: anyStd ? r2(actual - standard) : null,
       rate: (anyStd && standard) ? Math.round((actual - standard) / standard * 1000) / 10 : null
+    };
+  }
+
+  /* ---------- v32：成本按物料汇总 ----------
+     把成本记录按「物料」归组，一眼看出哪种料超支最多、是买贵了还是用多了。
+     归组键：事项名里能匹配到「物料标准表」里的物料名就用它（长名优先，同 materialFind），
+     匹配不到就并入「（未匹配物料）」一组，绝不丢数。
+     单条的算法与 costStdDetail 完全一致（有标准单价/用量就拆价格与用量，只有单位标准成本就整体比）。 */
+  function _cmSegRows(recs) {
+    var out = [];
+    (recs || []).forEach(function (r) {
+      if (String(r.status || '') === '已作废') return;
+      var ac = r2(+r.amount || 0);
+      var aq = +r.qty || 0;
+      var su = +r.stdUnit || 0, sp = +r.stdPrice || 0, sq = +r.stdQty || 0;
+      var std = null, priceVar = null, qtyVar = null, basis = 'none';
+      if (sp > 0 && aq > 0) {
+        priceVar = r2((ac / aq - sp) * aq);
+        if (sq > 0) { qtyVar = r2((aq - sq) * sp); std = r2(sp * sq); basis = 'price-qty'; }
+        else { std = r2(sp * aq); basis = 'price'; }
+      } else if (su > 0 && aq > 0) {
+        std = r2(su * aq); basis = 'unit';
+      }
+      out.push({ rec: r, amount: ac, qty: aq, std: std, priceVar: priceVar, qtyVar: qtyVar,
+        variance: (std == null ? null : r2(ac - std)), basis: basis });
+    });
+    return out;
+  }
+  function costByMaterial(month) {
+    return _costByMaterialOf(function () { return monthly('cost', month); }, month);
+  }
+  function costByMaterialRange(from, to) {
+    var lo = from, hi = to;
+    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    return _costByMaterialOf(function () {
+      var all = [];
+      MONTHS.forEach(function (m) { if (m >= lo && m <= hi) all = all.concat(monthly('cost', m)); });
+      return all;
+    }, lo === hi ? lo : (lo + ' 至 ' + hi));
+  }
+  function _costByMaterialOf(getRecs, label) {
+    var rows = _cmSegRows(getRecs());
+    var map = {}, order = [];
+    rows.forEach(function (x) {
+      var hit = null;
+      try { hit = materialFind(x.rec.title || x.rec.material || ''); } catch (e) { hit = null; }
+      // 匹配不到物料名的，按成本池（材料/人工/制造费用…）单独成组，不把不同计量的数加在一起
+      var name = hit ? String(hit.name) : ('其他 · ' + String(x.rec.pool || x.rec.dim || '成本'));
+      if (!(name in map)) {
+        map[name] = { name: name, unit: hit ? String(hit.unit || '') : '', matched: !!hit,
+          amount: 0, qty: 0, stdQty: 0, std: 0, variance: 0, priceVar: 0, qtyVar: 0,
+          hasStd: false, canSplit: false, count: 0, basis: 'none', ids: [] };
+        order.push(name);
+      }
+      var g = map[name];
+      g.amount += x.amount; g.qty += x.qty; g.count++; g.ids.push(x.rec.id);
+      if (x.std != null) { g.std += x.std; g.variance += (x.variance || 0); g.hasStd = true; }
+      if (+x.rec.stdQty > 0) g.stdQty += +x.rec.stdQty;
+      if (x.priceVar != null) g.priceVar += x.priceVar;
+      if (x.qtyVar != null) g.qtyVar += x.qtyVar;
+      if (x.basis === 'price-qty') g.canSplit = true;
+    });
+    var groups = order.map(function (nm) {
+      var g = map[nm];
+      var unsplit = g.hasStd ? r2(g.variance - (g.canSplit ? g.priceVar + g.qtyVar : 0)) : null;
+      return {
+        name: g.name, unit: g.unit, matched: g.matched, count: g.count,
+        amount: r2(g.amount), qty: Math.round(g.qty * 100) / 100,
+        stdQty: Math.round(g.stdQty * 100) / 100,
+        standard: g.hasStd ? r2(g.std) : null,
+        variance: g.hasStd ? r2(g.variance) : null,
+        priceVar: g.canSplit ? r2(g.priceVar) : null,
+        qtyVar: g.canSplit ? r2(g.qtyVar) : null,
+        unsplit: unsplit, ids: g.ids,
+        basis: g.canSplit ? 'price-qty' : (g.hasStd ? 'unit' : 'none')
+      };
+    });
+    groups.sort(function (a, b) { return Math.abs(b.variance == null ? 0 : b.variance) - Math.abs(a.variance == null ? 0 : a.variance); });
+    var tot = { amount: 0, standard: 0, variance: 0, matched: 0, unmatched: 0 };
+    groups.forEach(function (g) {
+      tot.amount += g.amount;
+      if (g.standard != null) { tot.standard += g.standard; tot.variance += (g.variance || 0); }
+      if (g.matched) tot.matched++; else tot.unmatched++;
+    });
+    return {
+      label: label, groups: groups, count: groups.length,
+      amount: r2(tot.amount),
+      standard: groups.some(function (g) { return g.standard != null; }) ? r2(tot.standard) : null,
+      variance: groups.some(function (g) { return g.variance != null; }) ? r2(tot.variance) : null,
+      matched: tot.matched, unmatched: tot.unmatched
     };
   }
 
@@ -6977,6 +7078,7 @@ window.FB = (function () {
     fundFlowOf: fundFlowOf, incomeSplit: incomeSplit,
     // v29 标准成本与实际对比
     costStdCompare: costStdCompare, costStdCompareRange: costStdCompareRange, costStdDetail: costStdDetail, costStdDetailRange: costStdDetailRange,
+    costByMaterial: costByMaterial, costByMaterialRange: costByMaterialRange,
     materials: materialList, materialAdd: materialAdd, materialDel: materialDel, materialFind: materialFind,
     applyMaterialStd: applyMaterialStd, materialStdCoverage: materialStdCoverage, importMaterials: importMaterials,
     costSegmentOf: costSegmentOf, costStdFromBudget: costStdFromBudget,
