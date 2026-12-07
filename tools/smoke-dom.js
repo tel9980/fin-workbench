@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 33', /VERSION\s*=\s*33\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 34', /VERSION\s*=\s*34\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -290,13 +290,21 @@ ok('v33 · forecastAccuracy', /function forecastAccuracy\(/.test(html));
 ok('v33 · costByParty', /function costByParty\(/.test(html));
 ok('v33 · openBudgetAlert 有实现', /function openBudgetAlert\(/.test(html));
 ok('v33 · 附件内联预览', /function openAttachView\(/.test(html));
-ok('v33 · 报表包 7 表', /7 个工作表/.test(html));
+ok('v33 · 报表包含成本差异', /成本差异'\), '成本差异'|'成本差异'/.test(html));
 ok('v33 · 成本 sheet 进 reportAoa', /cstM = .*costByMaterial/.test(html));
 ok('v33 · 成本按部门打印', /成本差异 · 按部门/.test(html));
 ok('v33 · 迁移到 33', /if \(from < 33\)/.test(html));
 ok('v33 · 预算取数方式字段', /actualMode/.test(html));
 ok('v33 · 超支清单样式', /\.ba-tag\s*\{/.test(html) || /\.ba-tag\{/.test(html));
 ok('v33 · 附件预览样式', /\.attv-img\s*\{/.test(html) || /\.attv-img\{/.test(html));
+// ---- v34 ----
+ok('v34 · ownerBudget', /function ownerBudget\(/.test(html));
+ok('v34 · ownerBudgetRange', /function ownerBudgetRange\(/.test(html));
+ok('v34 · 预算执行页签', /data-tab="budget"/.test(html) && /预算执行<\/button>/.test(html));
+ok('v34 · 责任预算进报表包', /'责任预算'/.test(html) && /8 个工作表/.test(html));
+ok('v34 · 月报包按钮 8 表', /导出完整月报包（8 表）/.test(html));
+ok('v34 · 责任预算可打印', /责任预算 · 部门预算 vs 部门实际/.test(html));
+ok('v34 · 迁移到 34', /if \(from < 34\)/.test(html));
 ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\.drill-mat\{/.test(html));
 
 console.log('\n' + '='.repeat(46));

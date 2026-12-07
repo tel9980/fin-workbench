@@ -2198,7 +2198,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 33;                  // v33：预算实际发生自动取数（不再手填死数）/ 预测准确率改真实偏差 / 成本按部门视图；无新字段
+  var VERSION = 34;                  // v34：责任预算（部门预算 vs 部门实际）与预算执行页签；无新字段
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -3956,6 +3956,7 @@ window.FB = (function () {
       });
       d.version = 33;
     }
+    if (from < 34) { /* v34：责任预算按部门归集，纯计算层、没有新增字段 */ d.version = 34; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -8022,6 +8023,99 @@ window.FB = (function () {
       count: list.length, overCount: over.length };
   }
 
+  /* ---------- v34：责任预算（部门预算 vs 部门实际） ----------
+     公司级预算只能回答「整体超没超」，回答不了「哪个部门在超」。
+     这里按预算记录的「责任部门（owner）」归集预算与预算口径的实际发生，
+     再把成本记录、费用记录按「业务对象/部门（party）」归集成明细来源。
+     两列口径不同是有意的：
+       · 预算 / 实际发生 —— 跟着预算项自己的取数口径（销售预算的自动实际是营业收入，不是销售费用）
+       · 部门成本 / 部门费用 —— 按业务对象归集的明细，用来看「这个部门到底花了多少」
+     所以本表不去强行让两列相等，而是在说明里写清楚。 */
+  function ownerKeyOf(r) { return r.owner || r.party || '未指定部门'; }
+  function ownerBudget(month) {
+    var buds = liveRows('budget', month);
+    var costs = liveRows('cost', month);
+    var exps = liveRows('expense', month);
+    var map = {}, order = [];
+    function agg(name) {
+      if (!map[name]) { map[name] = { name: name, budget: 0, actual: 0, cost: 0, expense: 0, items: [], auto: false, manual: false }; order.push(name); }
+      return map[name];
+    }
+    buds.forEach(function (r) {
+      var x = agg(ownerKeyOf(r));
+      x.budget = r2(x.budget + (+r.budgetAmt || 0));
+      var act = budgetActualOf(r, month);
+      x.actual = r2(x.actual + act.value);
+      if (act.source === 'auto') x.auto = true; else x.manual = true;
+      if (r.dim || r.title) x.items.push(r.dim || r.title);
+    });
+    costs.forEach(function (r) { var x = agg(r.party || '未指定部门'); x.cost = r2(x.cost + (+r.amount || 0)); });
+    exps.forEach(function (r) { var x = agg(r.party || '未指定部门'); x.expense = r2(x.expense + (+r.amount || 0)); });
+    var list = order.map(function (k2) {
+      var x = map[k2];
+      x.rate = x.budget ? x.actual / x.budget : null;
+      x.over = x.rate != null && x.rate > 1.0001;
+      x.gap = x.budget ? r2(x.actual - x.budget) : null;
+      x.spend = r2(x.cost + x.expense);
+      return x;
+    }).sort(function (a, b) {
+      var av = a.rate == null ? -1 : a.rate, bv = b.rate == null ? -1 : b.rate;
+      if (av !== bv) return bv - av;
+      return b.spend - a.spend;
+    });
+    var tb = 0, ta = 0, tc = 0, te = 0;
+    list.forEach(function (x) { tb += x.budget; ta += x.actual; tc += x.cost; te += x.expense; });
+    return { month: month, list: list, count: list.length,
+      totalBudget: r2(tb), totalActual: r2(ta), totalCost: r2(tc), totalExpense: r2(te),
+      rate: tb ? ta / tb : null,
+      noBudget: list.filter(function (x) { return !x.budget; }).length,
+      overCount: list.filter(function (x) { return x.over; }).length };
+  }
+
+  // 区间版：预算基数按「月度预算 × 期间自然月数」（与 budgetAlertRange 同口径）
+  function ownerBudgetRange(from, to) {
+    var ms = periodMonths(from, to);
+    var nMonths = ms.length || 1;
+    var map = {}, order = [];
+    function agg(name) {
+      if (!map[name]) { map[name] = { name: name, mBudget: 0, budget: 0, actual: 0, cost: 0, expense: 0, items: [], auto: false, manual: false }; order.push(name); }
+      return map[name];
+    }
+    ms.forEach(function (m) {
+      liveRows('budget', m).forEach(function (r) {
+        var x = agg(ownerKeyOf(r));
+        var b = +r.budgetAmt || 0;
+        if (b > 0) x.mBudget = b;
+        var act = budgetActualOf(r, m);
+        x.actual = r2(x.actual + act.value);
+        if (act.source === 'auto') x.auto = true; else x.manual = true;
+        if (r.dim || r.title) x.items.push(r.dim || r.title);
+      });
+      liveRows('cost', m).forEach(function (r) { var x = agg(r.party || '未指定部门'); x.cost = r2(x.cost + (+r.amount || 0)); });
+      liveRows('expense', m).forEach(function (r) { var x = agg(r.party || '未指定部门'); x.expense = r2(x.expense + (+r.amount || 0)); });
+    });
+    var list = order.map(function (k2) {
+      var x = map[k2];
+      x.budget = r2(x.mBudget * nMonths);
+      x.rate = x.budget ? x.actual / x.budget : null;
+      x.over = x.rate != null && x.rate > 1.0001;
+      x.gap = x.budget ? r2(x.actual - x.budget) : null;
+      x.spend = r2(x.cost + x.expense);
+      return x;
+    }).sort(function (a, b) {
+      var av = a.rate == null ? -1 : a.rate, bv = b.rate == null ? -1 : b.rate;
+      if (av !== bv) return bv - av;
+      return b.spend - a.spend;
+    });
+    var tb = 0, ta = 0, tc = 0, te = 0;
+    list.forEach(function (x) { tb += x.budget; ta += x.actual; tc += x.cost; te += x.expense; });
+    return { from: from, to: to, months: nMonths, list: list, count: list.length,
+      totalBudget: r2(tb), totalActual: r2(ta), totalCost: r2(tc), totalExpense: r2(te),
+      rate: tb ? ta / tb : null,
+      noBudget: list.filter(function (x) { return !x.budget; }).length,
+      overCount: list.filter(function (x) { return x.over; }).length };
+  }
+
   /* ---------- E-7 银行对账自动匹配 ---------- */
   function bankMatch(month) {
     var rows = liveRows('bankrec', month);
@@ -9422,7 +9516,8 @@ window.FB = (function () {
     periodOf: periodOf, periodMonths: periodMonths, prevPeriodOf: prevPeriodOf,
     samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,
     cashFlowRange: cashFlowRange, structureRange: structureRange,
-    budgetAlertRange: budgetAlertRange, quarterRange: quarterRange, ytdRange: ytdRange,
+    budgetAlertRange: budgetAlertRange, ownerBudget: ownerBudget, ownerBudgetRange: ownerBudgetRange,
+    quarterRange: quarterRange, ytdRange: ytdRange,
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
     yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,
     isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth,
@@ -14293,7 +14388,23 @@ window.SHAREHOLDER = (function () {
         x.variance == null ? '' : Math.round(x.variance * 100) / 100]);
     });
     cost.push(['合计', Math.round(cstP.amount * 100) / 100, '100%', '', cstP.variance == null ? '—' : Math.round(cstP.variance * 100) / 100]);
-    return { inc: inc, bal: bal, cas: cas, cost: cost, p: p, is: is, bs: bs, cf: cf, cost3: cst3, costM: cstM, costP: cstP };
+    // v34：责任预算（部门预算 vs 部门实际）
+    var obp = (p.from === p.to) ? FB.ownerBudget(p.to) : FB.ownerBudgetRange(p.from, p.to);
+    var obRows = [['责任预算 · ' + p.label, '单位：元'], [],
+      ['责任部门', '预算', '预算口径实际', '执行率', '差额（超支为正）', '部门成本', '部门费用', '预算科目']];
+    obp.list.forEach(function (x) {
+      obRows.push([x.name, Math.round(x.budget * 100) / 100, Math.round(x.actual * 100) / 100,
+        x.rate == null ? '—' : Math.round(x.rate * 1000) / 10 + '%',
+        x.gap == null ? '—' : Math.round(x.gap * 100) / 100,
+        Math.round(x.cost * 100) / 100, Math.round(x.expense * 100) / 100,
+        (x.items || []).join('、')]);
+    });
+    obRows.push(['合计', Math.round(obp.totalBudget * 100) / 100, Math.round(obp.totalActual * 100) / 100,
+      obp.rate == null ? '—' : Math.round(obp.rate * 1000) / 10 + '%',
+      Math.round((obp.totalActual - obp.totalBudget) * 100) / 100,
+      Math.round(obp.totalCost * 100) / 100, Math.round(obp.totalExpense * 100) / 100, '']);
+    obRows.push([], ['说明：预算口径实际跟着各预算项的取数方式（销售→营业收入 / 管理→管理费用 / 资本→新增固定资产）；部门成本与部门费用按业务对象归集，两列合计天然不相等。']);
+    return { inc: inc, bal: bal, cas: cas, cost: cost, budget: obRows, p: p, is: is, bs: bs, cf: cf, cost3: cst3, costM: cstM, costP: cstP, ob: obp };
   }
   function exportReports(periodKey) {
     try {
@@ -14360,8 +14471,11 @@ window.SHAREHOLDER = (function () {
       // 7 成本差异（v33 新增：按性质 / 按物料 / 按部门）
       XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.cost), '成本差异');
 
+      // 8 责任预算（v34 新增：部门预算 vs 部门实际）
+      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.budget), '责任预算');
+
       XL().writeFile(wb, '月度报表包_' + rptFileTag(p) + '.xlsx');
-      toast('已导出完整月报包（7 个工作表：三张表 + 明细 + 勾稽 + 折旧 + 成本差异）');
+      toast('已导出完整月报包（8 个工作表：三张表 + 明细 + 勾稽 + 折旧 + 成本差异 + 责任预算）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
 
@@ -14442,6 +14556,22 @@ window.SHAREHOLDER = (function () {
       });
     }
     }
+    // v34：责任预算（部门预算 vs 部门实际）
+    var obp = a.ob;
+    if (obp && obp.list.length) {
+      var obRows2 = [{ _cols: ['责任部门', '预算', '预算口径实际', '执行率', '差额（超支为正）', '部门成本', '部门费用'] }].concat(obp.list.map(function (x) {
+        return { _cols: [x.name, x.budget ? moneyFmt(x.budget) : '未下达', x.budget ? moneyFmt(x.actual) : '—',
+          x.rate == null ? '—' : U.num(x.rate * 100, 1) + '%',
+          x.gap == null ? '—' : (x.gap > 0 ? '+' : '') + moneyFmt(x.gap),
+          x.cost ? moneyFmt(x.cost) : '—', x.expense ? moneyFmt(x.expense) : '—'] };
+      })).concat([{ _total: 1, _cols: ['合计', moneyFmt(obp.totalBudget), moneyFmt(obp.totalActual),
+        obp.rate == null ? '—' : U.num(obp.rate * 100, 1) + '%',
+        (obp.totalActual - obp.totalBudget) > 0 ? '+' + moneyFmt(obp.totalActual - obp.totalBudget) : moneyFmt(obp.totalActual - obp.totalBudget),
+        moneyFmt(obp.totalCost), moneyFmt(obp.totalExpense)] }]);
+      slice('责任预算 · 部门预算 vs 部门实际', obRows2, function (off, take) {
+        return tblHTML(obRows2.slice(off, off + take));
+      });
+    }
     // 装页：能塞就塞，塞不下另起一页（第一节总在新页顶部）
     var pages = [[]], used = 0;
     blocks.forEach(function (b) {
@@ -14477,14 +14607,15 @@ window.SHAREHOLDER = (function () {
       '<button class="tab" data-tab="cash">现金流量表</button>' +
       '<button class="tab" data-tab="dep">折旧表</button>' +
       '<button class="tab" data-tab="cmp">同比环比</button>' +
-      '<button class="tab" data-tab="cost">成本差异</button></div>' +
+      '<button class="tab" data-tab="cost">成本差异</button>' +
+      '<button class="tab" data-tab="budget">预算执行</button></div>' +
       '<div class="rpt-range" id="rptRange">' +
       '<button class="seg-btn on" data-r="month">本月</button>' +
       '<button class="seg-btn" data-r="quarter">本季</button>' +
       '<button class="seg-btn" data-r="ytd">本年累计</button>' +
       '<button class="seg-btn" data-r="last">上年同期</button>' +
       '</div>' +
-      '<div class="rpt-tools"><button class="btn primary sm" id="rptPack">导出完整月报包（7 表）</button>' +
+      '<div class="rpt-tools"><button class="btn primary sm" id="rptPack">导出完整月报包（8 表）</button>' +
       '<button class="btn ghost sm" id="rptExport">只导三张表</button>' +
       '<button class="btn ghost sm" id="rptPrint">打印 / 存 PDF</button></div>' +
       '<div id="rptPane"></div>';
@@ -14563,6 +14694,37 @@ window.SHAREHOLDER = (function () {
           '<tbody>' + (bodyC || '<tr><td colspan="8" class="dim">本月还没有利润表数据</td></tr>') + '</tbody></table></div>' +
           '<div class="rpt-note">环比 = 本月 − 上月，同比 = 本月 − 上年同期；幅度 = 差额 ÷ 对比期绝对值。<b>颜色只表示数字升降，不表示好坏</b>——收入、利润升是好事，成本、费用升要盯。<br>' +
           '上年同期取 <b>' + esc(U.mLabel(ly0)) + '</b>；该月没有数据时各列为 0，幅度显示「—」。</div>';
+      } else if (tab === 'budget') {
+        // v34：责任预算 —— 部门预算 vs 部门实际，回答「哪个部门在超」
+        var pb = rptPeriod(range);
+        var ob = (pb.from === pb.to) ? FB.ownerBudget(pb.to) : FB.ownerBudgetRange(pb.from, pb.to);
+        var pctTxt = function (v) { return v == null ? '—' : U.num(v * 100, 1) + '%'; };
+        var bodyO = ob.list.map(function (x) {
+          return '<tr class="' + (x.over ? 'over' : '') + '">' +
+            '<td>' + esc(x.name) + (x.items && x.items.length ? ' <span class="dim">' + esc(x.items.join('、')) + '</span>' : '') + '</td>' +
+            '<td class="num">' + (x.budget ? moneyFmt(x.budget) : '<span class="dim">未下达</span>') + '</td>' +
+            '<td class="num strong">' + (x.budget ? moneyFmt(x.actual) : '<span class="dim">—</span>') + '</td>' +
+            '<td class="num ' + (x.over ? 'neg' : '') + '">' + pctTxt(x.rate) + '</td>' +
+            '<td class="num ' + (x.gap == null ? 'dim' : (x.gap > 0 ? 'neg' : 'ok')) + '">' + (x.gap == null ? '—' : (x.gap > 0 ? '+' : '') + moneyFmt(x.gap)) + '</td>' +
+            '<td class="num">' + (x.cost ? moneyFmt(x.cost) : '—') + '</td>' +
+            '<td class="num">' + (x.expense ? moneyFmt(x.expense) : '—') + '</td></tr>';
+        }).join('');
+        box.innerHTML = '<div class="rpt-head"><h3>责任预算 · 部门预算 vs 部门实际</h3><span>' + esc(pb.label) + ' · 单位：元</span></div>' +
+          '<div class="rpt-cash rpt-cash-3"><div><span>部门预算合计</span><b>' + moneyFmt(ob.totalBudget) + '</b></div>' +
+          '<div><span>预算口径实际</span><b>' + moneyFmt(ob.totalActual) + '</b></div>' +
+          '<div><span>整体执行率' + (ob.overCount ? '（' + ob.overCount + ' 个部门超）' : '') + '</span><b class="' + (ob.rate != null && ob.rate > 1 ? 'neg' : '') + '">' + pctTxt(ob.rate) + '</b></div></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">预算</th><th class="num">预算口径实际</th>' +
+          '<th class="num">执行率</th><th class="num">差额（超支为正）</th><th class="num">部门成本</th><th class="num">部门费用</th></tr></thead>' +
+          '<tbody>' + (bodyO || '<tr><td colspan="7" class="dim">这段时间没有预算或部门数据</td></tr>') + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(ob.totalBudget) + '</td><td class="num">' + moneyFmt(ob.totalActual) + '</td>' +
+          '<td class="num">' + pctTxt(ob.rate) + '</td><td class="num">' + ((ob.totalActual - ob.totalBudget) > 0 ? '+' : '') + moneyFmt(ob.totalActual - ob.totalBudget) + '</td>' +
+          '<td class="num">' + moneyFmt(ob.totalCost) + '</td><td class="num">' + moneyFmt(ob.totalExpense) + '</td></tr></tfoot></table></div>' +
+          '<div class="rpt-note"><b>两个「实际」不是同一个东西，别混：</b><br>' +
+          '· <b>预算口径实际</b>：跟着每个预算项自己的取数口径走（销售预算的自动实际是<b>营业收入</b>，管理预算是<b>管理费用</b>，资本预算是<b>当月新增固定资产原值</b>）。用来判断「目标完成得怎么样」。' +
+          '<br>· <b>部门成本 / 部门费用</b>：按成本记录、费用记录里的「业务对象/部门」归集的明细发生额。用来判断「这个部门到底花了多少」。' +
+          '<br>所以两列合计天然不相等，这不是错。' +
+          (ob.noBudget ? '<br><b>还有 ' + ob.noBudget + ' 个部门只有支出没有预算</b>（如生产中心的成本归集），说明预算还没下达到这个部门——这类部门最容易失控。' : '') +
+          '<br>区间口径的预算基数按「月度预算 × 期间自然月数」算，与超支清单一致。</div>';
       } else if (tab === 'cost') {
         // v29：标准成本 vs 实际 —— 材料 / 人工 / 制造费用三段差异
         var prc = rptPeriod(range);

@@ -54,11 +54,12 @@ const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
 const demoBudgetAlert = FB.budgetAlert('2026-08');
 const demoCostByParty = FB.costByParty('2026-08');
+const demoOwnerBudget = FB.ownerBudget('2026-08');
 const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 33);
+eq('版本号', FB.version, 34);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -761,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 33', FB.db.version, 33);
+  eq('迁移后数据版本 = 34', FB.db.version, 34);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1615,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 33', FB.db.version, 33);
+  eq('迁移后版本 = 34', FB.db.version, 34);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1753,6 +1754,68 @@ group('v33 · 预算实际发生自动取数 + 预测准确率 + 成本按部门
   eq('演示账套成本按部门 3 个', demoCostByParty.count, 3);
   eq('演示账套生产中心 294600', demoCostByParty.parties[0].amount, 294600);
   eq('演示账套部门合计 = 成本总额', demoCostByParty.amount, 426800);
+})();
+
+group('v34 · 责任预算（部门预算 vs 部门实际）');
+
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v34 受控账套' });
+  // 两个部门有预算，一个部门只有成本没有预算
+  FB.addRecord('budget', { date: '2026-05-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 400000, actualMode: 'auto', owner: '市场中心', status: '处理中' });
+  FB.addRecord('budget', { date: '2026-05-01', title: '管理预算', dim: '管理预算', amount: 0, budgetAmt: 100000, actualMode: 'auto', owner: '职能中心', status: '处理中' });
+  FB.addRecord('income', { date: '2026-05-10', title: '销售 A', party: '客户甲', dim: '产品销售', amount: 300000, status: '已完成' });
+  FB.addRecord('expense', { date: '2026-05-12', title: '办公费', party: '职能中心', dim: '管理费用', budgetItem: '管理费用', amount: 60000, status: '已完成' });
+  FB.addRecord('expense', { date: '2026-05-15', title: '广告费', party: '市场中心', dim: '销售费用', budgetItem: '销售费用', amount: 25000, status: '已完成' });
+  FB.addRecord('cost', { date: '2026-05-18', title: '钢材', party: '生产中心', dim: '直接材料', pool: '直接材料', amount: 120000, qty: 1000, status: '已完成' });
+
+  var ob = FB.ownerBudget('2026-05');
+  function own(n) { return ob.list.filter(function (x) { return x.name === n; })[0]; }
+  eq('责任部门数 3', ob.count, 3);
+  eq('市场中心预算 40 万', own('市场中心').budget, 400000);
+  eq('市场中心预算口径实际 = 营业收入 30 万', own('市场中心').actual, 300000);
+  eq('市场中心执行率 75%', Math.round(own('市场中心').rate * 1000) / 1000, 0.75);
+  eq('市场中心部门费用 2.5 万', own('市场中心').expense, 25000);
+  eq('职能中心预算 10 万', own('职能中心').budget, 100000);
+  eq('职能中心预算口径实际 = 管理费用 6 万', own('职能中心').actual, 60000);
+  eq('职能中心部门费用 6 万（明细归集）', own('职能中心').expense, 60000);
+  eq('生产中心无预算但有成本 12 万', own('生产中心').cost, 120000);
+  eq('生产中心 rate 为空', own('生产中心').rate, null);
+  eq('noBudget 计到生产中心 = 1', ob.noBudget, 1);
+  eq('预算合计 50 万', ob.totalBudget, 500000);
+  eq('实际合计 36 万', ob.totalActual, 360000);
+  eq('部门成本合计 12 万', ob.totalCost, 120000);
+  eq('部门费用合计 8.5 万', ob.totalExpense, 85000);
+  eq('整体执行率 72%', Math.round(ob.rate * 1000) / 1000, 0.72);
+  eq('超支部门 0 个', ob.overCount, 0);
+  eq('排序：执行率高的在前', ob.list[0].name, '市场中心');
+  // 超支识别
+  FB.addRecord('expense', { date: '2026-05-20', title: '追加办公费', party: '职能中心', dim: '管理费用', budgetItem: '管理费用', amount: 50000, status: '已完成' });
+  var ob2 = FB.ownerBudget('2026-05');
+  var fn2 = ob2.list.filter(function (x) { return x.name === '职能中心'; })[0];
+  eq('职能中心实际升到 11 万', fn2.actual, 110000);
+  eq('职能中心超支 flag', fn2.over, true);
+  eq('职能中心执行率 110%', Math.round(fn2.rate * 1000) / 1000, 1.1);
+  eq('职能中心差额 +1 万', fn2.gap, 10000);
+  eq('overCount = 1', ob2.overCount, 1);
+  // 区间口径：月度预算 × 3 个月
+  var obr = FB.ownerBudgetRange('2026-05', '2026-07');
+  var fnr = obr.list.filter(function (x) { return x.name === '职能中心'; })[0];
+  eq('区间 3 个月', obr.months, 3);
+  eq('职能中心区间预算 30 万', fnr.budget, 300000);
+  eq('职能中心区间实际仍 11 万', fnr.actual, 110000);
+  // 无预算、无 owner 的记录落到「未指定部门」
+  FB.addRecord('cost', { date: '2026-05-22', title: '杂项', dim: '制造费用', pool: '制造费用', amount: 5000, status: '已完成' });
+  var ob3 = FB.ownerBudget('2026-05');
+  eq('未指定部门出现', !!ob3.list.filter(function (x) { return x.name === '未指定部门'; })[0], true);
+  eq('未指定部门成本 5000', ob3.list.filter(function (x) { return x.name === '未指定部门'; })[0].cost, 5000);
+
+  // 演示账套（数据在文件开头已快照）
+  var dOb = demoOwnerBudget;
+  eq('演示账套责任部门 6 个', dOb.count, 6);
+  eq('演示账套预算合计 72 万', dOb.totalBudget, 720000);
+  eq('演示账套产品中心超支', dOb.list.filter(function (x) { return x.name === '产品中心'; })[0].over, true);
+  eq('演示账套生产中心无预算有成本 294600', dOb.list.filter(function (x) { return x.name === '生产中心'; })[0].cost, 294600);
+  eq('演示账套净利润未受影响', demoNetProfit, 155350);
 })();
 
 console.log('\n' + '='.repeat(46));console.log('\n' + '='.repeat(46));

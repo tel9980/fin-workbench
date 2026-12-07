@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 33', await page.evaluate(() => window.FB && FB.version === 33));
+    ok('版本号 34', await page.evaluate(() => window.FB && FB.version === 34));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -407,7 +407,7 @@ function loadPlaywright() {
       const wb = XL.read(fs.readFileSync(packPath), { type: 'buffer' });
       sheets = wb.SheetNames;
     } catch (e) { sheets = ['读取失败：' + e.message]; }
-    ok('月报包 7 个工作表', sheets.length === 7, sheets.join('|'));
+    ok('月报包 8 个工作表', sheets.length === 8, sheets.join('|'));
     ok('月报包含勾稽与折旧', sheets.indexOf('勾稽校验') >= 0 && sheets.indexOf('固定资产折旧') >= 0, sheets.join('|'));
     try { fs.unlinkSync(packPath); } catch (e) { }
     await page.keyboard.press('Escape');
@@ -810,7 +810,7 @@ function loadPlaywright() {
         out.noStd = txt.indexOf('未设标准') >= 0;
         out.hasMat = txt.indexOf('按物料看') >= 0;
         out.hasParty = txt.indexOf('按部门看（承担主体）') >= 0;
-        out.pack7 = ((document.querySelector('#rptPack') || {}).textContent || '').indexOf('7 表') >= 0;
+        out.pack8 = ((document.querySelector('#rptPack') || {}).textContent || '').indexOf('8 表') >= 0;
       }
       // 关掉报表弹窗
       const mask = document.querySelector('.mask.on');
@@ -839,7 +839,7 @@ function loadPlaywright() {
     ok('v29 成本差异页签渲染出表', v29.hasHead === true && v29.hasCols === true);
     ok('v33 成本差异有「按物料看」副表', v29.hasMat === true);
     ok('v33 成本差异有「按部门看（承担主体）」副表', v29.hasParty === true);
-    ok('v33 月报包按钮写 7 表', v29.pack7 === true);
+    ok('v34 月报包按钮写 8 表', v29.pack8 === true);
     ok('v29 标准 = 单位标准 × 业务量', v29.apiStd === 150000 && v29.apiSrc === 'unit', JSON.stringify({ std: v29.apiStd, src: v29.apiSrc }));
     ok('v29 差异 = 实际 − 标准（超支为正）', v29.apiVar === 8000 && v29.apiActual === 158000, JSON.stringify({ a: v29.apiActual, v: v29.apiVar }));
     ok('v29 切模块中位数 < 20ms（软保存生效）', v29.goMedian < 20, v29.goMedian + 'ms / p90 ' + v29.goP90 + 'ms');
@@ -1007,7 +1007,34 @@ function loadPlaywright() {
     ok('v33 成本按部门有分组', v33.partyCount >= 1, String(v33.partyCount));
     ok('v33 成本按部门金额 > 0', v33.partyAmt > 0, String(v33.partyAmt));
     ok('v33 成本差异 tab 仍正常', v33.costTabOK === true);
-    ok('v33 月报包按钮写 7 表', v33.packLabel.indexOf('7') >= 0, v33.packLabel);
+    ok('v34 月报包按钮写 8 表', v33.packLabel.indexOf('8') >= 0, v33.packLabel);
+
+    console.log('\n— 19c. v34 责任预算页签');
+    const v34 = await page.evaluate(() => {
+      const out = {};
+      FBApp.go('overview');
+      document.querySelector('[data-act="reports"]').click();
+      const tabBtn = document.querySelector('#rptTabs .tab[data-tab="budget"]');
+      out.hasTab = !!tabBtn;
+      if (tabBtn) tabBtn.click();
+      const pane = document.querySelector('#rptPane');
+      out.head = pane ? pane.innerText.indexOf('责任预算') >= 0 : false;
+      out.cols = pane ? (pane.innerText.indexOf('预算口径实际') >= 0 && pane.innerText.indexOf('部门成本') >= 0 && pane.innerText.indexOf('部门费用') >= 0) : false;
+      out.rows = pane ? pane.querySelectorAll('tbody tr').length : 0;
+      out.sum = pane ? !!pane.querySelector('.rpt-cash') : false;
+      // 区间切换（季度）不报错
+      const q = document.querySelector('#rptRange [data-r="quarter"]');
+      if (q) q.click();
+      out.qOK = document.querySelector('#rptPane').querySelectorAll('tbody tr').length > 0;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      return out;
+    });
+    ok('v34 报表有预算执行页签', v34.hasTab === true);
+    ok('v34 责任预算页内容', v34.head === true);
+    ok('v34 三列口径都在（预算口径实际/部门成本/部门费用）', v34.cols === true);
+    ok('v34 责任预算有部门行', v34.rows >= 1, String(v34.rows));
+    ok('v34 有汇总卡', v34.sum === true);
+    ok('v34 切季度区间不报错', v34.qOK === true);
 
     console.log('\n— 19d. v33 附件内联预览');
     const v33a = await page.evaluate(async () => {

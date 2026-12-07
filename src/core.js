@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 33;                  // v33：预算实际发生自动取数（不再手填死数）/ 预测准确率改真实偏差 / 成本按部门视图；无新字段
+  var VERSION = 34;                  // v34：责任预算（部门预算 vs 部门实际）与预算执行页签；无新字段
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1777,6 +1777,7 @@ window.FB = (function () {
       });
       d.version = 33;
     }
+    if (from < 34) { /* v34：责任预算按部门归集，纯计算层、没有新增字段 */ d.version = 34; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -5843,6 +5844,99 @@ window.FB = (function () {
       count: list.length, overCount: over.length };
   }
 
+  /* ---------- v34：责任预算（部门预算 vs 部门实际） ----------
+     公司级预算只能回答「整体超没超」，回答不了「哪个部门在超」。
+     这里按预算记录的「责任部门（owner）」归集预算与预算口径的实际发生，
+     再把成本记录、费用记录按「业务对象/部门（party）」归集成明细来源。
+     两列口径不同是有意的：
+       · 预算 / 实际发生 —— 跟着预算项自己的取数口径（销售预算的自动实际是营业收入，不是销售费用）
+       · 部门成本 / 部门费用 —— 按业务对象归集的明细，用来看「这个部门到底花了多少」
+     所以本表不去强行让两列相等，而是在说明里写清楚。 */
+  function ownerKeyOf(r) { return r.owner || r.party || '未指定部门'; }
+  function ownerBudget(month) {
+    var buds = liveRows('budget', month);
+    var costs = liveRows('cost', month);
+    var exps = liveRows('expense', month);
+    var map = {}, order = [];
+    function agg(name) {
+      if (!map[name]) { map[name] = { name: name, budget: 0, actual: 0, cost: 0, expense: 0, items: [], auto: false, manual: false }; order.push(name); }
+      return map[name];
+    }
+    buds.forEach(function (r) {
+      var x = agg(ownerKeyOf(r));
+      x.budget = r2(x.budget + (+r.budgetAmt || 0));
+      var act = budgetActualOf(r, month);
+      x.actual = r2(x.actual + act.value);
+      if (act.source === 'auto') x.auto = true; else x.manual = true;
+      if (r.dim || r.title) x.items.push(r.dim || r.title);
+    });
+    costs.forEach(function (r) { var x = agg(r.party || '未指定部门'); x.cost = r2(x.cost + (+r.amount || 0)); });
+    exps.forEach(function (r) { var x = agg(r.party || '未指定部门'); x.expense = r2(x.expense + (+r.amount || 0)); });
+    var list = order.map(function (k2) {
+      var x = map[k2];
+      x.rate = x.budget ? x.actual / x.budget : null;
+      x.over = x.rate != null && x.rate > 1.0001;
+      x.gap = x.budget ? r2(x.actual - x.budget) : null;
+      x.spend = r2(x.cost + x.expense);
+      return x;
+    }).sort(function (a, b) {
+      var av = a.rate == null ? -1 : a.rate, bv = b.rate == null ? -1 : b.rate;
+      if (av !== bv) return bv - av;
+      return b.spend - a.spend;
+    });
+    var tb = 0, ta = 0, tc = 0, te = 0;
+    list.forEach(function (x) { tb += x.budget; ta += x.actual; tc += x.cost; te += x.expense; });
+    return { month: month, list: list, count: list.length,
+      totalBudget: r2(tb), totalActual: r2(ta), totalCost: r2(tc), totalExpense: r2(te),
+      rate: tb ? ta / tb : null,
+      noBudget: list.filter(function (x) { return !x.budget; }).length,
+      overCount: list.filter(function (x) { return x.over; }).length };
+  }
+
+  // 区间版：预算基数按「月度预算 × 期间自然月数」（与 budgetAlertRange 同口径）
+  function ownerBudgetRange(from, to) {
+    var ms = periodMonths(from, to);
+    var nMonths = ms.length || 1;
+    var map = {}, order = [];
+    function agg(name) {
+      if (!map[name]) { map[name] = { name: name, mBudget: 0, budget: 0, actual: 0, cost: 0, expense: 0, items: [], auto: false, manual: false }; order.push(name); }
+      return map[name];
+    }
+    ms.forEach(function (m) {
+      liveRows('budget', m).forEach(function (r) {
+        var x = agg(ownerKeyOf(r));
+        var b = +r.budgetAmt || 0;
+        if (b > 0) x.mBudget = b;
+        var act = budgetActualOf(r, m);
+        x.actual = r2(x.actual + act.value);
+        if (act.source === 'auto') x.auto = true; else x.manual = true;
+        if (r.dim || r.title) x.items.push(r.dim || r.title);
+      });
+      liveRows('cost', m).forEach(function (r) { var x = agg(r.party || '未指定部门'); x.cost = r2(x.cost + (+r.amount || 0)); });
+      liveRows('expense', m).forEach(function (r) { var x = agg(r.party || '未指定部门'); x.expense = r2(x.expense + (+r.amount || 0)); });
+    });
+    var list = order.map(function (k2) {
+      var x = map[k2];
+      x.budget = r2(x.mBudget * nMonths);
+      x.rate = x.budget ? x.actual / x.budget : null;
+      x.over = x.rate != null && x.rate > 1.0001;
+      x.gap = x.budget ? r2(x.actual - x.budget) : null;
+      x.spend = r2(x.cost + x.expense);
+      return x;
+    }).sort(function (a, b) {
+      var av = a.rate == null ? -1 : a.rate, bv = b.rate == null ? -1 : b.rate;
+      if (av !== bv) return bv - av;
+      return b.spend - a.spend;
+    });
+    var tb = 0, ta = 0, tc = 0, te = 0;
+    list.forEach(function (x) { tb += x.budget; ta += x.actual; tc += x.cost; te += x.expense; });
+    return { from: from, to: to, months: nMonths, list: list, count: list.length,
+      totalBudget: r2(tb), totalActual: r2(ta), totalCost: r2(tc), totalExpense: r2(te),
+      rate: tb ? ta / tb : null,
+      noBudget: list.filter(function (x) { return !x.budget; }).length,
+      overCount: list.filter(function (x) { return x.over; }).length };
+  }
+
   /* ---------- E-7 银行对账自动匹配 ---------- */
   function bankMatch(month) {
     var rows = liveRows('bankrec', month);
@@ -7243,7 +7337,8 @@ window.FB = (function () {
     periodOf: periodOf, periodMonths: periodMonths, prevPeriodOf: prevPeriodOf,
     samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,
     cashFlowRange: cashFlowRange, structureRange: structureRange,
-    budgetAlertRange: budgetAlertRange, quarterRange: quarterRange, ytdRange: ytdRange,
+    budgetAlertRange: budgetAlertRange, ownerBudget: ownerBudget, ownerBudgetRange: ownerBudgetRange,
+    quarterRange: quarterRange, ytdRange: ytdRange,
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
     yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,
     isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth,
