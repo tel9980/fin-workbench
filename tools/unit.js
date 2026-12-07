@@ -59,7 +59,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 36);
+eq('版本号', FB.version, 37);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -762,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 36', FB.db.version, 36);
+  eq('迁移后数据版本 = 37', FB.db.version, 37);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1616,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 36', FB.db.version, 36);
+  eq('迁移后版本 = 37', FB.db.version, 37);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1986,7 +1986,7 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   FB.importData(bk);
   ok('老库迁移后有 ownerSnaps', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
   eq('老库迁移后 ownerSnaps 为空', Object.keys(FB.db.ownerSnaps).length, 0);
-  eq('迁移后版本 = 36', FB.db.version, 36);
+  eq('迁移后版本 = 37', FB.db.version, 37);
 
   // 关账自动留痕（独立账套；关账后不能再补单，所以放最后）
   FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 关账留痕' });
@@ -1998,6 +1998,134 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   eq('关账留痕方式=close', FB.ownerSnapGet('2026-01').by, 'close');
   eq('关账留痕实际 60000', FB.ownerSnapGet('2026-01').totalActual, 60000);
   ok('closings 里标了 snap', FB.db.closings['2026-01'].snap === true);
+
+  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+})();
+
+group('v37 · 预算调整留痕 + 两个月快照并排比');
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v37 受控账套' });
+  FB.addRecord('budget', { date: '2026-01-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 100000, actualMode: 'manual', actualAmt: 0, owner: '市场中心', status: '处理中' });
+  FB.addRecord('budget', { date: '2026-01-01', title: '管理预算', dim: '管理预算', amount: 0, budgetAmt: 50000, actualMode: 'manual', actualAmt: 0, owner: '职能中心', status: '处理中' });
+  var idA = FB.records('budget').filter(function (r) { return r.title === '销售预算'; })[0].id;
+
+  eq('初始没有调整记录', FB.budgetVersions('').count, 0);
+
+  // 第一次调低
+  FB.updateRecord('budget', idA, { budgetAmt: 80000 });
+  var r1 = FB.records('budget').filter(function (r) { return r.id === idA; })[0];
+  eq('首次调整记下原定 100000', r1.budgetOrig, 100000);
+  eq('首次调整历史 1 条', r1.budgetHist.length, 1);
+  eq('历史 from 100000', r1.budgetHist[0].from, 100000);
+  eq('历史 to 80000', r1.budgetHist[0].to, 80000);
+  eq('现在预算 80000', r1.budgetAmt, 80000);
+
+  // 第二次调高 + 带原因
+  FB.updateRecord('budget', idA, { budgetAmt: 120000, __note: '追加投入' });
+  var r2 = FB.records('budget').filter(function (r) { return r.id === idA; })[0];
+  eq('第二次调整历史 2 条', r2.budgetHist.length, 2);
+  eq('第二次 from 80000', r2.budgetHist[1].from, 80000);
+  eq('第二次 to 120000', r2.budgetHist[1].to, 120000);
+  eq('第二次带原因', r2.budgetHist[1].note, '追加投入');
+  eq('原定仍是 100000（不被覆盖）', r2.budgetOrig, 100000);
+  ok('__note 没被写进记录', r2.__note === undefined);
+
+  // 改成同一个数不算调整
+  FB.updateRecord('budget', idA, { budgetAmt: 120000 });
+  eq('改成同一个数不记历史', FB.records('budget').filter(function (r) { return r.id === idA; })[0].budgetHist.length, 2);
+
+  var v = FB.budgetVersions('2026-01');
+  eq('调整项 1 个', v.count, 1);
+  eq('原定 100000', v.list[0].orig, 100000);
+  eq('现在 120000', v.list[0].current, 120000);
+  eq('调整额 +20000', v.list[0].delta, 20000);
+  eq('调整次数 2', v.list[0].count, 2);
+  eq('累计上调 20000', v.up, 20000);
+  eq('累计下调 0', v.down, 0);
+  eq('净变化 20000', v.net, 20000);
+  eq('全部账期也是 1 项', FB.budgetVersions('').count, 1);
+  eq('未调整的科目不列出来', v.list.filter(function (x) { return x.title === '管理预算'; }).length, 0);
+
+  // 实际发生 vs 原定 / vs 现在
+  FB.updateRecord('budget', idA, { actualAmt: 130000 });
+  var v2 = FB.budgetVersions('2026-01');
+  eq('实际 130000', v2.list[0].actual, 130000);
+  eq('相对原定 130%', Math.round(v2.list[0].rateOrig * 100), 130);
+  eq('相对现在 108.3%', Math.round(v2.list[0].rateCur * 1000) / 10, 108.3);
+  eq('按原定超支 1 个', v2.overOrig, 1);
+  eq('按调整后超支 1 个', v2.overCur, 1);
+
+  // 原因补填
+  ok('补填原因成功', FB.budgetVersionNote(idA, '季度会追加') === true);
+  eq('原因已保存', FB.budgetVersions('2026-01').list[0].note, '季度会追加');
+  ok('给没有调整记录的 id 补原因返回 false', FB.budgetVersionNote('nope', 'x') === false);
+
+  // 落盘
+  FB.save(true); FB.reload();
+  eq('reload 后调整记录还在', FB.budgetVersions('').count, 1);
+  eq('reload 后原定仍是 100000', FB.budgetVersions('').list[0].orig, 100000);
+
+  // 迁移：老库（version 36）打开后版本升到 37，数据不受影响
+  var bk = FB.exportData();
+  bk.data.version = 36;
+  FB.importData(bk);
+  eq('老库迁移后版本 37', FB.db.version, 37);
+  eq('老库迁移后调整记录还在', FB.budgetVersions('').count, 1);
+
+  // 撤销：update 类型整体回写 before，调整记录一起退回
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v37 撤销' });
+  FB.addRecord('budget', { date: '2026-01-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 100000, actualMode: 'manual', actualAmt: 0, owner: '市场中心', status: '处理中' });
+  var idU = FB.records('budget')[0].id;
+  FB.updateRecord('budget', idU, { budgetAmt: 70000 });
+  eq('撤销前有 1 条历史', FB.records('budget')[0].budgetHist.length, 1);
+  FB.undo();
+  var ru = FB.records('budget').filter(function (r) { return r.id === idU; })[0];
+  eq('撤销后预算额回到 100000', ru.budgetAmt, 100000);
+  ok('撤销后调整历史一起退回', !ru.budgetHist || ru.budgetHist.length === 0);
+  ok('撤销后 budgetOrig 一起退回', ru.budgetOrig == null);
+
+  // 两个月快照并排比
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v37 快照对比' });
+  FB.addRecord('budget', { date: '2026-01-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 100000, actualMode: 'manual', actualAmt: 90000, owner: '市场中心', status: '处理中' });
+  FB.addRecord('budget', { date: '2026-01-01', title: '管理预算', dim: '管理预算', amount: 0, budgetAmt: 50000, actualMode: 'manual', actualAmt: 60000, owner: '职能中心', status: '处理中' });
+  FB.ownerSnapSave('2026-01');
+  // 2 月：市场中心预算调高、实际降；职能中心没预算了；新增产品中心
+  FB.addRecord('budget', { date: '2026-02-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 120000, actualMode: 'manual', actualAmt: 80000, owner: '市场中心', status: '处理中' });
+  FB.addRecord('budget', { date: '2026-02-01', title: '研发预算', dim: '研发预算', amount: 0, budgetAmt: 40000, actualMode: 'manual', actualAmt: 10000, owner: '产品中心', status: '处理中' });
+  FB.ownerSnapSave('2026-02');
+
+  var c = FB.ownerSnapCompare('2026-01', '2026-02');
+  ok('对比 ok', c.ok === true);
+  eq('1 月实际合计 150000', c.actualA, 150000);
+  eq('2 月实际合计 90000', c.actualB, 90000);
+  eq('实际差额 -60000', c.deltaActual, -60000);
+  eq('1 月预算合计 150000', c.budgetA, 150000);
+  eq('2 月预算合计 160000', c.budgetB, 160000);
+  eq('预算差额 +10000', c.deltaBudget, 10000);
+  eq('共同部门 1 个', c.common, 1);
+  eq('仅 A 1 个（职能中心）', c.onlyA, 1);
+  eq('仅 B 1 个（产品中心）', c.onlyB, 1);
+  eq('行数 3', c.rows.length, 3);
+  var mrow = c.rows.filter(function (x) { return x.name === '市场中心'; })[0];
+  eq('市场中心状态=共同', mrow.status, '共同');
+  eq('市场中心实际差 -10000', mrow.deltaActual, -10000);
+  eq('市场中心预算差 +20000', mrow.deltaBudget, 20000);
+  ok('市场中心执行率变化为负', mrow.deltaRate < 0);
+  var zrow = c.rows.filter(function (x) { return x.name === '职能中心'; })[0];
+  eq('职能中心状态=仅 A', zrow.status, '仅 A');
+  eq('仅 A 的实际差为 null', zrow.deltaActual, null);
+  eq('按实际差绝对值排序，市场中心第一', c.rows[0].name, '市场中心');
+  eq('1 月执行率 100%', Math.round(c.rateA * 100), 100);
+  eq('2 月执行率 56.25%', Math.round(c.rateB * 10000) / 100, 56.25);
+
+  var c2 = FB.ownerSnapCompare('2026-01', '2026-09');
+  eq('缺快照返回 ok=false', c2.ok, false);
+  eq('缺快照原因 noB', c2.reason, 'noB');
+
+  // 快照不受后来的改账影响（v36 已有，这里确认对比用的也是快照）
+  FB.addRecord('budget', { date: '2026-01-20', title: '追加预算', dim: '销售预算', amount: 0, budgetAmt: 10000, actualMode: 'manual', actualAmt: 10000, owner: '市场中心', status: '处理中' });
+  var c3 = FB.ownerSnapCompare('2026-01', '2026-02');
+  eq('补单后 1 月快照实际仍是 150000', c3.actualA, 150000);
 
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
 })();

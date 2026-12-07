@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 36;                  // v35：责任预算趋势（部门执行率逐月走势）+ 部门维度下钻；无新字段
+  var VERSION = 37;                  // v37：预算调整留痕（原定 → 调整后 → 实际）+ 两个月快照并排比
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1785,6 +1785,11 @@ window.FB = (function () {
       if (!d.ownerSnaps || typeof d.ownerSnaps !== 'object') d.ownerSnaps = {};
       d.version = 36;
     }
+    if (from < 37) {
+      // v37：预算调整留痕（记录上新增 budgetOrig / budgetHist，都是可选的）
+      // 老记录不带这两个字段——只有真的改了预算额才会开始记，不伪造历史
+      d.version = 37;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -3129,6 +3134,19 @@ window.FB = (function () {
         if (!guardClosed(k, (patch && patch.date) || arr[i].date, patch)) return null;
         var before = Object.assign({}, arr[i]);
         if (typeof patch.amount === 'number') patch.amount = round2(patch.amount);
+        // v37：预算额被改动时留一条调整记录（原定 → 调整后），实际发生那条线本来就有
+        if (k === 'budget' && patch && patch.budgetAmt != null) {
+          var oldB37 = r2(+arr[i].budgetAmt || 0), newB37 = r2(+patch.budgetAmt || 0);
+          if (oldB37 !== newB37) {
+            var note37 = patch.__note;
+            delete patch.__note;
+            if (arr[i].budgetOrig == null) patch.budgetOrig = oldB37;
+            var hist37 = (Array.isArray(arr[i].budgetHist) ? arr[i].budgetHist : []).slice();
+            hist37.push({ at: new Date().toISOString(), from: oldB37, to: newB37,
+              note: note37 ? String(note37).slice(0, 200) : '' });
+            patch.budgetHist = hist37;
+          }
+        }
         if (k === 'collect') {
           revertSettlement(arr[i]);           // 先把旧冲销退回去，再按新金额重算
           if (autoSettleOn()) {
@@ -6154,6 +6172,111 @@ window.FB = (function () {
     };
   }
 
+  /* ---------- E-6b 预算调整留痕（原定 → 调整后 → 实际） ---------- */
+  // month 传空 = 全部月份
+  function budgetVersions(month) {
+    var rows = month ? liveRows('budget', month) : (db.records.budget || []).filter(live);
+    var list = [];
+    rows.forEach(function (r) {
+      var hist = Array.isArray(r.budgetHist) ? r.budgetHist : [];
+      if (!hist.length) return;
+      var orig = r.budgetOrig != null ? r2(r.budgetOrig) : r2(+hist[0].from || 0);
+      var cur = r2(+r.budgetAmt || 0);
+      var m = String(r.date || '').slice(0, 7);
+      var act = budgetActualOf(r, month || m);
+      var last = hist[hist.length - 1];
+      list.push({
+        id: r.id, date: r.date, month: m,
+        title: r.title || r.dim || '', dim: r.dim || '', owner: r.owner || '',
+        orig: orig, current: cur, delta: r2(cur - orig), count: hist.length,
+        actual: r2(act.value), actualSource: act.source,
+        rateOrig: orig ? act.value / orig : null,
+        rateCur: cur ? act.value / cur : null,
+        lastAt: last.at || '', note: last.note || '',
+        hist: hist
+      });
+    });
+    list.sort(function (a, b) { return Math.abs(b.delta) - Math.abs(a.delta); });
+    var up = 0, down = 0, totalOrig = 0, totalCur = 0, overOrig = 0, overCur = 0;
+    list.forEach(function (x) {
+      if (x.delta > 0) up += x.delta; else if (x.delta < 0) down += x.delta;
+      totalOrig += x.orig; totalCur += x.current;
+      if (x.rateOrig != null && x.rateOrig > 1.0001) overOrig++;
+      if (x.rateCur != null && x.rateCur > 1.0001) overCur++;
+    });
+    return {
+      month: month || '', list: list, count: list.length,
+      up: r2(up), down: r2(down), net: r2(up + down),
+      totalOrig: r2(totalOrig), totalCur: r2(totalCur),
+      overOrig: overOrig, overCur: overCur
+    };
+  }
+  // 给最近一条调整记录补一句原因（在「预算调整记录」弹窗里填，不打断录单）
+  function budgetVersionNote(id, note) {
+    var arr = db.records.budget || [];
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i].id !== id) continue;
+      var hist = Array.isArray(arr[i].budgetHist) ? arr[i].budgetHist : [];
+      if (!hist.length) return false;
+      hist[hist.length - 1].note = String(note || '').slice(0, 200);
+      arr[i].budgetHist = hist;
+      logAudit('update', 'budget', arr[i], { note: '调整原因' });
+      save();
+      return true;
+    }
+    return false;
+  }
+  // 两个月留痕并排比（快照 vs 快照）
+  function ownerSnapCompare(monthA, monthB) {
+    var A = (db.ownerSnaps || {})[monthA], B = (db.ownerSnaps || {})[monthB];
+    if (!A || !B) return { ok: false, reason: !A ? 'noA' : 'noB', monthA: monthA, monthB: monthB };
+    var map = {};
+    function put(src, tag) {
+      (src.list || []).forEach(function (x) {
+        var k = x.name;
+        if (!map[k]) map[k] = { name: k, budgetA: null, budgetB: null, actualA: null, actualB: null,
+          costA: null, costB: null, expenseA: null, expenseB: null, rateA: null, rateB: null };
+        map[k]['budget' + tag] = r2(+x.budget || 0);
+        map[k]['actual' + tag] = r2(+x.actual || 0);
+        map[k]['cost' + tag] = r2(+x.cost || 0);
+        map[k]['expense' + tag] = r2(+x.expense || 0);
+        map[k]['rate' + tag] = (x.rate == null ? null : x.rate);
+      });
+    }
+    put(A, 'A'); put(B, 'B');
+    var rows = Object.keys(map).map(function (k) {
+      var x = map[k];
+      x.status = (x.budgetA != null && x.budgetB != null) ? '共同' : (x.budgetB == null ? '仅 A' : '仅 B');
+      x.deltaBudget = (x.budgetA != null && x.budgetB != null) ? r2(x.budgetB - x.budgetA) : null;
+      x.deltaActual = (x.actualA != null && x.actualB != null) ? r2(x.actualB - x.actualA) : null;
+      x.deltaCost = (x.costA != null && x.costB != null) ? r2(x.costB - x.costA) : null;
+      x.deltaExpense = (x.expenseA != null && x.expenseB != null) ? r2(x.expenseB - x.expenseA) : null;
+      x.deltaRate = (x.rateA != null && x.rateB != null) ? (x.rateB - x.rateA) : null;
+      return x;
+    });
+    rows.sort(function (a, b) {
+      var av = a.deltaActual == null ? -1e18 : Math.abs(a.deltaActual);
+      var bv = b.deltaActual == null ? -1e18 : Math.abs(b.deltaActual);
+      return bv - av;
+    });
+    return {
+      ok: true, monthA: monthA, monthB: monthB,
+      atA: A.at || '', atB: B.at || '', byA: A.by || '', byB: B.by || '',
+      rateA: (A.rate == null ? null : A.rate), rateB: (B.rate == null ? null : B.rate),
+      actualA: r2(+A.totalActual || 0), actualB: r2(+B.totalActual || 0),
+      budgetA: r2(+A.totalBudget || 0), budgetB: r2(+B.totalBudget || 0),
+      costA: r2(+A.totalCost || 0), costB: r2(+B.totalCost || 0),
+      deltaActual: r2((+B.totalActual || 0) - (+A.totalActual || 0)),
+      deltaBudget: r2((+B.totalBudget || 0) - (+A.totalBudget || 0)),
+      deltaCost: r2((+B.totalCost || 0) - (+A.totalCost || 0)),
+      deltaRate: (A.rate != null && B.rate != null) ? (B.rate - A.rate) : null,
+      rows: rows,
+      common: rows.filter(function (x) { return x.status === '共同'; }).length,
+      onlyA: rows.filter(function (x) { return x.status === '仅 A'; }).length,
+      onlyB: rows.filter(function (x) { return x.status === '仅 B'; }).length
+    };
+  }
+
   /* ---------- E-7 银行对账自动匹配 ---------- */
   function bankMatch(month) {
     var rows = liveRows('bankrec', month);
@@ -7562,6 +7685,7 @@ window.FB = (function () {
     cashFlowRange: cashFlowRange, structureRange: structureRange,
     budgetAlertRange: budgetAlertRange, ownerBudget: ownerBudget, ownerBudgetRange: ownerBudgetRange, ownerBudgetTrend: ownerBudgetTrend,
     ownerSnapSave: ownerSnapSave, ownerSnapGet: ownerSnapGet, ownerSnapDel: ownerSnapDel, ownerSnapList: ownerSnapList,
+    budgetVersions: budgetVersions, budgetVersionNote: budgetVersionNote, ownerSnapCompare: ownerSnapCompare,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,

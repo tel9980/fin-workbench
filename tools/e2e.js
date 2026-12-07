@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 36', await page.evaluate(() => window.FB && FB.version === 36));
+    ok('版本号 37', await page.evaluate(() => window.FB && FB.version === 37));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -1165,6 +1165,149 @@ function loadPlaywright() {
       try { FB.ownerSnapDel(FBApp.state.month); } catch (e) { }
     });
     await page.waitForTimeout(300);
+
+    console.log('\n— 19c4. v37 预算调整留痕 + 两个月快照并排比');
+    // 演示账套的预算只落在当前月，先给上一个月补一条，才能演示「两个月并排比」
+    const v37m = await page.evaluate(() => {
+      const m = FBApp.state.month;
+      const y = +m.slice(0, 4), mm = +m.slice(5, 7);
+      const prev = mm === 1 ? (y - 1) + '-12' : y + '-' + String(mm - 1).padStart(2, '0');
+      FB.addRecord('budget', { date: prev + '-05', title: '销售预算', dim: '销售预算', amount: 0,
+        budgetAmt: 80000, actualMode: 'manual', actualAmt: 60000, owner: '市场中心', status: '处理中' });
+      return { m: m, prev: prev };
+    });
+    ok('v37 上月补了一条预算（供两个月对比）', !!v37m.prev, JSON.stringify(v37m));
+
+    // 1) 工具栏入口 + 改预算额自动留痕
+    const v37a = await page.evaluate(() => {
+      FBApp.go('budget');
+      const m = FBApp.state.month;
+      const btn = document.querySelector('#toolbar [data-act="budgetVersions"]');
+      const rec = FB.records('budget').filter((r) => String(r.date).slice(0, 7) === m)[0];
+      const before = { id: rec.id, amt: rec.budgetAmt };
+      FB.updateRecord('budget', rec.id, { budgetAmt: before.amt - 20000 });
+      const after = FB.records('budget').filter((r) => r.id === before.id)[0];
+      const v = FB.budgetVersions(m);
+      return {
+        hasBtn: !!btn, beforeAmt: before.amt,
+        orig: after.budgetOrig, hist: (after.budgetHist || []).length,
+        from: after.budgetHist && after.budgetHist[0] ? after.budgetHist[0].from : null,
+        to: after.budgetHist && after.budgetHist[0] ? after.budgetHist[0].to : null,
+        count: v.count, delta: v.list[0] ? v.list[0].delta : null
+      };
+    });
+    ok('v37 预算工具栏有「调整记录」', v37a.hasBtn === true);
+    ok('v37 改预算额记下原定', v37a.orig === v37a.beforeAmt, JSON.stringify({ o: v37a.orig, b: v37a.beforeAmt }));
+    ok('v37 记了 1 条调整历史', v37a.hist === 1, String(v37a.hist));
+    ok('v37 历史 from/to 正确', v37a.from === v37a.beforeAmt && v37a.to === v37a.beforeAmt - 20000, JSON.stringify({ f: v37a.from, t: v37a.to }));
+    ok('v37 budgetVersions 有 1 项且调整 -20000', v37a.count === 1 && v37a.delta === -20000, JSON.stringify({ c: v37a.count, d: v37a.delta }));
+
+    // 2) 打开调整记录弹窗
+    await page.evaluate(() => { document.querySelector('#toolbar [data-act="budgetVersions"]').click(); });
+    await page.waitForTimeout(500);
+    const v37b = await page.evaluate(() => {
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      const t = ms ? ms.innerText : '';
+      return {
+        title: t.indexOf('预算被改过几次，改成了多少') >= 0,
+        rows: ms ? ms.querySelectorAll('tr[data-bv]').length : 0,
+        hasExport: !!(ms && ms.querySelector('#bvExport')),
+        note: t.indexOf('别急着说超支') >= 0
+      };
+    });
+    ok('v37 调整记录弹窗打开', v37b.title === true);
+    ok('v37 调整记录列出 1 行', v37b.rows === 1, String(v37b.rows));
+    ok('v37 有导出按钮', v37b.hasExport === true);
+    ok('v37 说明「别急着说超支」', v37b.note === true);
+
+    // 3) 点行看明细 + 补填原因
+    await page.evaluate(() => { const tr = document.querySelector('.modal tr[data-bv]'); if (tr) tr.click(); });
+    await page.waitForTimeout(500);
+    const v37c = await page.evaluate(() => {
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      const t = ms ? ms.innerText : '';
+      const inp = ms ? ms.querySelector('[data-bvnote]') : null;
+      if (inp) { inp.value = 'E2E 调减'; inp.dispatchEvent(new Event('change', { bubbles: true })); }
+      return { title: t.indexOf('预算调整明细') >= 0, hist: ms ? ms.querySelectorAll('tbody tr').length : 0, hasInput: !!inp };
+    });
+    ok('v37 明细弹窗打开', v37c.title === true);
+    ok('v37 明细有 1 条历史', v37c.hist === 1, String(v37c.hist));
+    ok('v37 最近一条可填原因', v37c.hasInput === true);
+    await page.waitForTimeout(350);
+    const v37d = await page.evaluate((m) => FB.budgetVersions(m).list[0].note, v37m.m);
+    ok('v37 原因已保存', v37d === 'E2E 调减', String(v37d));
+
+    // 4) 关弹窗 → 留两个月 → 勾选并排比
+    await page.evaluate(() => { for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await page.waitForTimeout(450);
+    const v37e = await page.evaluate((mm) => {
+      FB.ownerSnapSave(mm.m);
+      FB.ownerSnapSave(mm.prev);
+      return { m: mm.m, prev: mm.prev, n: FB.ownerSnapList().length, prevOk: !!FB.ownerSnapGet(mm.prev) };
+    }, v37m);
+    ok('v37 两个月都留了痕', v37e.n === 2, JSON.stringify(v37e));
+    ok('v37 上个月的快照真的存下来了', v37e.prevOk === true, String(v37e.prevOk));
+
+    await page.evaluate(() => {
+      FBApp.go('overview');
+      document.querySelector('[data-act="reports"]').click();
+      document.querySelector('#rptTabs .tab[data-tab="budget"]').click();
+      document.querySelector('#rptRange .seg-btn[data-r="month"]').click();
+    });
+    await page.waitForTimeout(600);
+    await page.evaluate(() => { const b = document.querySelector('#rptPane [data-snap="list"]'); if (b) b.click(); });
+    await page.waitForTimeout(600);
+    const v37f = await page.evaluate(() => {
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      const cks = ms ? [...ms.querySelectorAll('[data-snapck]')] : [];
+      const btn0 = ms ? ms.querySelector('#snapCmp') : null;
+      const before = btn0 ? btn0.disabled : null;
+      cks.forEach((c) => { c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); });
+      const btn1 = ms ? ms.querySelector('#snapCmp') : null;
+      return { list: cks.length, disabledBefore: before, disabledAfter: btn1 ? btn1.disabled : null, label: btn1 ? btn1.innerText : '' };
+    });
+    ok('v37 留痕清单有勾选框', v37f.list === 2, String(v37f.list));
+    ok('v37 没选够两个月时按钮禁用', v37f.disabledBefore === true);
+    ok('v37 勾满两个月后按钮可用', v37f.disabledAfter === false);
+    ok('v37 按钮文案显示对比哪两个月', v37f.label.indexOf('→') >= 0, String(v37f.label));
+
+    await page.evaluate(() => { const b = document.querySelector('.modal #snapCmp'); if (b) b.click(); });
+    await page.waitForTimeout(600);
+    const v37g = await page.evaluate(() => {
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      const t = ms ? ms.innerText : '';
+      return {
+        title: t.indexOf('两个月留痕并排比') >= 0,
+        hasStatus: t.indexOf('共同') >= 0 || t.indexOf('仅 A') >= 0 || t.indexOf('仅 B') >= 0,
+        hasFoot: t.indexOf('个共同') >= 0,
+        hasNote: t.indexOf('不说明问题') >= 0
+      };
+    });
+    ok('v37 并排比弹窗打开', v37g.title === true);
+    ok('v37 并排比有部门状态', v37g.hasStatus === true);
+    ok('v37 并排比有合计行', v37g.hasFoot === true);
+    ok('v37 并排比有口径说明', v37g.hasNote === true);
+
+    // 5) 收尾：关弹窗、删快照、把预算额改回去并清掉历史、删掉补的那条上月预算
+    await page.evaluate((mm) => {
+      for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      try {
+        const m = FBApp.state.month;
+        const rec = FB.records('budget').filter((r) => String(r.date).slice(0, 7) === m && r.budgetOrig != null)[0];
+        if (rec) {
+          const orig = rec.budgetOrig, id = rec.id;
+          FB.db.records.budget.forEach((r) => { if (r.id === id) { delete r.budgetHist; delete r.budgetOrig; } });
+          FB.updateRecord('budget', id, { budgetAmt: orig });
+          FB.db.records.budget.forEach((r) => { if (r.id === id) { delete r.budgetHist; delete r.budgetOrig; } });
+        }
+        const extra = FB.records('budget').filter((r) => String(r.date).slice(0, 7) === mm.prev);
+        if (extra.length) FB.deleteMany('budget', extra.map((r) => r.id));
+        FB.save(true);
+        FB.ownerSnapDel(mm.m);
+        FB.ownerSnapDel(mm.prev);
+      } catch (e) { }
+    }, v37m);
+    await page.waitForTimeout(450);
 
     console.log('\n— 19d. v33 附件内联预览');
     const v33a = await page.evaluate(async () => {

@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 36', /VERSION\s*=\s*36\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 37', /VERSION\s*=\s*37\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -324,6 +324,21 @@ ok('v36 · 留痕口径条', /snap-bar/.test(html) && /data-snap="diff"/.test(ht
 ok('v36 · 部门下钻弹窗', /function openOwnerDrill\(/.test(html) && /function openOwnerSnapList\(/.test(html));
 ok('v36 · 部门行可点', /tr\.drill-owner/.test(html) && /data-owner=/.test(html));
 ok('v36 · 留痕样式就位', /\.snap-bar\.on\{/.test(html) && /\.snap-dot\.off\{/.test(html));
+
+// ---- v37 ----
+ok('v37 · budgetVersions', /function budgetVersions\(/.test(html));
+ok('v37 · budgetVersionNote', /function budgetVersionNote\(/.test(html));
+ok('v37 · ownerSnapCompare', /function ownerSnapCompare\(/.test(html));
+ok('v37 · 迁移到 37', /if \(from < 37\)/.test(html));
+ok('v37 · 改预算额自动留痕', /patch\.budgetOrig = oldB37/.test(html) && /patch\.budgetHist = hist37/.test(html));
+ok('v37 · __note 不写进记录', /delete patch\.__note/.test(html));
+ok('v37 · 调整记录弹窗', /function openBudgetVersions\(/.test(html) && /function openBudgetHist\(/.test(html));
+ok('v37 · 工具栏入口', /data-act="budgetVersions"/.test(html) && /case 'budgetVersions': openBudgetVersions\(\)/.test(html));
+ok('v37 · 两个月并排比弹窗', /function openOwnerSnapCompare\(/.test(html) && /对比选中的两个月/.test(html));
+ok('v37 · 快照多选样式', /\.snap-pick\{/.test(html) && /\.bv-note\{/.test(html));
+ok('v37 · 并排比弹窗加宽', /\.modal\.xwide\{/.test(html) && /size: 'xwide'/.test(html));
+ok('v37 · 并排比表格可撑开滚动', /\.preview-table\.cmp37 table\{/.test(html));
+ok('v37 · 已留痕时也能进历史留痕', /snapList36\.length > 1 \? '<button class="btn sm ghost" data-snap="list">历史留痕<\/button>'/.test(html));
 ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\.drill-mat\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
