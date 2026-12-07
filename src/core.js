@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 32;                  // v32：成本按物料汇总 + 三段标准也认「标准单价×标准用量」；纯计算与演示数据变更，无新字段
+  var VERSION = 33;                  // v33：预算实际发生自动取数（不再手填死数）/ 预测准确率改真实偏差 / 成本按部门视图；无新字段
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -246,7 +246,8 @@ window.FB = (function () {
       trendMode: 'budget',
       fields: [
         { k: 'budgetAmt', label: '预算金额', type: 'money', show: 1, req: 0 },
-        { k: 'actualAmt', label: '实际发生', type: 'money', show: 0, req: 0 },
+        { k: 'actualAmt', label: '实际发生（手填）', type: 'money', show: 0, req: 0 },
+        { k: 'actualMode', label: '取数方式', type: 'select', show: 0, req: 0, options: ['auto', 'manual'] },
         { k: 'owner', label: '责任部门', type: 'text', show: 0, req: 0 }
       ]
     },
@@ -309,7 +310,8 @@ window.FB = (function () {
       k: 'cost', name: '成本分摊', badge: '成',
       sub: '成本归集、分摊驱动与部门承接结构分析',
       trendTitle: '成本分摊月度趋势', trendSub: '近 6 个月归集成本',
-      structTitle: '当月结构分析', structSub: '按成本池汇总', structField: 'pool',
+      structTitle: '当月结构分析', structSub: '按部门（承担主体）汇总，明细见报表→成本差异',
+      structField: 'party',
       trendMode: 'sum',
       fields: [
         // pool 与 dim 取值相同（生成器里 pool = dim），列上只显示「业务维度」，避免同一列出现两次
@@ -517,10 +519,10 @@ window.FB = (function () {
       { date: '2026-08-31', title: '预计其他支出', party: '管理中心', dim: '其他', amount: -52000, status: '待审核', horizon: '未来30天', confidence: 0.72 }
     ],
     budget: [
-      { date: '2026-08-01', title: '销售预算执行', party: '市场中心', dim: '销售预算', amount: 216000, status: '已完成', budgetAmt: 300000, actualAmt: 216000, owner: '市场中心' },
-      { date: '2026-08-01', title: '管理预算执行', party: '职能中心', dim: '管理预算', amount: 192000, status: '已完成', budgetAmt: 240000, actualAmt: 192000, owner: '职能中心' },
-      { date: '2026-08-01', title: '研发预算执行', party: '产品中心', dim: '研发预算', amount: 96800, status: '处理中', budgetAmt: 90000, actualAmt: 96800, owner: '产品中心' },
-      { date: '2026-08-01', title: '资本预算执行', party: '运营中心', dim: '资本预算', amount: 81600, status: '已完成', budgetAmt: 90000, actualAmt: 81600, owner: '运营中心' }
+      { date: '2026-08-01', title: '销售预算执行', party: '市场中心', dim: '销售预算', amount: 216000, status: '已完成', budgetAmt: 300000, actualAmt: 216000, actualMode: 'manual', owner: '市场中心' },
+      { date: '2026-08-01', title: '管理预算执行', party: '职能中心', dim: '管理预算', amount: 192000, status: '已完成', budgetAmt: 240000, actualAmt: 192000, actualMode: 'manual', owner: '职能中心' },
+      { date: '2026-08-01', title: '研发预算执行', party: '产品中心', dim: '研发预算', amount: 96800, status: '处理中', budgetAmt: 90000, actualAmt: 96800, actualMode: 'manual', owner: '产品中心' },
+      { date: '2026-08-01', title: '资本预算执行', party: '运营中心', dim: '资本预算', amount: 81600, status: '已完成', budgetAmt: 90000, actualAmt: 81600, actualMode: 'manual', owner: '运营中心' }
     ],
     asset: [
       { date: '2026-08-06', title: '生产设备购置', party: '生产中心', dim: '机器设备', amount: 86000, status: '已完成', category: '机器设备', assetName: '数控车床', original: 86000, dep: 0, life: 10 },
@@ -662,7 +664,7 @@ window.FB = (function () {
           id: mk + '-' + month + '-' + i, date: month + '-01', title: names[i] + '执行',
           party: owners[i], dim: names[i], amount: a,
           status: statusFor(mk, month, rng(hash(mk + month + 'b' + i))),
-          budgetAmt: b, actualAmt: a, owner: owners[i]
+          budgetAmt: b, actualAmt: a, actualMode: 'manual', owner: owners[i]
         });
       }
       return out;
@@ -1766,6 +1768,15 @@ window.FB = (function () {
          以及演示账套两条成本记录改成像样的物料名并补上标准单价/标准用量。 */
       d.version = 32;
     }
+    if (from < 33) {
+      /* v33：没有新字段。预算的「实际发生」改成默认从账里取（销售预算→营业收入、
+         管理预算→管理费用……），老记录一律标 actualMode:'manual' 保持原数字不变；
+         预测准确率改成与真实资金流水对比；成本新增「按部门」视图。 */
+      (d.records.budget || []).forEach(function (r) {
+        if (!r.actualMode) r.actualMode = 'manual';
+      });
+      d.version = 33;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -2076,7 +2087,7 @@ window.FB = (function () {
 
     if (k === 'budget') {
       var items = rows.map(function (r) {
-        var b = r.budgetAmt || 0, a = r.actualAmt || r.amount || 0;
+        var b = r.budgetAmt || 0, a = budgetActualOf(r, month).value || 0;
         return { label: r.dim, value: b ? a / b : 0, text: pct(b ? a / b : 0, 1), sub: wan(a) + ' / ' + wan(b) };
       });
       return { unit: 'pct', items: items };
@@ -2299,8 +2310,11 @@ window.FB = (function () {
         }) / rows7.length : 0;
         o3.subs = [{ text: '加权可信度 ' + (conf ? pct(conf, 0) : '—'), tone: 'flat' }];
         out.push(o3);
-        var o4 = kv('预测准确率', conf ? pct(conf, 1) : '—', '利', 'purple');
-        o4.subs = [{ text: '按预测项可信度加权，近 12 个月平均偏差 ' + (conf ? pct(1 - conf, 1) : '—'), tone: 'flat' }];
+        var fa = forecastAccuracy(6);
+        var o4 = kv('预测准确率', fa.count ? pct(fa.avgAcc, 1) : '—', '利', 'purple');
+        o4.subs = [{ text: fa.count
+          ? '预测净额 vs 真实资金净额，近 ' + fa.count + ' 个月平均偏差 ' + money(fa.avgAbsDiff) + '（' + pct(fa.avgDev, 1) + '）'
+          : '还没有可对比的月份（当月要有预测项、也要有资金流水）', tone: fa.count ? (fa.avgAcc >= 0.8 ? 'up' : 'down') : 'flat' }];
         out.push(o4);
         return out;
       }
@@ -2310,7 +2324,7 @@ window.FB = (function () {
         var annual = db.budgets.annual[year] || 0;
         var rows8 = monthly(k, month);
         var monthBudget = sum(rows8, function (r) { return r.budgetAmt; });
-        var actual = sum(rows8, function (r) { return r.actualAmt != null ? r.actualAmt : r.amount; });
+        var actual = budgetActual(month);
         var o1 = kv('年度预算', money(annual), '算', 'green');
         o1.subs = [{ text: '本月预算 ' + money(monthBudget), tone: 'flat' }];
         out.push(o1);
@@ -2321,7 +2335,7 @@ window.FB = (function () {
         var o3 = kv(saved >= 0 ? '节约金额' : '超支金额', money(Math.abs(saved)), '利', saved >= 0 ? 'purple' : 'amber');
         o3.subs = [{ text: saved >= 0 ? '优于目标' : '需追加预算', tone: saved >= 0 ? 'up' : 'down' }];
         out.push(o3);
-        var over = rows8.filter(function (r) { return (r.actualAmt || 0) > (r.budgetAmt || 0); });
+        var over = rows8.filter(function (r) { return budgetActualOf(r, month).value > (+r.budgetAmt || 0); });
         var o4 = kv('超预算项目', over.length + ' 项', '资', over.length ? 'amber' : 'green');
         o4.subs = [{ text: over.length ? over.map(function (r) { return r.dim; }).join('、') : '全部在预算内', tone: 'flat' }];
         out.push(o4);
@@ -3930,6 +3944,63 @@ window.FB = (function () {
     };
   }
 
+  /* ---------- v33：成本按部门（承担主体）汇总 ----------
+     模块副标题一直写着「部门承接结构分析」，但结构卡按的是成本池（材料/人工/制造费用），
+     看不出「哪个部门吃掉了多少成本」。这里按 party（生产中心/运营中心/职能中心…）归集，
+     并带上标准成本与差异，顺带算出各部门占比。 */
+  function costByParty(month) {
+    return _costByPartyOf(function () { return monthly('cost', month); }, month);
+  }
+  function costByPartyRange(from, to) {
+    var lo = from, hi = to;
+    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    return _costByPartyOf(function () {
+      var all = [];
+      MONTHS.forEach(function (m) { if (m >= lo && m <= hi) all = all.concat(monthly('cost', m)); });
+      return all;
+    }, lo === hi ? lo : (lo + ' 至 ' + hi));
+  }
+  function _costByPartyOf(getRecs, label) {
+    var rows = _cmSegRows(getRecs());
+    var map = {}, order = [];
+    rows.forEach(function (x) {
+      var name = String(x.rec.party || x.rec.dim || '未指定部门');
+      if (!(name in map)) {
+        map[name] = { name: name, amount: 0, qty: 0, std: 0, variance: 0, priceVar: 0, qtyVar: 0,
+          hasStd: false, canSplit: false, count: 0, pools: {}, ids: [] };
+        order.push(name);
+      }
+      var g = map[name];
+      g.amount += x.amount; g.qty += x.qty; g.count++; g.ids.push(x.rec.id);
+      var pool = String(x.rec.pool || x.rec.dim || '其他');
+      g.pools[pool] = r2((g.pools[pool] || 0) + x.amount);
+      if (x.std != null) { g.std += x.std; g.variance += (x.variance || 0); g.hasStd = true; }
+      if (x.priceVar != null) g.priceVar += x.priceVar;
+      if (x.qtyVar != null) g.qtyVar += x.qtyVar;
+      if (x.basis === 'price-qty') g.canSplit = true;
+    });
+    var total = r2(sum(order, function (nm) { return map[nm].amount; }));
+    var parts = order.map(function (nm) {
+      var g = map[nm];
+      return {
+        name: g.name, count: g.count,
+        amount: r2(g.amount), qty: Math.round(g.qty * 100) / 100,
+        share: total > 0 ? g.amount / total : 0,
+        standard: g.hasStd ? r2(g.std) : null,
+        variance: g.hasStd ? r2(g.variance) : null,
+        priceVar: g.canSplit ? r2(g.priceVar) : null,
+        qtyVar: g.canSplit ? r2(g.qtyVar) : null,
+        pools: g.pools, ids: g.ids
+      };
+    }).sort(function (a, b) { return b.amount - a.amount; });
+    return {
+      label: label, parties: parts, count: parts.length, amount: total,
+      hasStd: parts.some(function (p) { return p.standard != null; }),
+      variance: parts.some(function (p) { return p.variance != null; })
+        ? r2(sum(parts, function (p) { return p.variance || 0; })) : null
+    };
+  }
+
   /* ---------- v31：物料标准表 ----------
      标准单价 / 标准用量本来要一条条成本记录手填，几十种物料时会很累。
      这里维护一张「物料 → 标准单价 / 标准用量 / 单位」的表，录成本时按事项里的物料名自动带出。
@@ -4445,6 +4516,37 @@ window.FB = (function () {
       purchaseOut: purchaseOut, wageOut: wageOut, taxOut: taxOut, otherOut: otherOut,
       investIn: invIn, investOut: invOut, finIn: finIn, finOut: finOut
     };
+  }
+
+  /* ---------- v33：预测准确率 = 预测净额 vs 真实资金净额 ----------
+     以前「预测准确率」只是把每条预测项的 confidence 字段加权平均，跟真实结果毫无关系。
+     现在逐月把「预测净额」（forecast 模块当月预测项合计）与「真实资金净额」
+     （cashFlow(m).net，即资金台账余额变动）对比：
+       偏差率 dev = |预测 − 实际| / |实际|
+       准确率 acc = max(0, 1 − dev)
+     只有「当月有预测项」且「当月有资金余额」的月份才计入，避免拿空数据算出一个 100%。 */
+  function forecastAccuracy(months) {
+    var n = months == null ? 6 : Math.max(1, Math.min(24, months|0));
+    var end = mIdx(DATA_END);
+    var start = Math.max(0, end - n + 1);
+    var list = [];
+    for (var i = start; i <= end; i++) {
+      var m = MONTHS[i];
+      var fr = monthly('forecast', m);
+      if (!fr.length) continue;
+      var cf = cashFlow(m);
+      if (!cf || cf.end == null || !isFinite(cf.net)) continue;
+      var pred = r2(sum(fr, amountOf));
+      var actual = r2(cf.net);
+      var diff = r2(pred - actual);
+      var dev = Math.abs(actual) > 0.005 ? Math.abs(diff) / Math.abs(actual) : (Math.abs(diff) > 0.005 ? 1 : 0);
+      list.push({ month: m, pred: pred, actual: actual, diff: diff, dev: dev, acc: Math.max(0, 1 - dev) });
+    }
+    var avgAcc = list.length ? r2(sum(list, function (x) { return x.acc; }) / list.length) : 0;
+    var avgDev = list.length ? r2(sum(list, function (x) { return x.dev; }) / list.length) : 0;
+    var avgAbsDiff = list.length ? r2(sum(list, function (x) { return Math.abs(x.diff); }) / list.length) : 0;
+    return { months: list, avgAcc: avgAcc, avgDev: avgDev, avgAbsDiff: avgAbsDiff,
+      count: list.length, window: n, hasEnough: list.length >= 1 };
   }
 
   /* ---------- 数据勾稽校验（P1-5 / v13 重构） ----------
@@ -5508,19 +5610,73 @@ window.FB = (function () {
     return { done: true, rest: rest, fund: fundRec };
   }
 
+  /* ---------- v33：预算的「实际发生」从账里取，不再手填 ----------
+     以前 actualAmt 只是记录上一个手填的数，跟账本毫无关系 —— 执行率、超支预警、
+     标准成本三处全建在这个死数上。现在按预算科目的业务维度回账里取真实发生额：
+       销售预算 → 营业收入（incomeStatement().rev，已剔除投资收益/营业外收入）
+       管理预算 → 管理费用（expenseBreak().admin）
+       研发预算 → 研发费用（expenseBreak().rd）
+       资本预算 → 当月新增固定资产原值（不含折旧计提 / 处置记录）
+       标准成本 → 成本模块当月归集额
+     认不出维度的预算项仍然用手填的 actualAmt（老账套不受影响；记录上标
+     actualMode:'manual' 的也一律用手填值，保证历史数字一个不变）。 */
+  var BUDGET_AUTO_RULES = [
+    { keys: ['销售', '收入', '营收'], pick: function (m) { return incomeStatement(m).rev; } },
+    { keys: ['管理', '行政'], pick: function (m) { return expenseBreak(m).admin; } },
+    { keys: ['研发', '技术'], pick: function (m) { return expenseBreak(m).rd; } },
+    { keys: ['销售费用', '营销'], pick: function (m) { return expenseBreak(m).sell; } },
+    { keys: ['资本', '投资', '设备', '资产'], pick: function (m) {
+      return sum(monthly('asset', m).filter(function (r) {
+        return r.source !== 'depreciation' && r.source !== 'disposal';
+      }), function (r) { return +r.original || 0; });
+    } },
+    { keys: ['标准成本', '成本'], pick: function (m) { return total('cost', m); } }
+  ];
+  function budgetAutoActual(title, dim, month) {
+    var tag = String(dim || '') + '|' + String(title || '');
+    for (var i = 0; i < BUDGET_AUTO_RULES.length; i++) {
+      var rule = BUDGET_AUTO_RULES[i];
+      for (var j = 0; j < rule.keys.length; j++) {
+        if (tag.indexOf(rule.keys[j]) >= 0) {
+          try { return r2(rule.pick(month)); } catch (e) { return null; }
+        }
+      }
+    }
+    return null;   // 认不出 → 退回手填值
+  }
+  // 单条预算记录在某月的「实际发生」：返回 { value, source: 'auto'|'manual' }
+  function budgetActualOf(r, month) {
+    if (r.actualMode === 'manual') {
+      return { value: r.actualAmt != null ? r2(r.actualAmt) : r2(r.amount), source: 'manual' };
+    }
+    var auto = budgetAutoActual(r.title, r.dim, month);
+    if (auto != null) return { value: auto, source: 'auto' };
+    return { value: r.actualAmt != null ? r2(r.actualAmt) : r2(r.amount), source: 'manual' };
+  }
+  // 当月所有预算项的实际发生合计（KPI / 趋势图用）
+  function budgetActual(month) {
+    return r2(sum(liveRows('budget', month), function (r) { return budgetActualOf(r, month).value; }));
+  }
+
   /* ---------- E-6 预算执行率预警 ---------- */
   function budgetAlert(month) {
     var rows = liveRows('budget', month);
+    var autoCount = 0, manualCount = 0;
     var list = rows.map(function (r) {
-      var b = +r.budgetAmt || 0, a = r.actualAmt != null ? +r.actualAmt : (+r.amount || 0);
-      var rate = b ? a / b : 0;
-      return { id: r.id, title: r.title || r.dim || '', dim: r.dim, owner: r.owner || '', budget: r2(b), actual: r2(a), rate: rate, over: rate > 1.0001 };
+      var b = +r.budgetAmt || 0;
+      var act = budgetActualOf(r, month);
+      if (act.source === 'auto') autoCount++; else manualCount++;
+      var rate = b ? act.value / b : 0;
+      return { id: r.id, title: r.title || r.dim || '', dim: r.dim, owner: r.owner || '',
+        budget: r2(b), actual: r2(act.value), actualSource: act.source, rate: rate, over: rate > 1.0001 };
     }).sort(function (x, y) { return y.rate - x.rate; });
     var over = list.filter(function (x) { return x.over; });
     var totalBudget = sum(rows, function (r) { return r.budgetAmt; });
-    var totalActual = sum(rows, function (r) { return r.actualAmt != null ? r.actualAmt : r.amount; });
-    return { month: month, list: list, over: over, totalBudget: totalBudget, totalActual: totalActual,
-      rate: totalBudget ? totalActual / totalBudget : 0, count: list.length, overCount: over.length };
+    var totalActual = 0;
+    list.forEach(function (x) { totalActual += x.actual; });
+    return { month: month, list: list, over: over, totalBudget: r2(totalBudget), totalActual: r2(totalActual),
+      rate: totalBudget ? totalActual / totalBudget : 0, count: list.length, overCount: over.length,
+      autoCount: autoCount, manualCount: manualCount };
   }
 
   /* ---------- 期间（月 / 季 / 年）聚合 ----------
@@ -5663,10 +5819,11 @@ window.FB = (function () {
       if (rows.length) dataMonths++;
       rows.forEach(function (r) {
         var key = r.title || r.dim || '预算项';
-        if (!map[key]) { map[key] = { title: key, dim: r.dim, owner: r.owner || '', mBudget: 0, budget: 0, actual: 0 }; order.push(key); }
-        var b = +r.budgetAmt || 0, a = r.actualAmt != null ? +r.actualAmt : (+r.amount || 0);
+        if (!map[key]) { map[key] = { title: key, dim: r.dim, owner: r.owner || '', mBudget: 0, budget: 0, actual: 0, auto: false }; order.push(key); }
+        var b = +r.budgetAmt || 0, act = budgetActualOf(r, m);
         if (b > 0) map[key].mBudget = b;      // 取最近一个有值的月度预算作基数
-        map[key].actual = r2(map[key].actual + a);
+        map[key].actual = r2(map[key].actual + act.value);
+        if (act.source === 'auto') map[key].auto = true;
         if (!map[key].owner && r.owner) map[key].owner = r.owner;
       });
     });
@@ -7079,6 +7236,7 @@ window.FB = (function () {
     // v29 标准成本与实际对比
     costStdCompare: costStdCompare, costStdCompareRange: costStdCompareRange, costStdDetail: costStdDetail, costStdDetailRange: costStdDetailRange,
     costByMaterial: costByMaterial, costByMaterialRange: costByMaterialRange,
+    costByParty: costByParty, costByPartyRange: costByPartyRange,
     materials: materialList, materialAdd: materialAdd, materialDel: materialDel, materialFind: materialFind,
     applyMaterialStd: applyMaterialStd, materialStdCoverage: materialStdCoverage, importMaterials: importMaterials,
     costSegmentOf: costSegmentOf, costStdFromBudget: costStdFromBudget,
@@ -7129,6 +7287,8 @@ window.FB = (function () {
     dataQuality: dataQuality,
     billIncome: billIncome, revertBill: revertBill, billableIncome: billableIncome,
     payExpense: payExpense, budgetAlert: budgetAlert, bankMatch: bankMatch,
+    budgetActual: budgetActual, budgetActualOf: budgetActualOf, budgetAutoActual: budgetAutoActual,
+    forecastAccuracy: forecastAccuracy,
     // v4 新增：月结向导 / 收付款批量导入 / 常用单据模板
     wizardState: wizardState, wizardTick: wizardTick, wizardReset: wizardReset, wizardDefs: WIZ_DEF,
     batchDocImport: batchDocImport, docSig: docSig, normDate: normDate, parseAmt: parseAmt,

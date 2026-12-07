@@ -1119,7 +1119,8 @@
         return FB.sum(FB.monthly('budget', m), function (r) { return r.budgetAmt; });
       });
       var actSeries = ms.map(function (m) {
-        return FB.sum(FB.monthly('budget', m), function (r) { return r.actualAmt != null ? r.actualAmt : r.amount; });
+        // v33：实际发生改为从账里取（auto）；标 manual 的老记录仍用手填值
+        return FB.budgetActual(m);
       });
       o.plugins.legend.display = true;
       mkChart('chartTrend', {
@@ -1661,6 +1662,40 @@
     });
   }
 
+  /* ---------- v33：预算超支清单 ----------
+     以前预算页有「超支清单」按钮，但 openBudgetAlert 这个函数根本不存在 —— 点了必然报错。
+     这里补上：列出当月每个预算科目的预算 / 实际 / 执行率 / 取数方式，
+     超 100% 的标红置顶，并说清「自动取数」与「手填」的区别。 */
+  function openBudgetAlert() {
+    var r = FB.budgetAlert(ST.month);
+    var fmtRate = function (v) { return (Math.round(v * 1000) / 10).toFixed(1) + '%'; };
+    var rows = r.list.map(function (x) {
+      var cls = x.over ? 'over' : '';
+      var tag = x.actualSource === 'auto'
+        ? '<span class="ba-tag auto" title="这个数是从账里取的（营业收入 / 管理费用 / 研发费用 / 新增固定资产 / 成本归集额）">自动取数</span>'
+        : '<span class="ba-tag manual" title="这个数是你手填的。想把「取数方式」改成自动，编辑这条预算记录选 auto">手填</span>';
+      return '<tr class="' + cls + '">' +
+        '<td>' + esc(x.title || x.dim || '—') + '</td>' +
+        '<td class="num">' + moneyFmt(x.budget) + '</td>' +
+        '<td class="num">' + moneyFmt(x.actual) + '</td>' +
+        '<td class="num ' + (x.over ? 'neg' : '') + '">' + fmtRate(x.rate) + '</td>' +
+        '<td>' + tag + '</td></tr>';
+    }).join('');
+    var head = '<div class="ba-sum">' +
+      '<div class="ba-cell"><div class="ba-k">本月预算合计</div><div class="ba-v">' + moneyFmt(r.totalBudget) + '</div></div>' +
+      '<div class="ba-cell"><div class="ba-k">实际发生合计</div><div class="ba-v">' + moneyFmt(r.totalActual) + '</div></div>' +
+      '<div class="ba-cell"><div class="ba-k">整体执行率</div><div class="ba-v">' + (r.totalBudget ? fmtRate(r.rate) : '—') + '</div></div>' +
+      '<div class="ba-cell"><div class="ba-k">超预算科目</div><div class="ba-v ' + (r.overCount ? 'neg' : '') + '">' + r.overCount + ' / ' + r.count + '</div></div>' +
+      '</div>';
+    var note = '<p class="modal-text ba-note">这里有 <b>' + r.autoCount + '</b> 项是<b>自动取数</b>（直接读账里的营业收入 / 管理费用 / 研发费用 / 新增固定资产原值 / 成本归集额，不再是手填的固定数字），另外 <b>' + r.manualCount + '</b> 项还是<b>手填</b>。' +
+      '要改取数方式：在预算表格里编辑那条记录，「取数方式」选 <code>auto</code>。' +
+      (r.overCount ? ' <b class="neg">已超预算 ' + r.overCount + ' 项，注意控制。</b>' : '') + '</p>';
+    var body = head + (r.list.length
+      ? '<div class="ba-scroll"><table class="data compact"><thead><tr><th>预算科目</th><th class="num">预算</th><th class="num">实际发生</th><th class="num">执行率</th><th>取数方式</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<p class="empty-cell">本月还没有预算科目。</p>') + note;
+    modal({ eyebrow: '预算执行', title: '超支清单 · ' + U.mLabel(ST.month), sub: '预算科目按执行率排序，超过 100% 标红', body: body, footer: '<button class="btn ghost" data-close>关闭</button>', size: 'wide' });
+  }
+
   /* ---------- v31：物料标准表 ----------
      目标：标准单价 / 标准用量不用一条条成本记录去填。
      维护一张「物料 → 标准单价 / 标准用量 / 单位」，录成本时按事项里出现的物料名自动带出。 */
@@ -1850,6 +1885,7 @@
     var m = which || modalStack[modalStack.length - 1];
     if (!m) return;
     modalStack = modalStack.filter(function (x) { return x !== m; });
+    if (typeof m._onClose === 'function') { try { m._onClose(); } catch (e) { } }
     m.classList.remove('on');
     setTimeout(function () {
       m.remove();
@@ -2563,9 +2599,70 @@
     return fs.map(function (f) {
       return '<div class="att-item"><span class="att-name" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
         '<span class="att-size">' + fmtSize(f.size) + '</span>' +
-        '<button type="button" class="link-btn" data-attview="' + esc(f.id) + '">打开</button>' +
+        '<button type="button" class="link-btn" data-attview="' + esc(f.id) + '">预览</button>' +
         '<button type="button" class="link-btn danger" data-attdel="' + esc(f.id) + '">删除</button></div>';
     }).join('');
+  }
+  /* v33 P2：附件内联预览 —— 以前只能 createObjectURL + window.open 跳新标签，60 秒后链接失效，
+     图片/PDF 想对照着看很别扭。现在在同一弹窗里预览：图片直接显示、PDF 用 iframe、
+     其它类型给下载按钮；同一条记录的附件可以上一张/下一张翻。 */
+  function openAttachView(fs, idx) {
+    fs = (fs || []).slice();
+    if (!fs.length) { toast('没有可预览的附件', 'warn'); return; }
+    idx = Math.max(0, Math.min(fs.length - 1, idx | 0));
+    var curUrl = null;
+    var mask = modal({
+      eyebrow: '附件预览', title: fs[idx].name,
+      sub: '本机浏览器里存的文件，不上传任何服务器',
+      size: 'lg', body: '<div class="attv-wrap" id="attvWrap"><div class="attv-loading">正在读取…</div></div>',
+      footer: '<button class="btn ghost" id="attvPrev">上一份</button><button class="btn ghost" id="attvNext">下一份</button>' +
+        '<button class="btn ghost" id="attvDown">下载这份</button><button class="btn primary" data-close>关闭</button>'
+    });
+    var wrap = mask.querySelector('#attvWrap');
+    function cleanup() { if (curUrl) { try { URL.revokeObjectURL(curUrl); } catch (e) { } curUrl = null; } }
+    function show() {
+      var f = fs[idx];
+      mask.querySelector('.modal-head h3').textContent = f.name;
+      mask.querySelector('#attvPrev').disabled = idx <= 0;
+      mask.querySelector('#attvNext').disabled = idx >= fs.length - 1;
+      var cntEl = mask.querySelector('.attv-count');
+      if (!cntEl) {
+        cntEl = document.createElement('div');
+        cntEl.className = 'attv-count';
+        wrap.parentNode.insertBefore(cntEl, wrap);
+      }
+      cntEl.textContent = '第 ' + (idx + 1) + ' / ' + fs.length + ' 份 · ' + fmtSize(f.size);
+      cleanup();
+      wrap.innerHTML = '<div class="attv-loading">正在读取…</div>';
+      idbGet(f.id).then(function (o) {
+        if (!o || !o.blob) { wrap.innerHTML = '<div class="att-empty">文件已丢失，可能清理过浏览器数据</div>'; return; }
+        curUrl = URL.createObjectURL(o.blob);
+        var ty = String(o.type || f.type || '');
+        if (/^image\//i.test(ty)) {
+          wrap.innerHTML = '<img class="attv-img" alt="' + esc(f.name) + '" src="' + curUrl + '">';
+        } else if (/pdf/i.test(ty)) {
+          wrap.innerHTML = '<iframe class="attv-pdf" title="' + esc(f.name) + '" src="' + curUrl + '"></iframe>';
+        } else if (/^text\//i.test(ty)) {
+          o.blob.text().then(function (t) {
+            wrap.innerHTML = '<pre class="attv-txt">' + esc(t.slice(0, 200000)) + '</pre>';
+          }).catch(function () { wrap.innerHTML = '<div class="att-empty">这个文件无法直接预览，请点「下载这份」</div>'; });
+        } else {
+          wrap.innerHTML = '<div class="att-empty">这个类型（' + esc(ty || '未知') + '）不能直接预览，请点「下载这份」用本机软件打开。</div>';
+        }
+      }).catch(function (e) { wrap.innerHTML = '<div class="att-empty">打不开：' + esc(e.message) + '</div>'; });
+    }
+    mask.querySelector('#attvPrev').addEventListener('click', function () { if (idx > 0) { idx--; show(); } });
+    mask.querySelector('#attvNext').addEventListener('click', function () { if (idx < fs.length - 1) { idx++; show(); } });
+    mask.querySelector('#attvDown').addEventListener('click', function () {
+      var f = fs[idx];
+      idbGet(f.id).then(function (o) {
+        if (!o || !o.blob) { toast('文件已丢失', 'err'); return; }
+        download(o.blob, f.name);
+      }).catch(function (e) { toast('下载失败：' + e.message, 'err'); });
+    });
+    var obs = function () { cleanup(); };
+    mask._onClose = obs;
+    show();
   }
   function bindAttach(mask, kind, recId) {
     var input = mask.querySelector('#attInput');
@@ -2580,12 +2677,11 @@
       Array.prototype.forEach.call(list.querySelectorAll('[data-attview]'), function (b) {
         b.addEventListener('click', function () {
           var id = b.getAttribute('data-attview');
-          idbGet(id).then(function (o) {
-            if (!o || !o.blob) { toast('文件已丢失，可能清理过浏览器数据', 'err'); return; }
-            var url = URL.createObjectURL(o.blob);
-            window.open(url, '_blank');
-            setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
-          }).catch(function (e) { toast('打不开：' + e.message, 'err'); });
+          var r = FB.records(kind).filter(function (x) { return x.id === recId; })[0];
+          var fs = (r && r.files) || [];
+          var ix = 0;
+          for (var i = 0; i < fs.length; i++) if (fs[i].id === id) { ix = i; break; }
+          openAttachView(fs, ix);
         });
       });
       Array.prototype.forEach.call(list.querySelectorAll('[data-attdel]'), function (b) {
@@ -3366,7 +3462,40 @@
       .concat([[], ['平衡校验', bs.balanced ? '资产 = 负债 + 所有者权益' : '未平衡']]);
     var cas = [['现金流量表', p.label, '单位：元'], []].concat(rowsOf(cf.rows))
       .concat([[], ['期初现金', cf.begin], ['本期净增加', cf.net], ['期末现金', cf.end]]);
-    return { inc: inc, bal: bal, cas: cas, p: p, is: is, bs: bs, cf: cf };
+    // v33：成本差异（三段 + 按物料 + 按部门）也进报表包，以前成本 tab 完全导不出去
+    var cst3 = (p.from === p.to) ? FB.costStdCompare(p.to) : FB.costStdCompareRange(p.from, p.to);
+    var cstM = (p.from === p.to) ? FB.costByMaterial(p.to) : FB.costByMaterialRange(p.from, p.to);
+    var cstP = (p.from === p.to) ? FB.costByParty(p.to) : FB.costByPartyRange(p.from, p.to);
+    var cost = [['成本差异 · ' + p.label, '单位：元'], []];
+    cost.push(['一、按成本性质']);
+    cost.push(['成本性质', '实际成本', '标准成本', '差异', '幅度']);
+    cst3.rows.forEach(function (r) {
+      var v = (r.std == null) ? '' : Math.round((r.actual - r.std) * 100) / 100;
+      var pc = (r.std == null || !r.std) ? '' : Math.round((r.actual - r.std) / Math.abs(r.std) * 1000) / 10 + '%';
+      cost.push([r.name, Math.round(r.actual * 100) / 100, r.std == null ? '未设标准' : Math.round(r.std * 100) / 100, v, pc]);
+    });
+    cost.push(['合计', Math.round(cst3.actual * 100) / 100, cst3.standard == null ? '—' : Math.round(cst3.standard * 100) / 100,
+      cst3.variance == null ? '—' : Math.round(cst3.variance * 100) / 100, '']);
+    cost.push([], ['二、按物料（哪种料超支最多）']);
+    cost.push(['物料', '实际用量', '标准用量', '实际金额', '标准金额', '差异', '价格差异', '用量差异']);
+    cstM.groups.forEach(function (g) {
+      cost.push([g.name, g.qty, g.stdQty || '', Math.round(g.amount * 100) / 100,
+        g.standard == null ? '未设标准' : Math.round(g.standard * 100) / 100,
+        g.variance == null ? '' : Math.round(g.variance * 100) / 100,
+        g.priceVar == null ? '' : Math.round(g.priceVar * 100) / 100,
+        g.qtyVar == null ? '' : Math.round(g.qtyVar * 100) / 100]);
+    });
+    cost.push(['合计', '', '', Math.round(cstM.amount * 100) / 100, cstM.standard == null ? '—' : Math.round(cstM.standard * 100) / 100,
+      cstM.variance == null ? '—' : Math.round(cstM.variance * 100) / 100, '', '']);
+    cost.push([], ['三、按部门（承担主体）']);
+    cost.push(['部门', '成本金额', '占比', '标准成本', '差异']);
+    cstP.parties.forEach(function (x) {
+      cost.push([x.name, Math.round(x.amount * 100) / 100, Math.round(x.share * 1000) / 10 + '%',
+        x.standard == null ? '未设标准' : Math.round(x.standard * 100) / 100,
+        x.variance == null ? '' : Math.round(x.variance * 100) / 100]);
+    });
+    cost.push(['合计', Math.round(cstP.amount * 100) / 100, '100%', '', cstP.variance == null ? '—' : Math.round(cstP.variance * 100) / 100]);
+    return { inc: inc, bal: bal, cas: cas, cost: cost, p: p, is: is, bs: bs, cf: cf, cost3: cst3, costM: cstM, costP: cstP };
   }
   function exportReports(periodKey) {
     try {
@@ -3430,12 +3559,24 @@
       if (sch && sch.length) dp.push([], ['合计', '', tot.o, '', '', tot.m, tot.a, tot.net]);
       XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(dp), '固定资产折旧');
 
+      // 7 成本差异（v33 新增：按性质 / 按物料 / 按部门）
+      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.cost), '成本差异');
+
       XL().writeFile(wb, '月度报表包_' + rptFileTag(p) + '.xlsx');
-      toast('已导出完整月报包（6 个工作表：三张表 + 明细 + 勾稽 + 折旧）');
+      toast('已导出完整月报包（7 个工作表：三张表 + 明细 + 勾稽 + 折旧 + 成本差异）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
 
   function tblHTML(rs) {
+    if (rs.length && rs[0]._cols) {
+      // v33：多列打印（成本差异用）。row._cols 是已格式化的单元格文本数组
+      var head = rs[0]._cols.map(function (c, i) { return '<th' + (i ? ' class="pa-num"' : '') + '>' + esc(c) + '</th>'; }).join('');
+      var bodyR = rs.slice(1).map(function (r) {
+        if (r._total) return '<tr class="pa-total">' + r._cols.map(function (c, i) { return '<td' + (i ? ' class="pa-num"' : '') + '>' + esc(c) + '</td>'; }).join('') + '</tr>';
+        return '<tr>' + r._cols.map(function (c, i) { return '<td' + (i ? ' class="pa-num"' : '') + '>' + esc(c) + '</td>'; }).join('') + '</tr>';
+      }).join('');
+      return '<table class="pa-tbl pa-multi"><thead><tr>' + head + '</tr></thead><tbody>' + bodyR + '</tbody></table>';
+    }
     return '<table class="pa-tbl"><tbody>' + rs.map(function (r) {
       return '<tr><td>' + esc(r.label) + '</td><td class="pa-num">' +
         (typeof r.value === 'number' ? moneyFmt(r.value) : esc(r.value || '')) + '</td></tr>';
@@ -3474,6 +3615,35 @@
     slice('现金流量表', cf.rows, function (off, take) {
       return tblHTML(cf.rows.slice(off, off + take));
     });
+    // v33：成本差异（按性质 / 按物料 / 按部门）—— 以前成本 tab 打不出来
+    var c3 = a.cost3, cM = a.costM, cP = a.costP;
+    if (c3.actual > 0) {
+    var costNatureRows = [{ _cols: ['成本性质', '实际成本', '标准成本', '差异'] }].concat(c3.rows.map(function (r) {
+      var v = (r.std == null) ? '—' : moneyFmt(r.actual - r.std);
+      return { _cols: [r.name, moneyFmt(r.actual), r.std == null ? '未设标准' : moneyFmt(r.std), v] };
+    })).concat([{ _total: 1, _cols: ['合计', moneyFmt(c3.actual), c3.standard == null ? '—' : moneyFmt(c3.standard), c3.variance == null ? '—' : moneyFmt(c3.variance)] }]);
+    slice('成本差异 · 按成本性质', costNatureRows, function (off, take) {
+      return tblHTML(costNatureRows.slice(off, off + take));
+    });
+    if (cM.groups.length) {
+      var costMatRows = [{ _cols: ['物料', '实际金额', '标准金额', '差异', '价格差异', '用量差异'] }].concat(cM.groups.map(function (g) {
+        return { _cols: [g.name, moneyFmt(g.amount), g.standard == null ? '未设标准' : moneyFmt(g.standard),
+          g.variance == null ? '—' : moneyFmt(g.variance), g.priceVar == null ? '—' : moneyFmt(g.priceVar), g.qtyVar == null ? '—' : moneyFmt(g.qtyVar)] };
+      })).concat([{ _total: 1, _cols: ['合计', moneyFmt(cM.amount), cM.standard == null ? '—' : moneyFmt(cM.standard), cM.variance == null ? '—' : moneyFmt(cM.variance), '', ''] }]);
+      slice('成本差异 · 按物料', costMatRows, function (off, take) {
+        return tblHTML(costMatRows.slice(off, off + take));
+      });
+    }
+    if (cP.parties.length) {
+      var costPartyRows = [{ _cols: ['部门（承担主体）', '成本金额', '占比', '标准成本', '差异'] }].concat(cP.parties.map(function (x) {
+        return { _cols: [x.name, moneyFmt(x.amount), Math.round(x.share * 1000) / 10 + '%',
+          x.standard == null ? '未设标准' : moneyFmt(x.standard), x.variance == null ? '—' : moneyFmt(x.variance)] };
+      })).concat([{ _total: 1, _cols: ['合计', moneyFmt(cP.amount), '100%', '', cP.variance == null ? '—' : moneyFmt(cP.variance)] }]);
+      slice('成本差异 · 按部门', costPartyRows, function (off, take) {
+        return tblHTML(costPartyRows.slice(off, off + take));
+      });
+    }
+    }
     // 装页：能塞就塞，塞不下另起一页（第一节总在新页顶部）
     var pages = [[]], used = 0;
     blocks.forEach(function (b) {
@@ -3516,7 +3686,7 @@
       '<button class="seg-btn" data-r="ytd">本年累计</button>' +
       '<button class="seg-btn" data-r="last">上年同期</button>' +
       '</div>' +
-      '<div class="rpt-tools"><button class="btn primary sm" id="rptPack">导出完整月报包（6 表）</button>' +
+      '<div class="rpt-tools"><button class="btn primary sm" id="rptPack">导出完整月报包（7 表）</button>' +
       '<button class="btn ghost sm" id="rptExport">只导三张表</button>' +
       '<button class="btn ghost sm" id="rptPrint">打印 / 存 PDF</button></div>' +
       '<div id="rptPane"></div>';

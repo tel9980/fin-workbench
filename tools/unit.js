@@ -52,11 +52,13 @@ const demoDepIds = demoAssetRows.filter(r => r.source === 'depreciation').map(r 
 const demoSchedIds = FB.depreciationSchedule('2026-08').map(x => x.assetId);
 const demoPendIds = (FB.depreciationPending('2026-08') || []).map(x => x.assetId);
 const demoNetProfit = FB.incomeStatement('2026-08').netProfit;
+const demoBudgetAlert = FB.budgetAlert('2026-08');
+const demoCostByParty = FB.costByParty('2026-08');
 const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 32);
+eq('版本号', FB.version, 33);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -759,7 +761,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 32', FB.db.version, 32);
+  eq('迁移后数据版本 = 33', FB.db.version, 33);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1613,7 +1615,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 32', FB.db.version, 32);
+  eq('迁移后版本 = 33', FB.db.version, 33);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1677,6 +1679,80 @@ group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用�
   eq('没物料表时名字带成本池', bm0.groups[0].name, '其他 · 直接材料');
   eq('没物料表时 matched 0', bm0.matched, 0);
 
+})();
+
+/* ============================================================
+ * v33 · 预算自动取数 / 预测准确率真实偏差 / 成本按部门
+ * ============================================================ */
+group('v33 · 预算实际发生自动取数 + 预测准确率 + 成本按部门');
+
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v33 受控账套' });
+  FB.addRecord('income', { date: '2026-03-10', title: '销售 A', party: '客户甲', dim: '产品销售', amount: 200000, status: '已完成' });
+  FB.addRecord('expense', { date: '2026-03-12', title: '办公费', party: '行政部', dim: '管理费用', budgetItem: '管理费用', amount: 30000, status: '已完成' });
+  FB.addRecord('expense', { date: '2026-03-15', title: '打样费', party: '研发部', dim: '研发费用', budgetItem: '研发费用', amount: 10000, status: '已完成' });
+
+  FB.addRecord('budget', { date: '2026-03-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 500000, actualMode: 'auto', status: '处理中' });
+  FB.addRecord('budget', { date: '2026-03-01', title: '管理预算', dim: '管理预算', amount: 0, budgetAmt: 100000, actualMode: 'auto', status: '处理中' });
+  FB.addRecord('budget', { date: '2026-03-01', title: '研发预算', dim: '研发预算', amount: 0, budgetAmt: 80000, actualMode: 'auto', status: '处理中' });
+  FB.addRecord('budget', { date: '2026-03-01', title: '手填预算', dim: '其他预算', amount: 0, budgetAmt: 50000, actualAmt: 45000, actualMode: 'manual', status: '处理中' });
+
+  var ba = FB.budgetAlert('2026-03');
+  var byT = function (t) { return ba.list.filter(function (x) { return x.title === t; })[0]; };
+  eq('销售预算自动取营业收入', byT('销售预算').actual, 200000);
+  eq('销售预算取数来源 auto', byT('销售预算').actualSource, 'auto');
+  eq('管理预算自动取管理费用', byT('管理预算').actual, 30000);
+  eq('研发预算自动取研发费用', byT('研发预算').actual, 10000);
+  eq('手填预算保持手填值', byT('手填预算').actual, 45000);
+  eq('手填预算来源 manual', byT('手填预算').actualSource, 'manual');
+  eq('autoCount = 3', ba.autoCount, 3);
+  eq('manualCount = 1', ba.manualCount, 1);
+  eq('实际发生合计 = 28.5 万', ba.totalActual, 285000);
+  eq('预算合计 = 73 万', ba.totalBudget, 730000);
+  eq('当月预算 overall 无超支', ba.overCount, 0);
+  eq('budgetActual 汇总一致', FB.budgetActual('2026-03'), 285000);
+  eq('无 actualMode 且认不出维度 → 用手填值', FB.budgetActualOf({ title: '某个奇怪科目', dim: '奇怪', actualAmt: 1234 }, '2026-03').value, 1234);
+
+  // 结构性：structure('budget') 用自动取数
+  var stB = FB.structure('budget', '2026-03');
+  var salesIt = stB.items.filter(function (x) { return x.label === '销售预算'; })[0];
+  eq('结构卡销售预算执行率 = 20/50', Math.round(salesIt.value * 1000) / 1000, 0.4);
+
+  // 预测准确率：造一条预测 + 一条真实资金
+  FB.addRecord('forecast', { date: '2026-03-05', title: '预计回款', party: '客户甲', dim: '销售回款', amount: 300000, status: '待审核', horizon: '未来30天', confidence: 0.8 });
+  FB.addRecord('fund', { date: '2026-03-20', title: '收到货款', dim: '流入', amount: 300000, account: '基本户', cashFlow: '经营', status: '已完成' });
+  var fa = FB.forecastAccuracy(6);
+  var m3 = fa.months.filter(function (x) { return x.month === '2026-03'; })[0];
+  eq('预测准确率里包含 2026-03', !!m3, true);
+  eq('2026-03 预测净额', m3.pred, 300000);
+  eq('2026-03 真实资金净额', m3.actual, 300000);
+  eq('预测与实际一致 → 准确率 100%', Math.round(m3.acc * 1000) / 1000, 1);
+  eq('窗口内平均准确率', Math.round(fa.avgAcc * 1000) / 1000, 1);
+
+  // 成本按部门
+  FB.addRecord('cost', { date: '2026-03-18', title: '钢材', party: '生产中心', dim: '直接材料', pool: '直接材料', amount: 100000, qty: 1000, stdPrice: 90, stdQty: 1000, status: '已完成' });
+  FB.addRecord('cost', { date: '2026-03-19', title: '人工', party: '生产中心', dim: '直接人工', pool: '直接人工', amount: 50000, qty: 500, status: '已完成' });
+  FB.addRecord('cost', { date: '2026-03-20', title: '分摊', party: '职能中心', dim: '共享成本', pool: '共享成本', amount: 20000, qty: 200, status: '已完成' });
+  var cp = FB.costByParty('2026-03');
+  eq('成本按部门 2 个', cp.count, 2);
+  eq('生产中心成本 15 万', cp.parties[0].amount, 150000);
+  eq('生产中心占比 15/17', Math.round(cp.parties[0].share * 10000) / 10000, Math.round(150000 / 170000 * 10000) / 10000);
+  eq('职能中心成本 2 万', cp.parties[1].amount, 20000);
+  eq('按部门合计 17 万', cp.amount, 170000);
+  eq('按部门区间合计', FB.costByPartyRange('2026-03', '2026-03').amount, 170000);
+  eq('生产中心标准成本 9 万', cp.parties[0].standard, 90000);
+  eq('生产中心有 2 条记录', cp.parties[0].count, 2);
+
+  // 演示账套（数据在文件开头已快照）：老预算记录保持手填口径，数字一个不变
+  var ds = demoBudgetAlert.list.filter(function (x) { return x.title === '销售预算执行'; })[0];
+  eq('演示账套销售预算仍是 216000', ds.actual, 216000);
+  eq('演示账套销售预算来源 manual', ds.actualSource, 'manual');
+  eq('演示账套预算项数 4', demoBudgetAlert.count, 4);
+  eq('演示账套全部是手填口径', demoBudgetAlert.autoCount, 0);
+  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+  eq('演示账套成本按部门 3 个', demoCostByParty.count, 3);
+  eq('演示账套生产中心 294600', demoCostByParty.parties[0].amount, 294600);
+  eq('演示账套部门合计 = 成本总额', demoCostByParty.amount, 426800);
 })();
 
 console.log('\n' + '='.repeat(46));console.log('\n' + '='.repeat(46));

@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 32', await page.evaluate(() => window.FB && FB.version === 32));
+    ok('版本号 33', await page.evaluate(() => window.FB && FB.version === 33));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -407,7 +407,7 @@ function loadPlaywright() {
       const wb = XL.read(fs.readFileSync(packPath), { type: 'buffer' });
       sheets = wb.SheetNames;
     } catch (e) { sheets = ['读取失败：' + e.message]; }
-    ok('月报包 6 个工作表', sheets.length === 6, sheets.join('|'));
+    ok('月报包 7 个工作表', sheets.length === 7, sheets.join('|'));
     ok('月报包含勾稽与折旧', sheets.indexOf('勾稽校验') >= 0 && sheets.indexOf('固定资产折旧') >= 0, sheets.join('|'));
     try { fs.unlinkSync(packPath); } catch (e) { }
     await page.keyboard.press('Escape');
@@ -959,6 +959,86 @@ function loadPlaywright() {
     ok('v32 按物料行可点', v32.rowCount >= 2, String(v32.rowCount));
     ok('v32 下钻弹窗标题带物料名', v32.modalTitle.indexOf('E2E合金料') >= 0, v32.modalTitle);
     ok('v32 下钻表有实际单价列', v32.hasActualPrice === true);
+
+    console.log('\n— 19c. v33 预算自动取数 / 成本按部门 / 附件预览');
+    const v33 = await page.evaluate(() => {
+      const out = {};
+      // 当前账套可能是前面测试建的空账套 —— 先造两条预算 + 收入，保证超支清单有行
+      const mon = FBApp.state.month;
+      FB.addRecord('income', { date: mon + '-10', title: 'E2E 收入', party: 'E2E客户', dim: '产品销售', amount: 300000, status: '已完成' });
+      FB.addRecord('budget', { date: mon + '-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 200000, actualMode: 'auto', status: '处理中' });
+      // 预算：超支清单弹窗能打开（以前点了 ReferenceError）
+      FBApp.go('budget');
+      document.querySelector('[data-act="budgetAlert"]').click();
+      let md = [...document.querySelectorAll('.modal')].pop();
+      out.baOpen = !!md;
+      out.baTitle = md ? (md.querySelector('h3') || {}).innerText || '' : '';
+      out.baRows = md ? md.querySelectorAll('tbody tr').length : 0;
+      out.baHasTag = md ? md.innerText.indexOf('自动取数') >= 0 || md.innerText.indexOf('手填') >= 0 : false;
+      out.baSum = md ? !!md.querySelector('.ba-sum') : false;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+      // 成本按部门
+      out.party = FB.costByParty(FBApp.state.month);
+      out.partyCount = out.party.count;
+      out.partyAmt = out.party.amount;
+
+      // 成本 tab 仍在（v32 的按物料看没被破坏）
+      FBApp.go('overview');
+      document.querySelector('[data-act="reports"]').click();
+      document.querySelector('#rptTabs .tab[data-tab="cost"]').click();
+      out.costTabOK = document.querySelectorAll('tr.drill').length > 0;
+      // 报表包按钮文案 7 表
+      out.packLabel = (document.querySelector('#rptPack') || {}).innerText || '';
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      return out;
+    });
+    ok('v33 超支清单能打开（不再 ReferenceError）', v33.baOpen === true);
+    ok('v33 超支清单标题', v33.baTitle.indexOf('超支清单') >= 0, v33.baTitle);
+    ok('v33 超支清单有行', v33.baRows >= 1, String(v33.baRows));
+    ok('v33 超支清单标出取数方式', v33.baHasTag === true);
+    ok('v33 超支清单有汇总卡', v33.baSum === true);
+    ok('v33 成本按部门有分组', v33.partyCount >= 1, String(v33.partyCount));
+    ok('v33 成本按部门金额 > 0', v33.partyAmt > 0, String(v33.partyAmt));
+    ok('v33 成本差异 tab 仍正常', v33.costTabOK === true);
+    ok('v33 月报包按钮写 7 表', v33.packLabel.indexOf('7') >= 0, v33.packLabel);
+
+    console.log('\n— 19d. v33 附件内联预览');
+    const v33a = await page.evaluate(async () => {
+      const out = {};
+      const recs = FB.records('income');
+      const rec = recs[0];
+      out.hasRec = !!rec;
+      // 给这条记录挂一个「只有元数据」的附件，点「预览」应弹出内联预览弹窗（文件本身缺失也能证明入口可用）
+      if (rec) {
+        rec.files = [{ id: 'att-e2e-1', name: 'E2E发票.png', size: 1234, type: 'image/png' }];
+        FB.save(true);
+        // 先把之前打开的弹窗都关掉，避免取到上一个 modal
+        for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await new Promise((r) => setTimeout(r, 260));
+        FBApp.go('income');
+        await new Promise((r) => setTimeout(r, 120));
+        const tr = document.querySelector('table.data tbody tr[data-id="' + rec.id + '"]');
+        out.hasRow = !!tr;
+        if (tr) tr.querySelector('[data-act="edit"]').click();
+        const md0 = [...document.querySelectorAll('.modal')].pop();
+        const btn = md0 ? md0.querySelector('[data-attview]') : null;
+        out.btnLabel = btn ? btn.innerText : '';
+        if (btn) btn.click();
+        await new Promise((r) => setTimeout(r, 120));
+        const md = [...document.querySelectorAll('.modal')].pop();
+        out.attvTitle = md ? (md.querySelector('.modal-eyebrow') || {}).innerText || '' : '';
+        out.hasWrap = md ? !!md.querySelector('#attvWrap') : false;
+        out.counter = md ? ((md.querySelector('.attv-count') || {}).innerText || '') : '';
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      }
+      return out;
+    });
+    ok('v33 有收入记录可挂附件', v33a.hasRec === true);
+    ok('v33 附件按钮文案是「预览」', v33a.btnLabel.indexOf('预览') >= 0, String(v33a.btnLabel));
+    ok('v33 点预览弹出内联预览弹窗', v33a.attvTitle.indexOf('附件预览') >= 0, String(v33a.attvTitle));
+    ok('v33 预览弹窗有内容区', v33a.hasWrap === true);
+    ok('v33 预览弹窗显示第几份', v33a.counter.indexOf('1 / 1') >= 0, String(v33a.counter));
 
     console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

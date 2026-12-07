@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 32', /VERSION\s*=\s*32\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 33', /VERSION\s*=\s*33\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -283,6 +283,20 @@ ok('v32 · 按物料下钻弹窗', /function openMaterialDrill\(/.test(html) && 
 ok('v32 · 未匹配按成本池单列', /其他 · '/.test(html) && /未匹配物料表/.test(html));
 ok('v32 · 演示账套钢板记录带标准单价', /title: '镀锌钢板 · 采购部'/.test(html) && /stdPrice: 40, stdQty: 4041\.45/.test(html));
 ok('v32 · 迁移到 32', /if \(from < 32\)/.test(html));
+// ---- v33 ----
+ok('v33 · budgetActualOf', /function budgetActualOf\(/.test(html));
+ok('v33 · BUDGET_AUTO_RULES', /BUDGET_AUTO_RULES/.test(html));
+ok('v33 · forecastAccuracy', /function forecastAccuracy\(/.test(html));
+ok('v33 · costByParty', /function costByParty\(/.test(html));
+ok('v33 · openBudgetAlert 有实现', /function openBudgetAlert\(/.test(html));
+ok('v33 · 附件内联预览', /function openAttachView\(/.test(html));
+ok('v33 · 报表包 7 表', /7 个工作表/.test(html));
+ok('v33 · 成本 sheet 进 reportAoa', /cstM = .*costByMaterial/.test(html));
+ok('v33 · 成本按部门打印', /成本差异 · 按部门/.test(html));
+ok('v33 · 迁移到 33', /if \(from < 33\)/.test(html));
+ok('v33 · 预算取数方式字段', /actualMode/.test(html));
+ok('v33 · 超支清单样式', /\.ba-tag\s*\{/.test(html) || /\.ba-tag\{/.test(html));
+ok('v33 · 附件预览样式', /\.attv-img\s*\{/.test(html) || /\.attv-img\{/.test(html));
 ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\.drill-mat\{/.test(html));
 
 console.log('\n' + '='.repeat(46));
