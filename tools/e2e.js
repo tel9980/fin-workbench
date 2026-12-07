@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 47', await page.evaluate(() => window.FB && FB.version >= 45));
+    ok('版本号 48', await page.evaluate(() => window.FB && FB.version >= 48));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -2504,6 +2504,90 @@ function loadPlaywright() {
   await page.waitForTimeout(400);
   const v47g = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v47 弹窗都关掉了', v47g.modal === 0, String(v47g.modal));
+
+  // ---- 19l. v48 认领习惯 ----
+  console.log('\n— 19l. v48 认领习惯');
+  const v48a = await page.evaluate(() => {
+    window.FB.initBook({ mode: 'blank', start: '2026-05', name: 'e2e v48' });
+    window.FB.setSettings({ bookName: 'e2e v48' });
+    window.FB.opening().cash = 200000;
+    window.FB.rebuildMonths();
+    const ar = window.FB.addRecord('receivable', { date: '2026-05-05', customer: '甲客户', amount: 30000, dueDate: '2026-06-05' });
+    const fd = window.FB.addRecord('fund', { date: '2026-05-20', title: '客户回款', amount: 30000, total: 30000, account: '工行' });
+    const c = window.FB.claimFlow(fd.id, 'receivable', ar.id);
+    return {
+      ver: window.FB.version,
+      ok: c.ok,
+      habits: window.FB.claimHabits().length,
+      party: (window.FB.claimHabitOf('客户回款') || {}).party,
+      fn: typeof window.FB.claimHabits === 'function'
+    };
+  });
+  ok('v48 版本号（随主版本走）', v48a.ver >= 48, String(v48a.ver));
+  ok('v48 习惯函数已导出', v48a.fn === true);
+  ok('v48 认领后记住了写法', v48a.habits === 1 && v48a.party === '甲客户', JSON.stringify(v48a));
+
+  const v48b = await page.evaluate(() => {
+    const ar = window.FB.addRecord('receivable', { date: '2026-05-10', customer: '甲客户', amount: 40000, dueDate: '2026-06-10' });
+    const fd = window.FB.addRecord('fund', { date: '2026-05-25', title: '客户回款', amount: 40000, total: 40000, account: '工行' });
+    const t = window.FB.claimTargets(fd.id);
+    const pl = window.FB.claimPlan('2026-05');
+    const it = (pl.items || []).filter((x) => x.fundId === fd.id)[0];
+    return { why: (t.list[0] && t.list[0].why) || [], score: t.list[0] && t.list[0].score, habit: it && it.habit, conf: it && it.conf };
+  });
+  ok('v48 习惯给出「上次你把」依据', (v48b.why.join('|') || '').indexOf('上次你把「客户回款」认给了「甲客户」') >= 0, v48b.why.join('|'));
+  ok('v48 习惯候选分更高', v48b.score >= 560, String(v48b.score));
+  ok('v48 预演标了习惯', v48b.habit === true && v48b.conf === 'high', JSON.stringify(v48b));
+
+  await page.evaluate(() => { window.FBApp.state.month = '2026-05'; window.FBApp.go('receivable'); });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    window.FBApp.state.month = '2026-05';
+    const b = document.querySelector('#toolbar [data-act="claims"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(500);
+  const v48c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return {
+      modal: document.querySelectorAll('.modal').length,
+      hasHabitBtn: !!document.querySelector('#clHabits'),
+      tip: mk ? mk.textContent : ''
+    };
+  });
+  ok('v48 认领页有「认领习惯」按钮', v48c.hasHabitBtn === true, JSON.stringify(v48c.modal));
+  ok('v48 认领页提示教过几种写法', (v48c.tip || '').indexOf('种写法') >= 0, (v48c.tip || '').slice(0, 40));
+
+  await page.click('#clHabits');
+  await page.waitForTimeout(600);
+  const v48d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return {
+      rows: mk ? mk.querySelectorAll('tbody tr').length : 0,
+      del: mk ? mk.querySelectorAll('[data-habdel]').length : 0,
+      txt: mk ? mk.textContent : ''
+    };
+  });
+  ok('v48 习惯弹窗打开', v48d.rows === 1, String(v48d.rows));
+  ok('v48 习惯可删', v48d.del === 1, String(v48d.del));
+  ok('v48 习惯弹窗说明不会替你认定', (v48d.txt || '').indexOf('不会替你认定') >= 0, (v48d.txt || '').slice(0, 60));
+
+  page.once('dialog', (d) => d.accept());
+  await page.evaluate(() => {
+    const b = document.querySelector('[data-habdel]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  const v48e = await page.evaluate(() => ({ habits: window.FB.claimHabits().length, txt: (document.querySelector('.modal') || { textContent: '' }).textContent }));
+  ok('v48 忘记后没有这条', v48e.habits === 0, String(v48e.habits));
+  ok('v48 忘记后弹窗变成空提示', (v48e.txt || '').indexOf('还没有习惯') >= 0, (v48e.txt || '').slice(0, 40));
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v48f = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v48 弹窗都关掉了', v48f.modal === 0, String(v48f.modal));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 47', /VERSION\s*=\s*47\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 48', /VERSION\s*=\s*48\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -507,13 +507,28 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v46 · 桥表样式', /\.bg-tbl tr\.bg-ok td\{/.test(html) && /\.pp-box\{/.test(html));
   ok('v46 · 迁移块存在且在 45 之后', /if \(from < 46\)/.test(html) && html.indexOf('if (from < 45)') < html.indexOf('if (from < 46)'));
 
+  // ---- v48 ----
+  ok('v48 有认领习惯函数', /function claimHabits\(/.test(html) && /function claimHabitOf\(/.test(html) && /function forgetHabit\(/.test(html));
+  ok('v48 认领成功会学习惯', /learnHabit\(f, rec\);/.test(html));
+  ok('v48 批量认领也学习惯', (html.match(/learnHabit\(f, rec\);/g) || []).length >= 2);
+  ok('v48 习惯给候选加权', /上次你把「' \+ hb\.title \+ '」认给了「' \+ hb\.party/.test(html));
+  ok('v48 习惯算一种证据', /habitHit = whyTxt\.indexOf\('上次你把'\) >= 0/.test(html));
+  ok('v48 习惯 + 同月算中把握', /habitHit && sameMonth/.test(html));
+  ok('v48 预演标的带 habit', /conf: conf, habit: habitHit/.test(html));
+  ok('v48 清空演示数据会忘掉习惯', /db\.claimHabits = \{\};/.test(html));
+  ok('v48 迁移补 claimHabits', /if \(from < 48\)/.test(html) && /d\.claimHabits = \{\}/.test(html));
+  ok('v48 习惯弹窗存在', /function openHabits\(/.test(html) && /id="clHabits"/.test(html));
+  ok('v48 认领页显示习惯提示', /cl-habit/.test(html) && /hb48\.title/.test(html));
+  ok('v48 习惯标签样式', /\.cl-why\.habit/.test(html));
+  ok('v48 习惯可删', /data-habdel/.test(html) && /FB\.forgetHabit\(key\)/.test(html));
+
   ok('v47 · 自动认领预演函数', /function claimPlan\(month, opt\)/.test(html));
   ok('v47 · 批量认领函数', /function claimApplyMany\(items, opt\)/.test(html));
   ok('v47 · 单笔与批量共用 claimCore', /function claimCore\(f, kind, rec, take\)/.test(html) && /var status0 = claimCore\(f, kind, rec, take\);/.test(html));
   ok('v47 · 批量认领记一条撤销', /type: 'claimBatch'/.test(html) && /label: '批量认领 '/.test(html));
   ok('v47 · 撤销分支能整批退回', /e\.type === 'claimBatch'/.test(html));
   ok('v47 · 批量撤销也重建序列', /e\.type === 'claim' \|\| e\.type === 'unclaim' \|\| e\.type === 'claimBatch'\) rebuildAllSeries\(\);/.test(html));
-  ok('v47 · 预演只收硬证据', /var conf = \(nameHit && \(exact \|\| near\)\) \? 'high' : \(exact \? 'mid' : ''\);/.test(html));
+  ok('v47 · 预演只收硬证据', /\(nameHit \|\| habitHit\) && \(exact \|\| near\)\) \? 'high'/.test(html) && /exact \|\| \(habitHit && sameMonth\)\) \? 'mid'/.test(html));
   ok('v47 · 分数相同不猜', /有 ' \+ same \+ ' 张单一样可疑/.test(html));
   ok('v47 · 待办加收付没挂单', /name: month \+ ' 有收付没挂到单据'/.test(html) && /k: 'claims'/.test(html));
   ok('v47 · 侧栏资金徽标', /c\.fund = unclaimedFlows\(month, ''\)/.test(html));

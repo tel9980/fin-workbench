@@ -2232,3 +2232,7 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
 .cl-auto-line{margin:2px 0 10px;font-size:12.5px;color:#2c4a75;background:rgba(31,56,100,.06);border-left:3px solid #2c4a75;padding:7px 10px;border-radius:0 6px 6px 0}
 .cl-auto-line b{color:#1e3a5f}
 @media (max-width:760px){.cl-auto-line{font-size:12px}}
+
+/* v48：认领习惯 */
+.cl-habit{margin:0 0 10px;padding:7px 11px;border-radius:8px;background:rgba(31,86,150,.08);border-left:3px solid rgba(31,86,150,.45);color:#22405c;font-size:12.5px;line-height:1.7}
+.cl-why.habit{background:rgba(31,86,150,.13);color:#22405c}

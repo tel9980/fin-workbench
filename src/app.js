@@ -2246,6 +2246,8 @@
     var s = FB.claimSummary(ST.month);
     var plan = null;
     try { plan = FB.claimPlan(ST.month, { dir: dir || '' }); } catch (e) { plan = null; }
+    var habits = [];
+    try { habits = FB.claimHabits(); } catch (e) { habits = []; }
     var list = (s.list || []).filter(function (x) { return !dir || x.dir === dir; });
     var one = dir === 'out' ? { all: s.outAll, claimed: s.outClaimed, left: s.outLeft, n: s.nOut, word: '付款' }
       : dir === 'in' ? { all: s.inAll, claimed: s.inClaimed, left: s.inLeft, n: s.nIn, word: '收款' }
@@ -2276,6 +2278,7 @@
             ? '能自动认领 <b>' + plan.count + '</b> 笔（合计 <b>' + moneyFmt(plan.total) + '</b>），因为它们「流水里出现了对方名字」或「金额一分不差」。'
             : '这次没有能自动认领的流水。') +
           (plan.skipCount ? '剩下的 <b>' + plan.skipCount + '</b> 笔证据不够，得自己挑。' : '') +
+          (habits.length ? '　你已经教过它 <b>' + habits.length + '</b> 种写法（点右下「认领习惯」可查可删）。' : '') +
           '</p>'
         : '') +
       (list.length
@@ -2295,8 +2298,16 @@
       sub: U.mLabel(ST.month) + ' · 把真实的收付挂到具体的单上',
       size: 'wide', body: body,
       footer: (plan && plan.count ? '<button class="btn primary" id="clAuto">自动认领 ' + plan.count + ' 笔</button>' : '') +
+        (habits.length ? '<button class="btn ghost" id="clHabits">认领习惯（' + habits.length + ' 条）</button>' : '') +
         '<button class="btn ghost" data-close>关闭</button>'
     });
+    var habitBtn = mask.querySelector('#clHabits');
+    if (habitBtn) {
+      habitBtn.addEventListener('click', function () {
+        closeModal(mask);
+        setTimeout(function () { openHabits(dir); }, 40);
+      });
+    }
     var autoBtn = mask.querySelector('#clAuto');
     if (autoBtn) {
       autoBtn.addEventListener('click', function () {
@@ -2315,6 +2326,47 @@
   }
   function round2s(v) { return Math.round((+v || 0) * 100) / 100; }
 
+  /* v48：认领习惯 —— 记住「这类摘要 → 这家」，可查可删 */
+  function openHabits(dir) {
+    var hs = FB.claimHabits();
+    var rows = hs.map(function (x) {
+      return '<tr>' +
+        '<td>' + esc(x.title || x.key) + '</td>' +
+        '<td>' + esc(x.party) + ' <span class="dim">' + (x.kind === 'out' ? '付' : '收') + '</span></td>' +
+        '<td class="num">' + x.count + ' 次</td>' +
+        '<td class="dim">' + esc(String(x.at || '').slice(0, 10)) + '</td>' +
+        '<td><button class="btn ghost sm" data-habdel="' + esc(x.key) + '">忘记</button></td>' +
+        '</tr>';
+    }).join('');
+    var body = (hs.length
+      ? '<p class="adv-notefirst">这些是你在认领时「教」给系统的对应关系：同一类摘要下次会自动排到第一位。<b>它只影响排序和提示，不会替你认定</b> —— 金额、月份仍然要对得上才进自动认领。</p>' +
+        '<div class="preview-table cl-scroll"><table class="data compact"><thead><tr>' +
+        '<th>流水摘要写法</th><th>认给谁</th><th class="num">认过</th><th>最近一次</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<p class="me-hint">还没有习惯。等你手工认领过几次，系统会自动记住「这类摘要 → 这家」，下次优先推荐。</p>') +
+      '<p class="adv-note">' +
+      '<b>为什么要有这个东西：</b>真实流水的摘要经常只写「经营回款」「服务回款」，没有客户名 —— 系统没有证据说这钱是谁给的。' +
+      '但你认过一次之后，这个对应关系就是你给的证据。<br>' +
+      '<b>忘记它会怎样：</b>只是不再优先推荐，已经认好的单据、流水一条都不会动。<br>' +
+      '<b>想让它更准：</b>录流水时把客户名写进摘要（比如「收 华东商贸 货款」），系统就能直接按名字认，不依赖习惯。' +
+      '</p>';
+    var mask = modal({
+      eyebrow: '台账', title: '认领习惯',
+      sub: '同一类摘要认过一次，下次优先推荐同一家',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-habdel]'), function (b) {
+      b.addEventListener('click', function () {
+        var key = b.getAttribute('data-habdel');
+        if (!window.confirm('忘记这条习惯？只是不再优先推荐，已经认好的单据不会动。')) return;
+        var r = FB.forgetHabit(key);
+        if (r.ok) { toast('已忘记：' + r.title + ' → ' + r.party, 'ok'); closeModal(mask); setTimeout(function () { openHabits(dir); }, 60); }
+        else toast(r.msg || '删除失败', 'err');
+      });
+    });
+    return mask;
+  }
+
   /* v47：自动认领的预演页 —— 先把「能自动认的」摊开给人看，点一下才真的认 */
   function openClaimAuto(dir) {
     var plan = FB.claimPlan(ST.month, { dir: dir || '' });
@@ -2327,7 +2379,8 @@
         '<td>' + esc(x.docParty || '（没写对方）') + '<span class="dim"> · ' + esc(x.docDate || '') + '</span></td>' +
         '<td class="num">' + moneyFmt(x.docOpen) + '</td>' +
         '<td class="num strong">' + moneyFmt(x.take) + '</td>' +
-        '<td>' + (x.conf === 'high' ? '<span class="cl-why">名字 + 金额</span>' : '<span class="cl-why">金额一分不差</span>') + '</td>' +
+        '<td>' + (x.habit ? '<span class="cl-why habit">按上次认法</span>'
+          : (x.conf === 'high' ? '<span class="cl-why">名字 + 金额</span>' : '<span class="cl-why">金额一分不差</span>')) + '</td>' +
         '</tr>';
     }).join('');
     var skip = plan.skipped.slice(0, 8).map(function (x) {
@@ -2388,6 +2441,8 @@
     var isPay = t.kind === 'payable';
     var f = (FB.records('fund') || []).filter(function (x) { return x.id === flowId; })[0] || {};
     var fc = FB.flowClaims(f);
+    var hb48 = null;
+    try { hb48 = FB.claimHabitOf(f.title); } catch (e) { hb48 = null; }
     var left = t.left;
     var docWord = isPay ? '应付单' : '应收单';
     var head = '<div class="cl-flow">' +
@@ -2397,7 +2452,8 @@
       '<span class="cl-amt">' + moneyFmt(t.flow.amount) + '</span>' +
       '</div>' +
       '<p class="adv-notefirst">这笔流水还剩 <b>' + moneyFmt(left) + '</b> 没认领' +
-      (fc.list.length ? '（已认领 ' + fc.list.length + ' 笔，合计 ' + moneyFmt(fc.sum) + '）' : '') + '。</p>';
+      (fc.list.length ? '（已认领 ' + fc.list.length + ' 笔，合计 ' + moneyFmt(fc.sum) + '）' : '') + '。</p>' +
+      (hb48 ? '<p class="cl-habit">上次你把「' + esc(hb48.title) + '」这类摘要认给了 <b>' + esc(hb48.party) + '</b>（认过 ' + hb48.count + ' 次），所以那家排在第一位。</p>' : '');
 
     var claimRows = fc.list.map(function (c) {
       var d = (FB.records(c.kind) || []).filter(function (x) { return x.id === c.id; })[0] || {};
