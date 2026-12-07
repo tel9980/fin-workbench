@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 37', /VERSION\s*=\s*37\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 38', /VERSION\s*=\s*38\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -301,8 +301,8 @@ ok('v33 · 附件预览样式', /\.attv-img\s*\{/.test(html) || /\.attv-img\{/.t
 ok('v34 · ownerBudget', /function ownerBudget\(/.test(html));
 ok('v34 · ownerBudgetRange', /function ownerBudgetRange\(/.test(html));
 ok('v34 · 预算执行页签', /data-tab="budget"/.test(html) && /预算执行<\/button>/.test(html));
-ok('v34 · 责任预算进报表包', /'责任预算'/.test(html) && /8 个工作表/.test(html));
-ok('v34 · 月报包按钮 8 表', /导出完整月报包（8 表）/.test(html));
+ok('v34 · 责任预算进报表包', /'责任预算'/.test(html) && /9 个工作表/.test(html));
+ok('v34 · 月报包按钮 9 表', /导出完整月报包（9 表）/.test(html));
 ok('v34 · 责任预算可打印', /责任预算 · 部门预算 vs 部门实际/.test(html));
 ok('v34 · 迁移到 34', /if \(from < 34\)/.test(html));
 // ---- v35 ----
@@ -334,12 +334,26 @@ ok('v37 · 改预算额自动留痕', /patch\.budgetOrig = oldB37/.test(html) &&
 ok('v37 · __note 不写进记录', /delete patch\.__note/.test(html));
 ok('v37 · 调整记录弹窗', /function openBudgetVersions\(/.test(html) && /function openBudgetHist\(/.test(html));
 ok('v37 · 工具栏入口', /data-act="budgetVersions"/.test(html) && /case 'budgetVersions': openBudgetVersions\(\)/.test(html));
-ok('v37 · 两个月并排比弹窗', /function openOwnerSnapCompare\(/.test(html) && /对比选中的两个月/.test(html));
+ok('v37 · 两份留痕并排比弹窗', /function openOwnerSnapCompare\(/.test(html) && /对比选中的两份/.test(html));
 ok('v37 · 快照多选样式', /\.snap-pick\{/.test(html) && /\.bv-note\{/.test(html));
 ok('v37 · 并排比弹窗加宽', /\.modal\.xwide\{/.test(html) && /size: 'xwide'/.test(html));
 ok('v37 · 并排比表格可撑开滚动', /\.preview-table\.cmp37 table\{/.test(html));
-ok('v37 · 已留痕时也能进历史留痕', /snapList36\.length > 1 \? '<button class="btn sm ghost" data-snap="list">历史留痕<\/button>'/.test(html));
+ok('v37 · 已留痕时也能进历史留痕', /snapList36\.length \? '<button class="btn sm ghost" data-snap="list">历史留痕<\/button>'/.test(html));
 ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\.drill-mat\{/.test(html));
+  // v38
+  ok('v38 · 区间留痕 key 生成', /function snapKeyOf\(from, to\)/.test(html));
+  ok('v38 · 区间判断', /function snapIsRange\(k\)/.test(html));
+  ok('v38 · 留痕 save 认区间', /pr\.range \? ownerBudgetRange\(pr\.from, pr\.to\) : ownerBudget\(pr\.from\)/.test(html));
+  ok('v38 · 清单返回 key 与 range', /key: k, month: pr\.range \? null : k/.test(html));
+  ok('v38 · 视图支持区间', /var ob = pr\.range \? ownerBudgetRange\(pr\.from, pr\.to\) : ownerBudget\(pr\.from\);/.test(html));
+  ok('v38 · 操作人可设置', /function setOperator\(name\)/.test(html) && /db\.settings\.operator/.test(html));
+  ok('v38 · 调整记录记操作人', /by: \(db\.settings && db\.settings\.operator\) \|\| ''/.test(html));
+  ok('v38 · 调整记录有操作人输入', /id="bvOp"/.test(html) && /id="bvOpSave"/.test(html));
+  ok('v38 · 区间留痕文案', /留痕这个区间/.test(html));
+  ok('v38 · 超支预警进报表包', /'超支预警'/.test(html) && /超支预警 · 预算执行偏差/.test(html));
+  ok('v38 · 月报包 9 表', /9 个工作表/.test(html) && /导出完整月报包（9 表）/.test(html));
+  ok('v38 · 迁移块存在', /if \(from < 38\)/.test(html));
+  ok('v38 · 迁移块在 37 之后', html.indexOf('if (from < 37)') < html.indexOf('if (from < 38)'));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

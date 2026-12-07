@@ -59,7 +59,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 37);
+eq('版本号', FB.version, 38);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -762,7 +762,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 37', FB.db.version, 37);
+  eq('迁移后数据版本 = 38', FB.db.version, 38);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1616,7 +1616,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 37', FB.db.version, 37);
+  eq('迁移后版本 = 38', FB.db.version, 38);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1986,7 +1986,7 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   FB.importData(bk);
   ok('老库迁移后有 ownerSnaps', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
   eq('老库迁移后 ownerSnaps 为空', Object.keys(FB.db.ownerSnaps).length, 0);
-  eq('迁移后版本 = 37', FB.db.version, 37);
+  eq('迁移后版本 = 38', FB.db.version, 38);
 
   // 关账自动留痕（独立账套；关账后不能再补单，所以放最后）
   FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 关账留痕' });
@@ -2065,11 +2065,11 @@ group('v37 · 预算调整留痕 + 两个月快照并排比');
   eq('reload 后调整记录还在', FB.budgetVersions('').count, 1);
   eq('reload 后原定仍是 100000', FB.budgetVersions('').list[0].orig, 100000);
 
-  // 迁移：老库（version 36）打开后版本升到 37，数据不受影响
+  // 迁移：老库（version 36）打开后版本升到 38，数据不受影响
   var bk = FB.exportData();
   bk.data.version = 36;
   FB.importData(bk);
-  eq('老库迁移后版本 37', FB.db.version, 37);
+  eq('老库迁移后版本 38', FB.db.version, 38);
   eq('老库迁移后调整记录还在', FB.budgetVersions('').count, 1);
 
   // 撤销：update 类型整体回写 before，调整记录一起退回
@@ -2126,6 +2126,132 @@ group('v37 · 预算调整留痕 + 两个月快照并排比');
   FB.addRecord('budget', { date: '2026-01-20', title: '追加预算', dim: '销售预算', amount: 0, budgetAmt: 10000, actualMode: 'manual', actualAmt: 10000, owner: '市场中心', status: '处理中' });
   var c3 = FB.ownerSnapCompare('2026-01', '2026-02');
   eq('补单后 1 月快照实际仍是 150000', c3.actualA, 150000);
+
+  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+})();
+
+group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
+
+(function () {
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v38 区间' });
+  var moneys = { '2026-01': 80000, '2026-02': 90000, '2026-03': 130000 };
+  var ids = {};
+  Object.keys(moneys).forEach(function (m) {
+    var r = FB.addRecord('budget', {
+      date: m + '-10', title: '销售预算', dim: '销售预算', budgetAmt: 100000,
+      actualMode: 'manual', actualAmt: moneys[m], owner: '华东大区', status: '处理中'
+    });
+    ids[m] = r.id;
+  });
+
+  // 区间实时口径：预算基数 = 月度预算 × 自然月数
+  var rq = FB.ownerBudgetRange('2026-01', '2026-03');
+  eq('区间预算 300000（10 万 × 3 个月）', rq.totalBudget, 300000);
+  eq('区间实际 300000', rq.totalActual, 300000);
+  eq('区间执行率 100%', Math.round(rq.rate * 100), 100);
+
+  // 区间留痕
+  var rs = FB.ownerSnapSave('2026-01~2026-03', { by: 'manual' });
+  eq('区间留痕成功', rs.ok, true);
+  eq('区间留痕 kind=range', rs.kind, 'range');
+  eq('区间留痕部门数 1', rs.count, 1);
+  var sn = FB.ownerSnapGet('2026-01~2026-03');
+  ok('快照带 key', !!sn && sn.key === '2026-01~2026-03');
+  eq('快照 month 为 null（不是单月）', sn.month, null);
+  eq('快照 from 2026-01', sn.from, '2026-01');
+  eq('快照 to 2026-03', sn.to, '2026-03');
+  eq('快照预算 300000', sn.totalBudget, 300000);
+
+  // 清单能区分单月与区间
+  var sl = FB.ownerSnapList();
+  var srow = sl.filter(function (x) { return x.key === '2026-01~2026-03'; })[0];
+  ok('清单里有区间留痕', !!srow);
+  eq('清单项 range=true', srow.range, true);
+  eq('清单项 kind=range', srow.kind, 'range');
+  eq('清单项 month 为 null', srow.month, null);
+
+  // 视图：默认吃快照
+  var v1 = FB.ownerBudgetView('2026-01~2026-03');
+  eq('区间视图 from=snap', v1.from, 'snap');
+  eq('区间视图 range=true', v1.range, true);
+  eq('区间视图 month=null', v1.month, null);
+  eq('区间视图 pFrom', v1.pFrom, '2026-01');
+  eq('区间视图 pTo', v1.pTo, '2026-03');
+  eq('区间视图预算仍是 300000', v1.totalBudget, 300000);
+
+  // 留痕之后改 3 月的实际发生：快照不动，实时变
+  FB.updateRecord('budget', ids['2026-03'], { actualAmt: 180000 });
+  var v2 = FB.ownerBudgetView('2026-01~2026-03');
+  eq('快照口径实际仍是 300000', v2.totalActual, 300000);
+  var v3 = FB.ownerBudgetView('2026-01~2026-03', 'live');
+  eq('实时口径实际变成 350000', v3.totalActual, 350000);
+  eq('实时口径 from=live', v3.from, 'live');
+
+  // 区间 vs 现在的差异
+  var df = FB.ownerSnapDiff('2026-01~2026-03');
+  eq('区间差异 range=true', df.range, true);
+  eq('区间差异 month=null', df.month, null);
+  eq('区间差异 changed=1', df.changed, 1);
+  eq('区间差异 deltaActual=+50000', df.deltaActual, 50000);
+  eq('区间差异行状态=变了', df.rows[0].status, '变了');
+  eq('区间差异快照实际 300000', df.snapActual, 300000);
+  eq('区间差异实时实际 350000', df.liveActual, 350000);
+
+  // 单月留痕后，区间 vs 单月也能并排比
+  FB.ownerSnapSave('2026-02', { by: 'manual' });
+  var cmp = FB.ownerSnapCompare('2026-01~2026-03', '2026-02');
+  eq('区间与单月可以对比', cmp.ok, true);
+  eq('对比 A 是区间 key', cmp.monthA, '2026-01~2026-03');
+  eq('对比 A 实际 300000', cmp.actualA, 300000);
+  eq('对比 B 实际 90000', cmp.actualB, 90000);
+  eq('对比 A 预算 300000', cmp.budgetA, 300000);
+  eq('对比 B 预算 100000', cmp.budgetB, 100000);
+
+  // 两份区间对比
+  FB.ownerSnapSave('2026-01~2026-02', { by: 'manual' });
+  var cmp2 = FB.ownerSnapCompare('2026-01~2026-02', '2026-01~2026-03');
+  eq('两份区间对比 ok', cmp2.ok, true);
+  eq('两份区间对比 A 预算 200000', cmp2.budgetA, 200000);
+  eq('两份区间对比 B 预算 300000', cmp2.budgetB, 300000);
+  eq('两份区间对比 A 实际 170000', cmp2.actualA, 170000);
+
+  // 空区间留痕不落库
+  var rs2 = FB.ownerSnapSave('2025-01~2025-03', { by: 'manual' });
+  eq('空区间留痕 ok=false', rs2.ok, false);
+  eq('空区间原因 empty', rs2.reason, 'empty');
+
+  // 操作人
+  eq('操作人初始为空', FB.operatorName(), '');
+  eq('设置操作人会 trim', FB.setOperator('  张三  '), '张三');
+  eq('操作人已保存', FB.operatorName(), '张三');
+  eq('操作人截断到 20 字', FB.setOperator('一二三四五六七八九十一二三四五六七八九十一二三').length, 20);
+  FB.setOperator('张三');
+
+  FB.updateRecord('budget', ids['2026-01'], { budgetAmt: 120000 });
+  var bv = FB.budgetVersions('2026-01').list[0];
+  eq('调整记录带操作人', bv.by, '张三');
+  eq('调整记录 hist 最后一条也带 by', bv.hist[bv.hist.length - 1].by, '张三');
+  eq('调整记录 byList', JSON.stringify(bv.byList), JSON.stringify(['张三']));
+  eq('原定仍是 100000', bv.orig, 100000);
+  eq('现在 120000', bv.current, 120000);
+  FB.setOperator('');
+  eq('清空操作人', FB.operatorName(), '');
+
+  // reload 之后区间快照还在
+  FB.reload();
+  ok('reload 后区间快照仍在', !!FB.ownerSnapGet('2026-01~2026-03'));
+  eq('reload 后区间快照预算 300000', FB.ownerSnapGet('2026-01~2026-03').totalBudget, 300000);
+
+  // 迁移：老库（version 37）打开后版本升到 38
+  var raw = JSON.parse(JSON.stringify(FB.exportData().data));
+  raw.version = 37;
+  delete raw.ownerSnaps;
+  try {
+    localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw }));
+  } catch (e) { }
+  FB.reload();
+  eq('老库迁移后版本 38', FB.db.version, 38);
+  ok('迁移补了 ownerSnaps 对象', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
 
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
 })();

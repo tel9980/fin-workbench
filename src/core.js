@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 37;                  // v37：预算调整留痕（原定 → 调整后 → 实际）+ 两个月快照并排比
+  var VERSION = 38;                  // v38：季度/年度累计也能留痕 + 预算调整记操作人 + 超支预警进月报包
 
   /* ---------- 工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1790,6 +1790,10 @@ window.FB = (function () {
       // 老记录不带这两个字段——只有真的改了预算额才会开始记，不伪造历史
       d.version = 37;
     }
+    if (from < 38) {
+      /* v38：区间留痕（key 形如 2026-07~2026-09，与单月共用 db.ownerSnaps）+ 预算调整记操作人。老库无损 */
+      d.version = 38;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -3143,7 +3147,8 @@ window.FB = (function () {
             if (arr[i].budgetOrig == null) patch.budgetOrig = oldB37;
             var hist37 = (Array.isArray(arr[i].budgetHist) ? arr[i].budgetHist : []).slice();
             hist37.push({ at: new Date().toISOString(), from: oldB37, to: newB37,
-              note: note37 ? String(note37).slice(0, 200) : '' });
+              note: note37 ? String(note37).slice(0, 200) : '',
+              by: (db.settings && db.settings.operator) || '' });
             patch.budgetHist = hist37;
           }
         }
@@ -6012,14 +6017,37 @@ window.FB = (function () {
      之前 ownerBudget(month) 是纯实时计算：事后往 7 月补一张成本单，7 月的「执行率 82%」会立刻变成 85%，
      月报上印过的数字和现在看到的对不上。留痕 = 在某个时点把该月结果固化成快照，
      之后看历史就按当时的数看，实时重算仍可对比，差多少一眼可见。 */
-  function ownerSnapSave(month, opt) {
+  // v38：留痕的 key 既可以是单月（2026-08），也可以是区间（2026-07~2026-09）
+  function snapKeyOf(from, to) { return from === to ? from : (from + '~' + to); }
+  function snapIsRange(k) { return String(k || '').indexOf('~') >= 0; }
+  function snapParts(k) {
+    var t = String(k || '');
+    if (t.indexOf('~') < 0) return { from: t, to: t, range: false };
+    var q = t.split('~');
+    return { from: q[0], to: q[1], range: true };
+  }
+  function operatorName() { return (db.settings && db.settings.operator) || ''; }
+  function setOperator(name) {
+    if (!db.settings) db.settings = {};
+    db.settings.operator = String(name == null ? '' : name).trim().slice(0, 20);
+    save(true);
+    return db.settings.operator;
+  }
+
+  function ownerSnapSave(key, opt) {
     opt = opt || {};
     if (!db.ownerSnaps) db.ownerSnaps = {};
-    var ob = ownerBudget(month);
-    if (!ob.count) return { ok: false, reason: 'empty', month: month };
-    var existed = !!db.ownerSnaps[month];
+    var kk = String(key || '');
+    var pr = snapParts(kk);
+    if (!pr.from) return { ok: false, reason: 'empty', key: kk };
+    var ob = pr.range ? ownerBudgetRange(pr.from, pr.to) : ownerBudget(pr.from);
+    if (!ob.count) return { ok: false, reason: 'empty', key: kk };
+    var existed = !!db.ownerSnaps[kk];
     var snap = {
-      month: month, at: new Date().toISOString(), by: opt.by || 'manual',
+      key: kk, kind: pr.range ? 'range' : 'month',
+      month: pr.range ? null : pr.from,
+      from: pr.range ? pr.from : null, to: pr.range ? pr.to : null,
+      at: new Date().toISOString(), by: opt.by || 'manual', operator: operatorName(),
       list: ob.list.map(function (x) {
         return {
           name: x.name, budget: x.budget, actual: x.actual, cost: x.cost, expense: x.expense,
@@ -6030,10 +6058,10 @@ window.FB = (function () {
       totalExpense: ob.totalExpense, rate: ob.rate, noBudget: ob.noBudget,
       overCount: ob.overCount, count: ob.count
     };
-    db.ownerSnaps[month] = snap;
-    logAudit('ownerSnap', null, null, { month: month, mode: existed ? 'overwrite' : 'new', count: ob.count });
+    db.ownerSnaps[kk] = snap;
+    logAudit('ownerSnap', null, null, { key: kk, mode: existed ? 'overwrite' : 'new', count: ob.count });
     save(true);
-    return { ok: true, month: month, count: ob.count, at: snap.at, existed: existed, snap: snap };
+    return { ok: true, key: kk, kind: snap.kind, count: ob.count, at: snap.at, existed: existed, snap: snap };
   }
   function ownerSnapGet(month) { return (db.ownerSnaps && db.ownerSnaps[month]) || null; }
   function ownerSnapDel(month) {
@@ -6045,39 +6073,55 @@ window.FB = (function () {
   }
   function ownerSnapList() {
     var o = db.ownerSnaps || {};
-    return Object.keys(o).sort().reverse().map(function (m) {
-      var sn = o[m];
+    return Object.keys(o).map(function (k) {
+      var sn = o[k] || {};
+      var pr = snapParts(k);
       return {
-        month: m, at: sn.at, by: sn.by, count: sn.count, rate: sn.rate,
+        key: k, month: pr.range ? null : k, kind: pr.range ? 'range' : 'month',
+        from: pr.from, to: pr.to, range: pr.range,
+        at: sn.at, by: sn.by, operator: sn.operator || '',
+        count: sn.count, rate: sn.rate,
         totalBudget: sn.totalBudget, totalActual: sn.totalActual,
         overCount: sn.overCount, noBudget: sn.noBudget
       };
+    }).sort(function (x, y) {
+      // 最近留痕的排前面；同一时刻按 key 倒序，保证顺序稳定
+      if (x.at !== y.at) return String(y.at || '') > String(x.at || '') ? 1 : -1;
+      return x.key < y.key ? 1 : -1;
     });
   }
   // 看某月：有快照就按快照（历史口径），mode='live' 强制实时
-  function ownerBudgetView(month, mode) {
+  function ownerBudgetView(key, mode) {
     var mode2 = mode || 'auto';
-    var snap = ownerSnapGet(month);
+    var kk = String(key || '');
+    var pr = snapParts(kk);
+    var snap = ownerSnapGet(kk);
     if (mode2 !== 'live' && snap) {
       return {
-        month: month, list: snap.list, count: snap.count,
+        key: kk, month: pr.range ? null : kk, pFrom: pr.from, pTo: pr.to, range: pr.range,
+        list: snap.list, count: snap.count,
         totalBudget: snap.totalBudget, totalActual: snap.totalActual,
         totalCost: snap.totalCost, totalExpense: snap.totalExpense,
         rate: snap.rate, noBudget: snap.noBudget, overCount: snap.overCount,
-        from: 'snap', snapAt: snap.at, snapBy: snap.by
+        from: 'snap', snapAt: snap.at, snapBy: snap.by, snapOperator: snap.operator || ''
       };
     }
-    var ob = ownerBudget(month);
+    var ob = pr.range ? ownerBudgetRange(pr.from, pr.to) : ownerBudget(pr.from);
+    ob.key = kk;
+    ob.month = pr.range ? null : kk;
+    ob.pFrom = pr.from; ob.pTo = pr.to; ob.range = pr.range;
     ob.from = 'live';
     ob.snapAt = snap ? snap.at : null;
     ob.snapBy = null;
+    ob.snapOperator = snap ? (snap.operator || '') : '';
     return ob;
   }
   // 快照 vs 现在重算：留痕之后又动了账，到底差在哪几个部门
-  function ownerSnapDiff(month) {
-    var snap = ownerSnapGet(month);
+  function ownerSnapDiff(key) {
+    var snap = ownerSnapGet(key);
     if (!snap) return null;
-    var live = ownerBudget(month);
+    var pr = snapParts(key);
+    var live = pr.range ? ownerBudgetRange(pr.from, pr.to) : ownerBudget(pr.from);
     var smap = {}, lmap = {}, order = [];
     (snap.list || []).forEach(function (x) { smap[x.name] = x; if (order.indexOf(x.name) < 0) order.push(x.name); });
     (live.list || []).forEach(function (x) { lmap[x.name] = x; if (order.indexOf(x.name) < 0) order.push(x.name); });
@@ -6098,7 +6142,8 @@ window.FB = (function () {
       };
     }).filter(function (r) { return r.status !== '没变'; });
     return {
-      month: month, snapAt: snap.at, rows: rows, changed: rows.length,
+      key: key, month: pr.range ? null : key, range: pr.range, pFrom: pr.from, pTo: pr.to,
+      snapAt: snap.at, rows: rows, changed: rows.length,
       snapRate: snap.rate, liveRate: live.rate,
       snapActual: snap.totalActual, liveActual: live.totalActual,
       deltaActual: r2(live.totalActual - snap.totalActual),
@@ -6193,6 +6238,8 @@ window.FB = (function () {
         rateOrig: orig ? act.value / orig : null,
         rateCur: cur ? act.value / cur : null,
         lastAt: last.at || '', note: last.note || '',
+        // v38：谁改的（单机应用没有登录态，取设置里的「操作人」，没填就是空）
+        by: last.by || '', byList: hist.map(function (h) { return h.by || ''; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; }),
         hist: hist
       });
     });
@@ -7685,6 +7732,7 @@ window.FB = (function () {
     cashFlowRange: cashFlowRange, structureRange: structureRange,
     budgetAlertRange: budgetAlertRange, ownerBudget: ownerBudget, ownerBudgetRange: ownerBudgetRange, ownerBudgetTrend: ownerBudgetTrend,
     ownerSnapSave: ownerSnapSave, ownerSnapGet: ownerSnapGet, ownerSnapDel: ownerSnapDel, ownerSnapList: ownerSnapList,
+    operatorName: operatorName, setOperator: setOperator, snapKeyOf: snapKeyOf, snapIsRange: snapIsRange,
     budgetVersions: budgetVersions, budgetVersionNote: budgetVersionNote, ownerSnapCompare: ownerSnapCompare,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,

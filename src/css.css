@@ -2018,3 +2018,9 @@ table.drill-month tbody tr.on td{background:rgba(15,107,79,.10);font-weight:600}
 table.rpt.drill-tbl td.col-check,table.rpt.drill-tbl th.col-check{width:34px;text-align:center;padding-left:6px;padding-right:6px}
 table.rpt.drill-tbl td.col-check input{width:14px;height:14px;cursor:pointer}
 @media (max-width:760px){.snap-pick .btn{width:100%}.bv-note{min-width:120px}}
+
+/* v38：预算调整记录 11 列，窄屏让它横向滚动，别把「操作人 / 最近一次」裁掉 */
+.preview-table.bv-wrap { overflow-x: auto; }
+.preview-table.bv-wrap table.bv-tbl { min-width: 900px; }
+table.rpt.bv-tbl td, table.rpt.bv-tbl th { font-size: 12px; padding: 6px 6px; white-space: normal; }
+table.rpt.bv-tbl td:nth-child(11) { max-width: none; }

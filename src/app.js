@@ -3542,7 +3542,44 @@
       Math.round((obp.totalActual - obp.totalBudget) * 100) / 100,
       Math.round(obp.totalCost * 100) / 100, Math.round(obp.totalExpense * 100) / 100, '']);
     obRows.push([], ['说明：预算口径实际跟着各预算项的取数方式（销售→营业收入 / 管理→管理费用 / 资本→新增固定资产）；部门成本与部门费用按业务对象归集，两列合计天然不相等。']);
-    return { inc: inc, bal: bal, cas: cas, cost: cost, budget: obRows, p: p, is: is, bs: bs, cf: cf, cost3: cst3, costM: cstM, costP: cstP, ob: obp };
+    // v38：超支预警 —— 月报包的第一眼就该看到「哪里超了」，而不是自己翻责任预算表找
+    var alr = (p.from === p.to) ? FB.budgetAlert(p.to) : FB.budgetAlertRange(p.from, p.to);
+    var alertRows = [['超支预警 · ' + p.label, '单位：元'], []];
+    alertRows.push(['一、整体']);
+    alertRows.push(['预算项', '超支项', '整体执行率', '预算合计', '实际发生合计']);
+    alertRows.push([alr.count, alr.overCount, alr.rate == null ? '—' : Math.round(alr.rate * 1000) / 10 + '%',
+      Math.round((alr.totalBudget || 0) * 100) / 100, Math.round((alr.totalActual || 0) * 100) / 100]);
+    var srcTxt = function (x) { return x.actualSource === 'auto' ? '自动取数' : (x.auto ? '自动取数' : '手填'); };
+    alertRows.push([]);
+    alertRows.push(['二、超支的预算项（按执行率倒序）']);
+    alertRows.push(['责任部门', '预算科目', '预算', '实际发生', '执行率', '超出金额', '取数方式']);
+    if (alr.over.length) {
+      alr.over.forEach(function (x) {
+        alertRows.push([x.owner || '未指定部门', x.title || x.dim || '', Math.round((x.budget || 0) * 100) / 100,
+          Math.round((x.actual || 0) * 100) / 100, Math.round((x.rate || 0) * 1000) / 10 + '%',
+          Math.round(((x.actual || 0) - (x.budget || 0)) * 100) / 100, srcTxt(x)]);
+      });
+    } else {
+      alertRows.push(['（这个期间没有超支的预算项）']);
+    }
+    var near = alr.list.filter(function (x) { return !x.over && x.rate != null && x.rate >= 0.9; });
+    alertRows.push([]);
+    alertRows.push(['三、接近超支（执行率 90% 以上、还没超）']);
+    alertRows.push(['责任部门', '预算科目', '预算', '实际发生', '执行率', '还剩多少', '取数方式']);
+    if (near.length) {
+      near.forEach(function (x) {
+        alertRows.push([x.owner || '未指定部门', x.title || x.dim || '', Math.round((x.budget || 0) * 100) / 100,
+          Math.round((x.actual || 0) * 100) / 100, Math.round((x.rate || 0) * 1000) / 10 + '%',
+          Math.round(((x.budget || 0) - (x.actual || 0)) * 100) / 100, srcTxt(x)]);
+      });
+    } else {
+      alertRows.push(['（没有执行率 90% 以上但还没超的预算项）']);
+    }
+    alertRows.push([]);
+    alertRows.push(['说明：取数方式「自动取数」= 跟着业务模块自动算（销售/收入→营业收入、管理/行政→管理费用、研发/技术→研发费用、销售费用→销售费用、资本/投资/设备→当月新增固定资产原值、标准成本/成本→当月归集成本）；「手填」= 记录里手工填的实际发生额。']);
+    alertRows.push(['执行率超过 100% 记为超支；季度/年度的预算基数 = 月度预算 × 期间自然月数。']);
+    return { inc: inc, bal: bal, cas: cas, cost: cost, budget: obRows, alert: alertRows, alertData: alr,
+      p: p, is: is, bs: bs, cf: cf, cost3: cst3, costM: cstM, costP: cstP, ob: obp };
   }
   function exportReports(periodKey) {
     try {
@@ -3612,8 +3649,11 @@
       // 8 责任预算（v34 新增：部门预算 vs 部门实际）
       XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.budget), '责任预算');
 
+      // 9 超支预警（v38 新增：月报包第一眼看到哪里超了）
+      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.alert), '超支预警');
+
       XL().writeFile(wb, '月度报表包_' + rptFileTag(p) + '.xlsx');
-      toast('已导出完整月报包（8 个工作表：三张表 + 明细 + 勾稽 + 折旧 + 成本差异 + 责任预算）');
+      toast('已导出完整月报包（9 个工作表：三张表 + 明细 + 勾稽 + 折旧 + 成本差异 + 责任预算 + 超支预警）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
 
@@ -3654,6 +3694,29 @@
     slice('利润表', is.rows, function (off, take) {
       return tblHTML(is.rows.slice(off, off + take));
     });
+    // v38：超支预警（月报第一页就该看到哪里超了）
+    var alr2 = a.alertData;
+    if (alr2 && alr2.list && alr2.list.length) {
+      var alRows = [{ _cols: ['责任部门', '预算科目', '预算', '实际发生', '执行率', '超出金额'] }].concat(alr2.over.map(function (x) {
+        return { _cols: [x.owner || '未指定部门', x.title || x.dim || '', moneyFmt(x.budget || 0), moneyFmt(x.actual || 0),
+          U.num((x.rate || 0) * 100, 1) + '%', '+' + moneyFmt((x.actual || 0) - (x.budget || 0))] };
+      }));
+      if (!alr2.over.length) alRows.push({ _cols: ['（这个期间没有超支的预算项）', '', '', '', '', ''] });
+      var near2 = alr2.list.filter(function (x) { return !x.over && x.rate != null && x.rate >= 0.9; });
+      if (near2.length) {
+        alRows.push({ _cols: ['接近超支（90% 以上）', '', '', '', '', ''] });
+        near2.forEach(function (x) {
+          alRows.push({ _cols: [x.owner || '未指定部门', x.title || x.dim || '', moneyFmt(x.budget || 0), moneyFmt(x.actual || 0),
+            U.num((x.rate || 0) * 100, 1) + '%', '还剩 ' + moneyFmt((x.budget || 0) - (x.actual || 0))] });
+        });
+      }
+      alRows.push({ _total: 1, _cols: ['合计', alr2.count + ' 个预算项 · 超支 ' + alr2.overCount + ' 个',
+        moneyFmt(alr2.totalBudget || 0), moneyFmt(alr2.totalActual || 0),
+        alr2.rate == null ? '—' : U.num(alr2.rate * 100, 1) + '%', ''] });
+      slice('超支预警 · 预算执行偏差', alRows, function (off, take) {
+        return tblHTML(alRows.slice(off, off + take));
+      });
+    }
     var bsRight = bs.liabs.concat(bs.equity);
     // 左右两栏行数不一样（左 6 行、右 10 行很常见），切片必须按「较长那栏」走，
     // 否则短栏会把长栏尾巴截掉 —— 之前就漏过「未分配利润 / 平衡差额」。
@@ -3753,7 +3816,7 @@
       '<button class="seg-btn" data-r="ytd">本年累计</button>' +
       '<button class="seg-btn" data-r="last">上年同期</button>' +
       '</div>' +
-      '<div class="rpt-tools"><button class="btn primary sm" id="rptPack">导出完整月报包（8 表）</button>' +
+      '<div class="rpt-tools"><button class="btn primary sm" id="rptPack">导出完整月报包（9 表）</button>' +
       '<button class="btn ghost sm" id="rptExport">只导三张表</button>' +
       '<button class="btn ghost sm" id="rptPrint">打印 / 存 PDF</button></div>' +
       '<div id="rptPane"></div>';
@@ -3841,30 +3904,31 @@
         }
         var pb = rptPeriod(range);
         var isM36 = (pb.from === pb.to);
-        var snap36 = isM36 ? FB.ownerSnapGet(pb.to) : null;
+        // v38：留痕的 key 既可以是单月（2026-08），也可以是区间（2026-07~2026-09）
+        var key36 = isM36 ? pb.to : (pb.from + '~' + pb.to);
+        var periodTxt36 = isM36 ? U.mLabel(pb.to) : (U.mLabel(pb.from) + ' → ' + U.mLabel(pb.to));
+        var snap36 = FB.ownerSnapGet(key36);
         var snapList36 = FB.ownerSnapList();
-        var ob = isM36 ? FB.ownerBudgetView(pb.to) : FB.ownerBudgetRange(pb.from, pb.to);
+        var ob = FB.ownerBudgetView(key36);
         var pctTxt = function (v) { return v == null ? '—' : U.num(v * 100, 1) + '%'; };
         // v36：留痕口径条 —— 现在看的是「当时的数」还是「现在的数」，必须一句话说清
         var snapBar;
-        if (!isM36) {
-          snapBar = '<div class="snap-bar"><span class="snap-dot off"></span><b>区间合计按当前数据实时计算</b>' +
-            '<span class="snap-meta">留痕按单月保存；要看某个月当时的数，把期间切到那个月' +
-            (snapList36.length ? '（已有 ' + snapList36.length + ' 个月留痕）' : '，目前一个月都没留痕') + '</span>' +
-            (snapList36.length ? '<span class="snap-act"><button class="btn sm ghost" data-snap="list">历史留痕</button></span>' : '') + '</div>';
-        } else if (snap36) {
+        if (snap36) {
           var atTxt = String(snap36.at || '').slice(0, 16).replace('T', ' ');
-          snapBar = '<div class="snap-bar on"><span class="snap-dot"></span><b>这个月看的是留痕快照</b>' +
-            '<span class="snap-meta">' + esc(atTxt) + (snap36.by === 'close' ? ' · 关账自动留痕' : ' · 手动留痕') +
+          snapBar = '<div class="snap-bar on"><span class="snap-dot"></span><b>' + (isM36 ? '这个月' : '这个区间') + '看的是留痕快照</b>' +
+            '<span class="snap-meta">' + esc(periodTxt36) + ' · ' + esc(atTxt) + (snap36.by === 'close' ? ' · 关账自动留痕' : ' · 手动留痕') +
+            (snap36.operator ? ' · ' + esc(snap36.operator) : '') +
             ' · ' + snap36.count + ' 个部门 · 事后补单不会改这张表</span>' +
-            '<span class="snap-act">' + (snapList36.length > 1 ? '<button class="btn sm ghost" data-snap="list">历史留痕</button>' : '') +
+            '<span class="snap-act">' + (snapList36.length ? '<button class="btn sm ghost" data-snap="list">历史留痕</button>' : '') +
             '<button class="btn sm ghost" data-snap="diff">对比当前数据</button>' +
             '<button class="btn sm ghost" data-snap="save">用当前数据重新留痕</button>' +
             '<button class="btn sm ghost" data-snap="del">取消留痕</button></span></div>';
         } else {
-          snapBar = '<div class="snap-bar"><span class="snap-dot off"></span><b>这个月按当前数据实时计算</b>' +
-            '<span class="snap-meta">事后补单、改数都会改变这个月的数字，月报印过的数会对不上</span>' +
-            '<span class="snap-act"><button class="btn sm primary" data-snap="save">留痕这个月</button>' +
+          snapBar = '<div class="snap-bar"><span class="snap-dot off"></span><b>' + (isM36 ? '这个月' : '这个区间') + '按当前数据实时计算</b>' +
+            '<span class="snap-meta">' + esc(periodTxt36) + ' · ' +
+            (isM36 ? '事后补单、改数都会改变这个月的数字，月报印过的数会对不上'
+                   : '区间内任一笔单据变化都会改掉这个累计数；月报上的累计数建议留痕固化') + '</span>' +
+            '<span class="snap-act"><button class="btn sm primary" data-snap="save">留痕' + (isM36 ? '这个月' : '这个区间') + '</button>' +
             (snapList36.length ? '<button class="btn sm ghost" data-snap="list">历史留痕</button>' : '') + '</span></div>';
         }
         // v35：部门趋势（近 6 个月，固定以当前账期为终点，不随区间按钮变）
@@ -3924,17 +3988,17 @@
             e2.stopPropagation();
             var act2 = b2.getAttribute('data-snap');
             if (act2 === 'save') {
-              if (snap36 && !window.confirm('这个月已经留过痕了（' + String(snap36.at || '').slice(0, 16).replace('T', ' ') + '）。用当前数据覆盖它？覆盖后「当时的数」就找不回来了。')) return;
-              var res36 = FB.ownerSnapSave(pb.to, { by: 'manual' });
-              if (!res36.ok) { toast('这个月还没有预算或部门数据，留痕没有意义', 'warn'); return; }
-              toast((res36.existed ? '已用当前数据覆盖留痕' : '已留痕') + ' · ' + U.mLabel(pb.to) + ' · ' + res36.count + ' 个部门', 'ok');
+              if (snap36 && !window.confirm(periodTxt36 + ' 已经留过痕了（' + String(snap36.at || '').slice(0, 16).replace('T', ' ') + '）。用当前数据覆盖它？覆盖后「当时的数」就找不回来了。')) return;
+              var res36 = FB.ownerSnapSave(key36, { by: 'manual' });
+              if (!res36.ok) { toast((isM36 ? '这个月' : '这个区间') + '还没有预算或部门数据，留痕没有意义', 'warn'); return; }
+              toast((res36.existed ? '已用当前数据覆盖留痕' : '已留痕') + ' · ' + periodTxt36 + ' · ' + res36.count + ' 个部门', 'ok');
               repaint36();
             } else if (act2 === 'diff') {
-              openOwnerSnapDiff(pb.to);
+              openOwnerSnapDiff(key36);
             } else if (act2 === 'del') {
-              if (!window.confirm('取消 ' + U.mLabel(pb.to) + ' 的留痕？取消后这个月会回到「按当前数据实时计算」，之后补单就会改掉它。')) return;
-              FB.ownerSnapDel(pb.to);
-              toast('已取消 ' + U.mLabel(pb.to) + ' 的留痕', 'warn');
+              if (!window.confirm('取消 ' + periodTxt36 + ' 的留痕？取消后回到「按当前数据实时计算」，之后补单就会改掉它。')) return;
+              FB.ownerSnapDel(key36);
+              toast('已取消 ' + periodTxt36 + ' 的留痕', 'warn');
               repaint36();
             } else if (act2 === 'list') {
               openOwnerSnapList();
@@ -5844,47 +5908,57 @@
         '<td class="num">' + moneyFmt(x.actual) + '</td>' +
         '<td class="num">' + pct(x.rateOrig) + '</td>' +
         '<td class="num ' + (x.rateCur != null && x.rateCur > 1.0001 ? 'neg' : '') + '">' + pct(x.rateCur) + arrow + '</td>' +
+        '<td class="dim">' + esc(x.by || '—') + '</td>' +
         '<td class="dim">' + esc(String(x.lastAt || '').slice(0, 10)) + (x.note ? ' · ' + esc(x.note) : '') + '</td></tr>';
-    }).join('') : '<tr><td colspan="10" class="dim">还没有预算被调整过。改预算金额（编辑预算记录 → 预算金额）就会自动记一条，不用手工登记。</td></tr>';
+    }).join('') : '<tr><td colspan="11" class="dim">还没有预算被调整过。改预算金额（编辑预算记录 → 预算金额）就会自动记一条，不用手工登记。</td></tr>';
     var mask2 = modal({
       eyebrow: '预算调整留痕',
       title: '预算被改过几次，改成了多少',
       sub: (month ? U.mLabel(month) : '全部账期') + ' · 原定 → 调整后 → 实际 · 单位：元',
-      size: 'wide',
-      body: '<div class="rpt-cash rpt-cash-3">' +
+      size: 'xwide',
+      body: '<div class="snap-pick"><span class="snap-pick-t">操作人（改了预算会记下是谁改的，多人共用一台机器时有用）</span>' +
+        '<input class="inp" id="bvOp" value="' + esc(FB.operatorName()) + '" placeholder="比如 张三 / 财务部" maxlength="20" style="flex:0 0 200px">' +
+        '<button class="btn sm ghost" id="bvOpSave">保存操作人</button></div>' +
+        '<div class="rpt-cash rpt-cash-3">' +
         '<div><span>调整过的预算项</span><b>' + v.count + ' 个</b></div>' +
         '<div><span>累计调整（上调 ' + sgn(v.up) + ' / 下调 ' + sgn(v.down) + '）</span><b class="' + (v.net > 0 ? 'neg' : (v.net < 0 ? 'ok' : 'dim')) + '">' + sgn(v.net) + '</b></div>' +
         '<div><span>按原定超支 / 按调整后超支</span><b>' + v.overOrig + ' 个 / ' + v.overCur + ' 个</b></div></div>' +
-        '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>责任部门 · 科目</th><th>账期</th>' +
+        '<div class="preview-table bv-wrap"><table class="rpt drill-tbl bv-tbl"><thead><tr><th>责任部门 · 科目</th><th>账期</th>' +
         '<th class="num">原定预算</th><th class="num">现在预算</th><th class="num">调整</th><th class="num">次数</th>' +
-        '<th class="num">实际发生</th><th class="num">相对原定</th><th class="num">相对调整后</th><th>最近一次</th></tr></thead>' +
+        '<th class="num">实际发生</th><th class="num">相对原定</th><th class="num">相对调整后</th><th>操作人</th><th>最近一次</th></tr></thead>' +
         '<tbody>' + body + '</tbody>' +
         '<tfoot><tr class="rpt-total"><td>合计</td><td>' + v.count + ' 项</td>' +
         '<td class="num">' + moneyFmt(v.totalOrig) + '</td><td class="num">' + moneyFmt(v.totalCur) + '</td>' +
         '<td class="num">' + sgn(v.net) + '</td><td class="num">—</td><td class="num">—</td>' +
-        '<td class="num">—</td><td class="num">—</td><td></td></tr></tfoot></table></div>' +
+        '<td class="num">—</td><td class="num">—</td><td></td><td></td></tr></tfoot></table></div>' +
         '<div class="rpt-note">' +
         '这张表回答的是：<b>是我们超支了，还是预算被砍过</b>。' +
         '<br>「相对原定」是拿最初下达的预算算执行率，「相对调整后」是拿现在的预算算——<b>两个数差很多的时候，别急着说超支</b>，先看中间那条调整。' +
         '<br>调整记录是<b>自动</b>的：改预算记录的「预算金额」时系统自己记一条，撤销（Ctrl+Z）会把这条记录一起退回去。原因可以事后补——点某一行，在明细里填。' +
+        '<br><b>操作人</b>是单机应用的折中：没有登录体系，就在上面填一个名字，之后每次改预算都记到这条记录上（老记录留空是正常的）。' +
         '</div>',
       footer: '<button class="btn ghost" id="bvExport">导出调整记录</button><button class="btn ghost" data-close>关闭</button>'
     });
     Array.prototype.forEach.call(mask2.querySelectorAll('tr[data-bv]'), function (tr) {
       tr.addEventListener('click', function () { openBudgetHist(tr.getAttribute('data-bv')); });
     });
+    var opInp = mask2.querySelector('#bvOp'), opBtn = mask2.querySelector('#bvOpSave');
+    if (opBtn) opBtn.addEventListener('click', function () {
+      var nv = FB.setOperator(opInp ? opInp.value : '');
+      toast(nv ? '操作人已设为「' + nv + '」，之后改预算会记到这条记录上' : '已清空操作人（之后改预算不记名字）', 'ok');
+    });
     var bx = mask2.querySelector('#bvExport');
     if (bx) bx.addEventListener('click', function () {
-      var aoa = [['责任部门', '预算科目', '账期', '原定预算', '现在预算', '调整额', '调整次数', '实际发生', '相对原定%', '相对调整后%', '最近调整', '原因']];
+      var aoa = [['责任部门', '预算科目', '账期', '原定预算', '现在预算', '调整额', '调整次数', '实际发生', '相对原定%', '相对调整后%', '操作人', '最近调整', '原因']];
       v.list.forEach(function (x) {
         aoa.push([x.owner || '未指定部门', x.title, x.month, x.orig, x.current, x.delta, x.count, x.actual,
           x.rateOrig == null ? '' : Math.round(x.rateOrig * 1000) / 10,
           x.rateCur == null ? '' : Math.round(x.rateCur * 1000) / 10,
-          String(x.lastAt || '').slice(0, 16).replace('T', ' '), x.note || '']);
+          x.by || '', String(x.lastAt || '').slice(0, 16).replace('T', ' '), x.note || '']);
       });
       aoa.push([]);
-      aoa.push(['合计', '', '', v.totalOrig, v.totalCur, v.net, '', '', '', '', '', '']);
-      saveSheets('预算调整记录_' + (month || '全部') + '.xlsx', [{ name: '调整记录', aoa: aoa, cols: [{ wch: 18 }, { wch: 16 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 18 }, { wch: 24 }] }]);
+      aoa.push(['合计', '', '', v.totalOrig, v.totalCur, v.net, '', '', '', '', '', '', '']);
+      saveSheets('预算调整记录_' + (month || '全部') + '.xlsx', [{ name: '调整记录', aoa: aoa, cols: [{ wch: 18 }, { wch: 16 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 18 }, { wch: 24 }] }]);
     });
   }
   // 某条预算的调整明细（可补原因）
@@ -5896,6 +5970,7 @@
       var d37 = (+h.to || 0) - (+h.from || 0);
       var lastOne = (i === x.hist.length - 1);
       return '<tr><td>' + esc(String(h.at || '').slice(0, 16).replace('T', ' ')) + '</td>' +
+        '<td>' + esc(h.by || '—') + '</td>' +
         '<td class="num">' + moneyFmt(+h.from || 0) + '</td>' +
         '<td class="num strong">' + moneyFmt(+h.to || 0) + '</td>' +
         '<td class="num ' + (d37 > 0 ? 'neg' : (d37 < 0 ? 'ok' : 'dim')) + '">' + ((d37 > 0 ? '+' : '') + moneyFmt(d37)) + '</td>' +
@@ -5908,7 +5983,7 @@
       title: (x.owner || '未指定部门') + ' · ' + x.title,
       sub: U.mLabel(x.month) + ' · 原定 ' + moneyFmt(x.orig) + ' → 现在 ' + moneyFmt(x.current) + ' · 实际发生 ' + moneyFmt(x.actual),
       size: 'wide',
-      body: '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>调整时间</th>' +
+      body: '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>调整时间</th><th>操作人</th>' +
         '<th class="num">原预算</th><th class="num">改成</th><th class="num">变动</th><th>原因</th></tr></thead>' +
         '<tbody>' + body + '</tbody></table></div>' +
         '<div class="rpt-note">只有最近一次的原因可以在这里补填（改完失焦即保存）。更早的记录留空是正常的——系统只保证数字有痕迹。' +
@@ -5925,7 +6000,7 @@
 
   function openOwnerSnapDiff(month) {
     var d = FB.ownerSnapDiff(month);
-    if (!d) { toast('这个月还没有留痕，没法对比', 'warn'); return; }
+    if (!d) { toast('这个期间还没有留痕，没法对比', 'warn'); return; }
     var pct = function (v) { return v == null ? '—' : U.num(v * 100, 1) + '%'; };
     var sgn = function (v) { return v == null ? '—' : (v > 0 ? '+' : '') + moneyFmt(v); };
     var stCls = { '变了': 'warn', '新增': 'ok', '已消失': 'neg', '没变': 'dim' };
@@ -5942,7 +6017,7 @@
     var mask2 = modal({
       eyebrow: '留痕对比',
       title: '留痕时的数 · 现在的数',
-      sub: U.mLabel(month) + ' · 留痕于 ' + String(d.snapAt || '').slice(0, 16).replace('T', ' ') + ' · 单位：元',
+      sub: snapLabel(month) + ' · 留痕于 ' + String(d.snapAt || '').slice(0, 16).replace('T', ' ') + ' · 单位：元',
       size: 'wide',
       body: '<div class="rpt-cash rpt-cash-3">' +
         '<div><span>留痕时执行率</span><b>' + pct(d.snapRate) + '</b></div>' +
@@ -5964,6 +6039,20 @@
     });
   }
 
+  // v38：留痕的 key 可能是单月（2026-08）也可能是区间（2026-07~2026-09）
+  function snapLabel(key) {
+    var t = String(key || '');
+    if (t.indexOf('~') < 0) return U.mLabel(t);
+    var q = t.split('~');
+    return U.mLabel(q[0]) + ' → ' + U.mLabel(q[1]);
+  }
+  function snapShort(key) {
+    var t = String(key || '');
+    if (t.indexOf('~') < 0) return U.mLabel(t).replace(/^\d{4}年/, '');
+    var q = t.split('~');
+    return U.mLabel(q[0]).replace(/^\d{4}年/, '') + '→' + U.mLabel(q[1]).replace(/^\d{4}年/, '');
+  }
+
   // v37：两个月留痕并排比（快照 vs 快照）
   function openOwnerSnapCompare(a, b) {
     var d = FB.ownerSnapCompare(a, b);
@@ -5971,7 +6060,7 @@
     var pct = function (x) { return x == null ? '—' : U.num(x * 100, 1) + '%'; };
     var sgn = function (x) { return x == null ? '—' : (x > 0 ? '+' : '') + moneyFmt(x); };
     var stCls = { '共同': 'dim', '仅 A': 'warn', '仅 B': 'ok' };
-    var mA = U.mLabel(d.monthA).replace(/^\d{4}年/, ''), mB = U.mLabel(d.monthB).replace(/^\d{4}年/, '');
+    var mA = snapShort(d.monthA), mB = snapShort(d.monthB);
     var body = d.rows.map(function (x) {
       return '<tr><td>' + esc(x.name) + '</td>' +
         '<td><span class="drill-b ' + (stCls[x.status] === 'dim' ? 'dim' : '') + '">' + esc(x.status) + '</span></td>' +
@@ -5986,8 +6075,8 @@
         (x.deltaRate == null ? '' : ' <span class="' + (x.deltaRate > 0 ? 'neg' : (x.deltaRate < 0 ? 'ok' : 'dim')) + '">(' + (x.deltaRate > 0 ? '+' : '') + U.num(x.deltaRate * 100, 1) + 'pt)</span>') + '</td></tr>';
     }).join('');
     var mask2 = modal({
-      eyebrow: '两个月留痕并排比',
-      title: U.mLabel(d.monthA) + ' → ' + U.mLabel(d.monthB),
+      eyebrow: '两份留痕并排比',
+      title: snapLabel(d.monthA) + ' → ' + snapLabel(d.monthB),
       sub: '两份快照都是留痕那一刻的数，不会被后来的补单改掉 · 单位：元',
       size: 'xwide',
       body: '<div class="rpt-cash rpt-cash-3">' +
@@ -6021,31 +6110,34 @@
     var list = FB.ownerSnapList();
     var pct = function (v) { return v == null ? '—' : U.num(v * 100, 1) + '%'; };
     var body = list.length ? list.map(function (x) {
-      return '<tr><td class="col-check"><input type="checkbox" data-snapck="' + esc(x.month) + '" title="选中两个月可以并排比"></td>' +
-        '<td>' + esc(U.mLabel(x.month)) + '</td>' +
-        '<td>' + esc(String(x.at || '').slice(0, 16).replace('T', ' ')) + '</td>' +
+      return '<tr><td class="col-check"><input type="checkbox" data-snapck="' + esc(x.key) + '" title="选中两份可以并排比"></td>' +
+        '<td>' + esc(snapLabel(x.key)) +
+        (x.range ? ' <span class="drill-b">区间</span>' : '') + '</td>' +
+        '<td>' + esc(String(x.at || '').slice(0, 16).replace('T', ' ')) +
+        (x.operator ? ' <span class="dim">· ' + esc(x.operator) + '</span>' : '') + '</td>' +
         '<td>' + (x.by === 'close' ? '<span class="drill-b">关账自动</span>' : '<span class="drill-b dim">手动</span>') + '</td>' +
         '<td class="num">' + x.count + '</td>' +
         '<td class="num">' + moneyFmt(x.totalBudget) + '</td>' +
         '<td class="num">' + moneyFmt(x.totalActual) + '</td>' +
         '<td class="num ' + (x.rate != null && x.rate > 1 ? 'neg' : '') + '">' + pct(x.rate) + '</td>' +
         '<td class="num">' + (x.overCount || 0) + '</td>' +
-        '<td><button class="btn sm ghost" data-snapdiff="' + esc(x.month) + '">对比当前</button>' +
-        '<button class="btn sm ghost" data-snapdel="' + esc(x.month) + '">删除</button></td></tr>';
-    }).join('') : '<tr><td colspan="10" class="dim">还没有任何月份留痕。去「报表 → 预算执行」，把期间切到某个月，点「留痕这个月」。</td></tr>';
+        '<td><button class="btn sm ghost" data-snapdiff="' + esc(x.key) + '">对比当前</button>' +
+        '<button class="btn sm ghost" data-snapdel="' + esc(x.key) + '">删除</button></td></tr>';
+    }).join('') : '<tr><td colspan="10" class="dim">还没有任何留痕。去「报表 → 预算执行」，把期间切到某个月（或某个季度/年度），点「留痕这个月 / 这个区间」。</td></tr>';
     var mask2 = modal({
       eyebrow: '责任预算留痕',
-      title: '已留痕的月份',
-      sub: '每个月每个时点存一份快照，之后补单改数不会动它 · 单位：元',
+      title: '已留痕的期间',
+      sub: '单月、季度、年度都可以各存一份快照，之后补单改数不会动它 · 单位：元',
       size: 'xwide',
-      body: '<div class="snap-pick"><span class="snap-pick-t">勾两个月可以并排比（比如看 7 月留痕 vs 8 月留痕的部门环比）</span>' +
-        '<button class="btn sm ghost" id="snapCmp" disabled>对比选中的两个月</button></div>' +
+      body: '<div class="snap-pick"><span class="snap-pick-t">勾两份可以并排比（7 月留痕 vs 8 月留痕、本季 vs 上季都行）</span>' +
+        '<button class="btn sm ghost" id="snapCmp" disabled>对比选中的两份</button></div>' +
         '<div class="preview-table cmp37"><table class="rpt drill-tbl"><thead><tr><th class="col-check">选</th><th>账期</th><th>留痕时间</th><th>方式</th>' +
         '<th class="num">部门数</th><th class="num">预算合计</th><th class="num">实际合计</th><th class="num">执行率</th>' +
         '<th class="num">超支部门</th><th>操作</th></tr></thead><tbody>' + body + '</tbody></table></div>' +
         '<div class="rpt-note">关账（月结向导最后一步）会<b>自动</b>给这个月留一份痕——因为关账之后补单会被拦住，那一刻的数就是账上的最终数。' +
         '<br>已经有留痕的月份，关账不会覆盖它（手动留的时点可能更早，留着才有对比意义）。' +
-        '<br>「对比当前」看留痕之后改了什么；<b>勾两个月点上面的按钮</b>，看两个月的部门环比；「删除」之后那个月回到按当前数据实时计算。</div>',
+        '<br>「对比当前」看留痕之后改了什么；<b>勾两份点上面的按钮</b>，看两个期间的部门环比；「删除」之后那个期间回到按当前数据实时计算。' +
+        '<br>季度 / 年度累计也能留痕：把报表期间切到「本季 / 本年」，点「留痕这个区间」，累计数就固化了（区间留痕的预算基数 = 月度预算 × 期间自然月数）。</div>',
       footer: '<button class="btn ghost" data-close>关闭</button>'
     });
     var ck37 = Array.prototype.slice.call(mask2.querySelectorAll('[data-snapck]'));
@@ -6062,8 +6154,8 @@
         cmpBtn37.disabled = picked.length !== 2;
         var ps = picked.slice().sort();
         cmpBtn37.textContent = picked.length === 2
-          ? '对比 ' + U.mLabel(ps[0]) + ' → ' + U.mLabel(ps[1])
-          : '对比选中的两个月（已选 ' + picked.length + '）';
+          ? '对比 ' + snapShort(ps[0]) + ' → ' + snapShort(ps[1])
+          : '对比选中的两份（已选 ' + picked.length + '）';
       }
     }
     ck37.forEach(function (c) { c.addEventListener('change', refreshCmp37); });

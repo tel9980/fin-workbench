@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 37', await page.evaluate(() => window.FB && FB.version === 37));
+    ok('版本号 38', await page.evaluate(() => window.FB && FB.version === 38));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -407,8 +407,9 @@ function loadPlaywright() {
       const wb = XL.read(fs.readFileSync(packPath), { type: 'buffer' });
       sheets = wb.SheetNames;
     } catch (e) { sheets = ['读取失败：' + e.message]; }
-    ok('月报包 8 个工作表', sheets.length === 8, sheets.join('|'));
+    ok('月报包 9 个工作表', sheets.length === 9, sheets.join('|'));
     ok('月报包含勾稽与折旧', sheets.indexOf('勾稽校验') >= 0 && sheets.indexOf('固定资产折旧') >= 0, sheets.join('|'));
+    ok('月报包含超支预警', sheets.indexOf('超支预警') >= 0, sheets.join('|'));
     try { fs.unlinkSync(packPath); } catch (e) { }
     await page.keyboard.press('Escape');
 
@@ -810,7 +811,7 @@ function loadPlaywright() {
         out.noStd = txt.indexOf('未设标准') >= 0;
         out.hasMat = txt.indexOf('按物料看') >= 0;
         out.hasParty = txt.indexOf('按部门看（承担主体）') >= 0;
-        out.pack8 = ((document.querySelector('#rptPack') || {}).textContent || '').indexOf('8 表') >= 0;
+        out.pack8 = ((document.querySelector('#rptPack') || {}).textContent || '').indexOf('9 表') >= 0;
       }
       // 关掉报表弹窗
       const mask = document.querySelector('.mask.on');
@@ -839,7 +840,7 @@ function loadPlaywright() {
     ok('v29 成本差异页签渲染出表', v29.hasHead === true && v29.hasCols === true);
     ok('v33 成本差异有「按物料看」副表', v29.hasMat === true);
     ok('v33 成本差异有「按部门看（承担主体）」副表', v29.hasParty === true);
-    ok('v34 月报包按钮写 8 表', v29.pack8 === true);
+    ok('v34 月报包按钮写 9 表', v29.pack8 === true);
     ok('v29 标准 = 单位标准 × 业务量', v29.apiStd === 150000 && v29.apiSrc === 'unit', JSON.stringify({ std: v29.apiStd, src: v29.apiSrc }));
     ok('v29 差异 = 实际 − 标准（超支为正）', v29.apiVar === 8000 && v29.apiActual === 158000, JSON.stringify({ a: v29.apiActual, v: v29.apiVar }));
     ok('v29 切模块中位数 < 20ms（软保存生效）', v29.goMedian < 20, v29.goMedian + 'ms / p90 ' + v29.goP90 + 'ms');
@@ -1007,7 +1008,7 @@ function loadPlaywright() {
     ok('v33 成本按部门有分组', v33.partyCount >= 1, String(v33.partyCount));
     ok('v33 成本按部门金额 > 0', v33.partyAmt > 0, String(v33.partyAmt));
     ok('v33 成本差异 tab 仍正常', v33.costTabOK === true);
-    ok('v34 月报包按钮写 8 表', v33.packLabel.indexOf('8') >= 0, v33.packLabel);
+    ok('v34 月报包按钮写 9 表', v33.packLabel.indexOf('9') >= 0, v33.packLabel);
 
     console.log('\n— 19c. v34 责任预算页签');
     const v34 = await page.evaluate(() => {
@@ -1277,7 +1278,7 @@ function loadPlaywright() {
       const ms = [...document.querySelectorAll('.modal')].pop();
       const t = ms ? ms.innerText : '';
       return {
-        title: t.indexOf('两个月留痕并排比') >= 0,
+        title: t.indexOf('两份留痕并排比') >= 0,
         hasStatus: t.indexOf('共同') >= 0 || t.indexOf('仅 A') >= 0 || t.indexOf('仅 B') >= 0,
         hasFoot: t.indexOf('个共同') >= 0,
         hasNote: t.indexOf('不说明问题') >= 0
@@ -1308,6 +1309,145 @@ function loadPlaywright() {
       } catch (e) { }
     }, v37m);
     await page.waitForTimeout(450);
+
+    console.log('\n— 19c5. v38 区间留痕 + 预算调整记操作人 + 超支预警');
+    // 1) 报表 → 预算执行 → 切「本季」，口径条应变成「区间」
+    await page.evaluate(() => {
+      const b = document.querySelector('[data-act="reports"]');
+      if (b) b.click();
+    });
+    await page.waitForTimeout(450);
+    await page.evaluate(() => {
+      const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
+      if (t) t.click();
+    });
+    await page.waitForTimeout(350);
+    await page.evaluate(() => {
+      const q = document.querySelector('#rptRange .seg-btn[data-r="quarter"]');
+      if (q) q.click();
+    });
+    await page.waitForTimeout(500);
+    const v38a = await page.evaluate(() => {
+      const bar = document.querySelector('#rptPane .snap-bar');
+      const t = bar ? bar.innerText : '';
+      const sv = document.querySelector('#rptPane .snap-bar [data-snap="save"]');
+      return {
+        hasBar: !!bar,
+        isRange: t.indexOf('这个区间') >= 0,
+        saveTxt: sv ? sv.textContent : '',
+        packLabel: (document.querySelector('#rptPack') || {}).textContent || ''
+      };
+    });
+    ok('v38 本季显示区间口径条', v38a.hasBar === true);
+    ok('v38 口径条文案说「这个区间」', v38a.isRange === true, v38a.isRange ? '' : '未找到');
+    ok('v38 按钮是「留痕这个区间」', v38a.saveTxt.indexOf('留痕这个区间') >= 0, v38a.saveTxt);
+    ok('v38 月报包按钮写 9 表', v38a.packLabel.indexOf('9 表') >= 0, v38a.packLabel);
+
+    // 2) 留痕这个区间
+    await page.evaluate(() => {
+      const b = document.querySelector('#rptPane .snap-bar [data-snap="save"]');
+      if (b) b.click();
+    });
+    await page.waitForTimeout(600);
+    const v38b = await page.evaluate(() => {
+      const list = FB.ownerSnapList().filter((x) => x.range);
+      const bar = document.querySelector('#rptPane .snap-bar');
+      const one = list[0] || {};
+      return {
+        n: list.length, key: one.key || '', from: one.from || '', to: one.to || '',
+        monthNull: one.month === null,
+        on: !!document.querySelector('#rptPane .snap-bar.on'),
+        txt: bar ? bar.innerText : ''
+      };
+    });
+    ok('v38 区间留痕已存', v38b.n >= 1, String(v38b.n));
+    ok('v38 区间 key 含 ~', v38b.key.indexOf('~') > 0, v38b.key);
+    ok('v38 区间快照 month 为 null', v38b.monthNull === true);
+    ok('v38 留痕后口径条变绿', v38b.on === true);
+    ok('v38 口径条说明「这个区间看的是留痕快照」', v38b.txt.indexOf('这个区间看的是留痕快照') >= 0, v38b.txt);
+
+    // 3) 历史留痕清单：区间行要标出来，勾选框用 key
+    await page.evaluate(() => {
+      const b = document.querySelector('#rptPane .snap-bar [data-snap="list"]');
+      if (b) b.click();
+    });
+    await page.waitForTimeout(450);
+    const v38c = await page.evaluate(() => {
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      const t = ms ? ms.innerText : '';
+      const cks = ms ? [...ms.querySelectorAll('[data-snapck]')] : [];
+      const ranged = cks.filter((c) => (c.getAttribute('data-snapck') || '').indexOf('~') > 0);
+      return { title: t.indexOf('已留痕的期间') >= 0, hasRangeTag: t.indexOf('区间') >= 0, ck: cks.length, ranged: ranged.length };
+    });
+    ok('v38 清单标题是「已留痕的期间」', v38c.title === true);
+    ok('v38 清单行标出「区间」', v38c.hasRangeTag === true);
+    ok('v38 清单勾选框用 key（含 ~）', v38c.ranged >= 1, String(v38c.ranged));
+
+    // 4) 区间也能「对比当前」
+    await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => {
+      const b = document.querySelector('#rptPane .snap-bar [data-snap="diff"]');
+      if (b) b.click();
+    });
+    await page.waitForTimeout(450);
+    const v38d = await page.evaluate(() => {
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      const t = ms ? ms.innerText : '';
+      return { has: !!ms, title: t.indexOf('留痕时的数') >= 0, arrow: t.indexOf('→') >= 0 };
+    });
+    ok('v38 区间能「对比当前」', v38d.title === true);
+    ok('v38 对比弹窗显示区间（含 →）', v38d.arrow === true);
+
+    // 5) 操作人：调整记录弹窗里能填，改预算会记到人
+    await page.evaluate(() => { for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await page.waitForTimeout(350);
+    await page.evaluate(() => { FBApp.go('budget'); });
+    await page.waitForTimeout(450);
+    await page.evaluate(() => {
+      const b = document.querySelector('#toolbar [data-act="budgetVersions"]');
+      if (b) b.click();
+    });
+    await page.waitForTimeout(450);
+    const v38e = await page.evaluate(() => {
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      const op = ms ? ms.querySelector('#bvOp') : null;
+      return { hasOp: !!op, hasSave: !!(ms && ms.querySelector('#bvOpSave')), val: op ? op.value : '' };
+    });
+    ok('v38 调整记录有操作人输入', v38e.hasOp === true);
+    ok('v38 调整记录有保存操作人按钮', v38e.hasSave === true);
+    ok('v38 操作人初始为空', v38e.val === '', v38e.val);
+    await page.evaluate(() => {
+      const ms = [...document.querySelectorAll('.modal')].pop();
+      ms.querySelector('#bvOp').value = '李会计';
+      ms.querySelector('#bvOpSave').click();
+    });
+    await page.waitForTimeout(350);
+    const v38f = await page.evaluate(() => ({ op: FB.operatorName() }));
+    ok('v38 操作人保存生效', v38f.op === '李会计', v38f.op);
+
+    const v38g = await page.evaluate(() => {
+      const r = FB.records('budget')[0];
+      if (!r) return { ok: false };
+      const before = +r.budgetAmt || 0;
+      FB.updateRecord('budget', r.id, { budgetAmt: before + 1000 });
+      const v = FB.budgetVersions('').list.filter((x) => x.id === r.id)[0];
+      FB.db.records.budget.forEach((x) => { if (x.id === r.id) { delete x.budgetHist; delete x.budgetOrig; x.budgetAmt = before; } });
+      FB.save(true);
+      return { ok: true, by: v ? v.by : '', count: v ? v.count : 0 };
+    });
+    ok('v38 改预算会记下操作人', v38g.by === '李会计', v38g.by);
+
+    // 6) 收尾：关弹窗、删区间快照、清操作人
+    await page.evaluate(() => {
+      for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      try {
+        FB.ownerSnapList().filter((x) => x.range).forEach((x) => FB.ownerSnapDel(x.key));
+        FB.setOperator('');
+        FB.save(true);
+      } catch (e) { }
+    });
+    await page.waitForTimeout(400);
 
     console.log('\n— 19d. v33 附件内联预览');
     const v33a = await page.evaluate(async () => {
