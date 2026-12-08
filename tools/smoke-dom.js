@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 51', /VERSION\s*=\s*51\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 52', /VERSION\s*=\s*52\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -506,6 +506,19 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v46 · 钱在哪带桥表', /净利润 → 现金：逐项调节/.test(html) && /bg-tbl/.test(html));
   ok('v46 · 桥表样式', /\.bg-tbl tr\.bg-ok td\{/.test(html) && /\.pp-box\{/.test(html));
   ok('v46 · 迁移块存在且在 45 之后', /if \(from < 46\)/.test(html) && html.indexOf('if (from < 45)') < html.indexOf('if (from < 46)'));
+
+  // ---- v52 ----
+  ok('v52 有承诺回款函数', /function promiseList\(month, opt\)/.test(html));
+  ok('v52 承诺分四档', /'bad' : \(days === 0 \? 'today' : \(days >= -7 \? 'soon' : 'plan'\)\)/.test(html));
+  ok('v52 只算还欠着的', /if \(open <= 0\.005\) return;/.test(html));
+  ok('v52 同客户取最近承诺', /if \(!latest\[p\] \|\| pd >= latest\[p\]\.promiseDate\)/.test(html));
+  ok('v52 承诺进待办', /k: 'promise', mod: 'collect', name: '承诺回款已过'/.test(html));
+  ok('v52 承诺进今天条', /promiseCount: \(function \(\)/.test(html) && /promise: r2\(\(function \(\)/.test(html));
+  ok('v52 侧栏徽标算承诺', /c\.promise = promiseList\(month\)\.broken/.test(html));
+  ok('v52 承诺弹窗', /function openPromise\(month\)/.test(html) && /data-prchase=/.test(html));
+  ok('v52 今天条有承诺格', /act: 'todayPromise'/.test(html) && /case 'todayPromise': openPromise\(\); break;/.test(html));
+  ok('v52 催收模块有入口', /data-act="promise"/.test(html) && /case 'promise': openPromise\(\); break;/.test(html));
+  ok('v52 迁移记住版本', /if \(from < 52\)/.test(html));
 
   // ---- v51 ----
   ok('v51 有催收清单函数', /function dunningList\(month, opt\)/.test(html));

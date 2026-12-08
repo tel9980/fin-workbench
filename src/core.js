@@ -19,7 +19,8 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 51;                  // v51：体检能开药（催收清单/一键计提/一键认领）+ 催收记录
+  var VERSION = 52;                  // v52：承诺回款跟踪（承诺日到了没回款，自动进今天条和待办）
+  // v51：体检能开药（催收清单/一键计提/一键认领）+ 催收记录
 
 
   /* ---------- 工具 ---------- */
@@ -1838,6 +1839,7 @@ window.FB = (function () {
     if (from < 49) { /* v49：录入端补名字提示，纯行为、没有新增字段 */ d.version = 49; }
     if (from < 50) { /* v50：关账前体检，纯计算层、没有新增字段 */ d.version = 50; }
     if (from < 51) { /* v51：催收记录与体检开药，纯行为 + 可选字段；老数据不用改写 */ d.version = 51; }
+    if (from < 52) { /* v52：承诺回款跟踪是纯计算层，没有新增字段 */ d.version = 52; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -3824,13 +3826,11 @@ window.FB = (function () {
     out.push({ k: 'apSoon', mod: 'payable', name: '7 天内到期应付', count: soon.length,
       amount: soon.reduce(function (a, r) { return a + num(r.openAmt); }, 0),
       hint: '要提前安排资金，别到期才想起来' });
-    // 3 承诺回款已过
-    var promise = (db.records.collect || []).filter(function (r) {
-      return r.status !== '已完成' && r.status !== '已作废' && r.promiseDate && String(r.promiseDate).slice(0, 10) < td;
-    });
-    out.push({ k: 'promise', mod: 'collect', name: '承诺回款已过', count: promise.length,
-      amount: promise.reduce(function (a, r) { return a + num(r.amount); }, 0),
-      hint: '客户答应过要给、但还没到账' });
+    // 3 承诺回款已过（v52：改成跟 promiseList 同一口径 —— 只算「客户还欠着」的，且金额取未收额）
+    var pr0 = promiseList(month);
+    out.push({ k: 'promise', mod: 'collect', name: '承诺回款已过', count: pr0.broken,
+      amount: pr0.brokenAmount,
+      hint: pr0.broken ? ('最久一笔：' + pr0.list[0].party + ' 承诺 ' + pr0.list[0].promiseDate + '，过期 ' + pr0.list[0].days + ' 天') : '' });
     // 4 待补损益
     var unl = pnlLinkStatus(month).filter(function (x) { return !x.linked; });
     out.push({ k: 'pnl', mod: 'income', name: month + ' 待补损益', count: unl.length,
@@ -3887,6 +3887,8 @@ window.FB = (function () {
     c.collect = records('collect').filter(function (r) {
       return live(r) && r.status !== '已完成' && r.promiseDate && String(r.promiseDate).slice(0, 10) < today;
     }).length;
+    // 承诺回款：承诺日过了、客户还欠着（v52 用同一套口径，侧栏和待办不会各说各话）
+    try { c.promise = promiseList(month).broken; } catch (e) { c.promise = 0; }
     // 固定资产：本月待提折旧台数
     try { c.asset = depreciationPending(month).length; } catch (e) { c.asset = 0; }
     // 发票认证抵扣：有可抵扣税额但还没认证的发票
@@ -5666,6 +5668,80 @@ window.FB = (function () {
   /* ---------- v51：体检开药 ----------
      体检把问题查出来之后，「下一步做什么」也要给出来：
      能算的算出清单（逾期该催谁），能一键做的直接做（计提折旧、自动认领）。 */
+  // ===== v52：承诺回款跟踪 =====
+  // 「催收记录里写了承诺日」不等于「客户会还」。这里把承诺过、但对应客户还有未收余额的挑出来，
+  // 按承诺日跟参照日比：过期 = 该再催 / 今天到期 = 今天就得问 / 一周内 = 先打个预防针。
+  // 参照日默认真实今天（截图与使用都是「今天该干什么」），测试传 opt.asOf 固定下来。
+  function _dateDiff(from, to) {
+    var x = Date.parse(String(from || '').slice(0, 10) + 'T00:00:00Z');
+    var y = Date.parse(String(to || '').slice(0, 10) + 'T00:00:00Z');
+    if (isNaN(x) || isNaN(y)) return 0;
+    return Math.round((y - x) / 864e5);
+  }
+  function promiseList(month, opt) {
+    opt = opt || {};
+    var m = month || DATA_END;
+    var asOf = String(opt.asOf || new Date().toISOString().slice(0, 10));
+    var openBy = {};
+    openBook('receivable', m).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      var p = partyOf(r) || '（未填客户）';
+      openBy[p] = round2((+openBy[p] || 0) + v);
+    });
+    var rounds = {}, latest = {}, order = [];
+    (db.records.collect || []).forEach(function (c) {
+      if (!live(c)) return;
+      var ar = (db.records.receivable || []).filter(function (x) { return x.id === c.recId; })[0];
+      var p = String(c.party || c.customer || '').trim() || (ar ? (partyOf(ar) || '') : '');
+      if (!p) return;
+      rounds[p] = (+rounds[p] || 0) + 1;
+      var pd = String(c.promiseDate || '').slice(0, 10);
+      if (!pd) return;
+      if (!latest[p]) { order.push(p); }
+      if (!latest[p] || pd >= latest[p].promiseDate) {
+        latest[p] = { promiseDate: pd, collectId: c.id, targetAmt: round2(+c.targetAmt || +c.amount || 0),
+                      at: String(c.date || '').slice(0, 10), arId: c.recId || (ar ? ar.id : '') };
+      }
+    });
+    var list = [];
+    order.forEach(function (p) {
+      var pf = latest[p];
+      if (!pf) return;
+      var open = +openBy[p] || 0;
+      if (open <= 0.005) return;                 // 已经收齐了，不用再盯
+      var days = _dateDiff(pf.promiseDate, asOf); // >0 已过期 N 天；0 = 今天到期；<0 还有 N 天
+      var level = days > 0 ? 'bad' : (days === 0 ? 'today' : (days >= -7 ? 'soon' : 'plan'));
+      list.push({
+        party: p, promiseDate: pf.promiseDate, days: days, level: level,
+        openAmt: round2(open), rounds: rounds[p] || 1, targetAmt: pf.targetAmt,
+        collectId: pf.collectId, arId: pf.arId, lastAt: pf.at,
+        why: days > 0 ? ('承诺 ' + pf.promiseDate + ' 回款，过期 ' + days + ' 天还没到账')
+           : days === 0 ? ('今天就是承诺的回款日')
+           : ('还有 ' + (-days) + ' 天到承诺日')
+      });
+    });
+    list.sort(function (a, b) {
+      var rank = { bad: 0, today: 1, soon: 2, plan: 3 };
+      if (rank[a.level] !== rank[b.level]) return rank[a.level] - rank[b.level];
+      if (a.level === 'bad') return b.days - a.days;
+      return a.days - b.days;
+    });
+    var broken = 0, brokenAmt = 0, todayN = 0, soonN = 0, amount = 0;
+    list.forEach(function (x) {
+      amount += x.openAmt;
+      if (x.level === 'bad') { broken++; brokenAmt += x.openAmt; }
+      if (x.level === 'today') todayN++;
+      if (x.level === 'soon') soonN++;
+    });
+    return {
+      month: m, label: mLabel(m), asOf: asOf,
+      list: list, count: list.length,
+      amount: round2(amount), broken: broken, brokenAmount: round2(brokenAmt),
+      today: todayN, soon: soonN
+    };
+  }
+
   function dunningList(month, opt) {
     var m = month || (db.meta && db.meta.dataEnd) || (MONTHS[MONTHS.length - 1] || '');
     opt = opt || {};
@@ -8042,6 +8118,8 @@ window.FB = (function () {
       arOverdue: r2(arOv), arOverdueCount: arN, arMaxDays: maxD,
       apSoon: r2(apSoon), apSoonCount: apN,
       unclaimed: r2(uncAmt), unclaimedCount: uncN,
+      promise: r2((function () { try { return promiseList(m).brokenAmount; } catch (e) { return 0; } })()),
+      promiseCount: (function () { try { return promiseList(m).broken; } catch (e) { return 0; } })(),
       closed: isClosed(m)
     };
   }
@@ -9732,7 +9810,7 @@ window.FB = (function () {
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
     claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
-    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, claimTargets: claimTargets,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,

@@ -2799,6 +2799,66 @@ function loadPlaywright() {
   const v51e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v51 弹窗都关掉了', v51e.modal === 0, String(v51e.modal));
 
+
+  // ---- 19p. v52 承诺回款跟踪 ----
+  console.log('\n— 19p. v52 承诺回款');
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-05', name: 'e2e v52' });
+    const ar = FB.addRecord('receivable', { date: '2026-05-03', customer: '答应过要还的客户', amount: 55000, dueDate: '2026-05-20' });
+    FB.logDunning(ar.id, { month: '2026-05', promiseDate: '2026-05-25' });
+    window.FBApp.state.month = '2026-05';
+    window.FBApp.go('overview');
+  });
+  await page.waitForTimeout(500);
+  const v52a = await page.evaluate(() => {
+    const p = FB.promiseList('2026-05', { asOf: '2026-06-10' });
+    return { ver: FB.version, count: p.count, broken: p.broken, amt: p.brokenAmount, days: p.list[0] && p.list[0].days, lv: p.list[0] && p.list[0].level };
+  });
+  ok('v52 版本号（随主版本走）', v52a.ver >= 52, String(v52a.ver));
+  ok('v52 承诺清单有这家', v52a.count === 1 && v52a.broken === 1, JSON.stringify(v52a));
+  ok('v52 过期天数算得出', v52a.days >= 1 && v52a.amt === 55000, JSON.stringify(v52a));
+
+  const v52b = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('.today-bar .tb-cell')].map(x => x.getAttribute('data-act'));
+    return { cells: cells.join(','), has: cells.indexOf('todayPromise') >= 0 };
+  });
+  ok('v52 今天条多一格承诺', v52b.has === true, v52b.cells);
+
+  await page.evaluate(() => { window.FBApp.openPromise(); });
+  await page.waitForTimeout(700);
+  const v52c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return {
+      title: mk ? mk.textContent.slice(0, 16) : '',
+      rows: mk ? mk.querySelectorAll('tr.dun-row').length : 0,
+      chase: mk ? mk.querySelectorAll('[data-prchase]').length : 0,
+      stmt: mk ? mk.querySelectorAll('[data-prstmt]').length : 0
+    };
+  });
+  ok('v52 承诺回款弹窗打开了', (v52c.title || '').indexOf('承诺回款') >= 0, v52c.title);
+  ok('v52 弹窗里有这家客户', v52c.rows >= 1, String(v52c.rows));
+  ok('v52 每行能再催一次', v52c.chase >= 1, String(v52c.chase));
+  ok('v52 每行能出对账单', v52c.stmt >= 1, String(v52c.stmt));
+
+  await page.evaluate(() => {
+    const b = document.querySelector('.modal [data-prchase]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(800);
+  const v52d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { t: mk ? mk.textContent.slice(0, 14) : '', rows: mk ? mk.querySelectorAll('tr.dun-row').length : 0 };
+  });
+  ok('v52 再催一次跳到催收清单', (v52d.t || '').indexOf('催收清单') >= 0, v52d.t);
+  ok('v52 催收清单里能看到这笔', v52d.rows >= 1, String(v52d.rows));
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v52e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v52 弹窗都关掉了', v52e.modal === 0, String(v52e.modal));
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

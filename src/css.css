@@ -2274,3 +2274,8 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
 .dun-row .col-act{white-space:nowrap}
 .dun-row .col-act .btn.sm{padding-left:7px;padding-right:7px}
 @media (max-width:760px){.dun-pd{width:100%;margin:0 0 6px}.dun-row .col-act{white-space:normal}}
+
+/* ---- v52：承诺回款 ---- */
+.pr-row td{vertical-align:middle}
+.pr-row .col-act .btn.sm{margin-right:4px}
+@media (max-width:760px){.pr-row .col-act .btn.sm{margin:2px 0}}

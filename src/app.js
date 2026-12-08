@@ -541,6 +541,7 @@
       }
       if (ST.mod === 'collect') {
         h += '<button class="btn ghost" data-act="batchCollect"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h6M2.5 8h6M2.5 11.5h6M11 5.5v6M8 8.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>批量回款</button>';
+        h += '<button class="btn ghost" data-act="promise"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="5.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 4.8V8l2.2 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>承诺回款</button>';
       }
       if (ST.mod === 'receivable' || ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="arap"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M6 6.5v6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>对账表</button>';
@@ -656,6 +657,13 @@
         k: 'claims', act: 'todayClaims', tone: 'warn',
         t: '收付没挂单', v: moneyFmt(t.unclaimed || 0),
         s: t.unclaimedCount + ' 笔流水还没认到单上'
+      });
+    }
+    if (t.promiseCount) {
+      cells.push({
+        k: 'promise', act: 'todayPromise', tone: 'bad',
+        t: '承诺没到账', v: moneyFmt(t.promise || 0),
+        s: t.promiseCount + ' 家答应过但没给'
       });
     }
     cells.push({
@@ -1519,6 +1527,7 @@
       case 'todayAp': go('payable'); break;
       case 'todayClose': openWizard(); break;
       case 'todayClaims': openClaims(''); break;
+      case 'todayPromise': openPromise(); break;
       case 'del': confirmDelete(id); break;
       case 'batch': openBatch(); break;
       case 'exportDetail': exportDetail(); break;
@@ -1588,6 +1597,7 @@
       case 'claims': openClaims(ST.mod === 'payable' ? 'out' : (ST.mod === 'receivable' ? 'in' : '')); break;
       case 'shareholder': openShareholder(); break;
       case 'batchCollect': openBatchCollect(); break;
+      case 'promise': openPromise(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
       case 'owners': openOwners(); break;
@@ -3018,6 +3028,56 @@
   }
 
   /* ---------------- v51：催收清单 ---------------- */
+  // ===== v52：承诺回款 =====
+  // 催收记录里写了「承诺 X 月 X 日还」，这里把这些承诺单独拉一张表：
+  // 过了承诺日还没到账的排最前，方便今天就知道该找谁。
+  function openPromise(month) {
+    var m = ST.month;
+    var pr, mk;
+    try { pr = FB.promiseList(m); } catch (e) { toast('取承诺回款失败：' + e.message, 'err'); return; }
+    var lvTxt = { bad: '已过期', today: '今天到期', soon: '一周内', plan: '还早' };
+    var rows = pr.list.map(function (x) {
+      var st = x.days > 0 ? ('过期 ' + x.days + ' 天') : (x.days === 0 ? '今天到期' : ('还有 ' + (-x.days) + ' 天'));
+      return '<tr class="dun-row ' + (x.level === 'bad' ? 'bad' : '') + '" data-party="' + esc(x.party) + '">' +
+        '<td>' + esc(x.party) + '</td>' +
+        '<td>' + esc(x.promiseDate) + '</td>' +
+        '<td>' + esc(st) + '</td>' +
+        '<td class="num">' + moneyFmt(x.openAmt) + '</td>' +
+        '<td>' + x.rounds + ' 次</td>' +
+        '<td class="col-act">' +
+          '<button class="btn sm" data-prchase="' + esc(x.party) + '">再催一次</button>' +
+          '<button class="btn sm ghost" data-prstmt="' + esc(x.party) + '">对账单</button>' +
+        '</td></tr>';
+    }).join('');
+    var body = '<div class="rpt-cash rpt-cash-3">' +
+      '<div class="rc-cell"><div class="rc-k">承诺过期没到账</div><div class="rc-v bad">' + pr.broken + ' 家</div><div class="rc-s">' + moneyFmt(pr.brokenAmount) + '</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">今天到期</div><div class="rc-v">' + pr.today + ' 家</div><div class="rc-s">今天就该打电话</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">一周内到期</div><div class="rc-v">' + pr.soon + ' 家</div><div class="rc-s">先打个预防针</div></div>' +
+    '</div>' +
+    (pr.count ? ('<div class="preview-table"><table class="rpt"><thead><tr><th>客户</th><th>承诺回款日</th><th>状态</th><th>目前还欠</th><th>催过</th><th style="width:190px">动作</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+      '<div class="adv-note">这段时间没有任何「承诺回款」的记录。客户答应什么时候还，就在催收清单里点「记催收」并填上承诺日，这里就会有东西可盯。</div>') +
+    '<div class="rpt-note-s">口径：只算<b>客户还欠着钱</b>的承诺（收齐了自动消失）；同一客户多次承诺只看最近一次；参照日是今天（' + esc(pr.asOf) + '）。</div>';
+    mk = modal({
+      eyebrow: '催收',
+      title: '承诺回款 · ' + U.mLabel(m),
+      sub: '客户答应过要给钱的，答应哪天、现在过期多久，一眼看到',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    Array.prototype.forEach.call(mk.querySelectorAll('[data-prchase]'), function (b) {
+      b.addEventListener('click', function () {
+        closeModal(mk);
+        setTimeout(function () { openDunning(ST.month); }, 40);
+      });
+    });
+    Array.prototype.forEach.call(mk.querySelectorAll('[data-prstmt]'), function (b) {
+      b.addEventListener('click', function () {
+        exportStatement('receivable', b.getAttribute('data-prstmt'));
+      });
+    });
+  }
+
   function openDunning(month) {
     var m = month || ST.month;
     var mk = modal({
@@ -6326,6 +6386,7 @@
         closeModal(mask);
         if (tk === 'coverage') { openCoverage(); return; }
         if (tk === 'claims') { openClaims(''); return; }
+        if (tk === 'promise') { openPromise(); return; }
         if (mod === 'reconcile') { document.querySelector('#nav [data-act="reconcile"]').click(); return; }
         var gk = FB.navGroupOf(mod);
         if (gk && !FB.isNavOpen(gk)) FB.setNavOpen(gk, true);
@@ -9183,6 +9244,7 @@
       case 'todayAp': go('payable'); break;
       case 'todayClose': openWizard(); break;
       case 'todayClaims': openClaims(''); break;
+      case 'todayPromise': openPromise(); break;
       case 'copyMonth': openCopyMonth(); break;
       case 'undoHistory': openUndoHistory(); break;
       case 'editBrand': openBrand(); break;
@@ -9220,6 +9282,7 @@
       case 'toggleSettle': toggleSettle(); break;
       case 'print': printCurrentPage(); break;
       case 'batchCollect': openBatchCollect(); break;
+      case 'promise': openPromise(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
       case 'owners': openOwners(); break;
@@ -9415,5 +9478,6 @@
     }
   } catch (e) { }
 
-  window.FBApp = { go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
+  window.FBApp = {
+  openPromise, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
 })();
