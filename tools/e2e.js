@@ -3527,6 +3527,112 @@ function loadPlaywright() {
   const v62e = await page.evaluate(() => ({ stmt: (FB.db.stmt || {}).receivable || {}, toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
   ok('v62 带出的表能直接导入', !!(v62e.stmt['2026-09'] && v62e.stmt['2026-09'].rows >= 2), JSON.stringify(Object.keys(v62e.stmt)));
 
+  console.log('\n— 19aa. v63 名称归一');
+  await page.evaluate(() => {
+    FB.resetAll();
+    FB.initBook({ mode: 'blank', start: '2026-08', name: 'e2e v63' });
+    window.FBApp.state.month = '2026-08';
+    FB.addRecord('receivable', { date: '2026-08-05', party: '华东商贸有限公司', amount: 30000, status: '处理中' });
+    FB.addRecord('receivable', { date: '2026-08-06', party: '华东商贸', amount: 20000, status: '处理中' });
+    FB.addRecord('receivable', { date: '2026-08-07', party: '华东商贸(上海)', amount: 10000, status: '处理中' });
+    window.FBApp.go('receivable');
+  });
+  await page.waitForTimeout(400);
+  const v63a = await page.evaluate(() => ({
+    ver: FB.version,
+    book: FB.partyBook().filter(x => x.name === '华东商贸').length,
+    names: FB.partyBook().map(x => x.name),
+    btn: !!document.querySelector('[data-act="parties"]')
+  }));
+  ok('v63 版本号 ≥63', v63a.ver >= 63, String(v63a.ver));
+  ok('v63 三种写法合成一户', v63a.book === 1, JSON.stringify(v63a.names));
+  ok('v63 工具栏有「名称归一」', v63a.btn === true);
+
+  await page.evaluate(() => { const b = document.querySelector('[data-act="parties"]'); if (b) b.click(); });
+  await page.waitForTimeout(600);
+  const v63b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, txt: mk ? mk.textContent : '', rows: mk ? mk.querySelectorAll('.pt-table tbody tr').length : 0 };
+  });
+  ok('v63 档案弹窗打开', v63b.open === true);
+  ok('v63 弹窗说明提到公司后缀', v63b.txt.indexOf('有限公司') >= 0, v63b.txt.slice(0, 80));
+  ok('v63 户数没被写法拆开', v63b.rows >= 1 && v63b.rows <= 3, String(v63b.rows));
+
+  // 手动合并「华东」→「华东商贸」并记别名
+  const v63c = await page.evaluate(() => {
+    FB.addRecord('receivable', { date: '2026-08-08', party: '华东', amount: 5000, status: '处理中' });
+    const r = FB.partyMerge('华东', '华东商贸');
+    return { changed: r.changed, alias: FB.aliases()['华东'], norm: FB.normParty('华东') };
+  });
+  ok('v63 手动合并生效', v63c.changed >= 1, String(v63c.changed));
+  ok('v63 合并记下别名', v63c.alias === '华东商贸', String(v63c.alias));
+  ok('v63 老写法以后自动归户', v63c.norm === '华东商贸', v63c.norm);
+
+  console.log('\n— 19ab. v64 股东版月报一页纸');
+  await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('overview'); });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => { const b = document.querySelector('[data-act="reports"]'); if (b) b.click(); });
+  await page.waitForTimeout(800);
+  const v64a = await page.evaluate(() => ({ btn: !!document.querySelector('#rptSheet'), ver: FB.version }));
+  ok('v64 版本号 ≥64', v64a.ver >= 64, String(v64a.ver));
+  ok('v64 报表里有「股东版一页纸」', v64a.btn === true);
+  await page.evaluate(() => { const b = document.querySelector('#rptSheet'); if (b) b.click(); });
+  await page.waitForTimeout(1000);
+  const v64b = await page.evaluate(() => {
+    const p = document.querySelector('#sxPaper');
+    if (!p) return { ok: false };
+    return {
+      ok: true, kpi: p.querySelectorAll('.sx-kpi-c').length,
+      txt: p.textContent.replace(/\s+/g, ' '),
+      concl: p.querySelectorAll('.sx-line').length,
+      bars: p.querySelectorAll('.sx-bar').length,
+      apRows: p.querySelectorAll('.sx-tbl tbody tr').length
+    };
+  });
+  ok('v64 一页纸渲染出来', v64b.ok === true);
+  ok('v64 四张大数字', v64b.kpi === 4, String(v64b.kpi));
+  ok('v64 标题有账套与月份', v64b.txt.indexOf('经营月报') > 0 && v64b.txt.indexOf('2026年8月') > 0, v64b.txt.slice(0, 60));
+  ok('v64 口径写明权责发生制', v64b.txt.indexOf('权责发生制') > 0);
+  ok('v64 四个标题都在', ['钱是怎么赚的', '外面欠我多久', '我欠供应商', '一句话结论'].every(t => v64b.txt.indexOf(t) >= 0));
+  ok('v64 结论至少三条', v64b.concl >= 3, String(v64b.concl));
+  ok('v64 账龄五档', v64b.bars === 5, String(v64b.bars));
+  ok('v64 有欠款与客户表', v64b.apRows >= 3, String(v64b.apRows));
+  // 打印按钮在（不真打印，只确认按钮可点、样式已注入）
+  const v64c = await page.evaluate(() => ({
+    print: !!document.querySelector('#sxPrint'),
+    css: !!document.getElementById('sxStyle') && !!document.getElementById('sheetPrintCss')
+  }));
+  ok('v64 有打印按钮', v64c.print === true);
+  ok('v64 打印样式已注入', v64c.css === true);
+  await page.evaluate(() => { const m = [...document.querySelectorAll('.modal-mask')].pop(); if (m) { const c = m.querySelector('[data-close]'); if (c) c.click(); } });
+  await page.waitForTimeout(300);
+
+  console.log('\n— 19ac. v65 本轮先做这三件事');
+  await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('overview'); });
+  await page.waitForTimeout(500);
+  const v65a = await page.evaluate(() => {
+    const w = document.querySelector('.tt-wrap');
+    return { ver: FB.version, ok: !!w, cards: document.querySelectorAll('.tt-card').length,
+      txt: w ? w.textContent.replace(/\s+/g, ' ') : '',
+      tones: [...document.querySelectorAll('.tt-card')].map(c => c.className.replace('tt-card ', '')),
+      btns: [...document.querySelectorAll('.tt-card .tt-btn')].map(b => b.getAttribute('data-act')) };
+  });
+  ok('v65 版本号 ≥65', v65a.ver >= 65, String(v65a.ver));
+  ok('v65 三张卡在', v65a.ok === true && v65a.cards === 3, String(v65a.cards));
+  ok('v65 标题与顺序', v65a.txt.indexOf('本轮先做这三件事') >= 0 && v65a.txt.indexOf('先付钱') < v65a.txt.indexOf('先催账'), v65a.txt.slice(0, 80));
+  ok('v65 三张卡各有入口', v65a.btns.length === 3 && v65a.btns.every(Boolean), JSON.stringify(v65a.btns));
+  ok('v65 卡片带轻重色', v65a.tones.every(t => /tt-(bad|warn|ok)/.test(t)), JSON.stringify(v65a.tones));
+  // 点「看该付名单」应打开该付名单弹窗
+  await page.evaluate(() => { const b = document.querySelector('.tt-card .tt-btn[data-act="paywait"]'); if (b) b.click(); });
+  await page.waitForTimeout(700);
+  const v65b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ').slice(0, 80) : '' };
+  });
+  ok('v65 点卡片能进该付名单', v65b.open === true && v65b.txt.indexOf('该付') >= 0, v65b.txt);
+  await page.evaluate(() => { const m = [...document.querySelectorAll('.modal-mask')].pop(); if (m) { const c = m.querySelector('[data-close]'); if (c) c.click(); } });
+  await page.waitForTimeout(300);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

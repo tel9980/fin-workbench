@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 62;                  // v62：对账单按上期带出 + 模板中心（四个模板一个入口）
+  var VERSION = 65;                  // v65：本轮先做这三件事（先付 / 先催 / 现金够不够）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -1872,6 +1872,9 @@ window.FB = (function () {
     }
     if (from < 61) { /* v61：期初模板包是纯行为层，只推版本号（放在 60 之后，否则版本号会被 60 覆盖回去） */ d.version = 61; }
     if (from < 62) { /* v62：对账单带出 + 模板中心，纯行为层 */ d.version = 62; }
+    if (from < 63) { d.version = 63; }
+    if (from < 64) { d.version = 64; }
+    if (from < 65) { d.version = 65; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -4683,6 +4686,157 @@ window.FB = (function () {
       { label: '减：所得税费用', value: f.incomeTax, level: 1 },
       { label: '四、净利润', value: f.netProfit, level: 0, strong: true, total: true }
     ];
+  }
+
+  /* ---------------- v64：股东版月报一页纸 ----------------
+     股东只问三件事：赚了多少、账上还有多少钱、外面还欠我多少（以及欠多久）。
+     一页纸就放这四个数 + 利润表摘要 + 账龄 + 欠款前五 + 一句话结论，别的都不放。
+     口径固定权责发生制：收入按开票/对账确认，不看钱收没收到。 */
+  function shareholderSheet(month) {
+    month = /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : MONTH_START;
+    var f = monthFigures(month);
+    var prevM = mPrevRaw(month);
+    var pf = monthFigures(prevM);
+    var cash = round2(balanceOf('fund', month));
+    var cashPrev = round2(balanceOf('fund', prevM));
+    var arB = agingBuckets('receivable', month);
+    var arOverdue = 0;
+    arB.items.forEach(function (b, i) { if (i > 0) arOverdue = round2(arOverdue + b.amount); });
+    var apRows = openBook('payable', month).map(function (r) {
+      return { party: arApName('payable', r), open: round2(r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0)) };
+    }).filter(function (x) { return x.open > 0.005; }).sort(function (a, b) { return b.open - a.open; });
+    var apTotal = 0;
+    apRows.forEach(function (x) { apTotal = round2(apTotal + x.open); });
+    // 本月收入前五家（只统计真营业收入，不含投资收益与营业外）
+    var cust = {};
+    (db.records.income || []).forEach(function (r) {
+      if (r.status === '已作废') return;
+      if (String(r.date || '').slice(0, 7) !== month) return;
+      if (r.invest || r.nonOp) return;
+      var nm = normParty(String(r.party || r.customer || '').trim()) || '未写客户';
+      cust[nm] = round2((cust[nm] || 0) + (+r.amount || 0));
+    });
+    var topCust = Object.keys(cust).map(function (k) { return { party: k, amount: cust[k] }; })
+      .sort(function (a, b) { return b.amount - a.amount; }).slice(0, 5);
+    var dRev = round2(f.rev - pf.rev);
+    var dNet = round2(f.netProfit - pf.netProfit);
+    var lines = [];
+    lines.push({
+      tone: f.netProfit >= 0 ? 'ok' : 'bad',
+      text: f.netProfit >= 0
+        ? '本月赚钱：收入 ' + moneyShort(f.rev) + '，净利 ' + moneyShort(f.netProfit) + '（' + pctShort(f.rev ? f.netProfit / f.rev : 0) + ' 净利率）。'
+        : '本月亏钱：收入 ' + moneyShort(f.rev) + '，净亏 ' + moneyShort(-f.netProfit) + '。'
+    });
+    if (Math.abs(dRev) > 0.005) {
+      lines.push({
+        tone: dRev >= 0 ? 'ok' : 'warn',
+        text: '收入比上月' + (dRev >= 0 ? '多 ' : '少 ') + moneyShort(Math.abs(dRev)) +
+          (pf.rev ? '（' + (dRev >= 0 ? '+' : '−') + pctShort(Math.abs(dRev / pf.rev)) + '）' : '') + '。'
+      });
+    }
+    lines.push({
+      tone: cash - cashPrev >= 0 ? 'ok' : 'warn',
+      text: '账上还有 ' + moneyShort(cash) + '现金，比上月末' + (cash - cashPrev >= 0 ? '多 ' : '少 ') + moneyShort(Math.abs(cash - cashPrev)) + '。'
+    });
+    if (arB.total > 0.005) {
+      lines.push({
+        tone: arOverdue / (arB.total || 1) > 0.3 ? 'bad' : 'warn',
+        text: '外面还欠 ' + moneyShort(arB.total) + '，其中已逾期 ' + moneyShort(arOverdue) +
+          '（占 ' + pctShort(arOverdue / (arB.total || 1)) + '），最长一笔已逾期 ' + arMaxOverdueDays(month) + ' 天。'
+      });
+    }
+    if (apTotal > 0.005) {
+      lines.push({ tone: 'warn', text: '我们还欠供应商 ' + moneyShort(apTotal) + '（' + apRows.length + ' 家）。' });
+    }
+    return {
+      month: month, label: mLabel(month), basis: 'accrual',
+      rev: f.rev, cost: f.cost, gross: f.grossProfit, expense: f.expense,
+      payroll: f.payroll, opProfit: f.opProfit, netProfit: f.netProfit, incomeTax: f.incomeTax,
+      cash: cash, cashPrev: cashPrev, cashDelta: round2(cash - cashPrev),
+      arTotal: arB.total, arOverdue: arOverdue, arBuckets: arB.items,
+      apTotal: apTotal, apTop: apRows.slice(0, 5), apCount: apRows.length,
+      topCust: topCust || [], lines: lines,
+      prevMonth: prevM
+    };
+  }
+  function arMaxOverdueDays(month) {
+    var max = 0;
+    openBook('receivable', month).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      var d = overdueInfo(r, month).overdue || 0;
+      if (d > max) max = d;
+    });
+    return max;
+  }
+  function moneyShort(n) {
+    var v = Math.abs(+n || 0);
+    if (v >= 10000) return (Math.round(v / 100) / 100).toFixed(2).replace(/\.00$/, '') + ' 万';
+    return Math.round(v).toLocaleString('zh-CN') + ' 元';
+  }
+  function pctShort(x) { return (Math.round((+x || 0) * 1000) / 10).toFixed(1).replace(/\.0$/, '') + '%'; }
+
+  /* ---------------- v65：本轮先做这三件事 ----------------
+     首页最上面只放三张卡：先付哪笔钱、先催哪笔账、现金撑不撑得住。
+     三张卡都按「最急的排前面」——逾期应付款 → 逾期应收 → 现金缺口；
+     没有风险的那张变成绿色的「这项没事」，不能空着不显示（空着股东以为没做）。
+     只做提醒，不代替决定：每张卡给一个按钮跳去能动手的地方。 */
+  function nextThreeThings(month) {
+    var m = /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : MONTH_START;
+    var pl = payList(m);
+    var arB = agingBuckets('receivable', m);
+    var arOverdue = 0, arOverdueCount = 0, worstDays = 0;
+    arB.items.forEach(function (b, i) { if (i > 0 && b.amount > 0.005) { arOverdue = round2(arOverdue + b.amount); arOverdueCount += b.count; } });
+    worstDays = arMaxOverdueDays(m);
+    var cf = cashForecast(m, 30);
+    var cash = round2(balanceOf('fund', m));
+    var cards = [];
+
+    // 1）先付钱：逾期应付款最急
+    var payMaxDays = 0, payCnt = 0, payAmt = 0;
+    (pl.list || []).forEach(function (x) {
+      if (x.kind !== 'overdue') return;
+      payCnt++;
+      payAmt = round2(payAmt + x.openAmt);
+      if (x.maxDays > payMaxDays) payMaxDays = x.maxDays;
+    });
+    if (payCnt) {
+      cards.push({ key: 'pay', tone: 'bad', tag: '先付钱', title: '有 ' + payCnt + ' 家供应商的钱已经逾期',
+        big: money(payAmt), sub: '最久一家逾期 ' + payMaxDays + ' 天 · 再拖可能断供或涨价',
+        btn: '看该付名单', act: 'paywait' });
+    } else if (pl.soon > 0) {
+      cards.push({ key: 'pay', tone: 'warn', tag: '先付钱', title: pl.soon + ' 家供应商 7 天内到期',
+        big: money(pl.soonAmt), sub: '还没逾期，但这周要安排出去', btn: '看该付名单', act: 'paywait' });
+    } else {
+      cards.push({ key: 'pay', tone: 'ok', tag: '先付钱', title: '应付款没有逾期、也没 7 天内到期的',
+        big: money(pl.amount || 0), sub: '未付合计（含以后月份到期）', btn: '看应付明细', act: 'n:payable' });
+    }
+
+    // 2）先催账：逾期应收
+    if (arOverdue > 0.005) {
+      cards.push({ key: 'collect', tone: arOverdue / (arB.total || 1) > 0.3 ? 'bad' : 'warn', tag: '先催账',
+        title: arOverdueCount + ' 张应收已逾期',
+        big: money(arOverdue), sub: '占应收 ' + pctShort(arOverdue / (arB.total || 1)) + ' · 最久逾期 ' + worstDays + ' 天',
+        btn: '去催收', act: 'aging' });
+    } else {
+      cards.push({ key: 'collect', tone: 'ok', tag: '先催账', title: '应收都还在账期内',
+        big: money(arB.total), sub: '应收合计 ' + arB.count + ' 张', btn: '看账龄', act: 'aging' });
+    }
+
+    // 3）现金够不够：看 30 天预测的最低点
+    if (cf.shortfall > 0.005) {
+      cards.push({ key: 'cash', tone: 'bad', tag: '现金够不够', title: '按现在节奏，30 天内会出现缺口',
+        big: money(cf.shortfall), sub: '最低时账上只有 ' + money(cf.minCash) + '（' + (cf.minDate || '') + '）',
+        btn: '看现金预测', act: 'cashfc' });
+    } else if (cf.minCash < cash * 0.25 && cash > 0) {
+      cards.push({ key: 'cash', tone: 'warn', tag: '现金够不够', title: '30 天内现金会明显变薄',
+        big: money(cf.minCash), sub: '最低点出现在 ' + (cf.minDate || '') + '，账上现在 ' + money(cash),
+        btn: '看现金预测', act: 'cashfc' });
+    } else {
+      cards.push({ key: 'cash', tone: 'ok', tag: '现金够不够', title: '30 天内现金够用',
+        big: money(cash), sub: '31 天最低点 ' + money(cf.minCash), btn: '看现金预测', act: 'cashfc' });
+    }
+    return { month: m, cards: cards, cash: cash, payList: { amount: pl.amount, overdue: pl.overdue, overdueAmt: pl.overdueAmt, soon: pl.soon, soonAmt: pl.soonAmt }, arOverdue: arOverdue, shortfall: cf.shortfall };
   }
 
   function incomeStatement(month) {
@@ -9043,7 +9197,10 @@ window.FB = (function () {
 
     (rows || []).forEach(function (raw, i) {
       var line = (raw && raw.__line) || (i + 1);
-      var party = String((raw && (raw.party || raw.name)) || '').trim();
+      // v63：只按「别名表」归户（手动合并过的老写法），不做通用归一 —— 通用归一只用于报表分组，
+      // 一旦把单据上的名字也改掉，老的精确匹配（回款冲应收）会对不上
+      var partyRaw = String((raw && (raw.party || raw.name)) || '').trim();
+      var party = aliasOf(partyRaw) || partyRaw;
       if (!party) { res.errors.push({ line: line, msg: '往来单位为空' }); return; }
       var asNum = function (v) {
         if (v == null || v === '') return null;
@@ -9438,7 +9595,8 @@ window.FB = (function () {
       var dir = cashDirOf(raw.dir);
       var date = normDate(raw.date);
       var amt = parseAmt(raw.amount);
-      var party = String(raw.party == null ? '' : raw.party).trim();
+      var partyRaw2 = String(raw.party == null ? '' : raw.party).trim();
+      var party = aliasOf(partyRaw2) || partyRaw2;
       var note = String(raw.note == null ? '' : raw.note).trim();
       var dim = String(raw.dim == null ? '' : raw.dim).trim();
       var account = String(raw.account == null ? '' : raw.account).trim() || '基本户';
@@ -9545,7 +9703,8 @@ window.FB = (function () {
       if (!date) { res.skip++; res.errors.push({ line: line, msg: '日期缺失或格式不对' }); return; }
       if (!title) { res.skip++; res.errors.push({ line: line, msg: '业务事项为空' }); return; }
       if (!amount) { res.skip++; res.errors.push({ line: line, msg: '金额为空或为 0' }); return; }
-      var party = String(raw.party == null ? '' : raw.party).trim();
+      var partyRaw2 = String(raw.party == null ? '' : raw.party).trim();
+      var party = aliasOf(partyRaw2) || partyRaw2;
       var cfRaw = String(raw.cashFlow == null ? '' : raw.cashFlow).trim();
       var cashFlow = /投资/.test(cfRaw) ? '投资' : (/筹资|融资|借款/.test(cfRaw) ? '筹资' : (/经营/.test(cfRaw) ? '经营' : ''));
       if (opt.dedupe !== false) {
@@ -9901,8 +10060,19 @@ window.FB = (function () {
      同一个客户被写成「华东商贸」「华东商贸 」「华东商贸有限公司」时，
      账龄、对账、余额会各算一套。这里做三件事：
      ① 按去空格后的名字汇总成「一户」；② 找出名字互相包含的可疑重复；③ 一键改名合并。 */
+  // v63：不留空格，还要把「XX有限公司 / XX(集团) / 全角」归一成一个名字；
+  // 手动合并过的（别名表）直接返回正式名，导入时自动归户
   function normParty(s) {
-    return String(s == null ? '' : s).replace(/[\s\u3000]+/g, '').trim();
+    var raw = String(s == null ? '' : s).trim();
+    if (!raw) return '';
+    var a = aliasOf(raw);
+    if (a) return a;
+    return raw
+      .replace(/[\uFF01-\uFF5E]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/[\s\u3000]+/g, '')
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .replace(/(股份有限公司|有限责任公司|有限公司|集团公司|集团|公司)$/g, '')
+      .replace(/[\-—_·・,，.。]+$/g, '');
   }
   var PARTY_FIELDS = ['party', 'supplier', 'customer', 'applicant'];
   // 只有这些模块的「往来单位」是真客户/供应商；资金台账的 party 是账户名、薪酬的是部门
@@ -9939,10 +10109,15 @@ window.FB = (function () {
       for (var j = i + 1; j < list.length; j++) {
         var a = list[i], b = list[j];
         var short = a.length <= b.length ? a : b, long = a.length <= b.length ? b : a;
-        if (short.length < 4) continue;
+        // 2 个字起就提示：像「华东」和「华东商贸」这种，短名 2 个字也得能提示出来
+        // （以前卡 4 个字，「华东」永远不会出现在疑似清单里，用户只能自己发现）。
+        // 只做提示、不自动合并 —— 包含关系可能只是同城不同家（「北京」/「北京银行」）。
+        if (short.length < 2) continue;
         if (long.length - short.length > 8) continue;
         if (long.indexOf(short) < 0) continue;
-        out.push({ a: a, b: b, why: '「' + short + '」被「' + long + '」包含', keep: long, drop: short });
+        // a 一律放「短的/要并掉的」，b 放「长的/保留的」——界面上按钮写「合并到 b」，
+        // 顺序反了会把正式名并进简称，越并越乱。
+        out.push({ a: short, b: long, why: '「' + short + '」被「' + long + '」包含', keep: long, drop: short });
       }
     }
     return out;
@@ -9966,7 +10141,12 @@ window.FB = (function () {
       });
     });
     if (!dryRun && changed) {
-      logAudit('merge', '', null, { note: '往来单位合并：' + f + ' → ' + t + '，影响 ' + changed + ' 条' });
+      // 记住这个别名：以后表格里再出现老写法，导入时自动归到正式名（不用再合并第二次）
+      aliases()[String(from).trim()] = t;
+      aliases()[f] = t;
+      // 别名表里的其它老写法也指向新正式名
+      Object.keys(aliases()).forEach(function (k) { if (aliases()[k] === f) aliases()[k] = t; });
+      logAudit('merge', '', null, { note: '往来单位合并：' + f + ' → ' + t + '，影响 ' + changed + ' 条（已记别名）' });
       rebuildMonths();
       rebuildRecvPaySeries();
       save(true);
@@ -10432,6 +10612,30 @@ window.FB = (function () {
   }
 
   /* ---------- v8：应收 / 应付按对账金额批量导入 / 导出 ---------- */
+  /* ---------------- v63：名称归一（「华东商贸」与「华东商贸有限公司」是同一家） ---------------- */
+  // 去掉尾巴与括号，只留能认人的部分：全半角、空格、公司后缀、连接符都不算
+  function partyKey(name) {
+    var t = String(name == null ? '' : name);
+    t = t.replace(/[\uFF01-\uFF5E]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+    t = t.replace(/\s+/g, '').replace(/[（(][^）)]*[）)]/g, '');
+    t = t.replace(/(股份有限公司|有限责任公司|有限公司|集团公司|集团|公司)$/g, '');
+    t = t.replace(/[\-—_·・,，.。]/g, '');
+    return t.toLowerCase();
+  }
+  // 手动合并过的名字记在这里：老名字 → 正式名。导入时先查表，以后自动归到同一户
+  function aliases() {
+    db.aliases = db.aliases || {};
+    return db.aliases;
+  }
+  function aliasOf(name) {
+    var raw = String(name == null ? '' : name).trim();
+    if (!raw) return '';
+    var al = aliases();
+    if (al[raw]) return al[raw];
+    var k = partyKey(raw), hit = '';
+    Object.keys(al).forEach(function (v) { if (!hit && partyKey(v) === k) hit = al[v]; });
+    return hit;
+  }
   function arApName(kind, r) {
     if (!r) return '';
     return String((kind === 'payable' ? (r.supplier || r.party) : (r.customer || r.party)) || '');
@@ -11089,8 +11293,13 @@ window.FB = (function () {
     // v8 新增：期初 / 应收应付 按对账金额批量导入导出 + 实际收付联动
     openingRows: openingRows, importOpening: importOpening, openItems: function () { return OPEN_ITEMS.slice(); },
     arApRows: arApRows, stmtSections: stmtSections, importArAp: importArAp,
+    partyKey: partyKey, aliasOf: aliasOf, aliases: aliases,
+    aliasCountOf: function (name) { var t = normParty(name), n = 0; var al = aliases(); Object.keys(al).forEach(function (k) { if (al[k] === t) n++; }); return n; },
     basis: basis, basisLabel: basisLabel, setBasis: setBasis,
     importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd, stmtCarryRows: stmtCarryRows,
+    shareholderSheet: shareholderSheet,
+    nextThreeThings: nextThreeThings,
+    bookName: function () { return (db.settings && db.settings.bookName) || (db.meta && db.meta.bookName) || ''; },
     importPack: importPack, PACK_SHEETS: PACK_SHEETS, packAoaToRows: packAoaToRows, packKindOf: packKindOf,
     importCashFlow: importCashFlow, cashRowsFromAoa: cashRowsFromAoa, cashDirOf: cashDirOf, CASH_HEAD: CASH_HEAD,
     importOpeningPack: importOpeningPack, openingPackAoaToRows: openingPackAoaToRows, openingSheetKind: openingSheetKind,
