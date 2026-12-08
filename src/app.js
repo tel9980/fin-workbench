@@ -9112,6 +9112,38 @@
         '<td class="num">' + moneyFmt(v) + '</td><td>' + tag + '</td></tr>';
     }).join('') || '<tr><td colspan="5" class="dim">没有未付清的应付</td></tr>';
 
+    var pp = null;
+    try { pp = FB.payPlan(m, { days: 7 }); } catch (e) { pp = null; }
+    var wkHtml = '';
+    if (pp) {
+      var pr = function (it) {
+        return '<tr><td>' + esc(it.party) + '</td>' +
+          '<td>' + (it.title ? esc(it.title) : '<span class="dim">—</span>') + '</td>' +
+          '<td class="num">' + moneyFmt(it.amount) + '</td>' +
+          '<td class="num">' + esc(it.due || '—') + '</td>' +
+          '<td class="cc-td-note">' + esc(it.why) + '</td>' +
+          '<td class="col-act"><button class="btn sm" data-pppay="' + esc(it.party) + '">去付款</button></td></tr>';
+      };
+      var wkRows = '';
+      if (pp.overdue.count) {
+        wkRows += '<tr class="pp-grp"><td colspan="6">马上付 · 已逾期 ' + pp.overdue.count + ' 笔，合计 <b>' + moneyFmt(pp.overdue.amount) + '</b></td></tr>' +
+          pp.overdue.list.map(pr).join('');
+      }
+      pp.days.forEach(function (b) {
+        wkRows += '<tr class="pp-grp"><td colspan="6">' + esc(b.date) + ' ' + esc(b.dow) + ' · ' + b.count + ' 笔，合计 <b>' + moneyFmt(b.amount) + '</b></td></tr>' +
+          b.list.map(pr).join('');
+      });
+      if (!wkRows) wkRows = '<tr><td colspan="6" class="dim">这一周（' + esc(pp.asOf) + ' 起 7 天）没有要付的应付。</td></tr>';
+      var wkNote = '逾期 ' + pp.overdue.count + ' 笔 ' + moneyFmt(pp.overdue.amount) +
+        ' · 本周 ' + pp.weekCount + ' 笔 ' + moneyFmt(pp.weekAmount) +
+        (pp.later.count ? ' · 之后 ' + pp.later.count + ' 笔 ' + moneyFmt(pp.later.amount) : '') +
+        (pp.noDue.count ? ' · 没定到期日 ' + pp.noDue.count + ' 笔 ' + moneyFmt(pp.noDue.amount) : '');
+      wkHtml = '<div class="ag-sec"><div class="ag-title">这一周怎么付 · 按天排（' + esc(pp.asOf) + ' 起 ' + pp.horizon + ' 天）</div>' +
+        '<div class="preview-table pp-table"><table class="rpt"><thead><tr><th>供应商</th><th>事项</th><th class="num">未付</th><th class="num">到期日</th><th>为什么排这天</th><th style="width:110px">动作</th></tr></thead><tbody>' + wkRows + '</tbody></table></div>' +
+        '<div class="rpt-note-s">' + wkNote + '。' +
+        (pp.noDue.count ? '没定到期日的排不进计划 —— 点下面「供应商账期」给供应商设个账期（按开单日 + 天数推），或去补应付单的到期日。' : '') +
+        '只提醒、不自动付款，点「去付款」再决定付多少。</div></div>';
+    }
     var need30 = dd.past + dd.d30;
     var gap30 = Math.max(0, need30 - Math.max(0, cash - ((FB.db.meta && FB.db.meta.minCash) || 0)));
     var body =
@@ -9119,6 +9151,7 @@
       '<div><span>当前货币资金</span><b>' + moneyFmt(cash) + '</b><i>应付余额 ' + moneyFmt(ap) + '</i></div>' +
       '<div><span>30 天资金缺口</span><b class="' + (gap30 > 0 ? 'bad' : 'ok') + '">' + moneyFmt(gap30) + '</b><i>' + (gap30 > 0 ? '需提前安排头寸' : '头寸充足') + '</i></div></div>' +
       (gap30 > 0 ? '<p class="modal-text warnbox">未来 30 天要付 ' + moneyFmt(need30) + '，可动用现金只有 ' + moneyFmt(Math.max(0, cash - ((FB.db.meta && FB.db.meta.minCash) || 0))) + '，缺口 ' + moneyFmt(gap30) + '。建议先催收 90 天以上老账（' + moneyFmt(FB.dueDistribution('receivable', m).past) + ' 已逾期），或与供应商谈展期。</p>' : '') +
+      wkHtml +
       '<div class="ag-sec"><div class="ag-title">未来 90 天现金预测</div>' +
       '<div class="ag-due"><div><span>期初</span><b>' + moneyFmt(fc.begin) + '</b></div>' +
       '<div><span>流入</span><b>' + moneyFmt(fc.inflow) + '</b></div>' +
@@ -9129,10 +9162,71 @@
       '<div class="ag-sec"><div class="ag-title">全部未付应付（按到期日排）</div>' +
       '<div class="preview-table"><table><thead><tr><th>供应商</th><th>事项</th><th>到期日</th><th class="num">未付</th><th>状态</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
 
-    modal({
+    var pMk = modal({
       eyebrow: '应付管理', title: '付款计划 · ' + U.mLabel(m),
-      sub: '未来 30 天要付多少、钱够不够、不够该怎么办', size: 'wide', body: body,
-      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn primary" data-act="pay">付款冲销</button>'
+      sub: '这一周哪天付谁、付多少；未来 30 天钱够不够、不够该怎么办', size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn ghost" id="ppTerms">供应商账期</button><button class="btn primary" data-act="pay">付款冲销</button>'
+    });
+    var tBtn = pMk && pMk.querySelector('#ppTerms');
+    if (tBtn) tBtn.addEventListener('click', function () {
+      closeModal(pMk);
+      setTimeout(function () { openPayTerms(); }, 40);
+    });
+    Array.prototype.forEach.call(pMk.querySelectorAll('[data-pppay]'), function (b) {
+      b.addEventListener('click', function () {
+        closeModal(pMk);
+        setTimeout(function () { openBatchPay(); }, 40);
+      });
+    });
+  }
+
+  /* ---------------- v55：供应商账期 ---------------- */
+  function openPayTerms() {
+    var m = ST.month;
+    var pw, terms;
+    try { pw = FB.payList(m); terms = FB.payTermsAll(); } catch (e) { toast('取账期失败：' + e.message, 'err'); return; }
+    var seen = {}, names = [];
+    (pw.list || []).forEach(function (x) { if (!seen[x.party]) { seen[x.party] = 1; names.push(x.party); } });
+    Object.keys(terms).forEach(function (p) { if (!seen[p]) { seen[p] = 1; names.push(p); } });
+    names.sort();
+    var rows = names.map(function (p) {
+      var t = terms[p];
+      return '<tr><td>' + esc(p) + '</td>' +
+        '<td><input class="inp pp-term" data-party="' + esc(p) + '" type="number" min="0" max="365" step="1" value="' + (t == null ? '' : t) + '" placeholder="不设" style="width:110px"></td>' +
+        '<td class="dim pp-hint">' + (t == null ? '只按应付单上的到期日排' : ('没填到期日的，按 开单日 + ' + t + ' 天 推')) + '</td></tr>';
+    }).join('');
+    var body = (names.length ? ('<div class="preview-table"><table class="rpt"><thead><tr><th>供应商</th><th>账期（天）</th><th>怎么用</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+        '<div class="adv-note">现在没有未付的应付单，也没有设过账期。等有应付了再回来设。</div>') +
+      '<div class="rpt-note-s">账期只用来<b>推算到期日</b>（应付单没填到期日时：开单日 + 账期天数），不会改动应付单本身。留空 = 不设账期，这笔就排在「没定到期日」里。</div>';
+    var mk = modal({
+      eyebrow: '应付', title: '供应商账期',
+      sub: '给供应商设账期，没写到期日的应付也能排进付款计划',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn primary" id="ppTermSave">保存账期</button>'
+    });
+    Array.prototype.forEach.call(mk.querySelectorAll('.pp-term'), function (inp) {
+      inp.addEventListener('input', function () {
+        var td = inp.parentNode ? inp.parentNode.nextElementSibling : null;
+        if (!td) return;
+        var v = String(inp.value || '').trim();
+        td.textContent = v === '' ? '只按应付单上的到期日排' : ('没填到期日的，按 开单日 + ' + v + ' 天 推');
+      });
+    });
+    var saveBtn = mk.querySelector('#ppTermSave');
+    if (saveBtn) saveBtn.addEventListener('click', function () {
+      var n = 0, bad = 0;
+      Array.prototype.forEach.call(mk.querySelectorAll('.pp-term'), function (inp) {
+        var p = inp.getAttribute('data-party');
+        var raw = String(inp.value || '').trim();
+        var nv = raw === '' ? null : +raw;
+        if (raw !== '' && (isNaN(nv) || nv < 0 || nv > 365)) { bad++; return; }
+        var old = terms[p] == null ? null : terms[p];
+        if (nv !== old && FB.setPayTerm(p, nv)) n++;
+      });
+      if (bad) toast(bad + ' 个账期填得不对（0–365 天的整数），这几个没保存', 'err');
+      else toast(n ? ('已保存 ' + n + ' 个账期') : '账期没有变化', n ? 'ok' : '');
+      closeModal(mk);
+      setTimeout(function () { openPayPlan(); }, 60);
     });
   }
 

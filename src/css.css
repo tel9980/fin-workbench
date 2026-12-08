@@ -2279,3 +2279,10 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
 .pr-row td{vertical-align:middle}
 .pr-row .col-act .btn.sm{margin-right:4px}
 @media (max-width:760px){.pr-row .col-act .btn.sm{margin:2px 0}}
+
+/* v55：一周付款计划的分组行（「马上付」「2026-08-31 周一 · 2 笔」） */
+.pp-grp td{background:var(--surface-2);font-weight:650;font-size:12px;color:var(--ink-2);letter-spacing:.02em;padding:7px 10px}
+.pp-grp td b{font-variant-numeric:tabular-nums;color:var(--ink)}
+html[data-theme="night"] .pp-grp td{background:#1b2420;color:#b9c9c1}
+/* v55：一周付款计划表别被 250px 的滚动框切掉最后一行（分组行多） */
+.preview-table.pp-table{max-height:none;overflow:visible}

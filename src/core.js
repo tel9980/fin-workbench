@@ -19,7 +19,8 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 54;                  // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
+  var VERSION = 55;                  // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
+  // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
   // v53：该催名单（逾期够久、还一次没催过 / 老久没催 —— 该开口了）
   // v52：承诺回款跟踪（承诺日到了没回款，自动进今天条和待办）
   // v51：体检能开药（催收清单/一键计提/一键认领）+ 催收记录
@@ -1844,6 +1845,7 @@ window.FB = (function () {
     if (from < 52) { /* v52：承诺回款跟踪是纯计算层，没有新增字段 */ d.version = 52; }
     if (from < 53) { /* v53：该催名单是纯计算层，没有新增字段 */ d.version = 53; }
     if (from < 54) { /* v54：该付名单是纯计算层，没有新增字段 */ d.version = 54; }
+    if (from < 55) { /* v55：供应商账期放在 settings.payTerms，新库是空的，不用搬数据 */ d.version = 55; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -5757,6 +5759,106 @@ window.FB = (function () {
       list: list, count: list.length, amount: round2(amount),
       overdue: overdue, overdueAmount: round2(overdueAmt),
       soon: soon, soonAmount: round2(soonAmt)
+    };
+  }
+
+  // ===== v55：供应商账期 + 一周付款计划 =====
+  // 「该付名单」回答先付谁；付款计划回答「这一周，哪天付谁、付多少」。
+  // 到期日优先用应付单自己填的 dueDate；没填的，只在供应商设了账期时才推算（日期 + 账期天数），
+  // 没设账期就老实说「没定到期日」—— 不替老板猜。
+  function payTermsAll() {
+    var t = (db.settings && db.settings.payTerms) || {};
+    var out = {};
+    Object.keys(t).forEach(function (k) { out[k] = +t[k]; });
+    return out;
+  }
+  function payTermOf(party) {
+    var t = (db.settings && db.settings.payTerms) || {};
+    var v = t[String(party || '')];
+    return (v == null || v === '') ? null : +v;
+  }
+  function setPayTerm(party, days) {
+    var p = String(party || '').trim();
+    if (!p) return false;
+    var d = (days == null || days === '') ? null : Math.round(+days);
+    if (d != null && (isNaN(d) || d < 0 || d > 365)) return false;
+    if (!db.settings) db.settings = {};
+    db.settings.payTerms = db.settings.payTerms || {};
+    if (d == null) delete db.settings.payTerms[p];
+    else db.settings.payTerms[p] = d;
+    save();
+    return true;
+  }
+  function _addDays(dateStr, n) {
+    var ts = Date.parse(String(dateStr || '').slice(0, 10) + 'T00:00:00Z');
+    if (isNaN(ts)) return '';
+    return new Date(ts + (+n || 0) * 864e5).toISOString().slice(0, 10);
+  }
+  function _dow(dateStr) {
+    var ts = Date.parse(String(dateStr || '').slice(0, 10) + 'T00:00:00Z');
+    if (isNaN(ts)) return '';
+    return '周' + '日一二三四五六'.charAt(new Date(ts).getUTCDay());
+  }
+  /* 一周付款计划：按「到期日」把未付应付摊到具体某天。
+     - 到期日已过的 → 马上付（overdue）
+     - 落在 asOf..asOf+horizon-1 的 → 按天分组（days）
+     - 更远的 → 以后再说（later）
+     - 没填到期日、供应商也没设账期的 → 排不进计划（noDue），不瞎猜 */
+  function payPlan(month, opt) {
+    opt = opt || {};
+    var m = month || DATA_END;
+    var daysN = Math.max(1, Math.min(31, Math.round(+(opt.days != null ? opt.days : 7))));
+    var asOf = String(opt.asOf || _refDate(m)).slice(0, 10);
+    var endDate = _addDays(asOf, daysN);
+    var overdue = { count: 0, amount: 0, list: [] };
+    var later = { count: 0, amount: 0 };
+    var noDue = { count: 0, amount: 0 };
+    var buckets = {};
+    openBook('payable', m).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      var p = partyOf(r) || '（未填供应商）';
+      var due = String(r.dueDate || '').slice(0, 10);
+      var derived = false, term = null;
+      if (!due) {
+        term = payTermOf(p);
+        if (term != null && r.date) { due = _addDays(r.date, term); derived = !!due; }
+      }
+      var item = {
+        id: r.id, party: p, title: String(r.title || r.note || '').slice(0, 40),
+        base: String(r.date || '').slice(0, 10), amount: round2(v),
+        due: due, derived: derived, term: term
+      };
+      if (!due) {
+        item.why = '没填到期日、供应商也没设账期';
+        noDue.count++; noDue.amount += item.amount; return;
+      }
+      if (due < asOf) {
+        item.why = '到期日 ' + due + ' 已经过了';
+        overdue.list.push(item); overdue.count++; overdue.amount += item.amount; return;
+      }
+      if (due < endDate) {
+        item.why = derived ? ('按账期 ' + term + ' 天，' + item.base + ' 起算') : ('约定 ' + due + ' 付款');
+        var b = buckets[due] || (buckets[due] = { date: due, dow: _dow(due), list: [], amount: 0, count: 0 });
+        b.list.push(item); b.count++; b.amount = round2(b.amount + item.amount); return;
+      }
+      item.why = '到期日 ' + due + ' 在本周之后';
+      later.count++; later.amount += item.amount;
+    });
+    var days = Object.keys(buckets).sort().map(function (k) { return buckets[k]; });
+    days.forEach(function (b) { b.list.sort(function (a, c) { return c.amount - a.amount; }); });
+    overdue.list.sort(function (a, c) { return (a.due < c.due ? -1 : a.due > c.due ? 1 : c.amount - a.amount); });
+    var weekCount = 0, weekAmount = 0;
+    days.forEach(function (b) { weekCount += b.count; weekAmount += b.amount; });
+    var total = round2(overdue.amount + later.amount + noDue.amount + weekAmount);
+    return {
+      month: m, label: mLabel(m), asOf: asOf, horizon: daysN, endDate: endDate,
+      overdue: { count: overdue.count, amount: round2(overdue.amount), list: overdue.list },
+      days: days, weekCount: weekCount, weekAmount: round2(weekAmount),
+      later: { count: later.count, amount: round2(later.amount) },
+      noDue: { count: noDue.count, amount: round2(noDue.amount) },
+      count: overdue.count + weekCount + later.count + noDue.count,
+      amount: total
     };
   }
 
@@ -9990,7 +10092,7 @@ window.FB = (function () {
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
     claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
-    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, chaseList: chaseList, payList: payList, claimTargets: claimTargets,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, chaseList: chaseList, payList: payList, payPlan: payPlan, payTermOf: payTermOf, payTermsAll: payTermsAll, setPayTerm: setPayTerm, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,

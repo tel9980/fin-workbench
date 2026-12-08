@@ -2980,6 +2980,88 @@ function loadPlaywright() {
   const v54e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v54 弹窗都关掉了', v54e.modal === 0, String(v54e.modal));
 
+  // ---- 19s. v55 一周付款计划 + 供应商账期 ----
+  console.log('\n— 19s. v55 一周付款计划');
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-05', name: 'e2e v55' });
+    FB.addRecord('payable', { date: '2026-05-02', supplier: '计划甲', amount: 12000, dueDate: '2026-06-02' });
+    FB.addRecord('payable', { date: '2026-05-03', supplier: '计划乙', amount: 8000 });
+    FB.doPay(1000, '计划乙', '2026-05');
+    window.FBApp.state.month = '2026-05';
+  });
+  const v55a = await page.evaluate(() => {
+    const p = FB.payPlan('2026-05');
+    return { ver: FB.version, horizon: p.horizon, asOf: p.asOf, days: p.days.length,
+      firstDate: p.days[0] && p.days[0].date, weekAmount: p.weekAmount, noDue: p.noDue.count, noDueAmount: p.noDue.amount,
+      terms: Object.keys(FB.payTermsAll()).length };
+  });
+  ok('v55 版本号（随主版本走）', v55a.ver >= 55, String(v55a.ver));
+  ok('v55 默认排一周', v55a.horizon === 7, String(v55a.horizon));
+  ok('v55 约定 06-02 的落在那天', v55a.firstDate === '2026-06-02', String(v55a.firstDate));
+  ok('v55 本周金额 12000', v55a.weekAmount === 12000, String(v55a.weekAmount));
+  ok('v55 没定到期日的单独计数', v55a.noDue === 1 && v55a.noDueAmount === 7000, JSON.stringify(v55a));
+
+  await page.evaluate(() => { window.FBApp.go('payable'); });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const b = document.querySelector('[data-act="payplan"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(900);
+  const v55b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent : '';
+    return { open: !!mk, wk: txt.indexOf('这一周怎么付') >= 0, grp: mk ? mk.querySelectorAll('tr.pp-grp').length : 0,
+      hasParty: txt.indexOf('计划甲') >= 0, hasTerms: !!mk.querySelector('#ppTerms') };
+  });
+  ok('v55 付款计划弹窗打开了', v55b.open === true && v55b.wk === true, String(v55b.wk));
+  ok('v55 有按天分组行', v55b.grp >= 1, String(v55b.grp));
+  ok('v55 计划里列了供应商', v55b.hasParty === true);
+  ok('v55 有「供应商账期」按钮', v55b.hasTerms === true);
+
+  await page.evaluate(() => { const b = document.querySelector('#ppTerms'); if (b) b.click(); });
+  await page.waitForTimeout(900);
+  const v55c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent : '';
+    const inp = mk ? mk.querySelector('input.pp-term') : null;
+    return { t: txt.indexOf('供应商账期') >= 0, inputs: mk ? mk.querySelectorAll('input.pp-term').length : 0, hasInp: !!inp };
+  });
+  ok('v55 账期弹窗打开了', v55c.t === true);
+  ok('v55 账期可以逐家填', v55c.inputs >= 2 && v55c.hasInp === true, String(v55c.inputs));
+
+  // 给「计划乙」设 3 天账期：05-03 + 3 = 05-06，已过 05-31 → 进「马上付」
+  const v55d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    let inp = null;
+    Array.prototype.forEach.call(mk.querySelectorAll('input.pp-term'), function (x) {
+      if (x.getAttribute('data-party') === '计划乙') inp = x;
+    });
+    if (inp) { inp.value = '3'; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+    const btn = mk.querySelector('#ppTermSave');
+    if (btn) btn.click();
+    return { found: !!inp };
+  });
+  ok('v55 找到计划乙的账期输入框', v55d.found === true);
+  await page.waitForTimeout(1000);
+  const v55e = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const p = FB.payPlan('2026-05');
+    return { term: FB.payTermOf('计划乙'), noDue: p.noDue.count, overdue: p.overdue.count,
+      reopened: mk ? (mk.textContent.indexOf('付款计划') >= 0) : false };
+  });
+  ok('v55 账期保存成功', v55e.term === 3, String(v55e.term));
+  ok('v55 设账期后不再排不进去', v55e.noDue === 0, String(v55e.noDue));
+  ok('v55 按账期推算的进「马上付」', v55e.overdue === 1, String(v55e.overdue));
+  ok('v55 保存后回到付款计划', v55e.reopened === true);
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v55f = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v55 弹窗都关掉了', v55f.modal === 0, String(v55f.modal));
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
