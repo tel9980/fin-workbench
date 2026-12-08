@@ -2875,6 +2875,7 @@
         '</div>' +
         '<div class="gd-tip" id="ibCheck"></div>' +
         '<div class="gd-tip">填「应收 / 应付」会自动生成两张期初挂账单据，资产负债表上看得见，以后收款也能自动冲掉。</div>' +
+        '<div class="init-foot-note"><button class="btn ghost sm" id="ibOpTpl">期初用模板导入（货币资金 / 应收 / 应付 / 固定资产一次导完）</button></div>' +
       '</div>' +
 
       '<div class="init-pane" data-ip="2">' +
@@ -2922,6 +2923,18 @@
           : ' + 差额 ' + U.money(diff) + '（会自动记成「以前年度未分配利润」，不影响使用）');
     }
     $$('.init-pane[data-ip="1"] input', mask).forEach(function (inp) { inp.addEventListener('input', ibCheck); });
+    var ibOpBtn = mask.querySelector('#ibOpTpl');
+    if (ibOpBtn) ibOpBtn.addEventListener('click', function () {
+      // 导完把四个数字回填到向导里，让「期初平衡」提示马上跟着变
+      openOpeningImport({ after: function (r) {
+        var op2 = FB.opening();
+        var set = function (id, v) { var el = mask.querySelector('#' + id); if (el) el.value = v; };
+        set('ibMoney', op2.cash || 0); set('ibRecv', op2.receivable || 0); set('ibPay', op2.payable || 0);
+        set('ibOrig', op2.assetOrig || 0); set('ibDep', op2.assetDep || 0);
+        ibCheck();
+        toast('期初已导入，四个数字已回填，确认无误继续下一步');
+      } });
+    });
     ibCheck();
 
     mask.querySelector('#ibPrev').addEventListener('click', function () { show(step - 1); });
@@ -3431,6 +3444,115 @@
       ['支出', '2026-08-19', '办公室租金', '城市服务', '12000', '管理费用', '经营', '']
     ];
   }
+  // ---- v61：期初余额模板包（新开账套一次导完）----
+  var OPENING_NOTES = [
+    '期初余额模板 · 填写说明（v61）',
+    '',
+    '【什么时候用】刚建账套、要把「建账那天账上有多少东西」一次性填进来的时候。',
+    '             四张表各管一类，填几张导几张，不用填全。',
+    '',
+    '【四张表】',
+    '1. 货币资金：一行一个账户（基本户 / 一般户 / 现金 / 微信 / 支付宝），金额是那天账上的余额。',
+    '2. 应收期初：一行一个客户，金额是「已开票/已交货但还没收到」的钱；约定回款日可空。',
+    '3. 应付期初：一行一个供应商，金额是「已收货但还没付」的钱；约定付款日可空。',
+    '4. 固定资产：一行一台设备/车/装修，原值是买入价，累计折旧是不清楚就填 0。',
+    '',
+    '【导入后会发生什么】',
+    '· 货币资金合计 → 期初货币资金（现金 + 银行）；',
+    '· 应收/应付每家 → 一张「期初挂账」单据，资产负债表上看得见，以后收款/付款能自动冲掉；',
+    '· 固定资产 → 期初原值与累计折旧，折旧从启用月开始算；',
+    '· 期初应收/应付会自动等于这些挂账单的合计，弹窗里那两个框变成只读。',
+    '',
+    '【注意】',
+    '· 同一个客户/供应商重复导入会跳过（提示「已有期初挂账」），不会重复计；',
+    '· 表名要含「货币资金 / 应收 / 应付 / 固定资产」字样，程序靠它认表；',
+    '· 金额只写数字，不带「¥」和千分位。'
+  ];
+  function openingTemplateSheets() {
+    var m = ST.month || '2026-08';
+    return [
+      { name: '货币资金', aoa: [['账户', '金额', '备注'],
+        ['基本户', 120000, '招商银行 · 尾号 8821'], ['一般户', 30000, ''], ['现金', 3000, '备用金']],
+        cols: [{ wch: 16 }, { wch: 14 }, { wch: 28 }] },
+      { name: '应收期初', aoa: [['客户', '金额', '约定回款日', '备注'],
+        ['华东商贸', 50000, m + '-30', '7 月货款'], ['北方电子', 20000, '', '8 月货款']],
+        cols: [{ wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 22 }] },
+      { name: '应付期初', aoa: [['供应商', '金额', '约定付款日', '备注'],
+        ['华南包材', 30000, m + '-25', '7 月材料款']],
+        cols: [{ wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 22 }] },
+      { name: '固定资产', aoa: [['资产名称', '原值', '累计折旧', '备注'],
+        ['厢式货车', 80000, 20000, '2024 年购入'], ['办公设备', 26000, 8000, '']],
+        cols: [{ wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 22 }] },
+      { name: '填写说明', aoa: OPENING_NOTES.map(function (t) { return [t]; }), cols: [{ wch: 96 }] }
+    ];
+  }
+  function openOpeningImport(opt) {
+    opt = opt || {};
+    var mask = modal({
+      eyebrow: '建账',
+      title: '期初余额导入（模板）',
+      sub: '把建账那天账上有什么，按模板填好导进来：货币资金、应收、应付、固定资产一次导完。',
+      size: 'wide',
+      body: '<div class="bc2">' +
+        '<div class="bc2-tools">' +
+        '<button class="btn sm ghost" id="opTpl">下载模板</button>' +
+        '<label class="btn sm ghost" for="opFile">选择文件…</label>' +
+        '<input id="opFile" type="file" accept=".xlsx,.xls" hidden>' +
+        '</div>' +
+        '<div class="gd-tip">模板四张表：货币资金 / 应收期初 / 应付期初 / 固定资产。填几张导几张，不填的留空即可。</div>' +
+        '<div id="opPreview" class="bc2-preview"><div class="bc2-empty">还没选文件。点「下载模板」照着填，回来选文件即可预览。</div></div>' +
+        '</div>',
+      footer: '<button class="btn ghost" data-close>取消</button>' +
+        '<button class="btn primary" id="opRun" disabled>开始导入</button>'
+    });
+    var picked = null, previewed = null;
+    // 名字别叫 render：会把全局 render() 遮住，末尾调 render() 时拿到 undefined 直接抛错
+    function renderPreview(r) {
+      previewed = r;
+      var box = mask.querySelector('#opPreview');
+      var rows = r.sheets.map(function (s) {
+        return '<tr class="' + (s.ok ? '' : 'bad') + '"><td>' + esc(s.name) + '</td><td>' + esc(s.label) + '</td>' +
+          '<td class="ta-r">' + s.rows + '</td><td>' + (s.ok ? '<span class="tag ok">认得</span>' : '<span class="tag bad">有问题</span>') + '</td></tr>';
+      }).join('');
+      var sumIn = r.money.total, recv = r.recv, pay = r.pay, fx = r.fixed;
+      box.innerHTML = '<table class="bc2-table"><thead><tr><th>表名</th><th>认成</th><th class="ta-r">行数</th><th>状态</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        '<div class="bc2-count" style="margin-top:10px">货币资金 <b>' + moneyFmt(sumIn) + '</b>（' + r.money.accounts.length + ' 个账户）· 应收 <b>' + moneyFmt(recv.total) + '</b>（' + recv.created + ' 家）· 应付 <b>' + moneyFmt(pay.total) + '</b>（' + pay.created + ' 家）' +
+        (fx.items ? ' · 固定资产原值 <b>' + moneyFmt(fx.orig) + '</b>，累计折旧 ' + moneyFmt(fx.dep) : '') + '</div>' +
+        (r.errors && r.errors.length ? '<div class="bc2-err">' + r.errors.slice(0, 8).map(esc).join('<br>') + '</div>' : '');
+      mask.querySelector('#opRun').disabled = !r.sheets.length;
+    }
+    mask.querySelector('#opTpl').addEventListener('click', function () {
+      saveSheets('期初余额模板.xlsx', openingTemplateSheets());
+      toast('模板已下载（四张表 + 填写说明）');
+    });
+    mask.querySelector('#opFile').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        try {
+          var X = XL();
+          var wb = X.read(new Uint8Array(rd.result), { type: 'array' });
+          picked = wb.SheetNames.map(function (n) {
+            return { name: n, aoa: X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' }) };
+          });
+          renderPreview(FB.importOpeningPack(picked, { dry: true }));
+        } catch (err) { toast('文件读取失败：' + err.message); }
+      };
+      rd.readAsArrayBuffer(f);
+      e.target.value = '';
+    });
+    mask.querySelector('#opRun').addEventListener('click', function () {
+      if (!picked) { toast('先选文件'); return; }
+      var r;
+      try { r = FB.importOpeningPack(picked, {}); } catch (e) { toast('导入失败：' + e.message); return; }
+      toast('期初已导入：货币资金 ' + moneyFmt(r.money.total) + '，应收 ' + r.recv.created + ' 家，应付 ' + r.pay.created + ' 家');
+      mask.remove();
+      if (opt.after) opt.after(r); else { closeModal(mask); openClosing(); render(); }
+    });
+    return mask;
+  }
+
   // ---- v60：收支流水（实收实付）导入 ----
   var CASH_HEAD = FB.CASH_HEAD;   // 列定义放 core，界面只引用，避免两处写死
   var CASH_NOTES = [
@@ -5953,6 +6075,7 @@
       '<button class="btn ghost sm" id="opPartyRecv">按客户导入期初应收</button>' +
       '<button class="btn ghost sm" id="opPartyPay">按供应商导入期初应付</button>' +
       '<button class="btn ghost sm" id="opPartyTpl">下载期初挂账模板</button>' +
+      '<button class="btn ghost sm" id="opPackBtn">期初模板包（四表一起导）</button>' +
       '<span class="adj-hint">模板三列：客户 / 金额 / 约定回款日，一行一个客户，70 个客户一次导完</span>' +
       '<input type="file" id="opPartyFile" accept=".xlsx,.xls" hidden>' +
       '</div>' +
@@ -6095,6 +6218,11 @@
       } catch (e) { toast('下载失败：' + e.message, 'err'); }
     }
     mask.querySelector('#opPartyTpl').addEventListener('click', partyTpl);
+    var opPackBtn = mask.querySelector('#opPackBtn');
+    if (opPackBtn) opPackBtn.addEventListener('click', function () {
+      closeModal(mask);
+      openOpeningImport({ after: function () { openClosing(); render(); } });
+    });
     mask.querySelector('#opPartyRecv').addEventListener('click', function () { partyKind = 'receivable'; mask.querySelector('#opPartyFile').click(); });
     mask.querySelector('#opPartyPay').addEventListener('click', function () { partyKind = 'payable'; mask.querySelector('#opPartyFile').click(); });
     mask.querySelector('#opPartyFile').addEventListener('change', function (e) {
@@ -10364,5 +10492,6 @@
   window.FBApp = {
   openPromise, openChase, openPayWait, openPayCal, openMode, renderNav, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning,
   openPackImport: openPackImport, packTemplateSheets: packTemplateSheets, packNotes: PACK_NOTES, XL: XL,
-  openCashImport: openCashImport, cashTemplateSheets: cashTemplateSheets, cashNotes: CASH_NOTES };
+  openCashImport: openCashImport, cashTemplateSheets: cashTemplateSheets, cashNotes: CASH_NOTES,
+  openOpeningImport: openOpeningImport, openingTemplateSheets: openingTemplateSheets, openingNotes: OPENING_NOTES };
 })();

@@ -3364,7 +3364,7 @@ function loadPlaywright() {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, btn: !!(mk && mk.querySelector('#bcCash')), ver: FB.version, basis: FB.basis() };
   });
-  ok('v60 版本号 60', v60a.ver === 60, String(v60a.ver));
+  ok('v60 版本号 ≥60', v60a.ver >= 60, String(v60a.ver));
   ok('v60 默认口径是权责制', v60a.basis === 'accrual', v60a.basis);
   ok('v60 有「收支流水」入口', v60a.btn === true);
 
@@ -3415,6 +3415,64 @@ function loadPlaywright() {
   await page.waitForTimeout(1200);
   const inc2 = await page.evaluate(() => FB.monthly('income', '2026-08').length);
   ok('v60 重复导入不再生成收入单', inc2 === inc1, inc1 + ' → ' + inc2);
+
+  // ---- 19y. v61 期初余额模板导入 ----
+  console.log('\n— 19y. v61 期初余额模板导入');
+  await page.evaluate(() => {
+    FB.resetAll();
+    FB.initBook({ mode: 'blank', start: '2026-08', name: 'e2e v61' });
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('overview');
+  });
+  await page.waitForTimeout(300);
+  const v61a = await page.evaluate(() => ({ ver: FB.version, head: FB.opening() }));
+  ok('v61 版本号 61', v61a.ver === 61, String(v61a.ver));
+
+  await page.evaluate(() => { window.FBApp.openOpeningImport({}); });
+  await page.waitForTimeout(600);
+  const v61b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, tpl: !!(mk && mk.querySelector('#opTpl')), file: !!(mk && mk.querySelector('#opFile')) };
+  });
+  ok('v61 期初导入弹窗打开', v61b.open === true);
+  ok('v61 有下载模板与选文件', v61b.tpl === true && v61b.file === true);
+
+  await page.setInputFiles('#opFile', '/workspace/fw/templates/期初余额模板.xlsx');
+  await page.waitForTimeout(1200);
+  const v61c = await page.evaluate(() => {
+    const box = document.querySelector('#opPreview');
+    const t = (box || {}).textContent || '';
+    return { txt: t, sheets: [...document.querySelectorAll('#opPreview .bc2-table tbody tr')].length };
+  });
+  ok('v61 预览认出 4 张表', v61c.sheets === 4, String(v61c.sheets));
+  ok('v61 预览货币资金合计', v61c.txt.indexOf('153,000') >= 0, v61c.txt.slice(0, 120));
+  ok('v61 预览应收 2 家', v61c.txt.indexOf('应收') >= 0 && v61c.txt.indexOf('70,000') >= 0, v61c.txt.slice(0, 160));
+
+  await page.evaluate(() => { const b = document.querySelector('#opRun'); if (b) b.click(); });
+  await page.waitForTimeout(1500);
+  const v61d = await page.evaluate(() => ({
+    op: FB.opening(),
+    recv: FB.records('receivable').filter(x => x.init).length,
+    pay: FB.records('payable').filter(x => x.init).length,
+    toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')
+  }));
+  ok('v61 货币资金写入 153000', Math.abs(v61d.op.cash - 153000) < 1, String(v61d.op.cash));
+  ok('v61 期初应收 = 挂账合计 70000', Math.abs(v61d.op.receivable - 70000) < 1, String(v61d.op.receivable));
+  ok('v61 期初应付 = 30000', Math.abs(v61d.op.payable - 30000) < 1, String(v61d.op.payable));
+  ok('v61 生成 2 张应收期初挂账', v61d.recv === 2, String(v61d.recv));
+  ok('v61 生成 1 张应付期初挂账', v61d.pay === 1, String(v61d.pay));
+  ok('v61 固定资产原值 106000', Math.abs(v61d.op.assetOrig - 106000) < 1, String(v61d.op.assetOrig));
+  ok('v61 导入有提示', v61d.toasts.indexOf('期初已导入') >= 0, v61d.toasts.slice(0, 60));
+
+  // 再导一遍：应全部跳过，数字不变
+  await page.evaluate(() => { window.FBApp.openOpeningImport({}); });
+  await page.waitForTimeout(400);
+  await page.setInputFiles('#opFile', '/workspace/fw/templates/期初余额模板.xlsx');
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => { const b = document.querySelector('#opRun'); if (b) b.click(); });
+  await page.waitForTimeout(1200);
+  const v61e = await page.evaluate(() => ({ op: FB.opening(), recv: FB.records('receivable').filter(x => x.init).length }));
+  ok('v61 重复导入不重复计', Math.abs(v61e.op.receivable - 70000) < 1 && v61e.recv === 2, String(v61e.op.receivable) + '/' + v61e.recv);
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 60;                  // v60：收支流水模板（实收实付）+ 默认口径改权责制
+  var VERSION = 61;                  // v61：期初余额模板包——新开账套一次导完（货币资金/应收/应付/固定资产）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -1864,6 +1864,7 @@ window.FB = (function () {
       if (d.settings.basis !== 'cash' && d.settings.basis !== 'accrual') d.settings.basis = 'accrual';
       d.version = 60;
     }
+    if (from < 61) { /* v61：期初模板包是纯行为层，只推版本号（放在 60 之后，否则版本号会被 60 覆盖回去） */ d.version = 61; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -10690,6 +10691,149 @@ window.FB = (function () {
 
   /* 期初挂账：一行一个客户/供应商（客户 / 金额 / 约定回款日），直接生成 init 挂账单。
      期初应收应付的真身就是这些 init 单据（见 openingLegacy），所以按客户导入才是正路。 */
+  // ---- v61：期初余额模板包（新开账套一次导完：货币资金 + 应收 + 应付 + 固定资产）----
+  var OPENING_PACK = {
+    money: ['货币资金', '现金及银行存款', '现金银行', '资金'],
+    receivable: ['应收', '应收期初', '客户', '期初应收'],
+    payable: ['应付', '应付期初', '供应商', '期初应付'],
+    fixed: ['固定资产', '设备', '期初固定资产']
+  };
+  var OPENING_HEAD = {
+    money: ['账户', '金额', '备注'],
+    receivable: ['客户', '金额', '约定回款日', '备注'],
+    payable: ['供应商', '金额', '约定付款日', '备注'],
+    fixed: ['资产名称', '原值', '累计折旧', '备注']
+  };
+  function openingSheetKind(name) {
+    var n = String(name == null ? '' : name).replace(/\s/g, '');
+    var hit = '';
+    Object.keys(OPENING_PACK).forEach(function (k) {
+      if (hit) return;
+      OPENING_PACK[k].forEach(function (w) { if (!hit && n.indexOf(w) >= 0) hit = k; });
+    });
+    return hit;
+  }
+  function openingPackAoaToRows(sheets) {
+    return (sheets || []).map(function (sh) {
+      var kind = openingSheetKind(sh.name);
+      return { name: sh.name, kind: kind, aoa: sh.aoa || [] };
+    }).filter(function (x) { return !!x.kind; });
+  }
+  /* 一次导完期初：货币资金/固定资产 → opening 数字；应收/应付 → 按往来单位挂账。
+     dry 只预览不动库。 */
+  function importOpeningPack(sheets, opt) {
+    dropIndex();
+    opt = opt || {};
+    var res = { ok: true, dry: !!opt.dry, sheets: [], applied: [], errors: [],
+      money: { accounts: [], total: 0 }, fixed: { orig: 0, dep: 0, items: 0 },
+      recv: { created: 0, skipped: 0, total: 0, errors: [] },
+      pay: { created: 0, skipped: 0, total: 0, errors: [] } };
+    var rows = openingPackAoaToRows(sheets);
+    if (!rows.length) {
+      res.ok = false;
+      res.errors.push('没认出一张能导的表：sheet 名要含「货币资金 / 应收 / 应付 / 固定资产」之一');
+      return res;
+    }
+    var bookStart = String((db.meta && db.meta.bookStart) || MONTH_START || '').slice(0, 7);
+    rows.forEach(function (sh) {
+      var aoa = sh.aoa || [];
+      var head = (aoa[0] || []).map(function (h) { return String(h == null ? '' : h).replace(/\s/g, ''); });
+      function col(names) {
+        for (var i = 0; i < names.length; i++) for (var j = 0; j < head.length; j++) if (head[j] === names[i]) return j;
+        for (var q = 0; q < names.length; q++) for (var h = 0; h < head.length; h++) if (head[h] && head[h].indexOf(names[q]) === 0) return h;
+        return -1;
+      }
+      var label = { money: '货币资金', receivable: '应收', payable: '应付', fixed: '固定资产' }[sh.kind];
+      var stat = { name: sh.name, kind: sh.kind, label: label, rows: Math.max(0, aoa.length - 1), ok: true };
+      if (sh.kind === 'money') {
+        var cAcc = col(['账户', '开户行', '名称', '账号']), cAmt = col(['金额', '期初余额', '余额']);
+        if (cAmt < 0) { stat.ok = false; res.errors.push('「' + sh.name + '」找不到「金额」列'); }
+        else {
+          for (var i = 1; i < aoa.length; i++) {
+            var r = aoa[i] || [];
+            var acc = String(r[cAcc >= 0 ? cAcc : 0] == null ? '' : r[cAcc >= 0 ? cAcc : 0]).trim();
+            var amt = numOf(r[cAmt]);
+            if (!acc && !(amt > 0)) continue;
+            res.money.accounts.push({ name: acc || ('账户' + i), amount: round2(amt) });
+            res.money.total = round2(res.money.total + amt);
+          }
+        }
+      } else if (sh.kind === 'fixed') {
+        var cName = col(['资产名称', '名称', '设备']), cOrig = col(['原值', '金额', '买入价']), cDep = col(['累计折旧', '已折旧', '折旧']);
+        if (cOrig < 0) { stat.ok = false; res.errors.push('「' + sh.name + '」找不到「原值」列'); }
+        else {
+          for (var j2 = 1; j2 < aoa.length; j2++) {
+            var r2 = aoa[j2] || [];
+            var nm = String(r2[cName >= 0 ? cName : 0] == null ? '' : r2[cName >= 0 ? cName : 0]).trim();
+            var ov = numOf(r2[cOrig]);
+            var dv = cDep >= 0 ? numOf(r2[cDep]) : 0;
+            if (!nm && !(ov > 0)) continue;
+            res.fixed.orig = round2(res.fixed.orig + ov);
+            res.fixed.dep = round2(res.fixed.dep + dv);
+            res.fixed.items++;
+          }
+        }
+      } else {
+        // 应收 / 应付：交给按往来单位挂账的老逻辑，保证期初挂账单据一致
+        var kind = sh.kind;
+        if (opt.dry) {
+          var cA = col(['金额', '对账金额', '期初金额', '余额']);
+          var cN = col(kind === 'payable' ? ['供应商', '往来单位', '客户'] : ['客户', '往来单位', '供应商']);
+          var cnt = 0, sum = 0;
+          for (var i2 = 1; i2 < aoa.length; i2++) {
+            var rr = aoa[i2] || [];
+            var nm2 = String(rr[cN >= 0 ? cN : 0] == null ? '' : rr[cN >= 0 ? cN : 0]).trim();
+            var av = cA >= 0 ? numOf(rr[cA]) : 0;
+            if (!nm2 || !(av > 0.005)) continue;
+            cnt++; sum = round2(sum + av);
+          }
+          if (kind === 'receivable') { res.recv.created = cnt; res.recv.total = sum; }
+          else { res.pay.created = cnt; res.pay.total = sum; }
+        } else {
+          var got = importPartyOpening(kind, aoa, { month: bookStart });
+          var tgt = kind === 'receivable' ? res.recv : res.pay;
+          tgt.created = got.created || 0;
+          tgt.skipped = got.skipped || 0;
+          tgt.total = round2(got.total || 0);
+          tgt.errors = got.errors || [];
+          if (tgt.errors && tgt.errors.length) res.errors = res.errors.concat(tgt.errors);
+        }
+      }
+      res.sheets.push(stat);
+    });
+    if (!opt.dry) {
+      var patch = {};
+      if (res.money.accounts.length) { patch.cash = res.money.total; patch.bank = res.money.total; }
+      if (res.fixed.items) { patch.assetOrig = res.fixed.orig; patch.assetDep = res.fixed.dep; }
+      if (Object.keys(patch).length) setOpening(patch);
+      if (res.recv.created || res.pay.created) {
+        // 按客户/供应商挂账之后，原来那张「期初往来」汇总挂账单必须撤掉，
+        // 否则期初 = 汇总单 + 各家挂账，两边加起来翻倍（实测 76 万 + 7 万 = 83 万）。
+        ['receivable', 'payable'].forEach(function (k) {
+          var agg = k === 'receivable' ? 'init-recv' : 'init-pay';
+          db.records[k] = (db.records[k] || []).filter(function (r) { return r.id !== agg; });
+        });
+        var recvSum = 0, paySum = 0;
+        (db.records.receivable || []).forEach(function (r) { if (r.init && r.status !== '已作废') recvSum += +r.openAmt || 0; });
+        (db.records.payable || []).forEach(function (r) { if (r.init && r.status !== '已作废') paySum += +r.openAmt || 0; });
+        // 直接写 opening，不走 setOpening：那条路会再补一张汇总挂账单，又翻倍
+        db.opening = db.opening || {};
+        db.opening.receivable = round2(recvSum);
+        db.opening.payable = round2(paySum);
+      }
+      rebuildRecvPaySeries();
+      save(true);
+      logAudit('import', 'openingPack', null, { note: '期初模板导入：货币资金 ' + res.money.total + '（' + res.money.accounts.length +
+        ' 个账户）、应收 ' + res.recv.created + ' 家 ' + res.recv.total + '、应付 ' + res.pay.created + ' 家 ' + res.pay.total +
+        '、固定资产原值 ' + res.fixed.orig });
+    }
+    res.applied.push('货币资金 ' + res.money.accounts.length + ' 个账户，合计 ' + res.money.total);
+    res.applied.push('应收 ' + res.recv.created + ' 家，合计 ' + res.recv.total);
+    res.applied.push('应付 ' + res.pay.created + ' 家，合计 ' + res.pay.total);
+    if (res.fixed.items) res.applied.push('固定资产 ' + res.fixed.items + ' 项，原值 ' + res.fixed.orig + '，累计折旧 ' + res.fixed.dep);
+    return res;
+  }
+
   function importPartyOpening(kind, rows, opt) {
     dropIndex();
     opt = opt || {};
@@ -10908,6 +11052,8 @@ window.FB = (function () {
     importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd,
     importPack: importPack, PACK_SHEETS: PACK_SHEETS, packAoaToRows: packAoaToRows, packKindOf: packKindOf,
     importCashFlow: importCashFlow, cashRowsFromAoa: cashRowsFromAoa, cashDirOf: cashDirOf, CASH_HEAD: CASH_HEAD,
+    importOpeningPack: importOpeningPack, openingPackAoaToRows: openingPackAoaToRows, openingSheetKind: openingSheetKind,
+    OPENING_HEAD: OPENING_HEAD, OPENING_PACK: OPENING_PACK,
     syncActualFlow: syncActualFlow, removeActualFlow: removeActualFlow, actualFlowOf: actualFlowOf,
     // v14 新增：损益补齐 / 折旧计提
     pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll, linkPnlMany: linkPnlMany,
