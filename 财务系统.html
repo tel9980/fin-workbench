@@ -2272,6 +2272,13 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
 .cl-habit{margin:0 0 10px;padding:7px 11px;border-radius:8px;background:rgba(31,86,150,.08);border-left:3px solid rgba(31,86,150,.45);color:#22405c;font-size:12.5px;line-height:1.7}
 .cl-why.habit{background:rgba(31,86,150,.13);color:#22405c}
 
+/* v49：录流水时补名字提示 */
+.flow-hint{display:none;margin:2px 0 10px;padding:8px 11px;border-radius:8px;font-size:12.5px;line-height:1.7}
+.flow-hint.warn,.flow-hint.ok{display:block}
+.flow-hint.warn{background:rgba(201,162,39,.12);border-left:3px solid rgba(201,162,39,.6);color:#5c4a10}
+.flow-hint.ok{background:rgba(45,106,79,.10);border-left:3px solid rgba(45,106,79,.5);color:#245c44}
+.flow-hint .btn{margin-left:8px;vertical-align:middle}
+
 </style>
 <!-- SheetJS 约 880KB：raw-deflate 压缩后再 base64（约 420KB），首次用到 Excel 功能时同步解压执行。
      放在 head 是因为 shell() 会重建 body，body 里的模板会被清掉。 -->
@@ -2457,7 +2464,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 48;                  // v48：认领习惯（同一类摘要认过一次，下次优先推荐同一家）+ 认领页可查可删
+  var VERSION = 49;                  // v49：录流水时按习惯提示「把客户名写进摘要」（从源头少漏认）
 
 
   /* ---------- 工具 ---------- */
@@ -4273,6 +4280,7 @@ window.FB = (function () {
     if (from < 46) { /* v46：预收/预付标记 prepaid 也是可选的，老数据不用改写；只推版本号 */ d.version = 46; }
     if (from < 47) { /* v47：批量认领是行为与界面，claims 结构不变；只推版本号 */ d.version = 47; }
     if (from < 48) { if (!d.claimHabits || typeof d.claimHabits !== 'object') d.claimHabits = {}; d.version = 48; }
+    if (from < 49) { /* v49：录入端补名字提示，纯行为、没有新增字段 */ d.version = 49; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -7618,6 +7626,33 @@ window.FB = (function () {
     save(true);
     return { ok: true, key: key, title: old.title || key, party: old.party || '' };
   }
+  /* v49：录入端的「把名字写进摘要」提示 —— 用已学到的习惯反哺录流水。
+     只提示、不自动改：摘要里已经有这个客户名就不再提。 */
+  function flowTitleSuggest(title) {
+    var t0 = String(title || '');
+    var h = claimHabitOf(title);
+    if (!h || !h.party) {
+      // 写法不完全一样，但摘要里已经写了某个认识的客户名 —— 这也算「写好了」，只是不提示补
+      var hs = claimHabits();
+      for (var i = 0; i < hs.length; i++) {
+        var p = hs[i].party;
+        if (p && p.length >= 2 && t0.indexOf(p) >= 0) {
+          return { hit: true, party: p, key: hs[i].key, kind: hs[i].kind, count: hs[i].count, hasName: true, via: 'name', title: t0 };
+        }
+      }
+      return { hit: false };
+    }
+    var t = String(title || '');
+    return { hit: true, party: h.party, key: h.key, kind: h.kind, count: h.count, hasName: t.indexOf(h.party) >= 0, via: 'habit', title: t };
+  }
+  function flowTitleWithParty(title, party) {
+    var t = String(title || '').replace(/\s+$/, '');
+    var p = String(party || '').trim();
+    if (!p) return t;
+    if (t.indexOf(p) >= 0) return t;
+    return (t ? t + ' ' : '') + p;
+  }
+
   // 认领成功后记一条（不改金额、不影响历史；撤销认领也不会把这条忘掉）
   function learnHabit(f, rec) {
     if (!db) return null;
@@ -11934,7 +11969,8 @@ window.FB = (function () {
     markPrepaid: markPrepaid, unmarkPrepaid: unmarkPrepaid, prepaidBook: prepaidBook,
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
-    claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf, claimTargets: claimTargets,
+    claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,
@@ -16851,6 +16887,9 @@ window.SHAREHOLDER = (function () {
     if (k === 'cost') {
       body += '<div class="settle-hint" id="matStdHint"></div>';
     }
+    if (k === 'fund') {
+      body += '<div class="flow-hint" id="titleHabit"></div>';
+    }
     if (k === 'expense' || k === 'budget') {
       body += '<div class="settle-hint" id="budgetHint"></div>';
     }
@@ -16882,6 +16921,7 @@ window.SHAREHOLDER = (function () {
     if (id) bindAttach(mask, k, id);
     bindCalc(mask, fs);
     bindGuard(mask, k, fs);
+    if (k === 'fund') bindTitleHabit(mask, rec);
 
     (function bindTpl() {
       var setF = function (key, val) {
@@ -19366,6 +19406,42 @@ window.SHAREHOLDER = (function () {
   /* A1 + A3：录入时的两条护栏。
      A1：选完「预算科目」立刻告诉他这个科目本月还剩多少（超支变红）。
      A3：金额和实际到账/付款差得太远时问一句，避免整笔挂成未结。 */
+  /* v49：录资金流水时，摘要命中「认领习惯」就提示补客户名 —— 从源头让流水自带名字，
+     这样以后根本不用靠习惯去猜。只提示，点了才改。 */
+  function bindTitleHabit(mask, rec) {
+    var box = mask.querySelector('#titleHabit');
+    var inp = mask.querySelector('[data-k="title"]');
+    if (!box || !inp) return;
+    var lastHit = null;
+    function paint() {
+      var t = String(inp.value || '').trim();
+      if (t.length < 2) { box.className = 'flow-hint'; box.innerHTML = ''; lastHit = null; return; }
+      var sg = null;
+      try { sg = FB.flowTitleSuggest(t); } catch (e) { sg = null; }
+      if (!sg || !sg.hit) { box.className = 'flow-hint'; box.innerHTML = ''; lastHit = null; return; }
+      lastHit = sg;
+      if (sg.hasName) {
+        box.className = 'flow-hint ok';
+        box.innerHTML = '摘要里已经有「' + esc(sg.party) + '」了 —— 以后这笔流水能直接按名字认到单上。';
+        return;
+      }
+      box.className = 'flow-hint warn';
+      box.innerHTML = '这笔看起来是「' + esc(sg.party) + '」的' + (sg.kind === 'out' ? '付款' : '回款') +
+        '（你以前这样认过 ' + (sg.count || 1) + ' 次）。<b>把名字写进「业务事项」</b>，以后就不靠习惯猜了。' +
+        '<button type="button" class="btn ghost sm" id="titleFill">补上「' + esc(sg.party) + '」</button>';
+      var b = box.querySelector('#titleFill');
+      if (b) b.addEventListener('click', function () {
+        inp.value = FB.flowTitleWithParty(inp.value, sg.party);
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        if (typeof toast === 'function') toast('摘要已补上客户名', 'ok');
+        paint();
+      });
+    }
+    inp.addEventListener('input', paint);
+    inp.addEventListener('change', paint);
+    if (rec && inp.value) paint();
+  }
+
   function bindGuard(mask, k, fs) {
     var hintB = mask.querySelector('#budgetHint');
     var hintD = mask.querySelector('#diffHint');

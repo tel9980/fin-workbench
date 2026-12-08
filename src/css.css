@@ -2236,3 +2236,10 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
 /* v48：认领习惯 */
 .cl-habit{margin:0 0 10px;padding:7px 11px;border-radius:8px;background:rgba(31,86,150,.08);border-left:3px solid rgba(31,86,150,.45);color:#22405c;font-size:12.5px;line-height:1.7}
 .cl-why.habit{background:rgba(31,86,150,.13);color:#22405c}
+
+/* v49：录流水时补名字提示 */
+.flow-hint{display:none;margin:2px 0 10px;padding:8px 11px;border-radius:8px;font-size:12.5px;line-height:1.7}
+.flow-hint.warn,.flow-hint.ok{display:block}
+.flow-hint.warn{background:rgba(201,162,39,.12);border-left:3px solid rgba(201,162,39,.6);color:#5c4a10}
+.flow-hint.ok{background:rgba(45,106,79,.10);border-left:3px solid rgba(45,106,79,.5);color:#245c44}
+.flow-hint .btn{margin-left:8px;vertical-align:middle}

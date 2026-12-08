@@ -77,7 +77,7 @@ function loadPlaywright() {
     const mods = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')).filter((k) => k !== 'overview'));
     ok('侧栏 15 个模块', mods.length === 15, mods.length + ' 个');
     ok('首屏有 KPI 卡', (await page.$$('.kpi')).length >= 4);
-    ok('版本号 48', await page.evaluate(() => window.FB && FB.version >= 48));
+    ok('版本号 49', await page.evaluate(() => window.FB && FB.version >= 48));
     // v20：侧栏分组（默认只展开「收支与往来」和「填报与核对」）
     const navShape = await page.evaluate(() => ({
       groups: document.querySelectorAll('#nav [data-navgroup]').length,
@@ -2588,6 +2588,72 @@ function loadPlaywright() {
   await page.waitForTimeout(400);
   const v48f = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v48 弹窗都关掉了', v48f.modal === 0, String(v48f.modal));
+
+  // ---- 19m. v49 录流水时提示补名字 ----
+  console.log('\n— 19m. v49 录流水时提示补客户名');
+  const v49a = await page.evaluate(() => {
+    window.FB.initBook({ mode: 'blank', start: '2026-06', name: 'e2e v49' });
+    window.FB.setSettings({ bookName: 'e2e v49' });
+    window.FB.opening().cash = 200000;
+    window.FB.rebuildMonths();
+    const ar = window.FB.addRecord('receivable', { date: '2026-06-05', customer: '甲客户', amount: 30000, dueDate: '2026-07-05' });
+    const fd = window.FB.addRecord('fund', { date: '2026-06-10', title: '经营回款', amount: 30000, total: 30000, account: '工行' });
+    window.FB.claimFlow(fd.id, 'receivable', ar.id);
+    const sg = window.FB.flowTitleSuggest('经营回款');
+    return { ver: window.FB.version, hit: sg.hit, party: sg.party, hasName: sg.hasName, fn: typeof window.FB.flowTitleWithParty === 'function' };
+  });
+  ok('v49 版本号（随主版本走）', v49a.ver >= 49, String(v49a.ver));
+  ok('v49 提示函数已导出', v49a.fn === true);
+  ok('v49 摘要命中习惯', v49a.hit === true && v49a.party === '甲客户' && v49a.hasName === false, JSON.stringify(v49a));
+
+  await page.evaluate(() => { window.FBApp.state.month = '2026-06'; window.FBApp.go('fund'); });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const b = document.querySelector('#toolbar [data-act="add"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => {
+    const inp = document.querySelector('.modal [data-k="title"]');
+    if (inp) { inp.value = '经营回款'; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+  });
+  await page.waitForTimeout(300);
+  const v49b = await page.evaluate(() => {
+    const box = document.querySelector('#titleHabit');
+    return { cls: box ? box.className : '', txt: box ? box.textContent : '', hasFill: !!document.querySelector('#titleFill') };
+  });
+  ok('v49 表单里出现提示条', (v49b.cls || '').indexOf('warn') >= 0, v49b.cls);
+  ok('v49 提示里点名了客户', (v49b.txt || '').indexOf('甲客户') >= 0, (v49b.txt || '').slice(0, 50));
+  ok('v49 提示带「补上」按钮', v49b.hasFill === true);
+
+  await page.click('#titleFill');
+  await page.waitForTimeout(400);
+  const v49c = await page.evaluate(() => {
+    const inp = document.querySelector('.modal [data-k="title"]');
+    const box = document.querySelector('#titleHabit');
+    return { val: inp ? inp.value : '', cls: box ? box.className : '', txt: box ? box.textContent : '' };
+  });
+  ok('v49 点一下摘要补上了名字', (v49c.val || '').indexOf('甲客户') >= 0, v49c.val);
+  ok('v49 补完提示变成「已经写好了」', (v49c.cls || '').indexOf('ok') >= 0, v49c.cls);
+  ok('v49 补完不再重复提示补名字', (v49c.txt || '').indexOf('以后这笔流水能直接按名字认') >= 0, (v49c.txt || '').slice(0, 40));
+
+  await page.evaluate(() => {
+    const inp = document.querySelector('.modal [data-k="title"]');
+    if (inp) { inp.value = '别的摘要'; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+  });
+  await page.waitForTimeout(300);
+  const v49d = await page.evaluate(() => {
+    const box = document.querySelector('#titleHabit');
+    return { cls: box ? box.className : '', txt: box ? box.textContent : '' };
+  });
+  ok('v49 换了写法提示就撤掉', (v49d.cls || '').indexOf('warn') < 0 && (v49d.cls || '').indexOf('ok') < 0, v49d.cls);
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v49e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v49 弹窗都关掉了', v49e.modal === 0, String(v49e.modal));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

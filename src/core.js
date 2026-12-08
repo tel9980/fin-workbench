@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 48;                  // v48：认领习惯（同一类摘要认过一次，下次优先推荐同一家）+ 认领页可查可删
+  var VERSION = 49;                  // v49：录流水时按习惯提示「把客户名写进摘要」（从源头少漏认）
 
 
   /* ---------- 工具 ---------- */
@@ -1835,6 +1835,7 @@ window.FB = (function () {
     if (from < 46) { /* v46：预收/预付标记 prepaid 也是可选的，老数据不用改写；只推版本号 */ d.version = 46; }
     if (from < 47) { /* v47：批量认领是行为与界面，claims 结构不变；只推版本号 */ d.version = 47; }
     if (from < 48) { if (!d.claimHabits || typeof d.claimHabits !== 'object') d.claimHabits = {}; d.version = 48; }
+    if (from < 49) { /* v49：录入端补名字提示，纯行为、没有新增字段 */ d.version = 49; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -5180,6 +5181,33 @@ window.FB = (function () {
     save(true);
     return { ok: true, key: key, title: old.title || key, party: old.party || '' };
   }
+  /* v49：录入端的「把名字写进摘要」提示 —— 用已学到的习惯反哺录流水。
+     只提示、不自动改：摘要里已经有这个客户名就不再提。 */
+  function flowTitleSuggest(title) {
+    var t0 = String(title || '');
+    var h = claimHabitOf(title);
+    if (!h || !h.party) {
+      // 写法不完全一样，但摘要里已经写了某个认识的客户名 —— 这也算「写好了」，只是不提示补
+      var hs = claimHabits();
+      for (var i = 0; i < hs.length; i++) {
+        var p = hs[i].party;
+        if (p && p.length >= 2 && t0.indexOf(p) >= 0) {
+          return { hit: true, party: p, key: hs[i].key, kind: hs[i].kind, count: hs[i].count, hasName: true, via: 'name', title: t0 };
+        }
+      }
+      return { hit: false };
+    }
+    var t = String(title || '');
+    return { hit: true, party: h.party, key: h.key, kind: h.kind, count: h.count, hasName: t.indexOf(h.party) >= 0, via: 'habit', title: t };
+  }
+  function flowTitleWithParty(title, party) {
+    var t = String(title || '').replace(/\s+$/, '');
+    var p = String(party || '').trim();
+    if (!p) return t;
+    if (t.indexOf(p) >= 0) return t;
+    return (t ? t + ' ' : '') + p;
+  }
+
   // 认领成功后记一条（不改金额、不影响历史；撤销认领也不会把这条忘掉）
   function learnHabit(f, rec) {
     if (!db) return null;
@@ -9496,7 +9524,8 @@ window.FB = (function () {
     markPrepaid: markPrepaid, unmarkPrepaid: unmarkPrepaid, prepaidBook: prepaidBook,
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
-    claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf, claimTargets: claimTargets,
+    claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,

@@ -3517,6 +3517,9 @@
     if (k === 'cost') {
       body += '<div class="settle-hint" id="matStdHint"></div>';
     }
+    if (k === 'fund') {
+      body += '<div class="flow-hint" id="titleHabit"></div>';
+    }
     if (k === 'expense' || k === 'budget') {
       body += '<div class="settle-hint" id="budgetHint"></div>';
     }
@@ -3548,6 +3551,7 @@
     if (id) bindAttach(mask, k, id);
     bindCalc(mask, fs);
     bindGuard(mask, k, fs);
+    if (k === 'fund') bindTitleHabit(mask, rec);
 
     (function bindTpl() {
       var setF = function (key, val) {
@@ -6032,6 +6036,42 @@
   /* A1 + A3：录入时的两条护栏。
      A1：选完「预算科目」立刻告诉他这个科目本月还剩多少（超支变红）。
      A3：金额和实际到账/付款差得太远时问一句，避免整笔挂成未结。 */
+  /* v49：录资金流水时，摘要命中「认领习惯」就提示补客户名 —— 从源头让流水自带名字，
+     这样以后根本不用靠习惯去猜。只提示，点了才改。 */
+  function bindTitleHabit(mask, rec) {
+    var box = mask.querySelector('#titleHabit');
+    var inp = mask.querySelector('[data-k="title"]');
+    if (!box || !inp) return;
+    var lastHit = null;
+    function paint() {
+      var t = String(inp.value || '').trim();
+      if (t.length < 2) { box.className = 'flow-hint'; box.innerHTML = ''; lastHit = null; return; }
+      var sg = null;
+      try { sg = FB.flowTitleSuggest(t); } catch (e) { sg = null; }
+      if (!sg || !sg.hit) { box.className = 'flow-hint'; box.innerHTML = ''; lastHit = null; return; }
+      lastHit = sg;
+      if (sg.hasName) {
+        box.className = 'flow-hint ok';
+        box.innerHTML = '摘要里已经有「' + esc(sg.party) + '」了 —— 以后这笔流水能直接按名字认到单上。';
+        return;
+      }
+      box.className = 'flow-hint warn';
+      box.innerHTML = '这笔看起来是「' + esc(sg.party) + '」的' + (sg.kind === 'out' ? '付款' : '回款') +
+        '（你以前这样认过 ' + (sg.count || 1) + ' 次）。<b>把名字写进「业务事项」</b>，以后就不靠习惯猜了。' +
+        '<button type="button" class="btn ghost sm" id="titleFill">补上「' + esc(sg.party) + '」</button>';
+      var b = box.querySelector('#titleFill');
+      if (b) b.addEventListener('click', function () {
+        inp.value = FB.flowTitleWithParty(inp.value, sg.party);
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        if (typeof toast === 'function') toast('摘要已补上客户名', 'ok');
+        paint();
+      });
+    }
+    inp.addEventListener('input', paint);
+    inp.addEventListener('change', paint);
+    if (rec && inp.value) paint();
+  }
+
   function bindGuard(mask, k, fs) {
     var hintB = mask.querySelector('#budgetHint');
     var hintD = mask.querySelector('#diffHint');
