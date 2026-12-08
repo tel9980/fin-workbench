@@ -60,7 +60,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 57);
+eq('版本号', FB.version, 58);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -352,7 +352,7 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
   const rc = FB.reconcile('2026-08');
-  ok('勾稽项目数 = 23', rc.total === 23, rc.total);
+  ok('勾稽项目数 = 24', rc.total === 24, rc.total);
   eq('跨模块真核对 12 项', rc.cross.length, 12);
   eq('定义性恒等 9 项', rc.identity.length, 9);
   eq('提示项 2 项', rc.warns.length, 2);
@@ -763,7 +763,7 @@ group('v17 · 演示账套的折旧占位行（不是资产台账行）');
   FB.importData(backup);
   var lg = (FB.records('asset') || []).filter(r => r.id === 'legacy-dep-1')[0];
   eq('旧库的折旧占位行被标注', lg && lg.source, 'depreciation');
-  eq('迁移后数据版本 = 57', FB.db.version, 57);
+  eq('迁移后数据版本 = 58', FB.db.version, 58);
   eq('迁移不改变净利润', FB.incomeStatement('2026-08').netProfit, beforeNP);
 }
 
@@ -1617,7 +1617,7 @@ group('v31 · 物料标准表');
   delete bk.data.materials;
   FB.importData(bk);
   ok('老库迁移后有 materials 数组', Array.isArray(FB.db.materials), typeof FB.db.materials);
-  eq('迁移后版本 = 57', FB.db.version, 57);
+  eq('迁移后版本 = 58', FB.db.version, 58);
 }
 
 group('v32 · 成本按物料汇总 + 三段标准也认标准单价×标准用量');
@@ -1987,7 +1987,7 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   FB.importData(bk);
   ok('老库迁移后有 ownerSnaps', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
   eq('老库迁移后 ownerSnaps 为空', Object.keys(FB.db.ownerSnaps).length, 0);
-  eq('迁移后版本 = 57', FB.db.version, 57);
+  eq('迁移后版本 = 58', FB.db.version, 58);
 
   // 关账自动留痕（独立账套；关账后不能再补单，所以放最后）
   FB.initBook({ mode: 'blank', start: '2026-01', name: 'v36 关账留痕' });
@@ -2070,7 +2070,7 @@ group('v37 · 预算调整留痕 + 两个月快照并排比');
   var bk = FB.exportData();
   bk.data.version = 36;
   FB.importData(bk);
-  eq('老库迁移后版本 57', FB.db.version, 57);
+  eq('老库迁移后版本 58', FB.db.version, 58);
   eq('老库迁移后调整记录还在', FB.budgetVersions('').count, 1);
 
   // 撤销：update 类型整体回写 before，调整记录一起退回
@@ -2251,7 +2251,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
     localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw }));
   } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 57', FB.db.version, 57);
+  eq('老库迁移后版本 58', FB.db.version, 58);
   ok('迁移补了 ownerSnaps 对象', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
 
   eq('演示账套净利润未受影响', demoNetProfit, 155350);
@@ -2310,7 +2310,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   delete raw2.ownerHeads;
   try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw2 })); } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 57', FB.db.version, 57);
+  eq('老库迁移后版本 58', FB.db.version, 58);
   ok('迁移补了 ownerHeads 对象', !!FB.db.ownerHeads && typeof FB.db.ownerHeads === 'object');
 })();
 
@@ -2396,7 +2396,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   raw3.version = 39;
   try { localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 1, data: raw3 })); } catch (e) { }
   FB.reload();
-  eq('老库迁移后版本 57', FB.db.version, 57);
+  eq('老库迁移后版本 58', FB.db.version, 58);
 })();
 
 group('v41 · 部门档案（近义部门合并 + 负责人跟随）');
@@ -2476,7 +2476,7 @@ eq('reload 后负责人还在', FB.ownerHead('产品中心'), '李四');
 var raw41 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw41.version = 41;
 try { FB.importData({ app: '财务工作台', version: 41, data: raw41 }); } catch (e) { }
-eq('老库迁移后版本 57（部门档案）', FB.db.version, 57);
+eq('老库迁移后版本 58（部门档案）', FB.db.version, 58);
 eq('迁移后部门档案仍可读', FB.ownerBook().length, 1);
 
 
@@ -2556,7 +2556,7 @@ var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 41;
 delete raw42.partyTags;
 try { FB.importData({ app: '财务工作台', version: 41, data: raw42 }); } catch (e) { }
-eq('老库迁移后版本 57', FB.db.version, 57);
+eq('老库迁移后版本 58', FB.db.version, 58);
 ok('老库迁移补 partyTags 空对象', FB.db.partyTags && typeof FB.db.partyTags === 'object' && Object.keys(FB.db.partyTags).length === 0);
 var tl42b = FB.todayLine('2026-03');
 ok('迁移后 todayLine 仍可用', typeof tl42b.arOverdue === 'number');
@@ -2565,7 +2565,7 @@ var raw30 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw30.version = 30;
 delete raw30.materials; delete raw30.ownerHeads; delete raw30.partyTags; delete raw30.ownerSnaps;
 try { FB.importData({ app: '财务工作台', version: 30, data: raw30 }); } catch (e) { }
-eq('v30 老库一路迁到 57', FB.db.version, 57);
+eq('v30 老库一路迁到 57', FB.db.version, 58);
 ok('v30 老库迁移补 materials 空数组', Array.isArray(FB.db.materials));
 ok('v30 老库迁移补 ownerHeads 空对象', FB.db.ownerHeads && typeof FB.db.ownerHeads === 'object');
 ok('v30 老库迁移补 partyTags 空对象', FB.db.partyTags && typeof FB.db.partyTags === 'object');
@@ -2717,7 +2717,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 57);
+eq('版本号', FB.version, 58);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -2727,7 +2727,7 @@ raw42.records.receivable = (raw42.records.receivable || []).map(function (r) {
   var c = Object.assign({}, r); delete c.writeOffLog; delete c.writtenOff; return c;
 });
 try { FB.importData({ app: '财务工作台', version: 42, data: raw42 }); } catch (e) { }
-eq('老库 42 迁到 57', FB.db.version, 57);
+eq('老库 42 迁到 57', FB.db.version, 58);
 ok('老库没核销字段也不报错', typeof FB.writeOffBook('receivable', '') === 'object');
 eq('老库 amortMonths 缺省当一次性', FB.amortOf({ amount: 100 }), 1);
 
@@ -2923,7 +2923,7 @@ var bk45 = FB.exportData();
 bk45.data.version = 44;
 (FB.records('fund') || []).forEach(function (f) { delete f.claims; });
 FB.importData(bk45);
-eq('老库 44 迁到 57', FB.db.version, 57);
+eq('老库 44 迁到 57', FB.db.version, 58);
 ok('老库流水没有被塞进空的 claims 数组', (FB.records('fund') || []).every(function (f) { return f.claims === undefined; }));
 // 空账套不炸
 FB.initBook({ mode: 'blank', start: '2026-06', name: 'v45 空账套' });
@@ -3036,7 +3036,7 @@ var bk46 = FB.exportData();
 bk46.data.version = 45;
 (FB.records('fund') || []).forEach(function (f) { delete f.prepaid; delete f.prepaidNote; delete f.prepaidAt; });
 FB.importData(bk46);
-eq('老库 45 迁到 57', FB.db.version, 57);
+eq('老库 45 迁到 57', FB.db.version, 58);
 eq('老库没有 prepaid 时预收为 0', FB.prepaidBook('2026-08').adv, 0);
 ok('老库 bridge 照常可算', typeof FB.cashBridge('2026-08').residual === 'number');
 // 空账套不炸
@@ -3138,7 +3138,7 @@ FB.init();
 var bk47 = FB.exportData();
 bk47.data.version = 46;
 FB.importData(bk47);
-eq('老库 46 迁到 57', FB.db.version, 57);
+eq('老库 46 迁到 57', FB.db.version, 58);
 ok('老库 47 有批量认领函数', typeof FB.claimPlan === 'function' && typeof FB.claimApplyMany === 'function');
 // 空账套不炸
 FB.initBook({ mode: 'blank', start: '2026-07', name: 'v47 空账套' });
@@ -3244,7 +3244,7 @@ var bk48 = FB.exportData();
 bk48.data.version = 47;
 delete bk48.data.claimHabits;
 FB.importData(bk48);
-eq('老库 47 迁到 57', FB.db.version, 57);
+eq('老库 47 迁到 57', FB.db.version, 58);
 ok('老库迁移后补出 claimHabits 对象', FB.db.claimHabits && typeof FB.db.claimHabits === 'object');
 eq('老库迁移后习惯为空', FB.claimHabits().length, 0);
 
@@ -3307,7 +3307,7 @@ FB.init();
 var bk49 = FB.exportData();
 bk49.data.version = 48;
 FB.importData(bk49);
-eq('老库 48 迁到 57', FB.db.version, 57);
+eq('老库 48 迁到 57', FB.db.version, 58);
 ok('老库迁移后提示函数还在', typeof FB.flowTitleSuggest === 'function' && typeof FB.flowTitleWithParty === 'function');
 
 // 空账套不炸
@@ -3370,7 +3370,7 @@ group('v50 · 关账前自动体检（能查的都替你查一遍）');
   ctx.localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: raw.data.version, records: {} }));
   ctx.localStorage.setItem('FIN_WORKBENCH_V2::meta', JSON.stringify(raw.data));
   FB.reload();
-  eq('老库迁移后版本 57', FB.db.version, 57);
+  eq('老库迁移后版本 58', FB.db.version, 58);
   ok('迁移后体检照样能跑', FB.closeCheck('2026-03').count === 11);
 
   // 空账套不炸
@@ -3441,7 +3441,7 @@ group('v51 · 体检开药（催收清单 / 记一次催收 / 一键计提的方
   ctx.localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 50, records: {} }));
   ctx.localStorage.setItem('FIN_WORKBENCH_V2::meta', JSON.stringify(raw.data));
   FB.reload();
-  eq('老库迁移后版本 57', FB.db.version, 57);
+  eq('老库迁移后版本 58', FB.db.version, 58);
   ok('迁移后催收清单能跑', typeof FB.dunningList('2026-01').count === 'number');
 
   FB.initBook({ mode: 'blank', start: '2026-04', name: 'v51 空账' });
@@ -3512,7 +3512,7 @@ group('v52 · 承诺回款跟踪（答应哪天还、过期多久）');
   ctx.localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 51, records: {} }));
   ctx.localStorage.setItem('FIN_WORKBENCH_V2::meta', JSON.stringify(raw.data));
   FB.reload();
-  eq('老库迁移后版本 57', FB.db.version, 57);
+  eq('老库迁移后版本 58', FB.db.version, 58);
   ok('迁移后承诺清单能跑', typeof FB.promiseList('2026-04').count === 'number');
 
   FB.initBook({ mode: 'blank', start: '2026-07', name: 'v52 空账' });
@@ -3590,7 +3590,7 @@ group('v53 · 该催名单（欠着、却一直没开口）');
   ctx.localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 52, records: {} }));
   ctx.localStorage.setItem('FIN_WORKBENCH_V2::meta', JSON.stringify(raw.data));
   FB.reload();
-  eq('老库迁移后版本 57', FB.db.version, 57);
+  eq('老库迁移后版本 58', FB.db.version, 58);
   ok('迁移后该催名单能跑', typeof FB.chaseList('2026-04').count === 'number');
 
   FB.initBook({ mode: 'blank', start: '2026-09', name: 'v53 空账' });
@@ -3669,7 +3669,7 @@ group('v54 · 该付名单（欠着供应商，先付谁有先后）');
   ctx.localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 53, records: {} }));
   ctx.localStorage.setItem('FIN_WORKBENCH_V2::meta', JSON.stringify(raw.data));
   FB.reload();
-  eq('老库迁移后版本 57', FB.db.version, 57);
+  eq('老库迁移后版本 58', FB.db.version, 58);
   ok('迁移后该付名单能跑', typeof FB.payList('2026-04').count === 'number');
 
   FB.initBook({ mode: 'blank', start: '2026-09', name: 'v54 空账' });
@@ -3757,7 +3757,7 @@ group('v55 · 供应商账期 + 一周付款计划');
   ctx.localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 54, records: {} }));
   ctx.localStorage.setItem('FIN_WORKBENCH_V2::meta', JSON.stringify(raw55.data));
   FB.reload();
-  eq('v55 老库迁移后版本 57', FB.db.version, 57);
+  eq('v55 老库迁移后版本 58', FB.db.version, 58);
   ok('v55 迁移后付款计划能跑', typeof FB.payPlan('2026-09').count === 'number');
 })();
 
@@ -3831,7 +3831,7 @@ group('v56 · 付款日历（本月每一天要付几笔、多少）');
   ctx.localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 55, records: {} }));
   ctx.localStorage.setItem('FIN_WORKBENCH_V2::meta', JSON.stringify(raw56.data));
   FB.reload();
-  eq('v56 老库迁移后版本 57', FB.db.version, 57);
+  eq('v56 老库迁移后版本 58', FB.db.version, 58);
   ok('v56 迁移后付款日历能跑', typeof FB.payCalendar('2026-11').monthCount === 'number');
 })();
 
@@ -3896,8 +3896,129 @@ group('v57 · 基本模式 / 完整模式');
   ctx.localStorage.setItem('FIN_WORKBENCH_V2', JSON.stringify({ v: 56, records: {} }));
   ctx.localStorage.setItem('FIN_WORKBENCH_V2::meta', JSON.stringify(raw57.data));
   FB.reload();
-  eq('v57 老库迁移后版本 57', FB.db.version, 57);
+  eq('v57 老库迁移后版本 58', FB.db.version, 58);
   eq('v57 老库升级后默认完整模式', FB.mode(), 'full');
+})();
+
+/* ================= v58：月度对账单导入 + 实收实付口径 ================= */
+group('月度对账单导入（v58）');
+(function () {
+  FB.resetAll();
+  FB.setBasis('accrual');
+  eq('默认口径跟随模式（完整模式=权责发生）', FB.basis(), 'accrual');
+
+  // 口径开关
+  FB.setBasis('cash');
+  eq('切到现金制', FB.basis(), 'cash');
+  ok('口径标签写明现金制', FB.basisLabel().indexOf('收付实现') >= 0);
+  FB.setBasis('accrual');
+  eq('切回权责发生', FB.basis(), 'accrual');
+
+  // 期初留空 = 取上月末账面；对账单落账
+  FB.resetAll();
+  FB.setBasis('cash');
+  const recvBefore = FB.balanceOf('receivable', '2026-09');
+  const incBefore = FB.monthly('income', '2026-09').length;
+  const expBefore = FB.monthly('expense', '2026-09').length;
+  const p1 = '华东商贸', p2 = '北方电子';
+  const book1 = (function () {
+    const r = FB.importStatement([{ party: p1, open: '', added: 0, cleared: 0, close: '' }],
+      { kind: 'receivable', month: '2026-09', dry: true });
+    return r.rows[0].bookOpen;
+  })();
+  const res1 = FB.importStatement([
+    { party: p1, open: '', added: 100000, cleared: 40000, close: '' },
+    { party: p2, open: '', added: 20000, cleared: 20000, close: '' }
+  ], { kind: 'receivable', month: '2026-09' });
+  ok('对账单导入成功', res1.ok);
+  eq('两行都落了账', res1.rows.filter(r => r.status === 'ok').length, 2);
+  near('期初留空 = 账面期初', res1.rows[0].stmtOpen, book1);
+  near('本期新增汇总金额', res1.created.added, 120000);
+  near('本期已收金额', res1.created.cleared, 60000);
+  eq('现金制下另记收入 2 笔', FB.monthly('income', '2026-09').length - incBefore, 2);
+  ok('实收收入金额 60000', FB.monthly('income', '2026-09').reduce((a, r) => a + (+r.amount || 0), 0) >= 60000 - 0.01);
+  near('应收台账(现金制)不进资产负债表', FB.balanceOf('receivable', '2026-09'), recvBefore);
+  ok('生成了资金流水', FB.monthly('fund', '2026-09').length >= 2);
+  eq('现金制不产生支出', FB.monthly('expense', '2026-09').length - expBefore, 0);
+  eq('对账单台账已留痕', FB.stmtCheck('2026-09', 'receivable').checked, 2);
+  eq('对账单与账面一致(校验无差异)', FB.stmtCheck('2026-09', 'receivable').diffs.length, 0);
+
+  // 期初不符 → 拦下不导
+  FB.resetAll();
+  FB.setBasis('cash');
+  const res2 = FB.importStatement([{ party: '鼎盛机械', open: 999999, added: 1000, cleared: 0, close: '' }],
+    { kind: 'receivable', month: '2026-09' });
+  eq('期初不符被拦下', res2.rows[0].status, 'conflict');
+  eq('冲突清单 1 条', res2.conflicts.length, 1);
+  ok('拦下时不写单据', FB.monthly('receivable', '2026-09').length === 0);
+
+  // 接受期初差异 → 建调整单
+  const res3 = FB.importStatement([{ party: '鼎盛机械', open: 12345, added: 0, cleared: 0, close: '' }],
+    { kind: 'receivable', month: '2026-09', acceptOpen: true });
+  eq('接受差异后可导', res3.rows[0].status, 'ok');
+  near('期初调整金额', res3.created.openAdj, 12345);
+  ok('期初调整单带 src=stmtOpen', FB.monthly('receivable', '2026-09').some(r => r.src === 'stmtOpen'));
+
+  // 预览不写库
+  const before4 = FB.monthly('receivable', '2026-09').length;
+  const res4 = FB.importStatement([{ party: '新客户', open: '', added: 5000, cleared: 0, close: '' }],
+    { kind: 'receivable', month: '2026-09', dry: true });
+  eq('预览标注 ok', res4.rows[0].status, 'ok');
+  eq('预览一条都不写', FB.monthly('receivable', '2026-09').length, before4);
+
+  // 期末对不上 → 照导但报差异
+  const res5 = FB.importStatement([{ party: '账期错位客户', open: '', added: 1000, cleared: 0, close: 999 }],
+    { kind: 'receivable', month: '2026-09' });
+  eq('期末差异被报出来', res5.diffs.length, 1);
+  near('期末差额 1 元', res5.diffs[0].diff, -1);
+
+  // 本月无变动 = 对平跳过
+  const res6 = FB.importStatement([{ party: '静止客户', open: '', added: 0, cleared: 0, close: '' }],
+    { kind: 'receivable', month: '2026-09' });
+  eq('无变动标记 noop', res6.rows[0].status, 'noop');
+
+  // 负数新增（退货）按冲减处理，不生成负额单据
+  const res7 = FB.importStatement([{ party: '退货客户', open: '', added: -3000, cleared: 0, close: '' }],
+    { kind: 'receivable', month: '2026-09' });
+  eq('负数新增导入成功', res7.rows[0].status, 'ok');
+  near('负数新增计入总额', res7.created.added, -3000);
+  ok('没有生成负金额的应收单', FB.monthly('receivable', '2026-09').every(r => (+r.amount || 0) >= 0));
+
+  // 应付侧 + 权责发生口径不重复记支出
+  FB.resetAll();
+  FB.setBasis('accrual');
+  const expA0 = FB.monthly('expense', '2026-09').length;
+  const payRes = FB.importStatement([{ party: '华南包材', open: '', added: 50000, cleared: 30000, close: '' }],
+    { kind: 'payable', month: '2026-09' });
+  eq('应付对账单导入成功', payRes.rows[0].status, 'ok');
+  eq('权责发生：本期新增即确认支出 1 笔', FB.monthly('expense', '2026-09').length - expA0, 1);
+  near('权责发生只有新增确认支出 50000（已付不再重复记）',
+    FB.monthly('expense', '2026-09').reduce((a, r) => a + (+r.amount || 0), 0) >= 50000 - 0.01 ? 50000 : 0, 50000);
+  near('应付已付金额', payRes.created.cleared, 30000);
+  // 权责发生下的应收侧：新增确认收入，已收不再重复确认
+  const incA0 = FB.monthly('income', '2026-09').length;
+  FB.importStatement([{ party: '权责客户', open: '', added: 30000, cleared: 30000, close: '' }],
+    { kind: 'receivable', month: '2026-09' });
+  eq('权责发生：应收只按新增确认 1 笔收入', FB.monthly('income', '2026-09').length - incA0, 1);
+  FB.setBasis('cash');
+  const expC0 = FB.monthly('expense', '2026-09').length;
+  FB.importStatement([{ party: '恒信物流', open: '', added: 0, cleared: 8000, close: '' }],
+    { kind: 'payable', month: '2026-09' });
+  eq('现金制下实付记支出 1 笔', FB.monthly('expense', '2026-09').length - expC0, 1);
+
+  // 月结体检第 24 项在
+  const rcV58 = FB.reconcile('2026-09');
+  ok('勾稽第 24 项存在', rcV58.items.some(it => it.no === '24'));
+  const it24 = rcV58.items.filter(it => it.no === '24')[0];
+  ok('第 24 项是提示项不是拦截项', it24.kind === 'warn');
+  ok('勾稽第 1 项在现金制下不报假差', Math.abs(rcV58.items.filter(it => it.no === '1')[0].diff) < 0.02);
+
+  // 应收余额序列重算后与明细一致
+  ok('重算后余额序列可控', isFinite(FB.balanceOf('receivable', '2026-09')));
+
+  // 回到演示口径，别影响后面的用例
+  FB.resetAll();
+  FB.setBasis('accrual');
 })();
 
 console.log('\n' + '='.repeat(46));

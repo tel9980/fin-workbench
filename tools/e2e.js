@@ -3191,6 +3191,91 @@ function loadPlaywright() {
   ok('v57 成本模块回来了', v57e.cost === true);
   ok('v57 净头寸按钮回来了', v57e.netpos === true);
 
+  // ---- 19v. v58 月度对账单导入 ----
+  console.log('\n— 19v. v58 月度对账单导入');
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-06', name: 'e2e v58' });
+    FB.setMode('basic');
+    FB.setBasis('cash');
+    FB.addRecord('receivable', { date: '2026-06-05', title: '六月货款', party: '对账甲', amount: 80000, openAmt: 80000, status: '处理中' });
+    window.FBApp.state.month = '2026-06';
+    window.FBApp.go('receivable');
+  });
+  await page.waitForTimeout(700);
+  const v58a = await page.evaluate(() => ({
+    ver: FB.version, basis: FB.basis(),
+    btn: !!document.querySelector('#toolbar [data-act="stmtIn"]')
+  }));
+  ok('v58 版本号', v58a.ver === 58, String(v58a.ver));
+  ok('v58 基本模式默认现金制', v58a.basis === 'cash', v58a.basis);
+  ok('v58 应收工具栏有「月度对账单」', v58a.btn === true);
+
+  await page.evaluate(() => { const b = document.querySelector('#toolbar [data-act="stmtIn"]'); if (b) b.click(); });
+  await page.waitForTimeout(600);
+  const v58b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, month: !!(mk && mk.querySelector('#stMonth')),
+      ta: !!(mk && mk.querySelector('#stText')), txt: mk ? mk.textContent : '' };
+  });
+  ok('v58 对账单弹窗打开', v58b.open === true);
+  ok('v58 有账期选择', v58b.month === true);
+  ok('v58 有粘贴区', v58b.ta === true);
+  ok('v58 弹窗说明一行一家', v58b.txt.indexOf('一行一家') >= 0);
+
+  await page.evaluate(() => {
+    const ta = document.querySelector('#stText');
+    ta.value = '对账甲\t\t20000\t5000\t\t\n对账乙\t\t12000\t12000\t\t';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForTimeout(500);
+  const v58c = await page.evaluate(() => ({
+    rows: document.querySelectorAll('#stPreview .bc2-table tbody tr').length,
+    txt: (document.querySelector('#stPreview') || {}).textContent || ''
+  }));
+  ok('v58 预览出两行', v58c.rows === 2, String(v58c.rows));
+  ok('v58 预览显示对平', v58c.txt.indexOf('对平') >= 0);
+
+  await page.evaluate(() => { const b = document.querySelector('#stRun'); if (b) b.click(); });
+  await page.waitForTimeout(900);
+  const v58d = await page.evaluate(() => ({
+    income: FB.monthly('income', '2026-06').length,
+    fund: FB.monthly('fund', '2026-06').length,
+    memo: FB.monthly('receivable', '2026-06').filter(r => r.memo).length,
+    toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')
+  }));
+  ok('v58 导入后生成实收收入', v58d.income >= 2, String(v58d.income));
+  ok('v58 导入后生成资金流水', v58d.fund >= 2, String(v58d.fund));
+  ok('v58 新增单标记为台账(memo)', v58d.memo >= 2, String(v58d.memo));
+  ok('v58 有导入完成提示', v58d.toasts.indexOf('导入完成') >= 0, v58d.toasts.slice(0, 80));
+
+  await page.evaluate(() => { const b = document.querySelector('#nav [data-act="reports"]'); if (b) b.click(); });
+  await page.waitForTimeout(700);
+  const v58e = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const btn = mk && mk.querySelector('#rptBasis');
+    return { open: !!mk, btn: !!btn, label: (btn || {}).textContent || '',
+      sub: mk ? mk.textContent : '' };
+  });
+  ok('v58 报表弹窗打开', v58e.open === true);
+  ok('v58 报表弹窗有记账口径按钮', v58e.btn === true);
+  ok('v58 口径按钮写明收付实现制', v58e.label.indexOf('收付实现') >= 0, v58e.label);
+  ok('v58 报表副标题带口径说明', v58e.sub.indexOf('对外报送') >= 0);
+
+  await page.evaluate(() => { const b = document.querySelector('#rptBasis'); if (b) b.click(); });
+  await page.waitForTimeout(600);
+  const v58f = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { cards: mk ? mk.querySelectorAll('.pick[data-b]').length : 0, txt: mk ? mk.textContent : '' };
+  });
+  ok('v58 口径弹窗两张卡', v58f.cards === 2, String(v58f.cards));
+  ok('v58 口径弹窗讲清代价', v58f.txt.indexOf('对外报送') >= 0);
+
+  await page.evaluate(() => { const b = document.querySelector('.pick[data-b="accrual"]'); if (b) b.click(); });
+  await page.waitForTimeout(700);
+  const v58g = await page.evaluate(() => ({ basis: FB.basis() }));
+  ok('v58 能切回权责发生制', v58g.basis === 'accrual', v58g.basis);
+  await page.evaluate(() => { FB.setBasis('cash'); FB.setMode('full'); });
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
