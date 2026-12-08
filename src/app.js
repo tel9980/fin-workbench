@@ -3431,6 +3431,154 @@
       ['支出', '2026-08-19', '办公室租金', '城市服务', '12000', '管理费用', '经营', '']
     ];
   }
+  // ---- v60：收支流水（实收实付）导入 ----
+  var CASH_HEAD = FB.CASH_HEAD;   // 列定义放 core，界面只引用，避免两处写死
+  var CASH_NOTES = [
+    '收支流水模板 · 填写说明（v60）',
+    '',
+    '【用途】把「这个月实际收到多少钱、实际付出去多少钱」整理成一张表，导进来一次入账。',
+    '       每一行 = 一笔真实的钱进出（银行/微信/支付宝到账或付款）。',
+    '',
+    '【八列怎么填】',
+    '1. 日期：2026-08-15 或 2026/8/15 都认。',
+    '2. 收/支：写「收」或「支」即可（也认 收入 / 支出 / 收款 / 付款）。',
+    '3. 金额：只写数字，不要「元」和千分位逗号；必须是正数。',
+    '4. 对方单位：收付款的对象（客户、供应商、员工、税务…），可空。',
+    '5. 业务分类：这笔钱归到哪类业务（如 产品销售 / 采购货款 / 管理费用 / 差旅费），影响利润表分类。',
+    '6. 账户：基本户 / 一般户 / 现金 / 微信 / 支付宝，默认「基本户」。',
+    '7. 冲减往来：只有「这笔钱是收客户欠款 / 付供应商欠款」时才填对方名字；',
+    '   填了会自动生成收款单/付款单去冲应收应付；留空就只记收入支出，不动往来台账。',
+    '8. 摘要：一句话说明，会变成单据标题。',
+    '',
+    '【导入后会发生什么】',
+    '· 每一行 → 一张收入单（带「实际到账」）或支出单（带「实际付款」），并自动生成对应的资金流水；',
+    '· 填了「冲减往来」的，额外生成收款单/付款单冲减应收应付；',
+    '· 同一张表导两遍不会重复入账（按 日期+收/支+金额+对方+摘要 判重）。',
+    '',
+    '【注意】这里是「实收实付」口径：钱到了才记。给股东/税务看的报表如果是权责发生制，',
+    '        收入应当按「已开票/已交付」确认，而不是按到账确认 —— 两者差额就是应收/应付。',
+    '',
+    '【报表怎么看】记完这批之后，利润表里「收入/支出」就是本月实际收付；',
+    '        资产负债表的应收应付仍然来自对账单导入（谁还欠我、我还欠谁）。'
+  ];
+  function cashSample() {
+    var m = ST.month || '2026-01';
+    return [
+      [m + '-05', '收', '80000', '华东商贸', '产品销售', '基本户', '华东商贸', '收到 8 月货款'],
+      [m + '-08', '支', '30000', '华南包材', '采购货款', '基本户', '华南包材', '付 8 月材料款'],
+      [m + '-12', '收', '1200', '', '其他业务', '基本户', '', '银行结息'],
+      [m + '-15', '支', '12000', '城市服务', '管理费用', '基本户', '', '办公室租金'],
+      [m + '-20', '支', '860', '张伟', '差旅费', '现金', '', '出差高铁票']
+    ];
+  }
+  function cashTemplateSheets() {
+    return [
+      { name: '收支流水', aoa: [CASH_HEAD].concat(cashSample()),
+        cols: [{ wch: 12 }, { wch: 8 }, { wch: 12 }, { wch: 16 }, { wch: 14 }, { wch: 10 }, { wch: 16 }, { wch: 24 }] },
+      { name: '填写说明', aoa: CASH_NOTES.map(function (t) { return [t]; }), cols: [{ wch: 96 }] }
+    ];
+  }
+  function openCashImport() {
+    var mask = modal({
+      eyebrow: '批量录入',
+      title: '收支流水导入（实收实付）',
+      sub: '这个月实际收到多少、付出去多少，整理成一张表导进来：每行记一笔收入/支出，自动配资金流水。',
+      size: 'wide',
+      body: '<div class="bc2">' +
+        '<div class="bc2-tools">' +
+        '<button class="btn sm ghost" id="cfTpl">下载模板</button>' +
+        '<button class="btn sm ghost" id="cfDemo">填入示例</button>' +
+        '<label class="btn sm ghost" for="cfFile">选择文件…</label>' +
+        '<input id="cfFile" type="file" accept=".xlsx,.xls,.csv" hidden>' +
+        '</div>' +
+        '<textarea id="cfText" class="bc2-text" spellcheck="false" wrap="off" placeholder="' +
+        '从 Excel 直接复制粘贴，第一行是表头：\n' + CASH_HEAD.join('\t') + '\n' +
+        '2026-08-05\t收\t80000\t华东商贸\t产品销售\t基本户\t华东商贸\t收到 8 月货款\n' +
+        '（「冲减往来」填了才会生成收款单/付款单去冲应收应付；留空只记收入支出）"></textarea>' +
+        '<div class="bc2-opts">' +
+        '<label class="chk"><input type="checkbox" id="cfDedupe" checked> 跳过重复（日期+收/支+金额+对方+摘要 相同）</label>' +
+        '</div>' +
+        '<div id="cfPreview" class="bc2-preview"></div>' +
+        '</div>',
+      footer: '<button class="btn ghost" data-close>取消</button>' +
+        '<button class="btn primary" id="cfRun">开始导入</button>'
+    });
+    function parse() {
+      var txt = mask.querySelector('#cfText').value.trim();
+      if (!txt) return [];
+      var lines = txt.split(/\r?\n/).filter(function (l) { return l.trim(); });
+      var sep = lines[0].indexOf('\t') >= 0 ? '\t' : (lines[0].indexOf(',') >= 0 ? ',' : /\s{2,}/);
+      var aoa = lines.map(function (l) { return String(l).split(sep).map(function (c) { return String(c).trim().replace(/^"|"$/g, ''); }); });
+      return FB.cashRowsFromAoa(aoa);
+    }
+    function opts(dry) { return { dry: dry, dedupe: mask.querySelector('#cfDedupe').checked }; }
+    function preview() {
+      var rows = parse();
+      var box = mask.querySelector('#cfPreview');
+      if (!rows.length) { box.innerHTML = '<div class="bc2-empty">还没有数据。粘贴表格、选文件，或点「填入示例」看格式。</div>'; return; }
+      var r;
+      try { r = FB.importCashFlow(rows, opts(true)); } catch (e) { box.innerHTML = '<div class="bc2-empty">预览失败：' + esc(e.message) + '</div>'; return; }
+      var tagOf = function (x) {
+        if (x.status === 'bad') return '<span class="tag bad">' + esc(x.msg) + '</span>';
+        if (x.status === 'dup') return '<span class="tag">记过了，跳过</span>';
+        return '<span class="tag ok">' + (x.dir === 'in' ? '收入' : '支出') + (x.settle ? ' + 冲往来' : '') + '</span>';
+      };
+      var body = r.rows.map(function (x) {
+        return '<tr class="' + (x.status === 'bad' ? 'bad' : '') + '">' +
+          '<td>' + x.line + '</td><td>' + esc(x.date || '—') + '</td><td>' + (x.dir === 'in' ? '收' : (x.dir === 'out' ? '支' : '?')) + '</td>' +
+          '<td class="ta-r">' + moneyFmt(x.amount || 0) + '</td><td>' + esc(x.party || '—') + '</td>' +
+          '<td>' + esc(x.dim || '—') + '</td><td>' + esc(x.settle || '—') + '</td><td>' + tagOf(x) + '</td></tr>';
+      }).join('');
+      var sumIn = 0, sumOut = 0, bad = 0;
+      r.rows.forEach(function (x) {
+        if (x.status === 'bad') bad++;
+        else if (x.status !== 'dup') { if (x.dir === 'in') sumIn += x.amount; else sumOut += x.amount; }
+      });
+      box.innerHTML = '<div class="bc2-count">读到 <b>' + rows.length + '</b> 行：收入 <b>' + moneyFmt(sumIn) + '</b>，支出 <b>' + moneyFmt(sumOut) + '</b>' +
+        (r.dup ? '；' + r.dup + ' 行记过了会跳过' : '') + (bad ? '；' + bad + ' 行有问题' : '') + '</div>' +
+        '<table class="bc2-table"><thead><tr><th>#</th><th>日期</th><th>收/支</th><th class="ta-r">金额</th><th>对方</th><th>分类</th><th>冲往来</th><th>状态</th></tr></thead><tbody>' + body + '</tbody></table>';
+    }
+    mask.querySelector('#cfText').addEventListener('input', preview);
+    mask.querySelector('#cfDedupe').addEventListener('change', preview);
+    mask.querySelector('#cfDemo').addEventListener('click', function () {
+      mask.querySelector('#cfText').value = [CASH_HEAD.join('\t')].concat(cashSample().map(function (r) { return r.join('\t'); })).join('\n');
+      preview();
+    });
+    mask.querySelector('#cfTpl').addEventListener('click', function () {
+      saveSheets('收支流水模板.xlsx', cashTemplateSheets());
+      toast('模板已下载（含填写说明）');
+    });
+    mask.querySelector('#cfFile').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        try {
+          var X = XL();
+          var wb = X.read(new Uint8Array(rd.result), { type: 'array' });
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          var aoa = X.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+          mask.querySelector('#cfText').value = aoa.map(function (r) { return r.join('\t'); }).join('\n');
+          preview();
+        } catch (err) { toast('文件读取失败：' + err.message); }
+      };
+      rd.readAsArrayBuffer(f);
+      e.target.value = '';
+    });
+    mask.querySelector('#cfRun').addEventListener('click', function () {
+      var rows = parse();
+      if (!rows.length) { toast('还没有数据'); return; }
+      var r;
+      try { r = FB.importCashFlow(rows, opts(false)); } catch (e) { toast('导入失败：' + e.message); return; }
+      var c = r.created;
+      toast('导入完成：收入 ' + c.income + ' 笔 ' + moneyFmt(c.amountIn) + '，支出 ' + c.expense + ' 笔 ' + moneyFmt(c.amountOut) +
+        (c.settle ? '，冲往来 ' + c.settle + ' 笔' : '') + (r.dup ? '，跳过重复 ' + r.dup + ' 行' : ''));
+      mask.remove();
+      if (typeof render === 'function') render();
+    });
+    preview();
+  }
+
   // ---- v59：模板包（一本 Excel 三张表，日常维护完一次导进来）----
   var PACK_NOTES = [
     '日常记账模板包 · 填写说明（v59）',
@@ -3599,6 +3747,7 @@
         '<button class="btn sm ghost" id="bcTpl">下载模板</button>' +
         '<button class="btn sm ghost" id="bcDemo">填入示例</button>' +
         '<button class="btn sm ghost" id="bcPack">模板包（三表一起）</button>' +
+        '<button class="btn sm ghost" id="bcCash">收支流水（实收实付）</button>' +
         '<label class="btn sm ghost" for="bcFile">选择文件…</label>' +
         '<input id="bcFile" type="file" accept=".xlsx,.xls,.csv" hidden>' +
         '</div>' +
@@ -3667,6 +3816,7 @@
       preview();
     });
     mask.querySelector('#bcPack').addEventListener('click', function () { mask.remove(); openPackImport(); });
+    mask.querySelector('#bcCash').addEventListener('click', function () { mask.remove(); openCashImport(); });
     mask.querySelector('#bcTpl').addEventListener('click', function () {
       var notes = [
         '收付款批量导入模板 · 填写说明',
@@ -10213,5 +10363,6 @@
 
   window.FBApp = {
   openPromise, openChase, openPayWait, openPayCal, openMode, renderNav, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning,
-  openPackImport: openPackImport, packTemplateSheets: packTemplateSheets, packNotes: PACK_NOTES, XL: XL };
+  openPackImport: openPackImport, packTemplateSheets: packTemplateSheets, packNotes: PACK_NOTES, XL: XL,
+  openCashImport: openCashImport, cashTemplateSheets: cashTemplateSheets, cashNotes: CASH_NOTES };
 })();

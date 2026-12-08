@@ -1126,7 +1126,7 @@ html[data-theme="night"] .inline-input{background:#16201b;color:#e8f1ec}
 /* ---- 批量导入 ---- */
 .bc2-tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 .bc2-tools label.btn{cursor:pointer;display:inline-flex;align-items:center}
-.bc2-text{width:100%;min-height:158px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--card);color:var(--ink);font:12px/1.8 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:16;resize:vertical;outline:none}
+.bc2-text{width:100%;min-height:158px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--card);color:var(--ink);font:12px/1.8 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:16;resize:vertical;outline:none;white-space:pre;overflow-x:auto}
 .bc2-text:focus{border-color:#a9d8c2;box-shadow:0 0 0 3px rgba(var(--brand-rgb),.10)}
 .bc2-opts{display:flex;flex-direction:column;gap:6px;margin:10px 0}
 .bc2-opts .chk{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink-2);cursor:pointer}

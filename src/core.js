@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 59;                  // v59：模板包——一本 Excel 三张表（日常流水 + 客户/供应商对账单）一次导完
+  var VERSION = 60;                  // v60：收支流水模板（实收实付）+ 默认口径改权责制
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -1852,11 +1852,18 @@ window.FB = (function () {
     if (from < 57) { /* v57：模式开关。老账套保持「完整模式」，不因为升级少掉入口 */ if (!d.settings) d.settings = {}; if (!d.settings.mode) d.settings.mode = 'full'; d.version = 57; }
     if (from < 58) { /* v58：记账口径。老账套一律按权责发生制，数字一分不改；基本模式默认现金制 */
       if (!d.settings) d.settings = {};
-      if (!d.settings.basis) d.settings.basis = (d.settings.mode === 'basic') ? 'cash' : 'accrual';
+      /* v60：默认口径一律权责发生制 —— 这套账是给老板/股东看的，
+         现金制只适合自己管钱，直接当报表会漏应收、藏应付。要现金制请显式切换。 */
+      if (!d.settings.basis) d.settings.basis = 'accrual';
       if (!d.stmt || typeof d.stmt !== 'object') d.stmt = {};
       d.version = 58;
     }
     if (from < 59) { /* v59：模板包导入是纯行为层，没有新增结构；只推版本号 */ d.version = 59; }
+    if (from < 60) { /* v60：默认口径改成权责发生制；老账套原来若是现金制，保持原样不改数字 */
+      if (!d.settings) d.settings = {};
+      if (d.settings.basis !== 'cash' && d.settings.basis !== 'accrual') d.settings.basis = 'accrual';
+      d.version = 60;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -8880,7 +8887,7 @@ window.FB = (function () {
   function basis() {
     var s = (db && db.settings) || {};
     if (s.basis === 'cash' || s.basis === 'accrual') return s.basis;
-    return (typeof mode === 'function' && mode() === 'basic') ? 'cash' : 'accrual';
+    return 'accrual';   // 兜底也是权责制：宁可多确认一笔收入，也不要让股东看到一张漏账的表
   }
   function basisLabel() { return basis() === 'cash' ? '收付实现制（现金制）' : '权责发生制'; }
   function setBasis(b) {
@@ -9321,6 +9328,151 @@ window.FB = (function () {
       logAudit('模板包导入', '导 ' + out.sheets.filter(function (x) { return x.kind; }).length + ' 张表，本月 ' + month);
     }
     return out;
+  }
+  // ---- v60：收支流水（实收实付）批量导入 ----
+  var CASH_HEAD = ['日期', '收/支', '金额', '对方单位', '业务分类', '账户', '冲减往来', '摘要'];
+  var CASH_FIELDS = [
+    ['date', ['日期', '业务日期', '发生日期', 'date']],
+    ['dir', ['收/支', '收支', '方向', '类型', 'dir']],
+    ['amount', ['金额', '发生额', 'amount']],
+    ['party', ['对方单位', '对方', '往来单位', '客户', '供应商', 'party']],
+    ['dim', ['业务分类', '分类', '项目', '维度', 'dim']],
+    ['account', ['账户', '银行账户', '收付账户', 'account']],
+    ['settle', ['冲减往来', '冲往来', '关联往来', 'settle']],
+    ['note', ['摘要', '备注', '说明', 'note']]
+  ];
+  function cashDirOf(v) {
+    var t = String(v == null ? '' : v).trim();
+    if (/^收|收入|进|流入|回款|收款/.test(t)) return 'in';
+    if (/^支|支出|出|流出|付|付款|费用/.test(t)) return 'out';
+    return '';
+  }
+  function cashRowsFromAoa(aoa) {
+    var rows = [], start = 0, idx = null;
+    for (var r0 = 0; r0 < Math.min(3, (aoa || []).length); r0++) {
+      var probe = {};
+      (aoa[r0] || []).forEach(function (h, i) { probe[String(h == null ? '' : h).trim()] = i; });
+      var hit = 0;
+      CASH_FIELDS.forEach(function (f) { f[1].forEach(function (m) { if (probe[m] != null) hit++; }); });
+      if (hit >= 2) { idx = probe; start = r0 + 1; break; }
+    }
+    if (!idx) { idx = {}; CASH_FIELDS.forEach(function (f, i) { idx[f[1][0]] = i; }); }
+    function pick(cells, names) {
+      for (var i = 0; i < names.length; i++) if (idx[names[i]] != null) { var v = cells[idx[names[i]]]; if (v != null) return v; }
+      for (var q = 0; q < names.length; q++) {
+        for (var h in idx) if (String(h).indexOf(names[q]) === 0) { var v2 = cells[idx[h]]; if (v2 != null) return v2; }
+      }
+      return '';
+    }
+    for (var r = start; r < (aoa || []).length; r++) {
+      var cells = (aoa[r] || []).map(function (c) { return c == null ? '' : String(c).trim(); });
+      if (!cells.join('')) continue;
+      var o = {};
+      CASH_FIELDS.forEach(function (f) { o[f[0]] = pick(cells, f[1]); });
+      rows.push(o);
+    }
+    return rows;
+  }
+  /* 实收实付入账：一行 = 一笔钱进出
+     收入 → 收入单（带 actualIn，自动生成资金流入）+ 可选冲应收
+     支出 → 支出单（带 actualOut，自动生成资金流出）+ 可选冲应付
+     去重按「日期 + 收/支 + 金额 + 对方 + 摘要」，同一张表导两遍不会重复入账。 */
+  function importCashFlow(rows, opt) {
+    dropIndex();
+    opt = opt || {};
+    var res = { ok: true, rows: [], errors: [], dup: 0, dry: !!opt.dry,
+      created: { income: 0, expense: 0, fund: 0, settle: 0, amountIn: 0, amountOut: 0 } };
+    var seen = {};
+    if (opt.dedupe !== false) {
+      ['income', 'expense'].forEach(function (k) {
+        (db.records[k] || []).forEach(function (r) {
+          seen[cashSig(String(r.date || '').slice(0, 10), k === 'income' ? 'in' : 'out', r.amount, r.party, r.note)] = 1;
+        });
+      });
+    }
+    var made = [];
+    (rows || []).forEach(function (raw, i) {
+      var line = i + 1;
+      var dir = cashDirOf(raw.dir);
+      var date = normDate(raw.date);
+      var amt = parseAmt(raw.amount);
+      var party = String(raw.party == null ? '' : raw.party).trim();
+      var note = String(raw.note == null ? '' : raw.note).trim();
+      var dim = String(raw.dim == null ? '' : raw.dim).trim();
+      var account = String(raw.account == null ? '' : raw.account).trim() || '基本户';
+      var settle = String(raw.settle == null ? '' : raw.settle).trim();
+      var row = { line: line, date: date, dir: dir, amount: amt, party: party, dim: dim,
+        account: account, settle: settle, note: note, status: 'ok', msg: '', ids: [] };
+      if (!dir) { row.status = 'bad'; row.msg = '「收/支」认不出（写 收 / 支，或 收入 / 支出）'; res.errors.push({ line: line, msg: row.msg }); res.rows.push(row); return; }
+      if (!date) { row.status = 'bad'; row.msg = '日期缺失或格式不对'; res.errors.push({ line: line, msg: row.msg }); res.rows.push(row); return; }
+      if (!(amt > 0)) { row.status = 'bad'; row.msg = '金额为空或不是正数'; res.errors.push({ line: line, msg: row.msg }); res.rows.push(row); return; }
+      var sig = cashSig(date, dir, amt, party, note);
+      if (opt.dedupe !== false && seen[sig]) {
+        row.status = 'dup'; row.msg = '这笔记过了，跳过'; res.dup++; res.rows.push(row); return;
+      }
+      seen[sig] = 1;
+      var isIn = dir === 'in';
+      var title = note || ((isIn ? '收到' : '支付') + (party ? ' · ' + party : '') + ' ' + amt);
+      row.msg = (isIn ? '记收入' : '记支出') + ' ' + amt + '，资金' + (isIn ? '流入' : '流出') + (settle ? '，并冲减「' + settle + '」往来' : '');
+      // 预览也要汇总：否则界面上收入/支出全是 0，等于没预览
+      if (opt.dry) {
+        if (isIn) { res.created.income++; res.created.amountIn = round2(res.created.amountIn + amt); }
+        else { res.created.expense++; res.created.amountOut = round2(res.created.amountOut + amt); }
+        res.created.fund++;
+        if (settle) res.created.settle++;
+        res.rows.push(row);
+        return;
+      }
+      {
+        var rec = addRecord(isIn ? 'income' : 'expense', {
+          date: date, title: title, party: party,
+          dim: dim || undefined,
+          applicant: isIn ? undefined : (party || '现金'),
+          amount: amt,
+          actualIn: isIn ? amt : undefined,
+          actualOut: isIn ? undefined : amt,
+          account: account,
+          note: note,
+          src: 'cashImport', status: '已完成'
+        }, { silent: true, noUndo: true, batch: true });
+        if (rec) {
+          made.push({ mod: isIn ? 'income' : 'expense', rec: JSON.parse(JSON.stringify(rec)) });
+          row.ids.push(rec.id);
+          if (isIn) { res.created.income++; res.created.amountIn = round2(res.created.amountIn + amt); }
+          else { res.created.expense++; res.created.amountOut = round2(res.created.amountOut + amt); }
+        } else { row.status = 'bad'; row.msg = '记账失败（可能该月已关账）'; res.errors.push({ line: line, msg: row.msg }); res.rows.push(row); return; }
+        if (settle) {
+          if (isIn) {
+            var col = addRecord('collect', {
+              date: date, title: title + '（冲应收）', party: settle, dim: '回款',
+              amount: amt, recovered: amt, round: '实收', src: 'cashImport', note: note
+            }, { silent: true, noUndo: true, batch: true });
+            if (col) { made.push({ mod: 'collect', rec: JSON.parse(JSON.stringify(col)) }); row.ids.push(col.id); res.created.settle++; }
+          } else {
+            var pay = addRecord('payable', {
+              date: date, title: title + '（冲应付）', supplier: settle, party: settle, dim: '采购货款',
+              amount: amt, paid: amt, openAmt: 0, src: 'cashImport', note: note
+            }, { silent: true, noUndo: true, batch: true });
+            if (pay) { made.push({ mod: 'payable', rec: JSON.parse(JSON.stringify(pay)) }); row.ids.push(pay.id); res.created.settle++; }
+          }
+        }
+      }
+      res.rows.push(row);
+    });
+    res.created.fund = (db.records.fund || []).filter(function (f) { return f.src === 'cashImport' || (f.source && f.sourceId && made.some(function (m) { return m.rec.id === f.sourceId; })); }).length;
+    if (!opt.dry) {
+      if (made.length) {
+        pushUndo({ type: 'batchCreate', recs: made, label: '导入收支流水 ' + made.length + ' 条' });
+        rebuildRecvPaySeries();
+        save(true);
+        logAudit('import', 'cashFlow', null, { count: made.length,
+          note: '收支流水导入：收入 ' + res.created.income + ' 笔 ' + res.created.amountIn + '，支出 ' + res.created.expense + ' 笔 ' + res.created.amountOut + '，冲往来 ' + res.created.settle + ' 笔' });
+      }
+    }
+    return res;
+  }
+  function cashSig(date, dir, amount, party, note) {
+    return [String(date || '').slice(0, 10), dir, round2(+amount || 0), String(party || '').trim(), String(note || '').trim()].join('|');
   }
   function batchDocImport(rows, opt) {
     dropIndex();
@@ -10755,6 +10907,7 @@ window.FB = (function () {
     basis: basis, basisLabel: basisLabel, setBasis: setBasis,
     importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd,
     importPack: importPack, PACK_SHEETS: PACK_SHEETS, packAoaToRows: packAoaToRows, packKindOf: packKindOf,
+    importCashFlow: importCashFlow, cashRowsFromAoa: cashRowsFromAoa, cashDirOf: cashDirOf, CASH_HEAD: CASH_HEAD,
     syncActualFlow: syncActualFlow, removeActualFlow: removeActualFlow, actualFlowOf: actualFlowOf,
     // v14 新增：损益补齐 / 折旧计提
     pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll, linkPnlMany: linkPnlMany,

@@ -3303,7 +3303,7 @@ function loadPlaywright() {
     return { open: !!mk, tpl: !!(mk && mk.querySelector('#pkTpl')), file: !!(mk && mk.querySelector('#pkFile')),
       month: !!document.querySelector('#pkMonth'), ver: FB.version };
   });
-  ok('v59 版本号 59', v59b.ver === 59, String(v59b.ver));
+  ok('v59 版本号 ≥59', v59b.ver >= 59, String(v59b.ver));
   ok('v59 模板包弹窗打开', v59b.open === true);
   ok('v59 有「下载模板包」与选文件', v59b.tpl === true && v59b.file === true);
   ok('v59 有账期选择', v59b.month === true);
@@ -3347,6 +3347,74 @@ function loadPlaywright() {
   await page.waitForTimeout(1200);
   const after = await page.evaluate(() => FB.monthly('collect', '2026-08').length);
   ok('v59 重复导入不再生成收款单', after === before, before + ' → ' + after);
+
+  // ---- 19x. v60 收支流水导入（实收实付） ----
+  console.log('\n— 19x. v60 收支流水导入');
+  await page.evaluate(() => { try { delete window.XLSX; } catch (e) { window.XLSX = undefined; } });
+  await page.evaluate(() => {
+    FB.resetAll();
+    FB.initBook({ mode: 'blank', start: '2026-08', name: 'e2e v60' });
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('overview');
+    const b = document.querySelector('#nav [data-act="batchImport"]') || document.querySelector('[data-act="batchImport"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  const v60a = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, btn: !!(mk && mk.querySelector('#bcCash')), ver: FB.version, basis: FB.basis() };
+  });
+  ok('v60 版本号 60', v60a.ver === 60, String(v60a.ver));
+  ok('v60 默认口径是权责制', v60a.basis === 'accrual', v60a.basis);
+  ok('v60 有「收支流水」入口', v60a.btn === true);
+
+  await page.evaluate(() => { const b = document.querySelector('#bcCash'); if (b) b.click(); });
+  await page.waitForTimeout(600);
+  const v60b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, tpl: !!(mk && mk.querySelector('#cfTpl')), file: !!(mk && mk.querySelector('#cfFile')) };
+  });
+  ok('v60 收支流水弹窗打开', v60b.open === true);
+  ok('v60 有下载模板与选文件', v60b.tpl === true && v60b.file === true);
+
+  await page.setInputFiles('#cfFile', '/workspace/fw/templates/收支流水模板.xlsx');
+  await page.waitForTimeout(1200);
+  const v60c = await page.evaluate(() => {
+    const box = document.querySelector('#cfPreview');
+    const t = (box || {}).textContent || '';
+    return { txt: t, rows: [...document.querySelectorAll('#cfPreview .bc2-table tbody tr')].length };
+  });
+  ok('v60 预览读到 5 行', v60c.rows === 5, String(v60c.rows));
+  ok('v60 预览汇总收入', v60c.txt.indexOf('收入') >= 0 && v60c.txt.indexOf('81,200') >= 0, v60c.txt.slice(0, 80));
+  ok('v60 预览汇总支出', v60c.txt.indexOf('42,860') >= 0, v60c.txt.slice(0, 80));
+
+  const inc0 = await page.evaluate(() => FB.monthly('income', '2026-08').length);
+  const exp0 = await page.evaluate(() => FB.monthly('expense', '2026-08').length);
+  await page.evaluate(() => { const b = document.querySelector('#cfRun'); if (b) b.click(); });
+  await page.waitForTimeout(1500);
+  const v60d = await page.evaluate(() => ({
+    income: FB.monthly('income', '2026-08').length,
+    expense: FB.monthly('expense', '2026-08').length,
+    fund: FB.monthly('fund', '2026-08').length,
+    toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')
+  }));
+  ok('v60 导入后生成收入单', v60d.income - inc0 === 2, (v60d.income - inc0) + ' 笔');
+  ok('v60 导入后生成支出单', v60d.expense - exp0 === 3, (v60d.expense - exp0) + ' 笔');
+  ok('v60 同步生成资金流水', v60d.fund >= 5, String(v60d.fund));
+  ok('v60 导入完成有汇总提示', v60d.toasts.indexOf('导入完成') >= 0, v60d.toasts.slice(0, 80));
+
+  // 再导一遍：全部判重
+  const inc1 = await page.evaluate(() => FB.monthly('income', '2026-08').length);
+  await page.evaluate(() => { const b = document.querySelector('#nav [data-act="batchImport"]'); if (b) b.click(); });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => { const b = document.querySelector('#bcCash'); if (b) b.click(); });
+  await page.waitForTimeout(400);
+  await page.setInputFiles('#cfFile', '/workspace/fw/templates/收支流水模板.xlsx');
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => { const b = document.querySelector('#cfRun'); if (b) b.click(); });
+  await page.waitForTimeout(1200);
+  const inc2 = await page.evaluate(() => FB.monthly('income', '2026-08').length);
+  ok('v60 重复导入不再生成收入单', inc2 === inc1, inc1 + ' → ' + inc2);
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
