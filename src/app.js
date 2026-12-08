@@ -571,6 +571,7 @@
       }
       if (ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="payplan"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 4.5h10v9H3zM3 7h10M5.5 3v2.4M10.5 3v2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>付款计划</button>';
+        h += '<button class="btn ghost" data-act="paycal"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 4.5h10v9H3zM3 7h10M5.5 3v2.4M10.5 3v2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.6 9.6h1.2v1.2H5.6zM8.2 9.6h1.2v1.2H8.2z" fill="currentColor" stroke="none"/></svg>付款日历</button>';
       }
       if (ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="pay"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 5.5h11v6h-11zM2.5 5.5l5.5-2 5.5 2M5.5 9h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>付款冲销</button>';
@@ -1594,6 +1595,7 @@
       case 'arap': openArAp(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
       case 'aging': openAging(); break;
       case 'payplan': openPayPlan(); break;
+      case 'paycal': openPayCal(); break;
       case 'collectcal': openCollectCal(); break;
       case 'netpos': openNetPosition(); break;
       case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
@@ -9096,6 +9098,94 @@
   }
 
   /* ---------------- v11：付款计划 ---------------- */
+  /* 付款日历：本月每一天要付几笔、多少；逾期与没定到期日单列，不混进格子。 */
+  function openPayCal() {
+    var cal = FB.payCalendar(ST.month);
+    var DOW = ['一', '二', '三', '四', '五', '六', '日'];
+    var head = DOW.map(function (d) { return '<div class="pc-dow">周' + d + '</div>'; }).join('');
+    var body = cal.weeks.map(function (w) {
+      var cells = w.cells.map(function (c) {
+        var cls = 'pc-cell' + (c.inMonth ? '' : ' out') + (c.count ? ' has' : '') +
+          (c.level ? ' lv-' + c.level : '') + (c.isToday ? ' today' : '');
+        var inner = '<div class="pc-day">' + c.day + (c.isToday ? '<i class="pc-today">今天</i>' : '') + '</div>';
+        if (c.count) {
+          inner += '<div class="pc-cnt">' + c.count + ' 笔</div><div class="pc-amt">' + moneyFmt(c.amount) + '</div>';
+        }
+        return '<div class="' + cls + '"' + (c.count ? (' data-caldate="' + esc(c.date) + '" role="button" tabindex="0"') : '') + '>' + inner + '</div>';
+      }).join('');
+      var wt = (w.count ? ('<div class="pc-wsum">' + w.count + ' 笔 · ' + moneyFmt(w.amount) + '</div>') : '<div class="pc-wsum dim">—</div>');
+      return '<div class="pc-week">' + cells + wt + '</div>';
+    }).join('');
+
+    var overdueBlock = cal.overdue.count
+      ? ('<div class="ag-sec"><div class="ag-title">月初之前就到期的（不在格子里，已经在拖）</div>' +
+        '<div class="preview-table"><table><thead><tr><th>供应商</th><th>事项</th><th>到期日</th><th class="num">未付</th><th>动作</th></tr></thead><tbody>' +
+        cal.overdue.list.slice(0, 8).map(function (it) {
+          return '<tr><td>' + esc(it.party) + '</td><td>' + esc(it.title) + '</td><td>' + esc(it.due) + '</td>' +
+            '<td class="num bad">' + moneyFmt(it.amount) + '</td><td class="col-act"><button class="btn sm" data-pppay="' + esc(it.party) + '">去付款</button></td></tr>';
+        }).join('') + '</tbody></table></div></div>')
+      : '';
+
+    var other = '';
+    if (cal.after.count || cal.unplanned.count) {
+      other = '<div class="pc-other">' +
+        (cal.after.count ? ('<div><span>下月才到期</span><b>' + cal.after.count + ' 笔 · ' + moneyFmt(cal.after.amount) + '</b></div>') : '') +
+        (cal.unplanned.count ? ('<div><span>没定到期日</span><b>' + cal.unplanned.count + ' 笔 · ' + moneyFmt(cal.unplanned.amount) + '</b><i>补日期或给供应商设账期</i></div>') : '') +
+        '</div>';
+    }
+
+    var html = '<div class="cal-sum"><div><span>本月到期</span><b>' + moneyFmt(cal.monthAmount) + '</b><i>' + cal.monthCount + ' 笔</i></div>' +
+      '<div><span>已逾期（月初前）</span><b class="bad">' + moneyFmt(cal.overdue.amount) + '</b><i>' + cal.overdue.count + ' 笔</i></div>' +
+      '<div><span>本月最多的一天</span><b>' + (maxDay(cal) || '—') + '</b><i>' + (maxDayAmt(cal) ? moneyFmt(maxDayAmt(cal)) : '') + '</i></div></div>' +
+      '<div class="ag-sec"><div class="ag-title">' + esc(cal.label) + ' · 每天要付多少（点有数的格子看当天明细）</div>' +
+      '<div class="paycal"><div class="pc-head">' + head + '<div class="pc-dow pc-dow-sum">本周</div></div>' + body + '</div>' +
+      '<div class="rpt-note-s">格子颜色：<b class="bad">红</b> = 已经过了这一天还没付 · <b class="warn">金</b> = 7 天内到期 · 绿 = 之后。只提醒、不自动付款。</div></div>' +
+      overdueBlock + other;
+
+    modal({
+      eyebrow: '应付', title: '付款日历 · ' + cal.label,
+      sub: '把本月的到期日摊到每一天：哪天三笔挤在一起、哪周可以缓，一眼看出来', size: 'wide', body: html,
+      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn ghost" data-act="payplan">看付款计划</button>' +
+        '<button class="btn primary" data-act="paywait">看该付名单</button>'
+    });
+    function maxDay(c) {
+      var best = null;
+      c.cells.forEach(function (x) { if (x.count && (!best || x.amount > best.amount)) best = x; });
+      return best ? best.date.slice(5) : '';
+    }
+    function maxDayAmt(c) {
+      var best = 0;
+      c.cells.forEach(function (x) { if (x.amount > best) best = x.amount; });
+      return best;
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    var cell = e.target && e.target.closest ? e.target.closest('[data-caldate]') : null;
+    if (!cell) return;
+    openPayDay(cell.getAttribute('data-caldate'));
+  });
+
+  /* 点日历里的一天 → 当天明细 */
+  function openPayDay(date) {
+    var cal = FB.payCalendar(ST.month);
+    var cell = null;
+    cal.cells.forEach(function (c) { if (c.date === date) cell = c; });
+    if (!cell || !cell.count) return;
+    var rows = cell.items.map(function (it) {
+      return '<tr><td>' + esc(it.party) + '</td><td>' + esc(it.title) + '</td>' +
+        '<td class="num">' + moneyFmt(it.amount) + '</td>' +
+        '<td class="cc-td-note">' + (it.derived ? ('按账期 ' + it.term + ' 天推算') : '应付单上的到期日') + '</td>' +
+        '<td class="col-act"><button class="btn sm" data-pppay="' + esc(it.party) + '">去付款</button></td></tr>';
+    }).join('');
+    modal({
+      eyebrow: '应付', title: date + ' 要付的 ' + cell.count + ' 笔',
+      sub: '合计 ' + moneyFmt(cell.amount) + '，点「去付款」进批量付款', size: 'wide',
+      body: '<div class="preview-table"><table><thead><tr><th>供应商</th><th>事项</th><th class="num">未付</th><th>到期日来源</th><th>动作</th></tr></thead><tbody>' + rows + '</tbody></table></div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+  }
+
   function openPayPlan() {
     var m = ST.month;
     var dd = FB.dueDistribution('payable', m);
@@ -9499,6 +9589,7 @@
       case 'arap': openArAp(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
       case 'aging': openAging(); break;
       case 'payplan': openPayPlan(); break;
+      case 'paycal': openPayCal(); break;
       case 'collectcal': openCollectCal(); break;
       case 'netpos': openNetPosition(); break;
       case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
@@ -9687,5 +9778,5 @@
   } catch (e) { }
 
   window.FBApp = {
-  openPromise, openChase, openPayWait, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
+  openPromise, openChase, openPayWait, openPayCal, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
 })();

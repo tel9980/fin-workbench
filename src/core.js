@@ -19,7 +19,8 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 55;                  // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
+  var VERSION = 56;                  // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
+  // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
   // v53：该催名单（逾期够久、还一次没催过 / 老久没催 —— 该开口了）
   // v52：承诺回款跟踪（承诺日到了没回款，自动进今天条和待办）
@@ -1846,6 +1847,7 @@ window.FB = (function () {
     if (from < 53) { /* v53：该催名单是纯计算层，没有新增字段 */ d.version = 53; }
     if (from < 54) { /* v54：该付名单是纯计算层，没有新增字段 */ d.version = 54; }
     if (from < 55) { /* v55：供应商账期放在 settings.payTerms，新库是空的，不用搬数据 */ d.version = 55; }
+    if (from < 56) { /* v56：付款日历是纯计算层，没有新增字段 */ d.version = 56; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -5799,6 +5801,19 @@ window.FB = (function () {
     if (isNaN(ts)) return '';
     return '周' + '日一二三四五六'.charAt(new Date(ts).getUTCDay());
   }
+  /* 一笔应付的「到期日」：优先单子自己填的；没填且供应商设了账期，才按 开单日 + 账期 推算。 */
+  function _payDueOf(r) {
+    var due = String(r.dueDate || '').slice(0, 10);
+    if (due) return { due: due, derived: false, term: null };
+    var p = partyOf(r) || '';
+    var term = payTermOf(p);
+    if (term != null && r.date) {
+      var d = _addDays(r.date, term);
+      if (d) return { due: d, derived: true, term: term };
+    }
+    return { due: '', derived: false, term: term };
+  }
+
   /* 一周付款计划：按「到期日」把未付应付摊到具体某天。
      - 到期日已过的 → 马上付（overdue）
      - 落在 asOf..asOf+horizon-1 的 → 按天分组（days）
@@ -5818,12 +5833,8 @@ window.FB = (function () {
       var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
       if (v <= 0.005) return;
       var p = partyOf(r) || '（未填供应商）';
-      var due = String(r.dueDate || '').slice(0, 10);
-      var derived = false, term = null;
-      if (!due) {
-        term = payTermOf(p);
-        if (term != null && r.date) { due = _addDays(r.date, term); derived = !!due; }
-      }
+      var dd = _payDueOf(r);
+      var due = dd.due, derived = dd.derived, term = dd.term;
       var item = {
         id: r.id, party: p, title: String(r.title || r.note || '').slice(0, 40),
         base: String(r.date || '').slice(0, 10), amount: round2(v),
@@ -5859,6 +5870,72 @@ window.FB = (function () {
       noDue: { count: noDue.count, amount: round2(noDue.amount) },
       count: overdue.count + weekCount + later.count + noDue.count,
       amount: total
+    };
+  }
+
+  /* 付款日历：把本月的到期日铺成月历。
+     格子里是「那天要付几笔、多少」；月初之前到期的算「已逾期」，下月才到期的算「下月」，
+     没到期日也没账期的算「没定」—— 三类都不混进格子。 */
+  function payCalendar(month, opt) {
+    opt = opt || {};
+    var m = month || DATA_END;
+    var asOf = String(opt.asOf || _refDate(m)).slice(0, 10);
+    var firstDate = m + '-01';
+    var endDate = _monthEnd(m);
+    var firstTs = Date.parse(firstDate + 'T00:00:00Z');
+    var endTs = Date.parse(endDate + 'T00:00:00Z');
+    var dow = (new Date(firstTs).getUTCDay() + 6) % 7;   // 0 = 周一
+    var startTs = firstTs - dow * 864e5;
+    var weekN = Math.ceil(((endTs - startTs) / 864e5 + 1) / 7);
+    var byDate = {}, overdue = { count: 0, amount: 0, list: [] },
+      after = { count: 0, amount: 0 }, unplanned = { count: 0, amount: 0 };
+    var monthCount = 0, monthAmount = 0;
+    openBook('payable', m).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      var p = partyOf(r) || '（未填供应商）';
+      var dd = _payDueOf(r);
+      var item = {
+        id: r.id, party: p, title: String(r.title || r.note || '').slice(0, 40),
+        base: String(r.date || '').slice(0, 10), amount: round2(v),
+        due: dd.due, derived: dd.derived, term: dd.term
+      };
+      if (!dd.due) { unplanned.count++; unplanned.amount += item.amount; return; }
+      if (dd.due < firstDate) { overdue.list.push(item); overdue.count++; overdue.amount += item.amount; return; }
+      if (dd.due > endDate) { after.count++; after.amount += item.amount; return; }
+      (byDate[dd.due] = byDate[dd.due] || []).push(item);
+      monthCount++; monthAmount += item.amount;
+    });
+    overdue.list.sort(function (a, b) { return a.due < b.due ? -1 : a.due > b.due ? 1 : b.amount - a.amount; });
+    var refTs = Date.parse(asOf + 'T00:00:00Z');
+    var cells = [], weeks = [];
+    for (var i = 0; i < weekN * 7; i++) {
+      var ts = startTs + i * 864e5;
+      var date = new Date(ts).toISOString().slice(0, 10);
+      var inMonth = date >= firstDate && date <= endDate;
+      var items = (byDate[date] || []).slice().sort(function (a, b) { return b.amount - a.amount; });
+      var amt = 0;
+      items.forEach(function (x) { amt += x.amount; });
+      var level = '';
+      if (inMonth && items.length) level = ts < refTs ? 'bad' : (ts < refTs + 7 * 864e5 ? 'warn' : 'ok');
+      var cell = {
+        date: date, day: +date.slice(8, 10), inMonth: inMonth,
+        dow: (new Date(ts).getUTCDay() + 6) % 7,
+        items: items, count: items.length, amount: round2(amt), level: level,
+        isToday: date === new Date().toISOString().slice(0, 10)
+      };
+      cells.push(cell);
+      if (i % 7 === 0) { weeks.push({ cells: [], amount: 0, count: 0 }); }
+      var w = weeks[weeks.length - 1];
+      w.cells.push(cell); w.amount = round2(w.amount + cell.amount); w.count += cell.count;
+    }
+    return {
+      month: m, label: mLabel(m), asOf: asOf, firstDate: firstDate, endDate: endDate,
+      weeks: weeks, cells: cells, weekCount: weekN,
+      monthCount: monthCount, monthAmount: round2(monthAmount),
+      overdue: { count: overdue.count, amount: round2(overdue.amount), list: overdue.list },
+      after: { count: after.count, amount: round2(after.amount) },
+      unplanned: { count: unplanned.count, amount: round2(unplanned.amount) }
     };
   }
 
@@ -10092,7 +10169,7 @@ window.FB = (function () {
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
     claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
-    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, chaseList: chaseList, payList: payList, payPlan: payPlan, payTermOf: payTermOf, payTermsAll: payTermsAll, setPayTerm: setPayTerm, claimTargets: claimTargets,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, chaseList: chaseList, payList: payList, payPlan: payPlan, payCalendar: payCalendar, payTermOf: payTermOf, payTermsAll: payTermsAll, setPayTerm: setPayTerm, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,

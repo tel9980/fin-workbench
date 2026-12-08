@@ -3062,6 +3062,63 @@ function loadPlaywright() {
   const v55f = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v55 弹窗都关掉了', v55f.modal === 0, String(v55f.modal));
 
+  // ---- 19t. v56 付款日历 ----
+  console.log('\n— 19t. v56 付款日历');
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-08', name: 'e2e v56' });
+    FB.addRecord('payable', { date: '2026-08-02', supplier: '日历甲', amount: 158000, dueDate: '2026-08-12' });
+    FB.addRecord('payable', { date: '2026-08-03', supplier: '日历乙', amount: 86800, dueDate: '2026-08-26' });
+    FB.addRecord('payable', { date: '2026-08-04', supplier: '日历丙', amount: 79000, dueDate: '2026-09-02' });
+    FB.addRecord('payable', { date: '2026-08-05', supplier: '日历丁', amount: 5000 });
+    window.FBApp.state.month = '2026-08';
+  });
+  const v56a = await page.evaluate(() => {
+    const c = FB.payCalendar('2026-08', { asOf: '2026-08-31' });
+    return { ver: FB.version, monthCount: c.monthCount, monthAmount: c.monthAmount,
+      after: c.after.count, unplanned: c.unplanned.count, cells: c.cells.length,
+      first: c.cells[0].date, has12: c.cells.filter(x => x.date === '2026-08-12')[0].count };
+  });
+  ok('v56 版本号', v56a.ver >= 56, String(v56a.ver));
+  ok('v56 本月 2 笔', v56a.monthCount === 2, String(v56a.monthCount));
+  ok('v56 本月金额 244800', v56a.monthAmount === 244800, String(v56a.monthAmount));
+  ok('v56 下月 1 笔', v56a.after === 1, String(v56a.after));
+  ok('v56 没定到期日 1 笔', v56a.unplanned === 1, String(v56a.unplanned));
+  ok('v56 网格整周', v56a.cells % 7 === 0 && v56a.first === '2026-07-27', v56a.first);
+  ok('v56 08-12 有 1 笔', v56a.has12 === 1, String(v56a.has12));
+
+  await page.evaluate(() => { window.FBApp.go('payable'); });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => { const b = document.querySelector('[data-act="paycal"]'); if (b) b.click(); });
+  await page.waitForTimeout(900);
+  const v56b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent : '';
+    return { open: !!mk, title: txt.indexOf('付款日历') >= 0, grid: mk ? mk.querySelectorAll('.pc-cell').length : 0,
+      days: mk ? mk.querySelectorAll('[data-caldate]').length : 0, sum: txt.indexOf('本月到期') >= 0 };
+  });
+  ok('v56 日历弹窗打开', v56b.open === true && v56b.title === true, String(v56b.title));
+  ok('v56 格子铺满整月', v56b.grid >= 28, String(v56b.grid));
+  ok('v56 只有有数的日子能点', v56b.days === 2, String(v56b.days));
+  ok('v56 顶部有本月汇总', v56b.sum === true);
+
+  await page.evaluate(() => { const c = document.querySelector('[data-caldate="2026-08-12"]'); if (c) c.click(); });
+  await page.waitForTimeout(800);
+  const v56c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent : '';
+    return { open: !!mk, day: txt.indexOf('2026-08-12 要付') >= 0, party: txt.indexOf('日历甲') >= 0, amt: txt.indexOf('158,000') >= 0 };
+  });
+  ok('v56 点一天看明细', v56c.open === true && v56c.day === true, String(v56c.day));
+  ok('v56 明细里有供应商', v56c.party === true);
+  ok('v56 明细里有金额', v56c.amt === true);
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v56d = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v56 弹窗都关掉了', v56d.modal === 0, String(v56d.modal));
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
