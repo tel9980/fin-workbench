@@ -3000,6 +3000,7 @@
     budget: function (m) { openBudgetAlert(m); },
     pnl: function (m) { openWizard(m); },
     prev: function (m) { openWizard(m); },
+    wizard: function (m) { openWizard(m); },
     cost: function () { go('cost'); },
     asset: function () { go('asset'); },
     receivable: function () { go('receivable'); },
