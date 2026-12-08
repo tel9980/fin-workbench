@@ -2993,6 +2993,92 @@
   }
 
 
+
+  // v51：体检开药 —— 能一键做的直接做，要看的打开对应清单
+  function ccDo(kind, m, mk) {
+    if (kind === 'depreciate') {
+      var p = FB.depreciationPending(m);
+      if (!p.length) { toast('本月没有待提折旧了', 'ok'); closeModal(mk); openCloseCheck(m); return; }
+      var amt = p.reduce(function (a, x) { return a + (+x.amount || 0); }, 0);
+      if (!window.confirm('给 ' + p.length + ' 项资产计提本月折旧，合计 ¥' + U.num(amt) + '？\n（只增加折旧费用，不动现金；可 Ctrl+Z 撤销）')) return;
+      var r = FB.runDepreciation(m);
+      if (r && r.blocked === 'closed') { toast('这个月已关账，先解锁', 'warn'); return; }
+      closeModal(mk);
+      toast('已计提 ' + ((r.done || []).length) + ' 笔折旧，合计 ¥' + U.num(r.amount || amt) + '（Ctrl+Z 可撤销）', 'ok');
+      render(); setTimeout(function () { openCloseCheck(m); }, 120);
+      return;
+    }
+    if (kind === 'dunning') { closeModal(mk); openDunning(m); return; }
+    if (kind === 'claim') { closeModal(mk); openClaimAuto(''); return; }
+    if (kind === 'pnl') { closeModal(mk); openWizard(m); return; }
+    if (kind === 'reconcile') { closeModal(mk); openReconcile(m); return; }
+    if (kind === 'budget') { closeModal(mk); openBudgetAlert(m); return; }
+    if (kind === 'prev') { closeModal(mk); openWizard(m); return; }
+    closeModal(mk);
+  }
+
+  /* ---------------- v51：催收清单 ---------------- */
+  function openDunning(month) {
+    var m = month || ST.month;
+    var mk = modal({
+      eyebrow: '体检开药',
+      title: '催收清单 · ' + U.mLabel(m),
+      sub: '逾期未收的都在这，按逾期天数排；能记一次催收、也能导出去发对账',
+      size: 'wide',
+      body: '<div id="dunBody"></div>',
+      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn ghost" id="dunExp">导出催收清单</button>'
+    });
+    function draw() {
+      var d = FB.dunningList(m, { minDays: 30 });
+      var tag = { bad: '重点', warn: '该催', info: '刚逾期' };
+      var rows = d.list.map(function (x) {
+        var pd = (function () { var t = new Date(m + '-28T00:00:00'); t.setDate(t.getDate() + 7); return t.toISOString().slice(0, 10); })();
+        return '<tr class="dun-row ' + x.level + '">' +
+          '<td>' + esc(x.party) + '</td>' +
+          '<td class="num">' + esc(x.date) + '</td>' +
+          '<td class="num">' + esc(x.dueDate || '—') + '</td>' +
+          '<td class="num">' + moneyFmt(x.open) + '</td>' +
+          '<td class="num">' + x.days + ' 天</td>' +
+          '<td>' + (x.lastCollect ? esc(x.lastCollect) : '<span class="dim">没催过</span>') + (x.promiseDate ? '<span class="dim"> · 承诺 ' + esc(x.promiseDate) + '</span>' : '') + '</td>' +
+          '<td><span class="cc-tag ' + (x.level === 'bad' ? 'fail' : (x.level === 'warn' ? 'warn' : 'ok')) + '">' + tag[x.level] + '</span></td>' +
+          '<td class="col-act"><input type="date" class="inp dun-pd" data-pd="' + esc(x.id) + '" value="' + pd + '" title="承诺回款日"><button class="btn sm ghost" data-dun="' + esc(x.id) + '">记催收</button></td>' +
+          '</tr>';
+      }).join('');
+      $('#dunBody', mk).innerHTML =
+        '<div class="rpt-cash rpt-cash-3">' +
+          '<div class="rc-cell"><div class="rc-k">逾期未收</div><div class="rc-v">' + moneyFmt(d.amount) + '</div><div class="rc-s">' + d.count + ' 张单</div></div>' +
+          '<div class="rc-cell"><div class="rc-k">该重点催</div><div class="rc-v ' + (d.bad ? 'neg' : '') + '">' + d.bad + ' 笔</div><div class="rc-s">' + moneyFmt(d.badAmount) + '</div></div>' +
+          '<div class="rc-cell"><div class="rc-k">一次都没催过</div><div class="rc-v ' + (d.noAction ? 'neg' : '') + '">' + d.noAction + ' 笔</div><div class="rc-s">逾期 ' + d.minDays + ' 天以上还没动作</div></div>' +
+        '</div>' +
+        (d.list.length ? '<div class="preview-table cc-scroll"><table class="data compact">' +
+          '<thead><tr><th>客户</th><th>单据日期</th><th>到期日</th><th>未收</th><th>逾期</th><th>催收记录</th><th>轻重</th><th style="width:246px">动作</th></tr></thead>' +
+          '<tbody>' + rows + '</tbody></table></div>' : '<div class="rpt-note">这个月没有逾期未收的，干净。</div>') +
+        '<div class="rpt-note-s">「记一次催收」只留痕，不冲销余额、不动现金；回款还是要用收款单，或者直接拿银行流水来认领。</div>';
+      Array.prototype.forEach.call($('#dunBody', mk).querySelectorAll('[data-dun]'), function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-dun');
+          var pdEl = $('#dunBody', mk).querySelector('[data-pd="' + id + '"]');
+          var r = FB.logDunning(id, { month: m, promiseDate: pdEl ? pdEl.value : '' });
+          if (!r.ok) { toast(r.msg || '没记上', 'err'); return; }
+          toast('已记一次催收' + (pdEl && pdEl.value ? '，承诺 ' + pdEl.value + ' 回款' : ''), 'ok');
+          draw(); render();
+        });
+      });
+    }
+    mk.querySelector('#dunExp').addEventListener('click', function () {
+      var d = FB.dunningList(m, { minDays: 30 });
+      if (!d.list.length) { toast('这个月没有逾期未收的', 'warn'); return; }
+      var aoa = [['客户', '单据日期', '到期日', '单据金额', '未收金额', '逾期天数', '最近催收', '承诺回款日', '轻重']];
+      d.list.forEach(function (x) {
+        aoa.push([x.party, x.date, x.dueDate, x.amount, x.open, x.days, x.lastCollect, x.promiseDate, x.level === 'bad' ? '重点' : (x.level === 'warn' ? '该催' : '刚逾期')]);
+      });
+      aoa.push(['合计', '', '', '', d.amount, '', '', '', d.count + ' 张']);
+      saveSheets('催收清单_' + U.mLabel(m) + '.xlsx', [{ name: '催收清单', aoa: aoa }]);
+      toast('已导出 ' + aoa.length + ' 行', 'ok');
+    });
+    draw();
+  }
+
   /* ---------------- v50：关账前自动体检 ---------------- */
   var CC_GO = {
     reconcile: function (m) { openReconcile(m); },
@@ -3012,8 +3098,14 @@
     var c = FB.closeCheck(m);
     var cls = c.fail > 0 ? 'bad' : (c.warn > 0 ? 'warn' : 'ok');
     var tag = { ok: '通过', warn: '待确认', fail: '不过' };
+    var acts = FB.closeActions(m);
+    var actBy = {};
+    acts.list.forEach(function (a) { actBy[a.key] = a; });
     var rows = c.items.map(function (x) {
-      var go = CC_GO[x.go] ? '<button class="btn sm ghost" data-ccgo="' + esc(x.go) + '">去处理</button>' : '';
+      var act = actBy[x.key];
+      var go = (x.sev !== 'ok' && act)
+        ? '<button class="btn sm primary" data-ccdo="' + esc(act.kind) + '" data-cckey="' + esc(x.key) + '">' + esc(act.label) + (act.count ? '（' + act.count + '）' : '') + '</button>'
+        : (CC_GO[x.go] ? '<button class="btn sm ghost" data-ccgo="' + esc(x.go) + '">去处理</button>' : '');
       return '<tr class="cc-row ' + x.sev + '">' +
         '<td class="cc-td-name">' + esc(x.name) + '</td>' +
         '<td><span class="cc-tag ' + x.sev + '">' + tag[x.sev] + '</span></td>' +
@@ -3041,6 +3133,9 @@
         '<button class="btn ghost" id="ccReload">重新检查</button>' +
         '<button class="btn primary" id="ccClose"' + ((c.fail > 0 || c.closed) ? ' disabled' : '') + '>' +
         (c.closed ? '本月已关账' : (c.fail > 0 ? '还有 ' + c.fail + ' 项不过' : '体检通过，关账')) + '</button>'
+    });
+    $$('[data-ccdo]', mk).forEach(function (b) {
+      b.addEventListener('click', function () { ccDo(b.getAttribute('data-ccdo'), m, mk); });
     });
     $$('[data-ccgo]', mk).forEach(function (b) {
       b.addEventListener('click', function () {
@@ -9320,5 +9415,5 @@
     }
   } catch (e) { }
 
-  window.FBApp = { go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck };
+  window.FBApp = { go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
 })();

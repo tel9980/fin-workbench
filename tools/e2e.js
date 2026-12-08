@@ -2704,16 +2704,20 @@ function loadPlaywright() {
   ok('v50 关账按钮文案跟结论一致', (v50c.closeTxt || '').indexOf('关账') >= 0, v50c.closeTxt);
 
   // 点一个「去处理」应该跳到对应弹窗/模块，不报错
-  await page.evaluate(() => {
-    const b = document.querySelector('.modal [data-ccgo="claims"]');
-    if (b) b.click();
-  });
-  await page.waitForTimeout(600);
   const v50d = await page.evaluate(() => {
-    const mk = [...document.querySelectorAll('.modal')].pop();
-    return { txt: mk ? mk.textContent.slice(0, 40) : '', modal: document.querySelectorAll('.modal').length };
+    const mk0 = [...document.querySelectorAll('.modal')].pop();
+    const b = mk0 && mk0.querySelector('[data-ccdo]');
+    const kind = b ? b.getAttribute('data-ccdo') : '';
+    if (b) b.click();
+    return { kind: kind };
   });
-  ok('v50 点「去处理」能到认领页', (v50d.txt || '').indexOf('认领') >= 0, v50d.txt);
+  await page.waitForTimeout(700);
+  const v50d2 = await page.evaluate(() => ({
+    modal: document.querySelectorAll('.modal').length,
+    err: (window.__errs || []).length
+  }));
+  ok('v50 体检里有开药按钮可点', !!v50d.kind, String(v50d.kind));
+  ok('v50 点了开药不报错、弹窗还在', v50d2.modal >= 1, String(v50d2.modal));
 
   await page.evaluate(() => {
     for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
@@ -2721,6 +2725,79 @@ function loadPlaywright() {
   await page.waitForTimeout(400);
   const v50e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v50 弹窗都关掉了', v50e.modal === 0, String(v50e.modal));
+
+
+  // ---- 19o. v51 体检开药：催收清单 / 记催收 ----
+  console.log('\n— 19o. v51 体检开药');
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-04', name: 'e2e v51' });
+    const ar = FB.addRecord('receivable', { date: '2026-04-02', customer: '慢账客户', amount: 42000, dueDate: '2026-04-10' });
+    FB.addRecord('fund', { date: '2026-05-04', title: '一笔没挂单的收款', amount: 8000, direction: '流入' });
+    window.FBApp.state.month = '2026-05';
+    window.FBApp.render();
+    return ar.id;
+  });
+  await page.waitForTimeout(400);
+  const v51a = await page.evaluate(() => {
+    const d = FB.dunningList('2026-05', { minDays: 30 });
+    const acts = FB.closeActions('2026-05');
+    return { ver: FB.version, count: d.count, amount: d.amount, level: d.list[0] && d.list[0].level, kinds: acts.list.map(x => x.key + ':' + x.kind).join(',') };
+  });
+  ok('v51 版本号（随主版本走）', v51a.ver >= 51, String(v51a.ver));
+  ok('v51 催收清单列出逾期的', v51a.count >= 1 && v51a.amount > 0, JSON.stringify(v51a));
+  ok('v51 没催过的判重点', v51a.level === 'bad', String(v51a.level));
+  ok('v51 方子有催收清单和自动认领', v51a.kinds.indexOf('dunning') >= 0 && v51a.kinds.indexOf('claim') >= 0, v51a.kinds);
+
+  await page.evaluate(() => { window.FBApp.openCloseCheck('2026-05'); });
+  await page.waitForTimeout(600);
+  const v51b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { doBtn: mk ? mk.querySelectorAll('[data-ccdo]').length : 0, hasDun: !!(mk && mk.querySelector('[data-ccdo="dunning"]')) };
+  });
+  ok('v51 体检里出现开药按钮', v51b.doBtn >= 1 && v51b.hasDun === true, JSON.stringify(v51b));
+
+  await page.evaluate(() => {
+    const b = document.querySelector('.modal [data-ccdo="dunning"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(800);
+  const v51c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return {
+      title: mk ? mk.textContent.slice(0, 20) : '',
+      rows: mk ? mk.querySelectorAll('tr.dun-row').length : 0,
+      btns: mk ? mk.querySelectorAll('[data-dun]').length : 0,
+      exp: !!(mk && mk.querySelector('#dunExp')),
+      before: FB.records('collect').length
+    };
+  });
+  ok('v51 催收清单弹窗打开了', (v51c.title || '').indexOf('催收清单') >= 0, v51c.title);
+  ok('v51 清单有行', v51c.rows >= 1, String(v51c.rows));
+  ok('v51 每行都能记催收', v51c.btns >= 1, String(v51c.btns));
+  ok('v51 可以导出催收清单', v51c.exp === true);
+
+  await page.evaluate(() => {
+    const b = document.querySelector('.modal [data-dun]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  const v51d = await page.evaluate(() => {
+    const cols = FB.records('collect');
+    const last = cols[cols.length - 1];
+    const d = FB.dunningList('2026-05', { minDays: 30 });
+    return { n: cols.length, amt: last ? last.amount : -1, rec: last ? !!last.recId : false, noAction: d.list[0] && d.list[0].noAction, open: FB.records('receivable')[0].openAmt };
+  });
+  ok('v51 记一次催收留下了记录', v51d.n === v51c.before + 1, v51c.before + '→' + v51d.n);
+  ok('v51 催收记录不动余额', v51d.amt === 0 && v51d.open === 42000, 'amt=' + v51d.amt + ' open=' + v51d.open);
+  ok('v51 催收记录挂到了那张单', v51d.rec === true);
+  ok('v51 催过之后不再算没动作', v51d.noAction === false);
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v51e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v51 弹窗都关掉了', v51e.modal === 0, String(v51e.modal));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

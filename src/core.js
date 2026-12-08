@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 50;                  // v50：关账前自动体检（一遍跑完 11 项检查，哪项不过去哪改）
+  var VERSION = 51;                  // v51：体检能开药（催收清单/一键计提/一键认领）+ 催收记录
 
 
   /* ---------- 工具 ---------- */
@@ -1837,6 +1837,7 @@ window.FB = (function () {
     if (from < 48) { if (!d.claimHabits || typeof d.claimHabits !== 'object') d.claimHabits = {}; d.version = 48; }
     if (from < 49) { /* v49：录入端补名字提示，纯行为、没有新增字段 */ d.version = 49; }
     if (from < 50) { /* v50：关账前体检，纯计算层、没有新增字段 */ d.version = 50; }
+    if (from < 51) { /* v51：催收记录与体检开药，纯行为 + 可选字段；老数据不用改写 */ d.version = 51; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -5660,6 +5661,98 @@ window.FB = (function () {
       n += (monthly(x.k, month) || []).filter(live).length;
     });
     return n;
+  }
+
+  /* ---------- v51：体检开药 ----------
+     体检把问题查出来之后，「下一步做什么」也要给出来：
+     能算的算出清单（逾期该催谁），能一键做的直接做（计提折旧、自动认领）。 */
+  function dunningList(month, opt) {
+    var m = month || (db.meta && db.meta.dataEnd) || (MONTHS[MONTHS.length - 1] || '');
+    opt = opt || {};
+    var minDays = opt.minDays != null ? +opt.minDays : 30;
+    if (!m) return { month: '', list: [], count: 0, amount: 0, bad: 0, noAction: 0, total: 0 };
+    var cols = (db.records.collect || []).filter(live);
+    var rows = [];
+    openBook('receivable', m).forEach(function (r) {
+      var od = overdueInfo(r, m);
+      if (!od.valid || !od.overdue) return;
+      var who = partyOf(r) || '';
+      var my = cols.filter(function (c) { return normParty(c.party || '') === normParty(who); });
+      var last = my.map(function (c) { return String(c.date || ''); }).filter(Boolean).sort().pop() || '';
+      var promise = my.map(function (c) { return String(c.promiseDate || ''); }).filter(Boolean).sort().pop() || '';
+      var days = od.overdue;
+      var noAction = !last;
+      var level = (days >= 90 || (noAction && days >= minDays)) ? 'bad' : (days >= minDays ? 'warn' : 'info');
+      var why = days >= 90 ? ('逾期 ' + days + ' 天，通常该走催收或核销了')
+        : (noAction ? ('逾期 ' + days + ' 天，还没记过一次催收') : ('最近一次催收 ' + last));
+      rows.push({
+        id: r.id, party: who, date: String(r.date || ''), dueDate: String(r.dueDate || ''),
+        amount: r2(+r.amount || 0), open: r2(+r.openAmt || 0), days: days,
+        lastCollect: last, promiseDate: promise, rounds: my.length, noAction: noAction,
+        level: level, why: why
+      });
+    });
+    rows.sort(function (a, b) { return (b.days - a.days) || (b.open - a.open); });
+    var amount = r2(rows.reduce(function (a, x) { return a + x.open; }, 0));
+    var bad = rows.filter(function (x) { return x.level === 'bad'; }).length;
+    var noAction = rows.filter(function (x) { return x.noAction; }).length;
+    return {
+      month: m, label: m ? mLabel(m) : '', minDays: minDays,
+      list: rows, count: rows.length, amount: amount, bad: bad, noAction: noAction,
+      badAmount: r2(rows.filter(function (x) { return x.level === 'bad'; }).reduce(function (a, x) { return a + x.open; }, 0))
+    };
+  }
+  // 记一次催收（不冲销任何余额：amount 记 0，只留催收痕迹 + 承诺回款日）
+  function logDunning(arId, opt) {
+    opt = opt || {};
+    var ar = recOf('receivable', arId);
+    if (!ar) return { ok: false, msg: '找不到这张应收单' };
+    if (ar.status === '已作废') return { ok: false, msg: '这张单已作废' };
+    var m = String(opt.month || ar.date || '').slice(0, 7) || DATA_END;
+    if (isClosed(m) && !opt.force) return { ok: false, msg: mLabel(m) + ' 已关账，先解锁再记催收' };
+    var dt = opt.date || (m + '-28');
+    var rec = addRecord('collect', {
+      date: dt, title: '催收 · ' + (partyOf(ar) || '客户'),
+      party: partyOf(ar) || '', amount: 0, recovered: 0,
+      round: opt.round || '第1轮', promiseDate: opt.promiseDate || '',
+      targetAmt: r2(+ar.openAmt || +ar.amount || 0), recId: ar.id,
+      note: opt.note || ''
+    });
+    if (!rec) return { ok: false, msg: '记录没写进去（可能这个月已关账）' };
+    logAudit('dunning', 'collect', rec, { arId: ar.id });
+    return { ok: true, rec: rec, id: rec.id };
+  }
+  // 体检 → 可执行动作（只给「不通过 / 待确认」的项出方子）
+  function closeActions(month) {
+    var m = month || (db.meta && db.meta.dataEnd) || (MONTHS[MONTHS.length - 1] || '');
+    var c = closeCheck(m);
+    var dun = m ? dunningList(m, { minDays: 30 }) : { count: 0, bad: 0, noAction: 0, amount: 0 };
+    var out = [];
+    function push(key, name, kind, label, count, amount, tone, note) {
+      out.push({ key: key, name: name, kind: kind, label: label, count: count || 0, amount: r2(amount || 0), tone: tone || 'warn', note: note || '' });
+    }
+    c.items.forEach(function (it) {
+      if (it.sev === 'ok') return;
+      if (it.key === 'dep' && it.sev !== 'ok') {
+        var p = depreciationPending(m);
+        push('dep', '固定资产折旧', 'depreciate', '一键计提本月折旧', p.length, p.reduce(function (a, x) { return a + (+x.amount || 0); }, 0), 'warn', '提完利润才是真的，也只动这一项');
+      } else if (it.key === 'claims') {
+        var cs = claimSummary(m);
+        push('claims', '收付挂单', 'claim', '去自动认领', cs.count, (cs.inLeft || 0) + (cs.outLeft || 0), 'warn', '认之前会先给你看一遍预演');
+      } else if (it.key === 'ar' && dun.count) {
+        push('ar', '逾期应收', 'dunning', '生成催收清单', dun.bad || dun.count, dun.badAmount || dun.amount, 'warn',
+          dun.bad + ' 笔该重点催，其中 ' + dun.noAction + ' 笔一次都没催过');
+      } else if (it.key === 'pnl') {
+        push('pnl', '损益联动', 'pnl', '去联动损益', 0, Math.abs(pnlGap(m)), 'fail', '把本月损益补进资产负债表');
+      } else if (it.key === 'reconcile') {
+        push('reconcile', '账务勾稽', 'reconcile', '去看哪项对不上', 0, 0, 'fail', '');
+      } else if (it.key === 'budget') {
+        push('budget', '预算执行', 'budget', '打开超支清单', 0, 0, 'warn', '');
+      } else if (it.key === 'prev') {
+        push('prev', '上月结账', 'prev', '去结上月', 0, 0, 'warn', '');
+      }
+    });
+    return { month: m, label: m ? mLabel(m) : '', list: out, count: out.length };
   }
   function closeCheck(month) {
     var m = month || (db.meta && db.meta.dataEnd) || (MONTHS[MONTHS.length - 1] || '');
@@ -9639,7 +9732,7 @@ window.FB = (function () {
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
     claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
-    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, claimTargets: claimTargets,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,

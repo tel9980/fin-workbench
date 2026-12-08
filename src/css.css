@@ -2266,3 +2266,11 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
 .cc-tag.warn{background:#fdf1d8;color:#8a5a08}
 .cc-tag.fail{background:#fbe3df;color:#a8342a}
 @media (max-width:760px){.cc-scroll{max-height:none}}
+
+/* ---- v51：催收清单 ---- */
+.dun-row td{vertical-align:middle}
+.dun-row.bad td:first-child{font-weight:700}
+.dun-pd{width:104px;margin-right:4px;font-size:12px;padding:2px 4px}
+.dun-row .col-act{white-space:nowrap}
+.dun-row .col-act .btn.sm{padding-left:7px;padding-right:7px}
+@media (max-width:760px){.dun-pd{width:100%;margin:0 0 6px}.dun-row .col-act{white-space:normal}}
