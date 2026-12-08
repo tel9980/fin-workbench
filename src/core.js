@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 49;                  // v49：录流水时按习惯提示「把客户名写进摘要」（从源头少漏认）
+  var VERSION = 50;                  // v50：关账前自动体检（一遍跑完 11 项检查，哪项不过去哪改）
 
 
   /* ---------- 工具 ---------- */
@@ -1836,6 +1836,7 @@ window.FB = (function () {
     if (from < 47) { /* v47：批量认领是行为与界面，claims 结构不变；只推版本号 */ d.version = 47; }
     if (from < 48) { if (!d.claimHabits || typeof d.claimHabits !== 'object') d.claimHabits = {}; d.version = 48; }
     if (from < 49) { /* v49：录入端补名字提示，纯行为、没有新增字段 */ d.version = 49; }
+    if (from < 50) { /* v50：关账前体检，纯计算层、没有新增字段 */ d.version = 50; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -5632,6 +5633,119 @@ window.FB = (function () {
     undoStack = [];
     save(true);
     return { ok: true, book: curBook, name: nm, months: M, bridge: cashBridge(M[2]) };
+  }
+
+
+  /* ---------- v50：关账前自动体检 ----------
+     把「月底该查的都查一遍」做成一个函数：每项给 通过 / 待确认(warn) / 不过(fail) + 一句话 + 去哪改 */
+  function _cashOf(month) {
+    var bs = balanceSheet(month) || {};
+    var row = (bs.assets || []).filter(function (a) { return String(a.label || '').indexOf('货币资金') >= 0; })[0];
+    if (!row) return 0;
+    if (typeof row.value === 'number') return row.value;
+    return parseFloat(String(row.value || '').replace(/[,\s¥]/g, '')) || 0;
+  }
+  function _overdueOf(kind, month) {
+    var rows = openBook(kind, month) || [], amt = 0, n = 0;
+    rows.forEach(function (r) {
+      var od = overdueInfo(r, month);
+      if (od && od.overdue) { amt += (+r.openAmt || 0); n++; }
+    });
+    return { amt: r2(amt), n: n };
+  }
+  function _monthDocs(month) {
+    var n = 0;
+    MODULES.forEach(function (x) {
+      if (x.k === 'overview') return;
+      n += (monthly(x.k, month) || []).filter(live).length;
+    });
+    return n;
+  }
+  function closeCheck(month) {
+    var m = month || (db.meta && db.meta.dataEnd) || (MONTHS[MONTHS.length - 1] || '');
+    var items = [];
+    function add(key, name, sev, value, note, go) {
+      items.push({ key: key, name: name, sev: sev, value: value == null ? '' : String(value), note: note || '', go: go || '' });
+    }
+    var closed = m ? isClosed(m) : false;
+
+    var rc = m ? reconcile(m) : { failed: 0, items: [] };
+    add('reconcile', '账务勾稽', rc.failed > 0 ? 'fail' : 'ok',
+      rc.failed > 0 ? rc.failed + ' 项对不上' : '全部对上',
+      rc.failed > 0 ? (function () {
+        var bad = (rc.items || []).filter(function (i) { return i.expected != null ? Math.abs((+i.expect || 0) - (+i.actual || 0)) > 0.011 : false; });
+        return (bad[0] && bad[0].name) || '';
+      })() : '资产 = 负债 + 权益，各项都自洽', 'reconcile');
+
+    var docs = m ? _monthDocs(m) : 0;
+    add('docs', '本月单据', docs > 0 ? 'ok' : 'warn', docs + ' 条',
+      docs > 0 ? '' : '这个月一条单据都没有，确认是真没业务，还是忘了录', 'fund');
+
+    var cash = m ? _cashOf(m) : 0;
+    add('cash', '货币资金', cash >= 0 ? 'ok' : 'fail', money(cash),
+      cash >= 0 ? '' : '账上现金是负的，通常是有付款没记收款，或者流水录错了', 'fund');
+
+    // 历史遗留的平衡差额不该拦人关账：只有「本月新增的差额」才算硬伤
+    var gap = m ? pnlGap(m) : 0;
+    var gapPrev = (m && prevMonth(m) && mIdx(prevMonth(m)) >= 0) ? pnlGap(prevMonth(m)) : 0;
+    var gapNew = r2(gap - gapPrev);
+    add('pnl', '损益联动', Math.abs(gap) <= 1 ? 'ok' : (Math.abs(gapNew) <= 1 ? 'warn' : 'fail'),
+      money(gap) + (Math.abs(gapNew) > 1 ? '（本月新增 ' + money(gapNew) + '）' : ''),
+      Math.abs(gap) <= 1 ? ''
+        : (Math.abs(gapNew) <= 1 ? '这是以前月份留下的差额，本月没再增加；本月新增的差额才是硬伤'
+          : '本月又新增了差额，去「联动损益」把本月损益补上'), 'pnl');
+
+    var pend = m ? depreciationPending(m) : [];
+    add('dep', '固定资产折旧', pend.length ? 'warn' : 'ok', pend.length ? pend.length + ' 项待提' : '已提完',
+      pend.length ? '这些资产本月还没提折旧，提了利润才是真的' : '', 'asset');
+
+    var cs = m ? claimSummary(m) : { count: 0, inLeft: 0, outLeft: 0 };
+    add('claims', '收付挂单', cs.count ? 'warn' : 'ok',
+      cs.count ? cs.count + ' 笔 ¥' + num(cs.inLeft + cs.outLeft) : '都挂上了',
+      cs.count ? '没认到单据的钱，钱在哪那页的差额就解释不清' : '', 'claims');
+
+    var ob = m ? _overdueOf('receivable', m) : { amt: 0, n: 0 };
+    add('ar', '逾期应收', ob.amt > 0.005 ? 'warn' : 'ok',
+      ob.amt > 0.005 ? money(ob.amt) + ' · ' + ob.n + ' 笔' : '没有逾期',
+      ob.amt > 0.005 ? '逾期不代表错，但关账前该催一轮，或核销掉确实收不回的' : '', 'receivable');
+
+    var pb2 = m ? _overdueOf('payable', m) : { amt: 0, n: 0 };
+    add('ap', '逾期应付', pb2.amt > 0.005 ? 'warn' : 'ok',
+      pb2.amt > 0.005 ? money(pb2.amt) + ' · ' + pb2.n + ' 笔' : '没有逾期',
+      pb2.amt > 0.005 ? '该付没付会影响供应商关系，也可能是漏记了付款' : '', 'payable');
+
+    var ba = m ? budgetAlert(m) : { list: [] };
+    var over = (ba.list || []).filter(function (x) { return x.over; });
+    add('budget', '预算执行', over.length ? 'warn' : 'ok',
+      over.length ? over.length + ' 项超支' : '没超',
+      over.length ? '超支项：' + over.slice(0, 3).map(function (x) { return x.title || x.dim; }).join('、') : '', 'budget');
+
+    var cs2 = m ? costStdCompare(m) : { rate: null };
+    var cRate = cs2.rate;
+    add('cost', '成本对标准', (cRate == null || Math.abs(cRate) < 5) ? 'ok' : 'warn',
+      cRate == null ? '没有标准' : (cRate > 0 ? '+' : '') + cRate + '%',
+      cRate == null ? '没填标准单价/用量，也没有标准成本预算，只能看总额' :
+        (cRate > 0 ? '实际比标准高：去「报表 → 成本差异」点一行看是买贵了还是用多了' : '实际比标准低：确认一下别是把成本漏记了'),
+      'cost');
+
+    var prev = m ? prevMonth(m) : '';
+    var bs0 = (db.meta && db.meta.bookStart) || (MONTHS[0] || '');
+    var prevOk = true, prevNote = '';
+    if (prev && bs0 && prev >= bs0) {
+      prevOk = isClosed(prev);
+      prevNote = prevOk ? '' : '上月还没结账，先结上月再结本月（否则本月数字以后还可能变）';
+    } else { prevNote = '这本账的第一个月，不用管上月'; }
+    add('prev', '上月结账', prevOk ? 'ok' : 'warn', prevOk ? '已结' : mLabel(prev) + ' 未结', prevNote, 'wizard');
+
+    var fail = items.filter(function (x) { return x.sev === 'fail'; }).length;
+    var warn = items.filter(function (x) { return x.sev === 'warn'; }).length;
+    var okN = items.filter(function (x) { return x.sev === 'ok'; }).length;
+    return {
+      month: m, label: m ? mLabel(m) : '', closed: closed,
+      items: items, count: items.length, fail: fail, warn: warn, okN: okN,
+      pass: fail === 0, canClose: fail === 0 && !closed,
+      verdict: fail > 0 ? ('还有 ' + fail + ' 项不过，别急着关账') : (warn > 0 ? ('没有硬伤，' + warn + ' 项要你自己确认') : '全部通过，可以关账')
+    };
   }
 
   /* ---------- v33：预测准确率 = 预测净额 vs 真实资金净额 ----------
@@ -9525,7 +9639,7 @@ window.FB = (function () {
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
     claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
-    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, claimTargets: claimTargets,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,

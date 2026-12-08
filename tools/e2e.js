@@ -2655,6 +2655,73 @@ function loadPlaywright() {
   const v49e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v49 弹窗都关掉了', v49e.modal === 0, String(v49e.modal));
 
+
+  // ---- 19n. v50 关账前体检 ----
+  console.log('\n— 19n. v50 关账前体检');
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-06', name: 'e2e v50' });
+    FB.addRecord('income', { date: '2026-06-05', title: '体检收入', amount: 80000, actualIn: 80000 });
+    FB.addRecord('expense', { date: '2026-06-09', title: '体检费用', amount: 12000, budgetItem: '管理费用', actualOut: 12000 });
+    window.FBApp.state.month = '2026-06';
+    window.FBApp.render();
+  });
+  await page.waitForTimeout(400);
+  const v50a = await page.evaluate(() => {
+    const c = FB.closeCheck('2026-06');
+    return { ver: FB.version, count: c.count, fail: c.fail, warn: c.warn, verdict: c.verdict, keys: c.items.map(i => i.key).join(',') };
+  });
+  ok('v50 版本号（随主版本走）', v50a.ver >= 50, String(v50a.ver));
+  ok('v50 体检跑 11 项', v50a.count === 11, String(v50a.count));
+  ok('v50 体检含勾稽/现金/挂单/上月', ['reconcile', 'cash', 'claims', 'prev'].every(k => v50a.keys.indexOf(k) >= 0), v50a.keys);
+  ok('v50 体检给结论', (v50a.verdict || '').length > 0, v50a.verdict);
+
+  // 从月结向导里点「关账前体检」
+  await page.evaluate(() => { window.FBApp.openWizard('2026-06'); });
+  await page.waitForTimeout(500);
+  const v50b = await page.evaluate(() => {
+    const b = document.querySelector('#wzCheck');
+    if (b) b.click();
+    return { has: !!b };
+  });
+  ok('v50 月结向导里有体检入口', v50b.has === true);
+  await page.waitForTimeout(600);
+  const v50c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return { row: 0 };
+    return {
+      row: mk.querySelectorAll('tr.cc-row').length,
+      tags: mk.querySelectorAll('.cc-tag').length,
+      verdict: (mk.querySelector('.cc-verdict') || {}).textContent || '',
+      hasGo: !!mk.querySelector('[data-ccgo]'),
+      closeTxt: (mk.querySelector('#ccClose') || {}).textContent || '',
+      disabled: (mk.querySelector('#ccClose') || {}).disabled
+    };
+  });
+  ok('v50 体检弹窗列了 11 行', v50c.row === 11, String(v50c.row));
+  ok('v50 每行都有结果标签', v50c.tags === 11, String(v50c.tags));
+  ok('v50 弹窗有结论', (v50c.verdict || '').length > 0, v50c.verdict);
+  ok('v50 有「去处理」按钮', v50c.hasGo === true);
+  ok('v50 关账按钮文案跟结论一致', (v50c.closeTxt || '').indexOf('关账') >= 0, v50c.closeTxt);
+
+  // 点一个「去处理」应该跳到对应弹窗/模块，不报错
+  await page.evaluate(() => {
+    const b = document.querySelector('.modal [data-ccgo="claims"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(600);
+  const v50d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { txt: mk ? mk.textContent.slice(0, 40) : '', modal: document.querySelectorAll('.modal').length };
+  });
+  ok('v50 点「去处理」能到认领页', (v50d.txt || '').indexOf('认领') >= 0, v50d.txt);
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v50e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v50 弹窗都关掉了', v50e.modal === 0, String(v50e.modal));
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

@@ -2243,3 +2243,26 @@ tr.pf-row:hover td{background:rgba(31,56,100,.05)}
 .flow-hint.warn{background:rgba(201,162,39,.12);border-left:3px solid rgba(201,162,39,.6);color:#5c4a10}
 .flow-hint.ok{background:rgba(45,106,79,.10);border-left:3px solid rgba(45,106,79,.5);color:#245c44}
 .flow-hint .btn{margin-left:8px;vertical-align:middle}
+
+/* ---- v50：关账前体检 ---- */
+.cc-sum{padding:12px 14px;border-radius:12px;margin-bottom:10px;background:#f4f7fb;border:1px solid #e3eaf3}
+.cc-sum.bad{background:#fdf1f0;border-color:#f3d6d2}
+.cc-sum.warn{background:#fdf7ea;border-color:#f1e3c4}
+.cc-sum.ok{background:#f1f8f4;border-color:#cfe7db}
+.cc-verdict{font-size:15px;font-weight:700;color:var(--ink);margin-bottom:4px}
+.cc-counts{font-size:12.5px;color:var(--ink-3)}
+.cc-counts b{font-weight:600}
+.cc-counts b.ok{color:#1e7a52}
+.cc-counts b.warn{color:#a06a10}
+.cc-counts b.bad{color:#b3392c}
+.cc-sub{font-size:12px;color:var(--ink-3);margin-top:4px}
+.cc-scroll{max-height:52vh;overflow:auto}
+.cc-row td{vertical-align:top}
+.cc-td-name{font-weight:600;white-space:normal}
+.cc-row td{white-space:normal;line-height:1.45}
+.cc-td-note{font-size:12px;color:var(--ink-3);white-space:normal}
+.cc-tag{display:inline-block;padding:1px 7px;border-radius:6px;font-size:11.5px;white-space:nowrap}
+.cc-tag.ok{background:#e4f3ec;color:#1e7a52}
+.cc-tag.warn{background:#fdf1d8;color:#8a5a08}
+.cc-tag.fail{background:#fbe3df;color:#a8342a}
+@media (max-width:760px){.cc-scroll{max-height:none}}

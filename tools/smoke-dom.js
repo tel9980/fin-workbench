@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 49', /VERSION\s*=\s*49\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 50', /VERSION\s*=\s*50\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -506,6 +506,15 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v46 · 钱在哪带桥表', /净利润 → 现金：逐项调节/.test(html) && /bg-tbl/.test(html));
   ok('v46 · 桥表样式', /\.bg-tbl tr\.bg-ok td\{/.test(html) && /\.pp-box\{/.test(html));
   ok('v46 · 迁移块存在且在 45 之后', /if \(from < 46\)/.test(html) && html.indexOf('if (from < 45)') < html.indexOf('if (from < 46)'));
+
+  // ---- v50 ----
+  ok('v50 有体检函数', /function closeCheck\(month\)/.test(html));
+  ok('v50 体检 11 项', /items\.length|count: items\.length/.test(html) && /'prev', '上月结账'/.test(html));
+  ok('v50 硬伤才拦关账', /canClose: fail === 0 && !closed/.test(html) && /pass: fail === 0/.test(html));
+  ok('v50 体检弹窗', /function openCloseCheck\(month\)/.test(html) && /id="ccClose"/.test(html));
+  ok('v50 向导入口', /id="wzCheck"/.test(html) && /openCloseCheck\(m\)/.test(html));
+  ok('v50 体检样式', /\.cc-tag\.fail/.test(html) && /\.cc-sum\.bad/.test(html));
+  ok('v50 迁移记住版本', /if \(from < 50\)/.test(html));
 
   // ---- v49 ----
   ok('v49 有摘要提示函数', /function flowTitleSuggest\(title\)/.test(html) && /function flowTitleWithParty\(title, party\)/.test(html));

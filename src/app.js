@@ -2992,6 +2992,76 @@
     });
   }
 
+
+  /* ---------------- v50：关账前自动体检 ---------------- */
+  var CC_GO = {
+    reconcile: function (m) { openReconcile(m); },
+    claims: function () { openClaims(''); },
+    budget: function (m) { openBudgetAlert(m); },
+    pnl: function (m) { openWizard(m); },
+    prev: function (m) { openWizard(m); },
+    cost: function () { go('cost'); },
+    asset: function () { go('asset'); },
+    receivable: function () { go('receivable'); },
+    payable: function () { go('payable'); },
+    fund: function () { go('fund'); }
+  };
+  function openCloseCheck(month) {
+    var m = month || ST.month;
+    var c = FB.closeCheck(m);
+    var cls = c.fail > 0 ? 'bad' : (c.warn > 0 ? 'warn' : 'ok');
+    var tag = { ok: '通过', warn: '待确认', fail: '不过' };
+    var rows = c.items.map(function (x) {
+      var go = CC_GO[x.go] ? '<button class="btn sm ghost" data-ccgo="' + esc(x.go) + '">去处理</button>' : '';
+      return '<tr class="cc-row ' + x.sev + '">' +
+        '<td class="cc-td-name">' + esc(x.name) + '</td>' +
+        '<td><span class="cc-tag ' + x.sev + '">' + tag[x.sev] + '</span></td>' +
+        '<td class="num">' + esc(x.value) + '</td>' +
+        '<td class="cc-td-note">' + esc(x.note || '—') + '</td>' +
+        '<td class="col-act">' + go + '</td></tr>';
+    }).join('');
+    var body =
+      '<div class="cc-sum ' + cls + '">' +
+        '<div class="cc-verdict">' + esc(c.verdict) + '</div>' +
+        '<div class="cc-counts">共 ' + c.count + ' 项 · <b class="ok">通过 ' + c.okN + '</b> · <b class="warn">待确认 ' + c.warn + '</b> · <b class="bad">不过 ' + c.fail + '</b>' +
+        (c.closed ? ' · <b>本月已关账</b>' : '') + '</div>' +
+        '<div class="cc-sub">' + esc(c.label) + ' · 检查只读不改数；「不过」会拦关账，「待确认」是你自己判断</div>' +
+      '</div>' +
+      '<div class="preview-table cc-scroll"><table class="data compact">' +
+        '<thead><tr><th style="width:104px">检查项</th><th style="width:60px">结果</th><th style="width:198px">实测</th><th>说明 / 去哪改</th><th style="width:76px"></th></tr></thead>' +
+        '<tbody>' + rows + '</tbody></table></div>';
+    var mk = modal({
+      eyebrow: '月结',
+      title: '关账前体检 · ' + (c.label || ''),
+      sub: '一遍跑完 ' + c.count + ' 项，凡是能自动查的都不靠你记',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        '<button class="btn ghost" id="ccReload">重新检查</button>' +
+        '<button class="btn primary" id="ccClose"' + ((c.fail > 0 || c.closed) ? ' disabled' : '') + '>' +
+        (c.closed ? '本月已关账' : (c.fail > 0 ? '还有 ' + c.fail + ' 项不过' : '体检通过，关账')) + '</button>'
+    });
+    $$('[data-ccgo]', mk).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-ccgo');
+        closeModal(mk);
+        var f = CC_GO[k];
+        if (f) { try { f(m); } catch (e) { toast('打不开：' + e.message, 'err'); } }
+      });
+    });
+    mk.querySelector('#ccReload').addEventListener('click', function () { closeModal(mk); openCloseCheck(m); });
+    mk.querySelector('#ccClose').addEventListener('click', function () {
+      var now = FB.closeCheck(m);
+      if (!now.pass) { toast('还有 ' + now.fail + ' 项不过，不能关账', 'err'); return; }
+      if (!window.confirm('关账后本月数据会被锁定（可随时解锁）。确定结清 ' + now.label + '？')) return;
+      if (FB.closeMonth(m)) {
+        closeModal(mk);
+        toast(now.label + ' 已关账' + (now.warn ? '；还有 ' + now.warn + ' 项待确认，之后可在月结里解锁再改' : ''), 'ok');
+        render();
+      } else { toast('关账失败', 'err'); }
+    });
+  }
+
   function openWizard(month) {
     var m = month || ST.month;
     var mask = modal({
@@ -3002,6 +3072,7 @@
       body: '<div id="wzBody"></div>',
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn ghost" id="wzReset">重置打勾</button>' +
+        '<button class="btn ghost" id="wzCheck">关账前体检</button>' +
         '<button class="btn primary" id="wzDone">全部完成，去关账</button>'
     });
 
@@ -3045,6 +3116,7 @@
       });
     }
 
+    mask.querySelector('#wzCheck').addEventListener('click', function () { openCloseCheck(m); });
     mask.querySelector('#wzReset').addEventListener('click', function () {
       FB.wizardReset(m); draw(); toast('已重置本月打勾记录', 'warn');
     });
@@ -9247,5 +9319,5 @@
     }
   } catch (e) { }
 
-  window.FBApp = { go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker };
+  window.FBApp = { go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck };
 })();
