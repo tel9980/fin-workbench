@@ -19,7 +19,8 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 56;                  // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
+  var VERSION = 57;                  // v57：基本模式 / 完整模式（一人做账只留日常九模块与常用工具）
+  // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
   // v53：该催名单（逾期够久、还一次没催过 / 老久没催 —— 该开口了）
@@ -1848,6 +1849,7 @@ window.FB = (function () {
     if (from < 54) { /* v54：该付名单是纯计算层，没有新增字段 */ d.version = 54; }
     if (from < 55) { /* v55：供应商账期放在 settings.payTerms，新库是空的，不用搬数据 */ d.version = 55; }
     if (from < 56) { /* v56：付款日历是纯计算层，没有新增字段 */ d.version = 56; }
+    if (from < 57) { /* v57：模式开关。老账套保持「完整模式」，不因为升级少掉入口 */ if (!d.settings) d.settings = {}; if (!d.settings.mode) d.settings.mode = 'full'; d.version = 57; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -3665,8 +3667,59 @@ window.FB = (function () {
     var off = (db.settings && db.settings.modulesOff) || [];
     return off.filter(function (k) { return !!MODMAP[k] && k !== 'overview'; });
   }
+  /* ---------- v57：两种模式 ----------
+     基本模式 = 一个人做全盘：日常收付、发票、税、固定资产、报表，九个模块 + 常用工具。
+     完整模式 = 现在的样子（15 个模块 + 全部工具）。
+     模式只挡「入口」，不删数据、不改报表口径：切回完整模式，原来的模块开关原样还在。 */
+  var MODE_SPEC = {
+    basic: {
+      name: '基本模式',
+      sub: '一个人做账：收、付、票、税、报表，够用就好',
+      mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset'],
+      tools: ['todo', 'reports', 'reconcile', 'monthEnd', 'closing', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'theme', 'backup', 'guide'],
+      btns: ['netpos', 'shareholder']
+    },
+    full: {
+      name: '完整模式',
+      sub: '全部模块与高级工具',
+      mods: null, tools: null, btns: []
+    }
+  };
+  function mode() {
+    var m = db && db.settings && db.settings.mode;
+    return m === 'basic' ? 'basic' : 'full';
+  }
+  function modeSpec() { return MODE_SPEC[mode()]; }
+  function modeInfo() {
+    var sp = modeSpec();
+    return {
+      mode: mode(), name: sp.name, sub: sp.sub,
+      mods: sp.mods ? sp.mods.slice() : mods().map(function (m) { return m.k; }),
+      tools: sp.tools ? sp.tools.slice() : null,
+      hiddenMods: sp.mods ? mods().map(function (m) { return m.k; }).filter(function (k) { return sp.mods.indexOf(k) < 0; }) : []
+    };
+  }
+  function setMode(k) {
+    if (!MODE_SPEC[k]) return false;
+    if (!db.settings) db.settings = {};
+    if (mode() === k) return true;
+    db.settings.mode = k;
+    logAudit('modeSwitch', k, null, { mods: MODE_SPEC[k].mods ? MODE_SPEC[k].mods.length : 'all' });
+    save(true);
+    return true;
+  }
+  function toolEnabled(k) {
+    var sp = modeSpec();
+    return !sp.tools || sp.tools.indexOf(k) >= 0;
+  }
+  function btnEnabled(k) {
+    return modeSpec().btns.indexOf(k) < 0;
+  }
+
   function moduleEnabled(k) {
     if (k === 'overview') return true;
+    var sp = modeSpec();
+    if (sp.mods && sp.mods.indexOf(k) < 0) return false;
     return disabledModules().indexOf(k) < 0;
   }
   function setModuleEnabled(k, on) {
@@ -3945,7 +3998,7 @@ window.FB = (function () {
     var counts = navCounts(month);
     var out = [];
     TOOL_GROUPS.forEach(function (g) {
-      var items = NAV_TOOLS.filter(function (t) { return t.group === g.k; }).map(function (t) {
+      var items = NAV_TOOLS.filter(function (t) { return t.group === g.k && toolEnabled(t.k); }).map(function (t) {
         return { k: t.k, label: t.label, badge: t.badge, count: counts[t.k] || 0 };
       });
       if (items.length) out.push({ k: g.k, name: g.name, items: items, open: isNavOpen(g.k), count: items.length });
@@ -10147,7 +10200,7 @@ window.FB = (function () {
     settings: function () { return db.settings; }, setSettings: setSettings, setNavName: setNavName,
     moduleEnabled: moduleEnabled, setModuleEnabled: setModuleEnabled, enabledModules: enabledModules, disabledModules: disabledModules,
     depreciationSchedule: depreciationSchedule, disposeAsset: disposeAsset, undispose: undispose, disposalOf: disposalOf, assetAccum: assetAccum, disposalSplit: disposalSplit, assetLabel: assetLabel,
-    modulePresets: function () { return MODULE_PRESETS.map(function (p) { return { k: p.k, name: p.name, sub: p.sub }; }); }, applyModulePreset: applyModulePreset,
+    mode: mode, setMode: setMode, modeInfo: modeInfo, toolEnabled: toolEnabled, btnEnabled: btnEnabled, modulePresets: function () { return MODULE_PRESETS.map(function (p) { return { k: p.k, name: p.name, sub: p.sub }; }); }, applyModulePreset: applyModulePreset,
     exportData: exportData, importData: importData, resetAll: resetAll, resetModule: resetModule,
     budgets: function () { return db.budgets; },
     // v3 新增

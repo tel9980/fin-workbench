@@ -2334,7 +2334,7 @@ html[data-theme="night"] .pp-grp td{background:#1b2420;color:#b9c9c1}
 .pc-cell.lv-warn{background:#fdf8ec;border-color:#e8d8b4}
 .pc-cell.lv-ok{background:#f4f9f4;border-color:#cfe3d2}
 .pc-day{font-size:11.5px;color:var(--ink-3);font-weight:600;display:flex;align-items:center;gap:4px}
-.pc-today{font-style:normal;font-size:9.5px;color:#fff;background:var(--brand);border-radius:4px;padding:0 4px;line-height:1.5}
+.pc-today{font-style:normal;font-size:9.5px;color:#fff;background:var(--green-600);border-radius:4px;padding:0 4px;line-height:1.5}
 .pc-cnt{font-size:11px;color:var(--ink-2)}
 .pc-amt{font-size:12px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
 .pc-wsum{font-size:11px;color:var(--ink-2);text-align:right;align-self:center;font-variant-numeric:tabular-nums}
@@ -2344,6 +2344,26 @@ html[data-theme="night"] .pp-grp td{background:#1b2420;color:#b9c9c1}
 .pc-other b{font-size:13px;font-weight:600;color:var(--ink)}
 .pc-other i{font-size:11px;font-style:normal;color:var(--ink-3)}
 @media (max-width:760px){.pc-head,.pc-week{grid-template-columns:repeat(7,1fr) 64px}.pc-cell{min-height:62px}.pc-other{grid-template-columns:1fr}}
+/* v57：模式切换（侧栏底部药丸 + 切换弹窗） */
+.side-foot{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.mode-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px 3px 8px;font-size:11.5px;color:var(--ink-2);cursor:pointer}
+.mode-pill:hover{border-color:#cfd6c9;color:var(--ink)}
+.mode-pill[data-mode="basic"]{border-color:#cfe3d2;background:#f4f9f4;color:var(--brand-text)}
+.side-note{font-size:11px;color:var(--ink-3)}
+.mode-cards{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:0 0 12px}
+.mode-card{text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:var(--r-sm);padding:13px 14px;cursor:pointer;display:flex;flex-direction:column;gap:5px}
+.mode-card:hover{border-color:#cfd6c9}
+.mode-card.on{border-color:var(--green-600);box-shadow:inset 0 0 0 1px var(--green-600)}
+.mode-card-head{display:flex;align-items:center;justify-content:space-between;font-size:14px}
+.mode-card-head b{font-weight:700}
+.mode-on{font-size:10.5px;color:#fff;background:var(--green-600);border-radius:4px;padding:1px 6px}
+.mode-card-sub{font-size:11.5px;color:var(--ink-2)}
+.mode-card-desc{font-size:11.5px;color:var(--ink-3);line-height:1.55}
+.mode-row{display:flex;align-items:center;gap:8px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 12px;margin:0 0 12px;font-size:12px}
+.mode-row span{color:var(--ink-3)}
+.mode-row b{font-weight:600}
+.mode-row i{font-style:normal;color:var(--ink-3);font-size:11.5px;flex:1}
+@media (max-width:760px){.mode-cards{grid-template-columns:1fr}}
 
 </style>
 <!-- SheetJS 约 880KB：raw-deflate 压缩后再 base64（约 420KB），首次用到 Excel 功能时同步解压执行。
@@ -2530,7 +2550,8 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 56;                  // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
+  var VERSION = 57;                  // v57：基本模式 / 完整模式（一人做账只留日常九模块与常用工具）
+  // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
   // v53：该催名单（逾期够久、还一次没催过 / 老久没催 —— 该开口了）
@@ -4359,6 +4380,7 @@ window.FB = (function () {
     if (from < 54) { /* v54：该付名单是纯计算层，没有新增字段 */ d.version = 54; }
     if (from < 55) { /* v55：供应商账期放在 settings.payTerms，新库是空的，不用搬数据 */ d.version = 55; }
     if (from < 56) { /* v56：付款日历是纯计算层，没有新增字段 */ d.version = 56; }
+    if (from < 57) { /* v57：模式开关。老账套保持「完整模式」，不因为升级少掉入口 */ if (!d.settings) d.settings = {}; if (!d.settings.mode) d.settings.mode = 'full'; d.version = 57; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -6176,8 +6198,59 @@ window.FB = (function () {
     var off = (db.settings && db.settings.modulesOff) || [];
     return off.filter(function (k) { return !!MODMAP[k] && k !== 'overview'; });
   }
+  /* ---------- v57：两种模式 ----------
+     基本模式 = 一个人做全盘：日常收付、发票、税、固定资产、报表，九个模块 + 常用工具。
+     完整模式 = 现在的样子（15 个模块 + 全部工具）。
+     模式只挡「入口」，不删数据、不改报表口径：切回完整模式，原来的模块开关原样还在。 */
+  var MODE_SPEC = {
+    basic: {
+      name: '基本模式',
+      sub: '一个人做账：收、付、票、税、报表，够用就好',
+      mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset'],
+      tools: ['todo', 'reports', 'reconcile', 'monthEnd', 'closing', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'theme', 'backup', 'guide'],
+      btns: ['netpos', 'shareholder']
+    },
+    full: {
+      name: '完整模式',
+      sub: '全部模块与高级工具',
+      mods: null, tools: null, btns: []
+    }
+  };
+  function mode() {
+    var m = db && db.settings && db.settings.mode;
+    return m === 'basic' ? 'basic' : 'full';
+  }
+  function modeSpec() { return MODE_SPEC[mode()]; }
+  function modeInfo() {
+    var sp = modeSpec();
+    return {
+      mode: mode(), name: sp.name, sub: sp.sub,
+      mods: sp.mods ? sp.mods.slice() : mods().map(function (m) { return m.k; }),
+      tools: sp.tools ? sp.tools.slice() : null,
+      hiddenMods: sp.mods ? mods().map(function (m) { return m.k; }).filter(function (k) { return sp.mods.indexOf(k) < 0; }) : []
+    };
+  }
+  function setMode(k) {
+    if (!MODE_SPEC[k]) return false;
+    if (!db.settings) db.settings = {};
+    if (mode() === k) return true;
+    db.settings.mode = k;
+    logAudit('modeSwitch', k, null, { mods: MODE_SPEC[k].mods ? MODE_SPEC[k].mods.length : 'all' });
+    save(true);
+    return true;
+  }
+  function toolEnabled(k) {
+    var sp = modeSpec();
+    return !sp.tools || sp.tools.indexOf(k) >= 0;
+  }
+  function btnEnabled(k) {
+    return modeSpec().btns.indexOf(k) < 0;
+  }
+
   function moduleEnabled(k) {
     if (k === 'overview') return true;
+    var sp = modeSpec();
+    if (sp.mods && sp.mods.indexOf(k) < 0) return false;
     return disabledModules().indexOf(k) < 0;
   }
   function setModuleEnabled(k, on) {
@@ -6456,7 +6529,7 @@ window.FB = (function () {
     var counts = navCounts(month);
     var out = [];
     TOOL_GROUPS.forEach(function (g) {
-      var items = NAV_TOOLS.filter(function (t) { return t.group === g.k; }).map(function (t) {
+      var items = NAV_TOOLS.filter(function (t) { return t.group === g.k && toolEnabled(t.k); }).map(function (t) {
         return { k: t.k, label: t.label, badge: t.badge, count: counts[t.k] || 0 };
       });
       if (items.length) out.push({ k: g.k, name: g.name, items: items, open: isNavOpen(g.k), count: items.length });
@@ -12658,7 +12731,7 @@ window.FB = (function () {
     settings: function () { return db.settings; }, setSettings: setSettings, setNavName: setNavName,
     moduleEnabled: moduleEnabled, setModuleEnabled: setModuleEnabled, enabledModules: enabledModules, disabledModules: disabledModules,
     depreciationSchedule: depreciationSchedule, disposeAsset: disposeAsset, undispose: undispose, disposalOf: disposalOf, assetAccum: assetAccum, disposalSplit: disposalSplit, assetLabel: assetLabel,
-    modulePresets: function () { return MODULE_PRESETS.map(function (p) { return { k: p.k, name: p.name, sub: p.sub }; }); }, applyModulePreset: applyModulePreset,
+    mode: mode, setMode: setMode, modeInfo: modeInfo, toolEnabled: toolEnabled, btnEnabled: btnEnabled, modulePresets: function () { return MODULE_PRESETS.map(function (p) { return { k: p.k, name: p.name, sub: p.sub }; }); }, applyModulePreset: applyModulePreset,
     exportData: exportData, importData: importData, resetAll: resetAll, resetModule: resetModule,
     budgets: function () { return db.budgets; },
     // v3 新增
@@ -14381,7 +14454,9 @@ window.SHAREHOLDER = (function () {
       '<div class="brand-sub" id="brandSub">' + esc(s.subtitle) + '</div></div>' +
       '</div>' +
       '<nav class="nav" id="nav"></nav>' +
-      '<div class="side-foot"><span class="live-dot"></span>数据保存在本机浏览器</div>' +
+      '<div class="side-foot"><button class="mode-pill" id="modePill" type="button" data-act="mode" title="切换基本 / 完整模式">' +
+      '<span class="live-dot"></span><span id="modePillText">完整模式</span></button>' +
+      '<span class="side-note">数据保存在本机浏览器</span></div>' +
       '</aside>' +
       '<div class="scrim" id="scrim"></div>' +
       '<button class="fab" type="button" data-act="quickAdd" aria-label="记一笔" title="记一笔：收入 / 费用 / 收款 / 付款（Alt+Q）">' +
@@ -14498,6 +14573,12 @@ window.SHAREHOLDER = (function () {
     $$('#nav [data-mod]').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mod') === ST.mod);
     });
+    var mi = FB.modeInfo();
+    ST._modeRendered = mi.mode;
+    var pill = $('#modePillText');
+    if (pill) pill.textContent = mi.name;
+    var pillBox = $('#modePill');
+    if (pillBox) pillBox.setAttribute('data-mode', mi.mode);
     $('#brandTitle').textContent = s.title;
     $('#brandBadge').textContent = s.brand;
     $('#brandSub').textContent = s.subtitle;
@@ -14550,6 +14631,8 @@ window.SHAREHOLDER = (function () {
 
   function render() {
     refreshChartColors();
+    // v57：模式变了（弹窗切换 / 恢复备份）就重画侧栏，否则药丸和模块数还是旧的
+    if (ST._modeRendered !== FB.mode()) renderNav();
     try { renderUnsafe(); }
     catch (err) {
       console.error('渲染失败', err);
@@ -14675,6 +14758,12 @@ window.SHAREHOLDER = (function () {
     h += '<button class="btn ghost tb-more" data-act="tbMore" aria-expanded="false">更多</button>';
     h += '</div>';
     $('#toolbar').innerHTML = h;
+    // v57：基本模式下把高级按钮摘掉（净头寸 / 经营总结 PPT），别的模块按钮本来就跟着模块走
+    if (FB.mode() === 'basic') {
+      $$('#toolbar [data-act]').forEach(function (b) {
+        if (!FB.btnEnabled(b.getAttribute('data-act'))) b.remove();
+      });
+    }
     $('#toolbar').classList.remove('open');   // v24：换模块/重渲染后「更多」自动收起
   }
 
@@ -15676,6 +15765,7 @@ window.SHAREHOLDER = (function () {
       case 'aging': openAging(); break;
       case 'payplan': openPayPlan(); break;
       case 'paycal': openPayCal(); break;
+      case 'mode': openMode(); break;
       case 'collectcal': openCollectCal(); break;
       case 'netpos': openNetPosition(); break;
       case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
@@ -22459,6 +22549,43 @@ window.SHAREHOLDER = (function () {
   }
 
   // v15：模块开关 —— 关掉暂时不用的模块，侧栏与总览流程卡不再显示；数据与报表不受影响
+  /* v57：模式切换 */
+  function openMode() {
+    var mi = FB.modeInfo();
+    var cards = ['basic', 'full'].map(function (k) {
+      var sp = k === 'basic'
+        ? { name: '基本模式', sub: '一个人做账：收、付、票、税、报表', desc: '9 个日常模块 + 常用工具。侧栏更短、工具栏更干净，一人做全盘不迷路。' }
+        : { name: '完整模式', sub: '全部模块与高级工具', desc: '15 个模块全开：成本、预算、工资、资金预测、银行对账、发票查验，加净头寸、经营总结 PPT。' };
+      var on = mi.mode === k;
+      return '<button class="mode-card' + (on ? ' on' : '') + '" data-mode-pick="' + k + '">' +
+        '<div class="mode-card-head"><b>' + sp.name + '</b>' + (on ? '<span class="mode-on">当前</span>' : '') + '</div>' +
+        '<div class="mode-card-sub">' + sp.sub + '</div>' +
+        '<div class="mode-card-desc">' + sp.desc + '</div></button>';
+    }).join('');
+    var hidden = mi.mode === 'basic' ? mi.hiddenMods : [];
+    var body =
+      '<div class="mode-cards">' + cards + '</div>' +
+      '<div class="rpt-note-s">切模式只改「看到哪些入口」：<b>数据一条不删、报表口径不变</b>，切回完整模式你原来的模块开关原样还在。' +
+      (hidden.length ? ('当前基本模式隐藏了：' + hidden.map(function (k) { return FB.moduleName(k); }).join('、') + '。') : '') +
+      '</div>';
+    var mk = modal({
+      eyebrow: '模式', title: '用哪种模式',
+      sub: '一人做账选基本模式；要成本、预算、工资、预测再切完整模式', size: 'wide',
+      body: body, footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    $$('[data-mode-pick]', mk).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-mode-pick');
+        if (k === FB.mode()) { closeModal(mk); return; }
+        if (!FB.setMode(k)) { toast('切换失败', 'err'); return; }
+        closeModal(mk);
+        renderNav();
+        toast(k === 'basic' ? '已切到基本模式：只留日常九模块' : '已切到完整模式：模块全开', 'ok');
+        if (!FB.moduleEnabled(ST.mod)) go('overview'); else render();
+      });
+    });
+  }
+
   function openModules() {
     var all = FB.modules();
     var rows = all.map(function (m) {
@@ -22473,7 +22600,11 @@ window.SHAREHOLDER = (function () {
     var presetBtns = FB.modulePresets().map(function (p) {
       return '<button class="btn ghost sm mod-preset" data-preset="' + esc(p.k) + '" title="' + esc(p.sub) + '">' + esc(p.name) + '</button>';
     }).join('');
-    var body =
+    var mi = FB.modeInfo();
+    var modeRow = '<div class="mode-row"><span>当前模式</span><b>' + mi.name + '</b>' +
+      '<i>' + (mi.mode === 'basic' ? '一人做账，只显示日常九模块' : '全部模块都可用') + '</i>' +
+      '<button class="btn ghost sm" data-act="mode">切换模式</button></div>';
+    var body = modeRow +
       '<p class="modal-text">关掉暂时不用的模块，侧栏和总览流程卡就不再显示它。<b>数据不会删除</b>，报表照常按已有数据计算；要用的时候勾回来即可。</p>' +
       '<div class="mod-presets"><span class="mod-presets-label">一键预设</span>' + presetBtns + '</div>' +
       '<div class="me-list mod-list">' + rows + '</div>' +
@@ -23670,6 +23801,7 @@ window.SHAREHOLDER = (function () {
       case 'aging': openAging(); break;
       case 'payplan': openPayPlan(); break;
       case 'paycal': openPayCal(); break;
+      case 'mode': openMode(); break;
       case 'collectcal': openCollectCal(); break;
       case 'netpos': openNetPosition(); break;
       case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
@@ -23858,7 +23990,7 @@ window.SHAREHOLDER = (function () {
   } catch (e) { }
 
   window.FBApp = {
-  openPromise, openChase, openPayWait, openPayCal, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
+  openPromise, openChase, openPayWait, openPayCal, openMode, renderNav, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
 })();
 
 </script>

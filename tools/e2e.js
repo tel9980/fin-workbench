@@ -3119,6 +3119,78 @@ function loadPlaywright() {
   const v56d = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v56 弹窗都关掉了', v56d.modal === 0, String(v56d.modal));
 
+  // ---- 19u. v57 基本模式 / 完整模式 ----
+  console.log('\n— 19u. v57 基本 / 完整模式');
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-06', name: 'e2e v57' });
+    FB.addRecord('income', { date: '2026-06-02', customer: '模式甲', amount: 30000 });
+    FB.addRecord('cost', { date: '2026-06-03', material: '原料', amount: 9000, costType: '材料' });
+    window.FBApp.state.month = '2026-06';
+    window.FBApp.go('overview');
+  });
+  await page.waitForTimeout(700);
+  const v57a = await page.evaluate(() => ({
+    ver: FB.version, mode: FB.mode(),
+    nav: document.querySelectorAll('#nav [data-mod]').length,
+    pill: (document.getElementById('modePillText') || {}).textContent
+  }));
+  ok('v57 版本号', v57a.ver >= 57, String(v57a.ver));
+  ok('v57 默认完整模式', v57a.mode === 'full', v57a.mode);
+  ok('v57 完整模式侧栏 15 个模块 + 总览 = 16', v57a.nav === 16, String(v57a.nav));
+  ok('v57 侧栏有模式药丸', v57a.pill === '完整模式', String(v57a.pill));
+
+  await page.evaluate(() => { const b = document.getElementById('modePill'); if (b) b.click(); });
+  await page.waitForTimeout(800);
+  const v57b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, cards: mk ? mk.querySelectorAll('[data-mode-pick]').length : 0,
+      txt: mk ? mk.textContent : '' };
+  });
+  ok('v57 模式弹窗打开', v57b.open === true);
+  ok('v57 两张模式卡', v57b.cards === 2, String(v57b.cards));
+  ok('v57 弹窗讲了基本模式', v57b.txt.indexOf('基本模式') >= 0 && v57b.txt.indexOf('一个人做账') >= 0);
+
+  await page.evaluate(() => { const b = document.querySelector('[data-mode-pick="basic"]'); if (b) b.click(); });
+  await page.waitForTimeout(900);
+  const v57c = await page.evaluate(() => ({
+    mode: FB.mode(), nav: document.querySelectorAll('#nav [data-mod]').length,
+    pill: (document.getElementById('modePillText') || {}).textContent,
+    hasCost: !!document.querySelector('#nav [data-mod="cost"]'),
+    hasIncome: !!document.querySelector('#nav [data-mod="income"]'),
+    shareholder: !!document.querySelector('#nav [data-act="shareholder"]')
+  }));
+  ok('v57 已切到基本模式', v57c.mode === 'basic', v57c.mode);
+  ok('v57 侧栏只剩 9 个模块 + 总览 = 10', v57c.nav === 10, String(v57c.nav));
+  ok('v57 药丸跟着变', v57c.pill === '基本模式', String(v57c.pill));
+  ok('v57 成本模块入口没了', v57c.hasCost === false);
+  ok('v57 收入模块还在', v57c.hasIncome === true);
+  ok('v57 经营总结 PPT 入口没了', v57c.shareholder === false);
+
+  await page.evaluate(() => { window.FBApp.go('payable'); });
+  await page.waitForTimeout(600);
+  const v57d = await page.evaluate(() => ({
+    netpos: !!document.querySelector('#toolbar [data-act="netpos"]'),
+    payplan: !!document.querySelector('#toolbar [data-act="payplan"]'),
+    paycal: !!document.querySelector('#toolbar [data-act="paycal"]')
+  }));
+  ok('v57 基本模式工具栏没有净头寸', v57d.netpos === false);
+  ok('v57 基本模式保留付款计划', v57d.payplan === true);
+  ok('v57 基本模式保留付款日历', v57d.paycal === true);
+
+  await page.evaluate(() => { const b = document.getElementById('modePill'); if (b) b.click(); });
+  await page.waitForTimeout(700);
+  await page.evaluate(() => { const b = document.querySelector('[data-mode-pick="full"]'); if (b) b.click(); });
+  await page.waitForTimeout(900);
+  const v57e = await page.evaluate(() => ({
+    mode: FB.mode(), nav: document.querySelectorAll('#nav [data-mod]').length,
+    netpos: !!document.querySelector('#toolbar [data-act="netpos"]'),
+    cost: !!document.querySelector('#nav [data-mod="cost"]')
+  }));
+  ok('v57 切回完整模式', v57e.mode === 'full', v57e.mode);
+  ok('v57 侧栏回到 16 个（15 + 总览）', v57e.nav === 16, String(v57e.nav));
+  ok('v57 成本模块回来了', v57e.cost === true);
+  ok('v57 净头寸按钮回来了', v57e.netpos === true);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

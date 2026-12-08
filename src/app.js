@@ -301,7 +301,9 @@
       '<div class="brand-sub" id="brandSub">' + esc(s.subtitle) + '</div></div>' +
       '</div>' +
       '<nav class="nav" id="nav"></nav>' +
-      '<div class="side-foot"><span class="live-dot"></span>数据保存在本机浏览器</div>' +
+      '<div class="side-foot"><button class="mode-pill" id="modePill" type="button" data-act="mode" title="切换基本 / 完整模式">' +
+      '<span class="live-dot"></span><span id="modePillText">完整模式</span></button>' +
+      '<span class="side-note">数据保存在本机浏览器</span></div>' +
       '</aside>' +
       '<div class="scrim" id="scrim"></div>' +
       '<button class="fab" type="button" data-act="quickAdd" aria-label="记一笔" title="记一笔：收入 / 费用 / 收款 / 付款（Alt+Q）">' +
@@ -418,6 +420,12 @@
     $$('#nav [data-mod]').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mod') === ST.mod);
     });
+    var mi = FB.modeInfo();
+    ST._modeRendered = mi.mode;
+    var pill = $('#modePillText');
+    if (pill) pill.textContent = mi.name;
+    var pillBox = $('#modePill');
+    if (pillBox) pillBox.setAttribute('data-mode', mi.mode);
     $('#brandTitle').textContent = s.title;
     $('#brandBadge').textContent = s.brand;
     $('#brandSub').textContent = s.subtitle;
@@ -470,6 +478,8 @@
 
   function render() {
     refreshChartColors();
+    // v57：模式变了（弹窗切换 / 恢复备份）就重画侧栏，否则药丸和模块数还是旧的
+    if (ST._modeRendered !== FB.mode()) renderNav();
     try { renderUnsafe(); }
     catch (err) {
       console.error('渲染失败', err);
@@ -595,6 +605,12 @@
     h += '<button class="btn ghost tb-more" data-act="tbMore" aria-expanded="false">更多</button>';
     h += '</div>';
     $('#toolbar').innerHTML = h;
+    // v57：基本模式下把高级按钮摘掉（净头寸 / 经营总结 PPT），别的模块按钮本来就跟着模块走
+    if (FB.mode() === 'basic') {
+      $$('#toolbar [data-act]').forEach(function (b) {
+        if (!FB.btnEnabled(b.getAttribute('data-act'))) b.remove();
+      });
+    }
     $('#toolbar').classList.remove('open');   // v24：换模块/重渲染后「更多」自动收起
   }
 
@@ -1596,6 +1612,7 @@
       case 'aging': openAging(); break;
       case 'payplan': openPayPlan(); break;
       case 'paycal': openPayCal(); break;
+      case 'mode': openMode(); break;
       case 'collectcal': openCollectCal(); break;
       case 'netpos': openNetPosition(); break;
       case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
@@ -8379,6 +8396,43 @@
   }
 
   // v15：模块开关 —— 关掉暂时不用的模块，侧栏与总览流程卡不再显示；数据与报表不受影响
+  /* v57：模式切换 */
+  function openMode() {
+    var mi = FB.modeInfo();
+    var cards = ['basic', 'full'].map(function (k) {
+      var sp = k === 'basic'
+        ? { name: '基本模式', sub: '一个人做账：收、付、票、税、报表', desc: '9 个日常模块 + 常用工具。侧栏更短、工具栏更干净，一人做全盘不迷路。' }
+        : { name: '完整模式', sub: '全部模块与高级工具', desc: '15 个模块全开：成本、预算、工资、资金预测、银行对账、发票查验，加净头寸、经营总结 PPT。' };
+      var on = mi.mode === k;
+      return '<button class="mode-card' + (on ? ' on' : '') + '" data-mode-pick="' + k + '">' +
+        '<div class="mode-card-head"><b>' + sp.name + '</b>' + (on ? '<span class="mode-on">当前</span>' : '') + '</div>' +
+        '<div class="mode-card-sub">' + sp.sub + '</div>' +
+        '<div class="mode-card-desc">' + sp.desc + '</div></button>';
+    }).join('');
+    var hidden = mi.mode === 'basic' ? mi.hiddenMods : [];
+    var body =
+      '<div class="mode-cards">' + cards + '</div>' +
+      '<div class="rpt-note-s">切模式只改「看到哪些入口」：<b>数据一条不删、报表口径不变</b>，切回完整模式你原来的模块开关原样还在。' +
+      (hidden.length ? ('当前基本模式隐藏了：' + hidden.map(function (k) { return FB.moduleName(k); }).join('、') + '。') : '') +
+      '</div>';
+    var mk = modal({
+      eyebrow: '模式', title: '用哪种模式',
+      sub: '一人做账选基本模式；要成本、预算、工资、预测再切完整模式', size: 'wide',
+      body: body, footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    $$('[data-mode-pick]', mk).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-mode-pick');
+        if (k === FB.mode()) { closeModal(mk); return; }
+        if (!FB.setMode(k)) { toast('切换失败', 'err'); return; }
+        closeModal(mk);
+        renderNav();
+        toast(k === 'basic' ? '已切到基本模式：只留日常九模块' : '已切到完整模式：模块全开', 'ok');
+        if (!FB.moduleEnabled(ST.mod)) go('overview'); else render();
+      });
+    });
+  }
+
   function openModules() {
     var all = FB.modules();
     var rows = all.map(function (m) {
@@ -8393,7 +8447,11 @@
     var presetBtns = FB.modulePresets().map(function (p) {
       return '<button class="btn ghost sm mod-preset" data-preset="' + esc(p.k) + '" title="' + esc(p.sub) + '">' + esc(p.name) + '</button>';
     }).join('');
-    var body =
+    var mi = FB.modeInfo();
+    var modeRow = '<div class="mode-row"><span>当前模式</span><b>' + mi.name + '</b>' +
+      '<i>' + (mi.mode === 'basic' ? '一人做账，只显示日常九模块' : '全部模块都可用') + '</i>' +
+      '<button class="btn ghost sm" data-act="mode">切换模式</button></div>';
+    var body = modeRow +
       '<p class="modal-text">关掉暂时不用的模块，侧栏和总览流程卡就不再显示它。<b>数据不会删除</b>，报表照常按已有数据计算；要用的时候勾回来即可。</p>' +
       '<div class="mod-presets"><span class="mod-presets-label">一键预设</span>' + presetBtns + '</div>' +
       '<div class="me-list mod-list">' + rows + '</div>' +
@@ -9590,6 +9648,7 @@
       case 'aging': openAging(); break;
       case 'payplan': openPayPlan(); break;
       case 'paycal': openPayCal(); break;
+      case 'mode': openMode(); break;
       case 'collectcal': openCollectCal(); break;
       case 'netpos': openNetPosition(); break;
       case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
@@ -9778,5 +9837,5 @@
   } catch (e) { }
 
   window.FBApp = {
-  openPromise, openChase, openPayWait, openPayCal, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
+  openPromise, openChase, openPayWait, openPayCal, openMode, renderNav, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
 })();
