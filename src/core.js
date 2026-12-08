@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 58;                  // v58：基本模式「月度对账单导入 + 实收实付入账」（收付实现制口径）
+  var VERSION = 59;                  // v59：模板包——一本 Excel 三张表（日常流水 + 客户/供应商对账单）一次导完
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -1856,6 +1856,7 @@ window.FB = (function () {
       if (!d.stmt || typeof d.stmt !== 'object') d.stmt = {};
       d.version = 58;
     }
+    if (from < 59) { /* v59：模板包导入是纯行为层，没有新增结构；只推版本号 */ d.version = 59; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -8908,7 +8909,8 @@ window.FB = (function () {
       var mk = String(r.date || '').slice(0, 7);
       if (!mk) return;
       if (party && arApName(kind, r) !== party) return;
-      if (mIdx(prev) < 0) { t += +r.amount || 0; return; }
+      // 只看「上月末以前」的单据。账套从本月起账时 prev 早于账套起点，这里就自然是 0 ——
+      // 不能把本月自己导进来的单算进期初，否则同一张对账单导第二遍期初就变了、还会重复入账。
       if (mk > prev) return;
       t += openAtMonth(r, prev, idx);
     });
@@ -8921,7 +8923,7 @@ window.FB = (function () {
     var isPay = kind === 'payable';
     var month = String(opt.month || (db.settings && db.settings.month) || latestMonth() || '').slice(0, 7);
     var res = {
-      kind: kind, month: month, rows: [], conflicts: [], diffs: [], errors: [], ok: true, dry: !!opt.dry, batch: '',
+      kind: kind, month: month, rows: [], conflicts: [], diffs: [], errors: [], ok: true, dry: !!opt.dry, batch: '', dup: 0,
       created: { openAdj: 0, added: 0, cleared: 0, docs: 0, report: 0, fund: 0, skipClosed: 0 }
     };
     if (!/^\d{4}-\d{2}$/.test(month)) { res.ok = false; res.errors.push({ line: 0, msg: '账期缺失：先选要导的月份' }); return res; }
@@ -8939,6 +8941,9 @@ window.FB = (function () {
     res.batch = batchId;
     var made = [];
     var closedHit = 0;
+    // 同一个月同一家的同一组数字导过就别再导一遍（收款单会重复冲账，这是最伤的一种重复）
+    var prevBy = {};
+    ((((db.stmt || {})[kind] || {})[month] || {}).parties || []).forEach(function (p) { prevBy[p.party] = p; });
 
     /* 期初差额落账：
        差额 > 0（对账单比账上多）→ 补一张期初单（应收/应付）
@@ -9025,7 +9030,27 @@ window.FB = (function () {
         res.rows.push(row);
         return;
       }
-      if (res.dry) { row.msg = '预览：将新增 ' + added + '、已' + (isPay ? '付' : '收') + ' ' + cleared + (Math.abs(dOpen) > 0.005 ? '、期初调整 ' + dOpen : ''); res.rows.push(row); return; }
+      var pv = prevBy[party];
+      // 期初留空时不算期初（它本来就会随账面变），只认新增与已收付 —— 同月同家同金额就当导过了
+      if (pv && Math.abs(pv.added - added) < 0.005 && Math.abs(pv.cleared - cleared) < 0.005 &&
+        (openIn == null || Math.abs(pv.open - openVal) < 0.005)) {
+        row.status = 'dup'; row.msg = '本月已按同样数字导过，跳过（改了数字才会重导）';
+        res.dup++;
+        res.rows.push(row);
+        return;
+      }
+      if (res.dry) {
+        row.msg = '预览：将新增 ' + added + '、已' + (isPay ? '付' : '收') + ' ' + cleared + (Math.abs(dOpen) > 0.005 ? '、期初调整 ' + dOpen : '');
+        // 预览也要把「会发生什么」汇总出来，否则界面上全是 0，等于没预览
+        res.created.added = round2(res.created.added + added);
+        res.created.cleared = round2(res.created.cleared + cleared);
+        res.created.openAdj = round2(res.created.openAdj + (Math.abs(dOpen) > 0.005 ? dOpen : 0));
+        if (Math.abs(added) > 0.005) res.created.docs++;
+        if (Math.abs(cleared) > 0.005) res.created.docs++;
+        if (reportOn && (cash ? Math.abs(cleared) > 0.005 : added > 0.005)) res.created.report++;
+        res.rows.push(row);
+        return;
+      }
 
       // ① 期初差额
       if (Math.abs(dOpen) > 0.005) applyOpenAdj(party, dOpen);
@@ -9179,6 +9204,123 @@ window.FB = (function () {
       if (Math.abs(d) > 0.005) out.push({ party: p.party, stmt: p.close, book: book, diff: d });
     });
     return { month: month, kind: kind || 'receivable', checked: rec.parties.length, diffs: out };
+  }
+  // ---- v59：模板包（日常流水 + 应收/应付对账单，一本 Excel 三张表）----
+  var PACK_SHEETS = [
+    { name: '日常流水', kind: 'docs', head: ['类型', '日期', '事项', '往来单位', '金额', '维度', '现金流项目', '备注'] },
+    { name: '客户对账单', kind: 'receivable', head: ['客户/供应商', '期初余额', '本期新增', '本期已收(已付)', '期末余额', '账期天数', '备注'] },
+    { name: '供应商对账单', kind: 'payable', head: ['客户/供应商', '期初余额', '本期新增', '本期已收(已付)', '期末余额', '账期天数', '备注'] }
+  ];
+  var PACK_FIELDS = {
+    docs: [
+      ['type', ['类型', '单据类型', 'type']],
+      ['date', ['日期', '业务日期', 'date']],
+      ['title', ['事项', '业务事项', '摘要', 'title']],
+      ['party', ['往来单位', '客户', '供应商', '对方', 'party']],
+      ['amount', ['金额', 'amount']],
+      ['dim', ['维度', '业务维度', '分类', 'dim']],
+      ['cashFlow', ['现金流项目', '现金流', '现金分类', 'cashFlow']],
+      ['note', ['备注', 'note']]
+    ],
+    stmt: [
+      ['party', ['客户/供应商', '往来单位', '客户', '供应商', '单位', '名称', 'party']],
+      ['open', ['期初余额', '期初', 'opening']],
+      ['added', ['本期新增', '新增', '本期发生', '发生额', 'added']],
+      ['cleared', ['本期已收(已付)', '本期已收', '本期已付', '已收', '已付', '回款', 'cleared']],
+      ['close', ['期末余额', '期末', '余额', 'close']],
+      ['term', ['账期天数', '账期', 'term']],
+      ['note', ['备注', 'note']]
+    ]
+  };
+  function packKindOf(name) {
+    var n = String(name == null ? '' : name).replace(/\s/g, '');
+    if (/流水|日常|收付|单据|明细/.test(n)) return 'docs';
+    if (/供应商|应付|付款/.test(n)) return 'payable';
+    if (/客户|应收|回款/.test(n)) return 'receivable';
+    return '';
+  }
+  // 工作表 → 行对象：自动认表头（第一行有已知列名就当表头），按列名取值，不靠列序
+  function packAoaToRows(aoa, kind) {
+    var fields = kind === 'docs' ? PACK_FIELDS.docs : PACK_FIELDS.stmt;
+    var rows = [];
+    if (!aoa || !aoa.length) return rows;
+    var start = 0, idx = null;
+    for (var r0 = 0; r0 < Math.min(3, aoa.length); r0++) {
+      var probe = {};
+      (aoa[r0] || []).forEach(function (h, i) { probe[String(h == null ? '' : h).trim()] = i; });
+      var hit = 0;
+      fields.forEach(function (f) { f[1].forEach(function (m) { if (probe[m] != null) hit++; }); });
+      if (hit >= 2) {
+        idx = probe; start = r0 + 1; break;
+      }
+    }
+    if (!idx) { idx = {}; fields.forEach(function (f, i) { idx[f[1][0]] = i; }); }
+    function pick(cells, names) {
+      for (var i = 0; i < names.length; i++) if (idx[names[i]] != null) { var v = cells[idx[names[i]]]; if (v != null) return v; }
+      for (var q = 0; q < names.length; q++) {
+        for (var h in idx) if (String(h).indexOf(names[q]) === 0) { var v2 = cells[idx[h]]; if (v2 != null) return v2; }
+      }
+      return '';
+    }
+    for (var r = start; r < aoa.length; r++) {
+      var cells = (aoa[r] || []).map(function (c) { return c == null ? '' : String(c).trim(); });
+      if (!cells.join('')) continue;
+      var o = {};
+      fields.forEach(function (f) { o[f[0]] = pick(cells, f[1]); });
+      rows.push(o);
+    }
+    return rows;
+  }
+  // 一本书里三张表一起导：日常流水→单据，客户/供应商对账单→往来台账
+  function importPack(sheets, opt) {
+    opt = opt || {};
+    var month = String(opt.month || latestMonth()).slice(0, 7);
+    var out = { ok: true, month: month, sheets: [], totals: { docs: 0, docsDup: 0, added: 0, cleared: 0, report: 0, stmtDup: 0 } };
+    (sheets || []).forEach(function (sh) {
+      var kind = packKindOf(sh.name);
+      var line = { name: sh.name, kind: kind, rows: 0, res: null, note: '' };
+      if (!kind) { line.note = '不是这三张表，跳过'; out.sheets.push(line); return; }
+      var rows = packAoaToRows(sh.aoa, kind);
+      line.rows = rows.length;
+      if (!rows.length) { line.note = '空表，跳过'; out.sheets.push(line); return; }
+      try {
+        if (kind === 'docs') {
+          if (opt.dry) {
+            // 预览不落库：只做字段校验，数一数能不能导
+            var bad = 0;
+            rows.forEach(function (r) {
+              if (!DOC_TYPES[String(r.type || '').trim()] || !normDate(r.date) ||
+                !String(r.title || '').trim() || !parseAmt(r.amount)) bad++;
+            });
+            line.res = { ok: rows.length - bad, dup: 0, skip: bad, errors: [], dry: true };
+          } else {
+            line.res = batchDocImport(rows, { dedupe: opt.dedupe !== false });
+          }
+          out.totals.docs += line.res.ok;
+          out.totals.docsDup += line.res.dup;
+        } else {
+          line.res = importStatement(rows, {
+            kind: kind, month: month, dry: !!opt.dry,
+            fund: opt.fund !== false, report: opt.report !== false, acceptOpen: !!opt.acceptOpen
+          });
+          out.totals.added = round2(out.totals.added + (line.res.created.added || 0));
+          out.totals.cleared = round2(out.totals.cleared + (line.res.created.cleared || 0));
+          out.totals.report += line.res.created.report || 0;
+          out.totals.stmtDup += line.res.dup || 0;
+          if (!line.res.ok) out.ok = false;
+        }
+      } catch (e) {
+        out.ok = false;
+        line.note = '出错：' + (e && e.message || e);
+      }
+      out.sheets.push(line);
+    });
+    if (!opt.dry) {
+      rebuildRecvPaySeries();
+      save();
+      logAudit('模板包导入', '导 ' + out.sheets.filter(function (x) { return x.kind; }).length + ' 张表，本月 ' + month);
+    }
+    return out;
   }
   function batchDocImport(rows, opt) {
     dropIndex();
@@ -10612,6 +10754,7 @@ window.FB = (function () {
     arApRows: arApRows, stmtSections: stmtSections, importArAp: importArAp,
     basis: basis, basisLabel: basisLabel, setBasis: setBasis,
     importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd,
+    importPack: importPack, PACK_SHEETS: PACK_SHEETS, packAoaToRows: packAoaToRows, packKindOf: packKindOf,
     syncActualFlow: syncActualFlow, removeActualFlow: removeActualFlow, actualFlowOf: actualFlowOf,
     // v14 新增：损益补齐 / 折旧计提
     pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll, linkPnlMany: linkPnlMany,

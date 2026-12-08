@@ -3206,7 +3206,7 @@ function loadPlaywright() {
     ver: FB.version, basis: FB.basis(),
     btn: !!document.querySelector('#toolbar [data-act="stmtIn"]')
   }));
-  ok('v58 版本号', v58a.ver === 58, String(v58a.ver));
+  ok('v58 版本号 ≥58', v58a.ver >= 58, String(v58a.ver));
   ok('v58 基本模式默认现金制', v58a.basis === 'cash', v58a.basis);
   ok('v58 应收工具栏有「月度对账单」', v58a.btn === true);
 
@@ -3275,6 +3275,78 @@ function loadPlaywright() {
   const v58g = await page.evaluate(() => ({ basis: FB.basis() }));
   ok('v58 能切回权责发生制', v58g.basis === 'accrual', v58g.basis);
   await page.evaluate(() => { FB.setBasis('cash'); FB.setMode('full'); });
+
+  // ---- 19w. v59 模板包导入（一本三表） ----
+  console.log('\n— 19w. v59 模板包导入');
+  // 模拟「第一次用 Excel 功能」：把已加载的 SheetJS 摘掉，逼它走懒加载（否则测不到 XLSX 未定义的坑）
+  await page.evaluate(() => { try { delete window.XLSX; } catch (e) { window.XLSX = undefined; } });
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-08', name: 'e2e v59' });
+    FB.setMode('full');
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('overview');
+    const b = document.querySelector('#nav [data-act="batchImport"]') || document.querySelector('[data-act="batchImport"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  const v59a = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, btn: !!(mk && mk.querySelector('#bcPack')) };
+  });
+  ok('v59 批量导入弹窗打开', v59a.open === true);
+  ok('v59 有「模板包（三表一起）」入口', v59a.btn === true);
+
+  await page.evaluate(() => { const b = document.querySelector('#bcPack'); if (b) b.click(); });
+  await page.waitForTimeout(700);
+  const v59b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, tpl: !!(mk && mk.querySelector('#pkTpl')), file: !!(mk && mk.querySelector('#pkFile')),
+      month: !!document.querySelector('#pkMonth'), ver: FB.version };
+  });
+  ok('v59 版本号 59', v59b.ver === 59, String(v59b.ver));
+  ok('v59 模板包弹窗打开', v59b.open === true);
+  ok('v59 有「下载模板包」与选文件', v59b.tpl === true && v59b.file === true);
+  ok('v59 有账期选择', v59b.month === true);
+
+  await page.setInputFiles('#pkFile', '/workspace/fw/templates/日常记账模板.xlsx');
+  await page.waitForTimeout(1200);
+  const v59c = await page.evaluate(() => {
+    const box = document.querySelector('#pkPreview');
+    const rows = [...document.querySelectorAll('#pkPreview .bc2-table tbody tr')].map(tr => tr.textContent);
+    return { n: rows.length, txt: (box || {}).textContent || '', rows };
+  });
+  ok('v59 认出一本里的表', v59c.n >= 3, String(v59c.n));
+  ok('v59 预览识别日常流水', v59c.rows.join('|').indexOf('日常流水') >= 0);
+  ok('v59 预览识别客户对账单', v59c.rows.join('|').indexOf('客户对账单') >= 0);
+  ok('v59 预览识别供应商对账单', v59c.rows.join('|').indexOf('供应商对账单') >= 0);
+  ok('v59 预览提示可导笔数', v59c.txt.indexOf('可导') >= 0);
+
+  await page.evaluate(() => { const b = document.querySelector('#pkRun'); if (b) b.click(); });
+  await page.waitForTimeout(1500);
+  const v59d = await page.evaluate(() => ({
+    collect: FB.monthly('collect', '2026-08').length,
+    income: FB.monthly('income', '2026-08').length,
+    recv: FB.monthly('receivable', '2026-08').length,
+    toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')
+  }));
+  ok('v59 导入后生成收款单', v59d.collect >= 1, String(v59d.collect));
+  ok('v59 导入后生成应收台账', v59d.recv >= 1, String(v59d.recv));
+  ok('v59 导入完成有汇总提示', v59d.toasts.indexOf('导入完成') >= 0, v59d.toasts.slice(0, 90));
+
+  // 再导一次：同样内容应被判为重复 / 无变动，不重复入账
+  const before = await page.evaluate(() => FB.monthly('collect', '2026-08').length);
+  await page.evaluate(() => {
+    const b = document.querySelector('#nav [data-act="batchImport"]'); if (b) b.click();
+  });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => { const b = document.querySelector('#bcPack'); if (b) b.click(); });
+  await page.waitForTimeout(500);
+  await page.setInputFiles('#pkFile', '/workspace/fw/templates/日常记账模板.xlsx');
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => { const b = document.querySelector('#pkRun'); if (b) b.click(); });
+  await page.waitForTimeout(1200);
+  const after = await page.evaluate(() => FB.monthly('collect', '2026-08').length);
+  ok('v59 重复导入不再生成收款单', after === before, before + ' → ' + after);
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
