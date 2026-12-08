@@ -542,6 +542,7 @@
       if (ST.mod === 'collect') {
         h += '<button class="btn ghost" data-act="batchCollect"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h6M2.5 8h6M2.5 11.5h6M11 5.5v6M8 8.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>批量回款</button>';
         h += '<button class="btn ghost" data-act="promise"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="5.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 4.8V8l2.2 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>承诺回款</button>';
+        h += '<button class="btn ghost" data-act="chase"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 12.5V8.2M6.4 12.5V4.6M9.8 12.5V7M13.2 12.5V3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>该催名单</button>';
       }
       if (ST.mod === 'receivable' || ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="arap"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M6 6.5v6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>对账表</button>';
@@ -645,7 +646,8 @@
     cells.push({
       k: 'ar', act: 'todayAr', tone: t.arOverdueCount ? 'bad' : 'ok',
       t: '逾期应收', v: moneyFmt(t.arOverdue || 0),
-      s: t.arOverdueCount ? t.arOverdueCount + ' 笔 · 最长 ' + t.arMaxDays + ' 天' : '没有逾期'
+      s: (t.arOverdueCount ? t.arOverdueCount + ' 笔 · 最长 ' + t.arMaxDays + ' 天' : '没有逾期') +
+         (t.chaseCount ? ' · ' + t.chaseCount + ' 家该开口' : '')
     });
     cells.push({
       k: 'ap', act: 'todayAp', tone: t.apSoonCount ? 'warn' : 'ok',
@@ -1598,6 +1600,7 @@
       case 'shareholder': openShareholder(); break;
       case 'batchCollect': openBatchCollect(); break;
       case 'promise': openPromise(); break;
+      case 'chase': openChase(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
       case 'owners': openOwners(); break;
@@ -3031,6 +3034,58 @@
   // ===== v52：承诺回款 =====
   // 催收记录里写了「承诺 X 月 X 日还」，这里把这些承诺单独拉一张表：
   // 过了承诺日还没到账的排最前，方便今天就知道该找谁。
+  // ===== v53：该催名单 =====
+  // 逾期了、还一次没催过，或者催过但老久没动静 —— 这些客户不缺账龄分析，缺的是打一个电话。
+  function openChase(month) {
+    var m = ST.month;
+    var ch, mk;
+    try { ch = FB.chaseList(m); } catch (e) { toast('取该催名单失败：' + e.message, 'err'); return; }
+    var rows = ch.list.map(function (x) {
+      return '<tr class="dun-row ' + (x.level === 'bad' ? 'bad' : '') + '">' +
+        '<td>' + esc(x.party) + '</td>' +
+        '<td class="num">' + x.maxDays + ' 天</td>' +
+        '<td class="num">' + moneyFmt(x.openAmt) + '</td>' +
+        '<td>' + (x.rounds ? x.rounds + ' 次' : '<span class="dim">从没催过</span>') + '</td>' +
+        '<td>' + (x.lastCollect ? esc(x.lastCollect) : '—') + '</td>' +
+        '<td class="cc-td-note">' + esc(x.why) + '</td>' +
+        '<td class="col-act">' +
+          '<button class="btn sm" data-chchase="' + esc(x.arId) + '">记一次催收</button>' +
+          '<button class="btn sm ghost" data-chstmt="' + esc(x.party) + '">对账单</button>' +
+        '</td></tr>';
+    }).join('');
+    var body = '<div class="rpt-cash rpt-cash-3">' +
+      '<div class="rc-cell"><div class="rc-k">该开口催</div><div class="rc-v bad">' + ch.count + ' 家</div><div class="rc-s">' + moneyFmt(ch.amount) + '</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">一次都没催过</div><div class="rc-v">' + ch.never + ' 家</div><div class="rc-s">' + moneyFmt(ch.neverAmount) + '</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">催过但老久没动静</div><div class="rc-v">' + ch.stale + ' 家</div><div class="rc-s">' + moneyFmt(ch.staleAmount) + '</div></div>' +
+    '</div>' +
+    (ch.count ? ('<div class="preview-table"><table class="rpt"><thead><tr><th>客户</th><th>最久逾期</th><th>还欠</th><th>催过</th><th>上次催收</th><th>为什么该催</th><th style="width:190px">动作</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+      '<div class="adv-note">没有该开口催的客户 —— 逾期的要么刚催过，要么还没有逾期。判定口径：逾期 ≥ ' + ch.gapDays + ' 天且一次没催过，或距上次催收已 ≥ ' + ch.gapDays + ' 天。</div>') +
+    '<div class="rpt-note-s">判定口径：逾期 ≥ ' + ch.gapDays + ' 天且<b>一次都没催过</b>，或<b>距上次催收 ≥ ' + ch.gapDays + ' 天</b>。参照日 ' + esc(ch.asOf) + '。刚催过的客户不会出现在这里，避免天天被同一批人骚扰。</div>';
+    mk = modal({
+      eyebrow: '催收',
+      title: '该催名单 · ' + U.mLabel(m),
+      sub: '逾期够久、却一直没开口的客户：先打电话，再谈账龄',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    Array.prototype.forEach.call(mk.querySelectorAll('[data-chchase]'), function (b) {
+      b.addEventListener('click', function () {
+        var r = FB.logDunning(b.getAttribute('data-chchase'), { month: ST.month });
+        if (r && r.ok) {
+          toast('已记一次催收（不动余额）', 'ok');
+          closeModal(mk);
+          setTimeout(function () { openChase(ST.month); }, 40);
+        } else {
+          toast((r && r.msg) || '记催收失败', 'err');
+        }
+      });
+    });
+    Array.prototype.forEach.call(mk.querySelectorAll('[data-chstmt]'), function (b) {
+      b.addEventListener('click', function () { exportStatement('receivable', b.getAttribute('data-chstmt')); });
+    });
+  }
+
   function openPromise(month) {
     var m = ST.month;
     var pr, mk;
@@ -6387,6 +6442,7 @@
         if (tk === 'coverage') { openCoverage(); return; }
         if (tk === 'claims') { openClaims(''); return; }
         if (tk === 'promise') { openPromise(); return; }
+        if (tk === 'chase') { openChase(); return; }
         if (mod === 'reconcile') { document.querySelector('#nav [data-act="reconcile"]').click(); return; }
         var gk = FB.navGroupOf(mod);
         if (gk && !FB.isNavOpen(gk)) FB.setNavOpen(gk, true);
@@ -9283,6 +9339,7 @@
       case 'print': printCurrentPage(); break;
       case 'batchCollect': openBatchCollect(); break;
       case 'promise': openPromise(); break;
+      case 'chase': openChase(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
       case 'owners': openOwners(); break;
@@ -9479,5 +9536,5 @@
   } catch (e) { }
 
   window.FBApp = {
-  openPromise, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
+  openPromise, openChase, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
 })();

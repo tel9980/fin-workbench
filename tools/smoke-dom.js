@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 52', /VERSION\s*=\s*52\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 53', /VERSION\s*=\s*53\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -506,6 +506,20 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v46 · 钱在哪带桥表', /净利润 → 现金：逐项调节/.test(html) && /bg-tbl/.test(html));
   ok('v46 · 桥表样式', /\.bg-tbl tr\.bg-ok td\{/.test(html) && /\.pp-box\{/.test(html));
   ok('v46 · 迁移块存在且在 45 之后', /if \(from < 46\)/.test(html) && html.indexOf('if (from < 45)') < html.indexOf('if (from < 46)'));
+
+  // ---- v53 ----
+  ok('v53 有该催名单函数', /function chaseList\(month, opt\)/.test(html));
+  ok('v53 两档判定', /kind = 'never'; level = 'bad';/.test(html) && /kind = 'stale'; level = 'warn';/.test(html));
+  ok('v53 按客户聚合', /if \(!by\[p\]\) \{ by\[p\] = \{ party: p, openAmt: 0, cnt: 0, maxDays: 0/.test(html));
+  ok('v53 该催进待办', /k: 'chase', mod: 'collect', name: '该开口催的客户'/.test(html));
+  ok('v53 今天条有该催计数', /chaseCount: \(function \(\) \{ try \{ return chaseList\(m\)\.count; \}/.test(html));
+  ok('v53 侧栏徽标算该催', /c\.chase = chaseList\(month\)\.count/.test(html));
+  ok('v53 参照日 min(今天, 当月末)', /function _refDate\(month\)/.test(html) && /return today < end \? today : end;/.test(html));
+  ok('v53 承诺与该催共用参照日', /var asOf = String\(opt\.asOf \|\| _refDate\(m\)\)/.test(html));
+  ok('v53 该催弹窗', /function openChase\(month\)/.test(html) && /data-chchase=/.test(html));
+  ok('v53 今天条后缀写该开口', /' 家该开口'/.test(html));
+  ok('v53 催收模块有该催入口', /data-act="chase"/.test(html) && /case 'chase': openChase\(\); break;/.test(html));
+  ok('v53 迁移记住版本', /if \(from < 53\)/.test(html));
 
   // ---- v52 ----
   ok('v52 有承诺回款函数', /function promiseList\(month, opt\)/.test(html));

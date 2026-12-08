@@ -2859,6 +2859,64 @@ function loadPlaywright() {
   const v52e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v52 弹窗都关掉了', v52e.modal === 0, String(v52e.modal));
 
+
+  // ---- 19q. v53 该催名单 ----
+  console.log('\n— 19q. v53 该催名单');
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-05', name: 'e2e v53' });
+    FB.addRecord('receivable', { date: '2026-04-02', customer: '一直没催的客户', amount: 33000, dueDate: '2026-04-20' });
+    const b = FB.addRecord('receivable', { date: '2026-04-03', customer: '刚催过的客户', amount: 22000, dueDate: '2026-04-20' });
+    FB.addRecord('collect', { date: '2026-05-26', party: '刚催过的客户', amount: 0, recId: b.id });
+    window.FBApp.state.month = '2026-05';
+    window.FBApp.go('overview');
+  });
+  await page.waitForTimeout(500);
+  const v53a = await page.evaluate(() => {
+    const ch = FB.chaseList('2026-05');
+    return { ver: FB.version, count: ch.count, never: ch.never, stale: ch.stale, amt: ch.amount, asOf: ch.asOf, first: ch.list[0] && ch.list[0].party };
+  });
+  ok('v53 版本号（随主版本走）', v53a.ver >= 53, String(v53a.ver));
+  ok('v53 只列没催过的', v53a.count === 1 && v53a.never === 1, JSON.stringify(v53a));
+  ok('v53 刚催过的不进名单', v53a.stale === 0, String(v53a.stale));
+  ok('v53 金额是欠款额', v53a.amt === 33000, String(v53a.amt));
+  ok('v53 参照日按当月末', v53a.asOf === '2026-05-31', v53a.asOf);
+
+  const v53b = await page.evaluate(() => {
+    const ar = document.querySelector('.today-bar [data-act="todayAr"]');
+    return { txt: ar ? ar.textContent.replace(/\s+/g, ' ') : '', has: !!(ar && /该开口/.test(ar.textContent)) };
+  });
+  ok('v53 今天条写出几家该开口', v53b.has === true, v53b.txt);
+
+  await page.evaluate(() => { window.FBApp.openChase(); });
+  await page.waitForTimeout(700);
+  const v53c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { t: mk ? mk.textContent.slice(0, 14) : '', rows: mk ? mk.querySelectorAll('tr.dun-row').length : 0, btns: mk ? mk.querySelectorAll('[data-chchase]').length : 0 };
+  });
+  ok('v53 该催名单弹窗打开了', (v53c.t || '').indexOf('该催名单') >= 0, v53c.t);
+  ok('v53 名单里有这家客户', v53c.rows >= 1, String(v53c.rows));
+  ok('v53 每行能记催收', v53c.btns >= 1, String(v53c.btns));
+
+  await page.evaluate(() => {
+    const b = document.querySelector('.modal [data-chchase]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(900);
+  const v53d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const ch = FB.chaseList('2026-05');
+    return { rows: mk ? mk.querySelectorAll('tr.dun-row').length : 0, count: ch.count, txt: mk ? mk.textContent.slice(0, 300) : '' };
+  });
+  ok('v53 记催收后该客户退出名单', v53d.count === 0, String(v53d.count));
+  ok('v53 名单为空时给了说明', /没有该开口催的客户|逾期的要么刚催过/.test(v53d.txt), v53d.txt);
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v53e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v53 弹窗都关掉了', v53e.modal === 0, String(v53e.modal));
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
