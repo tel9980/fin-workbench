@@ -3426,7 +3426,7 @@ function loadPlaywright() {
   });
   await page.waitForTimeout(300);
   const v61a = await page.evaluate(() => ({ ver: FB.version, head: FB.opening() }));
-  ok('v61 版本号 61', v61a.ver === 61, String(v61a.ver));
+  ok('v61 版本号 ≥61', v61a.ver >= 61, String(v61a.ver));
 
   await page.evaluate(() => { window.FBApp.openOpeningImport({}); });
   await page.waitForTimeout(600);
@@ -3473,6 +3473,59 @@ function loadPlaywright() {
   await page.waitForTimeout(1200);
   const v61e = await page.evaluate(() => ({ op: FB.opening(), recv: FB.records('receivable').filter(x => x.init).length }));
   ok('v61 重复导入不重复计', Math.abs(v61e.op.receivable - 70000) < 1 && v61e.recv === 2, String(v61e.op.receivable) + '/' + v61e.recv);
+
+  console.log('\n— 19z. v62 模板中心 + 对账单带上期');
+  await page.evaluate(() => {
+    FB.resetAll();
+    FB.initBook({ mode: 'blank', start: '2026-08', name: 'e2e v62' });
+    window.FBApp.state.month = '2026-09';
+    window.FBApp.go('overview');
+    const a = FB.addRecord('receivable', { date: '2026-08-05', party: '甲客户', amount: 30000, status: '处理中' });
+    FB.addRecord('receivable', { date: '2026-08-12', party: '乙客户', amount: 50000, status: '处理中' });
+    FB.addRecord('collect', { date: '2026-08-20', party: '甲客户', amount: 20000, status: '已完成', recovered: 20000, linkRecv: a.id });
+  });
+  await page.waitForTimeout(300);
+  const v62a = await page.evaluate(() => ({ ver: FB.version, rows: FB.stmtCarryRows('receivable', '2026-09') }));
+  ok('v62 版本号 ≥62', v62a.ver >= 62, String(v62a.ver));
+  ok('v62 带出 2 家', v62a.rows.parties === 2, String(v62a.rows.parties));
+
+  // 模板中心
+  await page.evaluate(() => { window.FBApp.go('overview'); window.FBApp.openTemplateCenter(); });
+  await page.waitForTimeout(500);
+  const v62b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { cards: mk ? mk.querySelectorAll('[data-tpl]').length : 0, txt: mk ? mk.textContent : '' };
+  });
+  ok('v62 模板中心 5 张卡', v62b.cards === 5, String(v62b.cards));
+  ok('v62 卡片里有对账单与收支流水', v62b.txt.indexOf('客户对账单') >= 0 && v62b.txt.indexOf('收支流水') >= 0);
+  await page.evaluate(() => { const c = document.querySelector('[data-tpl="stmtR"]'); if (c) c.click(); });
+  await page.waitForTimeout(700);
+  const v62c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const h = mk ? (mk.querySelector('.modal-head') || {}) : {};
+    return { title: (h.textContent || ''), carry: !!(mk && mk.querySelector('#stCarry')) };
+  });
+  ok('v62 点「客户对账单」直接开对账单弹窗', v62c.title.indexOf('对账单') >= 0, v62c.title + '');
+  ok('v62 对账单弹窗有「带上期余额」', v62c.carry === true);
+
+  // 带上期余额：文本域被填成 2 家
+  await page.evaluate(() => { const b = document.querySelector('#stCarry'); if (b) b.click(); });
+  await page.waitForTimeout(600);
+  const v62d = await page.evaluate(() => ({
+    txt: (document.querySelector('#stText') || {}).value || '',
+    prev: (document.querySelector('#stPreview') || {}).textContent || '',
+    toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')
+  }));
+  ok('v62 带出甲客户 10,000', v62d.txt.indexOf('甲客户') >= 0 && v62d.txt.indexOf('10000') >= 0, v62d.txt.slice(0, 80));
+  ok('v62 带出乙客户 50,000', v62d.txt.indexOf('乙客户') >= 0 && v62d.txt.indexOf('50000') >= 0);
+  ok('v62 带出后有统计（读到 2 行）', v62d.prev.indexOf('读到') >= 0 && v62d.prev.indexOf('2') >= 0, v62d.prev.slice(0, 80));
+  ok('v62 带出有提示', v62d.toasts.indexOf('已带出 2 家') >= 0, v62d.toasts.slice(0, 80));
+
+  // 带出来的这张表直接导：期初对得上账面，不该被拦
+  await page.evaluate(() => { const b = document.querySelector('#stRun'); if (b) b.click(); });
+  await page.waitForTimeout(1500);
+  const v62e = await page.evaluate(() => ({ stmt: (FB.db.stmt || {}).receivable || {}, toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
+  ok('v62 带出的表能直接导入', !!(v62e.stmt['2026-09'] && v62e.stmt['2026-09'].rows >= 2), JSON.stringify(Object.keys(v62e.stmt)));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

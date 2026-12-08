@@ -3444,6 +3444,40 @@
       ['支出', '2026-08-19', '办公室租金', '城市服务', '12000', '管理费用', '经营', '']
     ];
   }
+  // ---- v62：模板中心（四个模板一个入口）----
+  function openTemplateCenter() {
+    var cards = [
+      { k: 'opening', t: '建账期初', d: '货币资金 / 应收 / 应付 / 固定资产，一次导完', b: '第一次建账用', f: function () { return openOpeningImport({}); } },
+      { k: 'stmtR', t: '客户对账单', d: '一行一家：期初 / 新增 / 已收 / 期末，按月导', b: '每月必录', f: function () { return openStmtImport('receivable'); } },
+      { k: 'stmtP', t: '供应商对账单', d: '同上，管「我还欠谁」', b: '每月必录', f: function () { return openStmtImport('payable'); } },
+      { k: 'cash', t: '收支流水', d: '八列一张表：实际收到多少、付出去多少', b: '日常', f: function () { return openCashImport(); } },
+      { k: 'pack', t: '模板包', d: '一本 Excel 三张表（流水 + 两张对账单）一起导', b: '月底', f: function () { return openPackImport(); } }
+    ];
+    var mask = modal({
+      eyebrow: '批量录入',
+      title: '模板中心',
+      sub: '所有「填 Excel 再导进来」的入口都在这：挑一个，下载模板 → 填好 → 选文件。',
+      size: 'wide',
+      body: '<div class="tpl-grid">' + cards.map(function (c) {
+        return '<button class="tpl-card" data-tpl="' + c.k + '">' +
+          '<span class="tpl-badge">' + esc(c.b) + '</span>' +
+          '<b>' + esc(c.t) + '</b><i>' + esc(c.d) + '</i>' +
+          '<span class="tpl-go">打开 →</span></button>';
+      }).join('') + '</div>' +
+        '<div class="gd-tip" style="margin-top:12px">不确定用哪个？<b>第一次建账</b>用「建账期初」；<b>每月做账</b>用「客户/供应商对账单」+「收支流水」；<b>想一次导完</b>用「模板包」。</div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    $$('[data-tpl]', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-tpl');
+        var c = cards.filter(function (x) { return x.k === k; })[0];
+        closeModal(mask);
+        if (c) setTimeout(function () { c.f(); }, 180);
+      });
+    });
+    return mask;
+  }
+
   // ---- v61：期初余额模板包（新开账套一次导完）----
   var OPENING_NOTES = [
     '期初余额模板 · 填写说明（v61）',
@@ -3868,6 +3902,7 @@
         '<div class="bc2-tools">' +
         '<button class="btn sm ghost" id="bcTpl">下载模板</button>' +
         '<button class="btn sm ghost" id="bcDemo">填入示例</button>' +
+        '<button class="btn sm ghost" id="bcTplCenter">模板中心</button>' +
         '<button class="btn sm ghost" id="bcPack">模板包（三表一起）</button>' +
         '<button class="btn sm ghost" id="bcCash">收支流水（实收实付）</button>' +
         '<label class="btn sm ghost" for="bcFile">选择文件…</label>' +
@@ -3937,6 +3972,7 @@
       mask.querySelector('#bcText').value = [BATCH_HEAD.join('\t')].concat(batchSample().map(function (r) { return r.join('\t'); })).join('\n');
       preview();
     });
+    mask.querySelector('#bcTplCenter').addEventListener('click', function () { mask.remove(); openTemplateCenter(); });
     mask.querySelector('#bcPack').addEventListener('click', function () { mask.remove(); openPackImport(); });
     mask.querySelector('#bcCash').addEventListener('click', function () { mask.remove(); openCashImport(); });
     mask.querySelector('#bcTpl').addEventListener('click', function () {
@@ -8668,6 +8704,7 @@
         '<div class="bc2-tools">' +
         '<input type="month" id="stMonth" class="inp sm" value="' + esc(ST.month) + '" style="width:150px">' +
         '<button class="btn sm ghost" id="stTpl">下载模板</button>' +
+        '<button class="btn sm ghost" id="stCarry">带上期余额</button>' +
         '<button class="btn sm ghost" id="stDemo">填入示例</button>' +
         '<label class="btn sm ghost" for="stFile">选择文件…</label>' +
         '<input id="stFile" type="file" accept=".xlsx,.xls,.csv" hidden>' +
@@ -8765,6 +8802,18 @@
     mask.querySelector('#stText').addEventListener('input', preview);
     mask.querySelector('#stMonth').addEventListener('change', preview);
     mask.querySelector('#stAccept').addEventListener('change', preview);
+    mask.querySelector('#stCarry').addEventListener('click', function () {
+      var mv = mask.querySelector('#stMonth').value || ST.month;
+      var got = FB.stmtCarryRows(kind, mv);
+      if (!got.rows.length) {
+        toast('这个月没有需要带的往来单位（上月没导过对账单、台账里也没有未结余额）', 'warn');
+        return;
+      }
+      mask.querySelector('#stText').value = [STMT_HEAD.join('\t')]
+        .concat(got.rows.map(function (r) { return r.join('\t'); })).join('\n');
+      preview();
+      toast('已带出 ' + got.parties + ' 家，期初已按账面填好；只填「本期新增 / 本期已收付」即可');
+    });
     mask.querySelector('#stDemo').addEventListener('click', function () {
       mask.querySelector('#stText').value = [STMT_HEAD.join('\t')].concat(stmtSample(kind).map(function (r) { return r.join('\t'); })).join('\n');
       preview();
@@ -10493,5 +10542,6 @@
   openPromise, openChase, openPayWait, openPayCal, openMode, renderNav, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning,
   openPackImport: openPackImport, packTemplateSheets: packTemplateSheets, packNotes: PACK_NOTES, XL: XL,
   openCashImport: openCashImport, cashTemplateSheets: cashTemplateSheets, cashNotes: CASH_NOTES,
-  openOpeningImport: openOpeningImport, openingTemplateSheets: openingTemplateSheets, openingNotes: OPENING_NOTES };
+  openOpeningImport: openOpeningImport, openingTemplateSheets: openingTemplateSheets, openingNotes: OPENING_NOTES,
+  openTemplateCenter: openTemplateCenter };
 })();

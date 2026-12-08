@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 61;                  // v61：期初余额模板包——新开账套一次导完（货币资金/应收/应付/固定资产）
+  var VERSION = 62;                  // v62：对账单按上期带出 + 模板中心（四个模板一个入口）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -90,6 +90,12 @@ window.FB = (function () {
   function mIdx(m) { return MONTHS.indexOf(m); }
   function mLabel(m) { var p = m.split('-'); return p[0] + '年' + (+p[1]) + '月'; }
   function mShort(m) { return (+m.split('-')[1]) + '月'; }
+  // 纯算术的「上个月」：mShift 会被账套月份表的首尾夹住，第 1 个月拿不到真正的上月末
+  function mPrevRaw(m) {
+    var y = +String(m).slice(0, 4), mo = +String(m).slice(5, 7) - 1;
+    if (mo < 1) { mo = 12; y -= 1; }
+    return y + '-' + (mo < 10 ? '0' + mo : mo);
+  }
   function mShift(m, n) {
     var i = clamp(mIdx(m) + n, 0, MONTHS.length - 1);
     return MONTHS[i];
@@ -1865,6 +1871,7 @@ window.FB = (function () {
       d.version = 60;
     }
     if (from < 61) { /* v61：期初模板包是纯行为层，只推版本号（放在 60 之后，否则版本号会被 60 覆盖回去） */ d.version = 61; }
+    if (from < 62) { /* v62：对账单带出 + 模板中心，纯行为层 */ d.version = 62; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -8908,7 +8915,7 @@ window.FB = (function () {
   }
   // 截至「上月末」该往来单位的账面未结余额 —— 期初留空时就用它
   function stmtOpenBook(party, month, kind) {
-    var prev = mShift(month, -1);
+    var prev = mPrevRaw(month);   // 用真上个月：mShift 在账套首月会被夹到本月，把本月单据算进期初
     var idx = {};
     (db.records.collect || []).forEach(function (c) { idx[c.id] = String(c.date || '').slice(0, 7); });
     var t = 0;
@@ -8923,6 +8930,40 @@ window.FB = (function () {
       t += openAtMonth(r, prev, idx);
     });
     return round2(t);
+  }
+  /* v62：按上期把对账单「摊开」——本月该录哪几家、期初各是多少，先替用户填好。
+     来源：上月对账单导过的单位 ∪ 台账里还没结清的单位。
+     期初直接填计算值（= 账面），用户只填「本期新增 / 本期已收付」，期末自动算。 */
+  function stmtCarryRows(kind, month) {
+    kind = kind === 'payable' ? 'payable' : 'receivable';
+    month = /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : MONTH_START;
+    var prev = mPrevRaw(month);
+    var names = [], seen = {};
+    function add(nm) {
+      nm = String(nm || '').trim();
+      if (!nm || seen[nm]) return;
+      seen[nm] = 1; names.push(nm);
+    }
+    var prevStmt = db.stmt && db.stmt[kind] && db.stmt[kind][prev];
+    if (prevStmt && prevStmt.parties) {
+      var ps = prevStmt.parties;
+      (Array.isArray(ps) ? ps : Object.keys(ps).map(function (k) { return { party: k }; }))
+        .forEach(function (p) { add(typeof p === 'string' ? p : (p.party || p.name)); });
+    }
+    (db.records[kind] || []).forEach(function (r) {
+      if (r.status === '已作废') return;
+      // 「期初往来」是一张汇总挂账单，不是真的往来单位，别带出成一行
+      if (r.id === 'init-recv' || r.id === 'init-pay') return;
+      var mk = String(r.date || '').slice(0, 7);
+      if (mk > prev) return;
+      if (Math.abs(+r.openAmt || 0) > 0.005) add(arApName(kind, r));
+    });
+    var rows = [];
+    names.forEach(function (nm) {
+      var open = stmtOpenBook(nm, month, kind);
+      rows.push([nm, open > 0 ? open : '', '', '', '', '']);
+    });
+    return { rows: rows, parties: names.length };
   }
   function importStatement(rows, opt) {
     dropIndex();
@@ -11049,7 +11090,7 @@ window.FB = (function () {
     openingRows: openingRows, importOpening: importOpening, openItems: function () { return OPEN_ITEMS.slice(); },
     arApRows: arApRows, stmtSections: stmtSections, importArAp: importArAp,
     basis: basis, basisLabel: basisLabel, setBasis: setBasis,
-    importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd,
+    importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd, stmtCarryRows: stmtCarryRows,
     importPack: importPack, PACK_SHEETS: PACK_SHEETS, packAoaToRows: packAoaToRows, packKindOf: packKindOf,
     importCashFlow: importCashFlow, cashRowsFromAoa: cashRowsFromAoa, cashDirOf: cashDirOf, CASH_HEAD: CASH_HEAD,
     importOpeningPack: importOpeningPack, openingPackAoaToRows: openingPackAoaToRows, openingSheetKind: openingSheetKind,
