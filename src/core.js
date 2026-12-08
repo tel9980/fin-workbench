@@ -19,7 +19,8 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 53;                  // v53：该催名单（逾期够久、还一次没催过 / 老久没催 —— 该开口了）
+  var VERSION = 54;                  // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
+  // v53：该催名单（逾期够久、还一次没催过 / 老久没催 —— 该开口了）
   // v52：承诺回款跟踪（承诺日到了没回款，自动进今天条和待办）
   // v51：体检能开药（催收清单/一键计提/一键认领）+ 催收记录
 
@@ -1842,6 +1843,7 @@ window.FB = (function () {
     if (from < 51) { /* v51：催收记录与体检开药，纯行为 + 可选字段；老数据不用改写 */ d.version = 51; }
     if (from < 52) { /* v52：承诺回款跟踪是纯计算层，没有新增字段 */ d.version = 52; }
     if (from < 53) { /* v53：该催名单是纯计算层，没有新增字段 */ d.version = 53; }
+    if (from < 54) { /* v54：该付名单是纯计算层，没有新增字段 */ d.version = 54; }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -3838,6 +3840,11 @@ window.FB = (function () {
     out.push({ k: 'chase', mod: 'collect', name: '该开口催的客户', count: ch0.count,
       amount: ch0.amount,
       hint: ch0.count ? ('最久一笔：' + ch0.list[0].party + '，' + ch0.list[0].why) : '' });
+    // 3c 该付的供应商（v54）：欠着钱、逾期没付或快到期 —— 先付谁有先后
+    var pw0 = payList(month);
+    out.push({ k: 'pay', mod: 'payable', name: '该付的供应商', count: pw0.overdue + pw0.soon,
+      amount: r2(pw0.overdueAmount + pw0.soonAmount),
+      hint: pw0.list.length ? ('先付：' + pw0.list[0].party + '，' + pw0.list[0].why) : '' });
     // 4 待补损益
     var unl = pnlLinkStatus(month).filter(function (x) { return !x.linked; });
     out.push({ k: 'pnl', mod: 'income', name: month + ' 待补损益', count: unl.length,
@@ -3897,6 +3904,8 @@ window.FB = (function () {
     // 承诺回款：承诺日过了、客户还欠着（v52 用同一套口径，侧栏和待办不会各说各话）
     try { c.promise = promiseList(month).broken; } catch (e) { c.promise = 0; }
     try { c.chase = chaseList(month).count; } catch (e) { c.chase = 0; }
+    // 该付的供应商（v54）：逾期未付 + 快到期，按供应商聚合（与 18:00 该付名单同一口径）
+    try { var pwn = payList(month); c.pay = pwn.overdue + pwn.soon; } catch (e) { c.pay = 0; }
     // 固定资产：本月待提折旧台数
     try { c.asset = depreciationPending(month).length; } catch (e) { c.asset = 0; }
     // 发票认证抵扣：有可抵扣税额但还没认证的发票
@@ -5676,6 +5685,81 @@ window.FB = (function () {
   /* ---------- v51：体检开药 ----------
      体检把问题查出来之后，「下一步做什么」也要给出来：
      能算的算出清单（逾期该催谁），能一键做的直接做（计提折旧、自动认领）。 */
+  // ===== v54：该付名单 =====
+  // 应收那边我们追着别人要；应付这边反过来 —— 欠着的钱拖久了会被断供、涨价、扣信用。
+  // 按供应商聚合，给出「先付谁」的顺序：逾期最久 → 快到期的 → 金额大的。
+  function payList(month, opt) {
+    opt = opt || {};
+    var m = month || DATA_END;
+    var soonDays = +(opt.soonDays != null ? opt.soonDays : 7);
+    var asOf = String(opt.asOf || _refDate(m));
+    var by = {}, order = [];
+    openBook('payable', m).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      var p = partyOf(r) || '（未填供应商）';
+      if (!by[p]) { by[p] = { party: p, openAmt: 0, cnt: 0, maxDays: 0, minLeft: null, dueDate: '', minDue: '', payId: '' }; order.push(p); }
+      var x = by[p];
+      x.openAmt = round2(x.openAmt + v);
+      x.cnt++;
+      var od = 0, left = null;
+      try { var info = overdueInfo(r, m); od = +(info.overdue || 0); left = (info.notDue ? +info.leftDays : 0); } catch (e) { od = 0; left = null; }
+      if (od > x.maxDays) { x.maxDays = od; x.payId = r.id; x.dueDate = String(r.dueDate || '').slice(0, 10); }
+      if (left != null && (x.minLeft == null || left < x.minLeft)) { x.minLeft = left; x.minDue = String(r.dueDate || '').slice(0, 10); }
+    });
+    // 付款历史：settledBy 里 pay 条目的最近日期与次数
+    var pays = {};
+    (db.records.payable || []).forEach(function (r) {
+      if (!live(r)) return;
+      var p = partyOf(r) || '';
+      if (!p) return;
+      (r.settledBy || []).forEach(function (sb) {
+        if (!sb || sb.collect) return;
+        var d = String(sb.date || sb.at || '').slice(0, 10);
+        var y = pays[p] || (pays[p] = { n: 0, last: '' });
+        y.n++;
+        if (d && d > y.last) y.last = d;
+      });
+    });
+    var list = [];
+    order.forEach(function (p) {
+      var x = by[p];
+      var kind = '', level = '';
+      if (x.maxDays > 0) { kind = 'overdue'; level = 'bad'; }
+      else if (x.minLeft != null && x.minLeft <= soonDays) { kind = 'soon'; level = 'warn'; }
+      else { kind = 'later'; level = 'ok'; }
+      var y = pays[p] || { n: 0, last: '' };
+      list.push({
+        party: p, openAmt: x.openAmt, cnt: x.cnt,
+        maxDays: x.maxDays, minLeft: x.minLeft, dueDate: x.dueDate || x.minDue,
+        paidTimes: y.n, lastPay: y.last, kind: kind, level: level,
+        payId: x.payId,
+        why: kind === 'overdue' ? ('已逾期 ' + x.maxDays + ' 天没付')
+           : kind === 'soon' ? ('还有 ' + (x.minLeft == null ? 0 : x.minLeft) + ' 天到期')
+           : '还不用急'
+      });
+    });
+    list.sort(function (a, b) {
+      var rank = { bad: 0, warn: 1, ok: 2 };
+      if (rank[a.level] !== rank[b.level]) return rank[a.level] - rank[b.level];
+      if (a.level === 'bad') return b.maxDays - a.maxDays;
+      if (a.level === 'warn') return (a.minLeft == null ? 99 : a.minLeft) - (b.minLeft == null ? 99 : b.minLeft);
+      return b.openAmt - a.openAmt;
+    });
+    var overdue = 0, overdueAmt = 0, soon = 0, soonAmt = 0, amount = 0;
+    list.forEach(function (x) {
+      amount += x.openAmt;
+      if (x.kind === 'overdue') { overdue++; overdueAmt += x.openAmt; }
+      if (x.kind === 'soon') { soon++; soonAmt += x.openAmt; }
+    });
+    return {
+      month: m, label: mLabel(m), asOf: asOf, soonDays: soonDays,
+      list: list, count: list.length, amount: round2(amount),
+      overdue: overdue, overdueAmount: round2(overdueAmt),
+      soon: soon, soonAmount: round2(soonAmt)
+    };
+  }
+
   // ===== v53：该催名单 =====
   // 承诺回款管的是「答应过、没兑现」；这里管另一半 ——「欠着、但我一直没开口」。
   // 两种该催：①逾期够久、一次都没催过（never）②催过，但距上次催收已经很久（stale）。
@@ -8213,6 +8297,9 @@ window.FB = (function () {
       chase: r2((function () { try { return chaseList(m).amount; } catch (e) { return 0; } })()),
       chaseCount: (function () { try { return chaseList(m).count; } catch (e) { return 0; } })(),
       chaseNever: (function () { try { return chaseList(m).never; } catch (e) { return 0; } })(),
+      payOverdue: (function () { try { return payList(m).overdue; } catch (e) { return 0; } })(),
+      payOverdueAmount: r2((function () { try { return payList(m).overdueAmount; } catch (e) { return 0; } })()),
+      payListCount: (function () { try { return payList(m).count; } catch (e) { return 0; } })(),
       closed: isClosed(m)
     };
   }
@@ -9903,7 +9990,7 @@ window.FB = (function () {
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
     claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
-    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, chaseList: chaseList, claimTargets: claimTargets,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, chaseList: chaseList, payList: payList, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,

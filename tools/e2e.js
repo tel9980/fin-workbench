@@ -2917,6 +2917,69 @@ function loadPlaywright() {
   const v53e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v53 弹窗都关掉了', v53e.modal === 0, String(v53e.modal));
 
+  // ---- 19r. v54 该付名单 ----
+  console.log('\n— 19r. v54 该付名单');
+  await page.evaluate(() => {
+    FB.initBook({ mode: 'blank', start: '2026-05', name: 'e2e v54' });
+    FB.addRecord('payable', { date: '2026-04-02', supplier: '一直没付的供应商', amount: 33000, dueDate: '2026-04-20' });
+    FB.addRecord('payable', { date: '2026-04-03', supplier: '付过一次的供应商', amount: 22000, dueDate: '2026-04-22' });
+    FB.doPay(2000, '付过一次的供应商', '2026-05');
+    window.FBApp.state.month = '2026-05';
+    window.FBApp.go('overview');
+  });
+  await page.waitForTimeout(500);
+  const v54a = await page.evaluate(() => {
+    const pw = FB.payList('2026-05');
+    return { ver: FB.version, count: pw.count, overdue: pw.overdue, amount: pw.amount,
+      first: pw.list[0] && pw.list[0].party, paid: pw.list[0] && pw.list[0].paidTimes };
+  });
+  ok('v54 版本号（随主版本走）', v54a.ver >= 54, String(v54a.ver));
+  ok('v54 两个供应商都逾期', v54a.count === 2 && v54a.overdue === 2, JSON.stringify(v54a));
+  ok('v54 合计未付 53000', v54a.amount === 53000, String(v54a.amount));
+  ok('v54 逾期最久排最前', v54a.first === '一直没付的供应商', String(v54a.first));
+
+  const v54b = await page.evaluate(() => {
+    const ap = document.querySelector('.today-bar [data-act="todayAp"]');
+    return { has: !!(ap && /逾期未付/.test(ap.textContent)), txt: ap ? ap.textContent.replace(/\s+/g, ' ') : '' };
+  });
+  ok('v54 今天条写出几家逾期未付', v54b.has === true, v54b.txt);
+
+  await page.evaluate(() => { window.FBApp.go('payable'); });
+  await page.waitForTimeout(400);
+  const v54btn = await page.evaluate(() => {
+    const b = document.querySelector('[data-act="paywait"]');
+    if (b) b.click();
+    return !!b;
+  });
+  ok('v54 应付工具栏有该付名单按钮', v54btn === true);
+  await page.waitForTimeout(700);
+  const v54c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { t: mk ? mk.textContent.slice(0, 12) : '', rows: mk ? mk.querySelectorAll('tr.dun-row').length : 0, btns: mk ? mk.querySelectorAll('[data-pwpay]').length : 0 };
+  });
+  ok('v54 该付名单弹窗打开了', (v54c.t || '').indexOf('该付名单') >= 0, v54c.t);
+  ok('v54 名单里有两个供应商', v54c.rows >= 2, String(v54c.rows));
+  ok('v54 每行能去付款', v54c.btns >= 2, String(v54c.btns));
+
+  await page.evaluate(() => {
+    const b = document.querySelector('.modal [data-pwpay]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(900);
+  const v54d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { t: mk ? mk.textContent.slice(0, 10) : '', bc: mk ? mk.querySelectorAll('.bc-row').length : 0 };
+  });
+  ok('v54 点去付款打开批量付款', (v54d.t || '').indexOf('批量付款') >= 0, v54d.t);
+  ok('v54 批量付款列出了供应商', v54d.bc >= 2, String(v54d.bc));
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  await page.waitForTimeout(400);
+  const v54e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
+  ok('v54 弹窗都关掉了', v54e.modal === 0, String(v54e.modal));
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

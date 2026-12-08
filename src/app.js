@@ -549,6 +549,9 @@
         h += '<button class="btn ghost" data-act="netpos"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 12.5h11M3 9.5l3-3 2.4 2.2L13 4.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>净头寸</button>';
         h += '<button class="btn ghost" data-act="wobook"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 4.5h9M3.5 8h6M3.5 11.5h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M10.5 8.5l2.5 2.5m0-2.5l-2.5 2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>' + (ST.mod === 'payable' ? '债务豁免' : '坏账核销') + '</button>';
       }
+      if (ST.mod === 'payable') {
+        h += '<button class="btn ghost" data-act="paywait"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5V7.8M6.4 3.5V11.4M9.8 3.5V9M13.2 3.5V13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>该付名单</button>';
+      }
       if (ST.mod === 'expense') {
         h += '<button class="btn ghost" data-act="advance"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 13c0-2 1.6-3.2 3.5-3.2S9.5 11 9.5 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M11.5 6.5h3m-1.5-1.5v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>借支与报销</button>';
         h += '<button class="btn ghost" data-act="prepaid"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5h10v9H3zM3 6.5h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 9.5h2.5M5.5 11.5h4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>押金与待摊</button>';
@@ -650,9 +653,10 @@
          (t.chaseCount ? ' · ' + t.chaseCount + ' 家该开口' : '')
     });
     cells.push({
-      k: 'ap', act: 'todayAp', tone: t.apSoonCount ? 'warn' : 'ok',
+      k: 'ap', act: 'todayAp', tone: (t.apSoonCount || t.payOverdue) ? 'warn' : 'ok',
       t: '7 天内要付', v: moneyFmt(t.apSoon || 0),
-      s: t.apSoonCount ? t.apSoonCount + ' 笔（含已逾期）' : '最近没有到期'
+      s: (t.apSoonCount ? t.apSoonCount + ' 笔（含已逾期）' : '最近没有到期') +
+         (t.payOverdue ? ' · ' + t.payOverdue + ' 家逾期未付' : '')
     });
     if (t.unclaimedCount) {
       cells.push({
@@ -1601,6 +1605,7 @@
       case 'batchCollect': openBatchCollect(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
+      case 'paywait': openPayWait(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
       case 'owners': openOwners(); break;
@@ -3083,6 +3088,57 @@
     });
     Array.prototype.forEach.call(mk.querySelectorAll('[data-chstmt]'), function (b) {
       b.addEventListener('click', function () { exportStatement('receivable', b.getAttribute('data-chstmt')); });
+    });
+  }
+
+  // ===== v54：该付名单 =====
+  // 应收那边追着别人要（该催名单）；应付这边反过来 —— 欠着的钱拖久了会被断供、涨价、扣信用。
+  // 按供应商聚合，先说「先付谁」：逾期最久 → 快到期 → 金额大的。
+  function openPayWait(month) {
+    var m = ST.month;
+    var pw, mk;
+    try { pw = FB.payList(m); } catch (e) { toast('取该付名单失败：' + e.message, 'err'); return; }
+    var lvTxt = { bad: '已逾期', warn: '快到期', ok: '还不用急' };
+    var rows = pw.list.map(function (x) {
+      var st = x.maxDays > 0 ? ('逾期 ' + x.maxDays + ' 天')
+        : (x.minLeft == null ? '—' : (x.minLeft <= 0 ? '今天到期' : '还有 ' + x.minLeft + ' 天'));
+      return '<tr class="dun-row ' + (x.kind === 'overdue' ? 'bad' : '') + '">' +
+        '<td>' + esc(x.party) + '</td>' +
+        '<td>' + esc(lvTxt[x.level] || '') + '</td>' +
+        '<td class="num">' + st + '</td>' +
+        '<td class="num">' + moneyFmt(x.openAmt) + '</td>' +
+        '<td>' + (x.paidTimes ? x.paidTimes + ' 次' : '<span class="dim">从没付过</span>') + '</td>' +
+        '<td>' + (x.lastPay ? esc(x.lastPay) : '—') + '</td>' +
+        '<td class="cc-td-note">' + esc(x.why) + '</td>' +
+        '<td class="col-act">' +
+          '<button class="btn sm" data-pwpay="' + esc(x.party) + '">去付款</button>' +
+          '<button class="btn sm ghost" data-pwstmt="' + esc(x.party) + '">对账单</button>' +
+        '</td></tr>';
+    }).join('');
+    var body = '<div class="rpt-cash rpt-cash-3">' +
+      '<div class="rc-cell"><div class="rc-k">逾期未付</div><div class="rc-v bad">' + pw.overdue + ' 家</div><div class="rc-s">' + moneyFmt(pw.overdueAmount) + ' · 再拖会断供/涨价</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">' + pw.soonDays + ' 天内到期</div><div class="rc-v">' + pw.soon + ' 家</div><div class="rc-s">' + moneyFmt(pw.soonAmount) + '</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">合计欠供应商</div><div class="rc-v">' + pw.count + ' 家</div><div class="rc-s">' + moneyFmt(pw.amount) + '</div></div>' +
+    '</div>' +
+    (pw.count ? ('<div class="preview-table"><table class="rpt"><thead><tr><th>供应商</th><th>状态</th><th>到期</th><th>还欠</th><th>付过</th><th>上次付款</th><th>为什么先付它</th><th style="width:190px">动作</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+      '<div class="adv-note">没有欠着没付的供应商 —— 应付都平了，或者还没录应付单。录一笔应付（日期 + 供应商 + 金额 + 约定付款日），这里就会按「先付谁」排出来。</div>') +
+    '<div class="rpt-note-s">口径：按<b>供应商</b>聚合未付余额（一个供应商一行）；顺序是<b>逾期最久 → ' + pw.soonDays + ' 天内到期 → 金额大的</b>。参照日 ' + esc(pw.asOf) + '。只提醒、不自动付款，点「去付款」再决定付多少。</div>';
+    mk = modal({
+      eyebrow: '应付',
+      title: '该付名单 · ' + U.mLabel(m),
+      sub: '欠着供应商的钱，先付谁有先后：逾期最久 → 快到期 → 金额大的',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    Array.prototype.forEach.call(mk.querySelectorAll('[data-pwpay]'), function (b) {
+      b.addEventListener('click', function () {
+        closeModal(mk);
+        setTimeout(function () { openBatchPay(); }, 40);
+      });
+    });
+    Array.prototype.forEach.call(mk.querySelectorAll('[data-pwstmt]'), function (b) {
+      b.addEventListener('click', function () { exportStatement('payable', b.getAttribute('data-pwstmt')); });
     });
   }
 
@@ -9340,6 +9396,7 @@
       case 'batchCollect': openBatchCollect(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
+      case 'paywait': openPayWait(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
       case 'owners': openOwners(); break;
@@ -9536,5 +9593,5 @@
   } catch (e) { }
 
   window.FBApp = {
-  openPromise, openChase, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
+  openPromise, openChase, openPayWait, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning };
 })();
