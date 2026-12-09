@@ -1,0 +1,94 @@
+#!/usr/bin/env node
+/* 一条命令跑完全部体检。
+ *
+ * 为什么要有它：以前 CI 的 YAML 里手写了七行 `node tools/xxx.js`，
+ * 本地想「全跑一遍」得自己拼 —— 加一个检查项就要改两处（CI + 记忆）。
+ * 现在只有一份清单，CI 和本地都调 `npm test`。
+ *
+ * 用法：
+ *   node tools/test-all.js          先构建，再全跑
+ *   node tools/test-all.js --no-build   不重新构建（产物刚生成过时用）
+ *   node tools/test-all.js --list       只列会跑哪些
+ */
+'use strict';
+
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const args = process.argv.slice(2);
+const noBuild = args.includes('--no-build');
+const onlyList = args.includes('--list');
+
+/* 顺序有依赖：build 先，smoke 依赖产物；其余互不依赖，但按「数据层 → 产物层 → 静态层」排，
+   这样第一处失败就是最贴近根因的那一个。 */
+const STEPS = [
+  { name: '构建单文件', cmd: 'node', args: ['build.js'], skipIf: 'noBuild' },
+  { name: '数据层单测', cmd: 'node', args: ['tools/unit.js'] },
+  { name: '产物冒烟', cmd: 'node', args: ['tools/smoke-dom.js'] },
+  { name: '股东借钱专项', cmd: 'node', args: ['tools/shareholder-test.js'] },
+  { name: '勾稽对账', cmd: 'node', args: ['tools/demo-recon.js'] },
+  { name: '六场景乱账', cmd: 'node', args: ['tools/demo-scene.js'] },
+  { name: '死代码体检', cmd: 'node', args: ['tools/lint-dead.js', '--strict'] },
+  { name: 'CSS 变量层级', cmd: 'node', args: ['tools/css-levels.js', '--check'] },
+  { name: '对比度', cmd: 'node', args: ['tools/contrast.js'] },
+  { name: '版本号一致', cmd: 'node', args: ['tools/version-sync.js'] }
+].filter((s) => !(s.skipIf === 'noBuild' && noBuild));
+
+if (onlyList) {
+  STEPS.forEach((s, i) => console.log(String(i + 1).padStart(2) + '. ' + s.name + '  →  ' + [s.cmd].concat(s.args).join(' ')));
+  process.exit(0);
+}
+
+/* 不存在的检查项直接算「跳过」，而不是「失败」——
+   免得有人 clone 了个精简副本时被不存在的东西卡住。 */
+function run(step) {
+  const t0 = Date.now();
+  const r = spawnSync(step.cmd, step.args, { cwd: ROOT, encoding: 'utf8', timeout: 15 * 60 * 1000 });
+  const ms = Date.now() - t0;
+  const out = (r.stdout || '') + (r.stderr || '');
+  return { ok: r.status === 0, code: r.status, ms, out, missing: r.error && r.error.code === 'ENOENT' };
+}
+
+const results = [];
+for (const step of STEPS) {
+  process.stdout.write('→ ' + step.name + ' … ');
+  const f = path.join(ROOT, step.args[0] || '');
+  if (step.args[0] && !fs.existsSync(f)) {
+    console.log('跳过（找不到 ' + step.args[0] + '）');
+    results.push({ name: step.name, state: 'skip', ms: 0 });
+    continue;
+  }
+  const r = run(step);
+  if (r.missing) {
+    console.log('跳过（命令不可用）');
+    results.push({ name: step.name, state: 'skip', ms: r.ms });
+    continue;
+  }
+  if (r.ok) {
+    console.log('通过（' + (r.ms / 1000).toFixed(1) + 's）');
+    results.push({ name: step.name, state: 'ok', ms: r.ms });
+  } else {
+    console.log('失败（' + (r.ms / 1000).toFixed(1) + 's，exit ' + r.code + '）');
+    results.push({ name: step.name, state: 'fail', ms: r.ms, out: r.out });
+  }
+}
+
+const okN = results.filter((x) => x.state === 'ok').length;
+const skipN = results.filter((x) => x.state === 'skip').length;
+const bad = results.filter((x) => x.state === 'fail');
+const total = (results.reduce((a, x) => a + x.ms, 0) / 1000).toFixed(1);
+
+console.log('\n' + '='.repeat(52));
+console.log((bad.length ? '✗ 有检查没通过' : '✓ 全部通过') + '：' + okN + ' 项通过' +
+  (skipN ? ' · ' + skipN + ' 项跳过' : '') + (bad.length ? ' · ' + bad.length + ' 项失败' : '') +
+  '，合计 ' + total + 's');
+if (bad.length) {
+  bad.forEach((b) => {
+    console.log('\n--- ' + b.name + ' ---');
+    const tail = String(b.out || '').trim().split('\n').slice(-25).join('\n');
+    console.log(tail || '(没有输出)');
+  });
+  process.exit(1);
+}

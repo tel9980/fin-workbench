@@ -5,7 +5,7 @@
  * 用法：node tools/perf-probe2.js [条数]   默认 20000 */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(__dirname, '..', '..');
 const N = +(process.argv[2] || 20000);
 const store = Object.create(null);
 const localStorage = {

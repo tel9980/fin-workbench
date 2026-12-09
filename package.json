@@ -1,0 +1,19 @@
+{
+  "name": "fin-workbench",
+  "version": "85.0.0",
+  "private": true,
+  "description": "单文件离线财务工作台（小工厂/小公司记账、对账、报表、税负参考）",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.js",
+    "test": "node tools/test-all.js",
+    "test:fast": "node tools/test-all.js --no-build",
+    "unit": "node tools/unit.js",
+    "smoke": "node tools/smoke-dom.js",
+    "demo": "node tools/demo-scene.js && node tools/demo-recon.js",
+    "e2e": "node build.js && node tools/e2e.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(__dirname, '..', '..');
 const N = +(process.argv[2] || 20000);
 let bytesWritten = 0, setCalls = 0;
 const store = Object.create(null);

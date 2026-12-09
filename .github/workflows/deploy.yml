@@ -32,12 +32,7 @@ jobs:
 
       - name: 回归测试（失败即阻断发布）
         if: env.CF_TOKEN != ''
-        run: |
-          node tools/unit.js
-          node tools/shareholder-test.js
-          node tools/lint-dead.js --strict
-          node tools/css-levels.js --check
-          node tools/contrast.js
+        run: node tools/test-all.js
 
       - name: 构建单文件
         if: env.CF_TOKEN != ''

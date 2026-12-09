@@ -5,7 +5,7 @@
  * 胜负只看两件事：耗时，以及导入后余额/勾稽是否与升级前一致。 */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
-const ROOT = path.resolve(__dirname, '..'), ROWS = +(process.argv[2] || 400);
+const ROOT = path.resolve(__dirname, '..', '..'), ROWS = +(process.argv[2] || 400);
 const SRC = fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8');
 
 function makeBaseline(s) {

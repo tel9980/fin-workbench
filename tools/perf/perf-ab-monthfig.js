@@ -3,7 +3,7 @@
  * 缓存键 (month, dataRev)，dataRev 变更自动失效（与 allocateCollected 同策略）。 */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
-const ROOT = path.resolve(__dirname, '..'), N = +(process.argv[2] || 20000);
+const ROOT = path.resolve(__dirname, '..', '..'), N = +(process.argv[2] || 20000);
 const ORIG = fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8');
 const CACHE_HEAD = `function monthFigures(month) {
     var MF = monthFigures._c || (monthFigures._c = { rev: -1, m: {} });
