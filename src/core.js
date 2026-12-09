@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 67;                  // v67：开票与收入/应收彻底拆耦（发票只做票的台账）
+  var VERSION = 68;                  // v68：账期一条线 / 对账流水不重复冲销 / 发票税率与附加税
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -182,7 +182,9 @@ window.FB = (function () {
       fields: [
         { k: 'openAmt', label: '未收余额', type: 'money', show: 0, req: 0 },
         { k: 'writtenOff', label: '已核销', type: 'money', show: 0, req: 0 },
-        { k: 'ageDays', label: '账龄(天)', type: 'number', show: 1, req: 0 },
+        // v68：这个字段原来可填，但逾期天数一直按「到期日 − 月末」现算，存进去的值没人读 ——
+        // 填了不改数，是最伤信任的一种假输入。改成隐藏（老数据保留，仅作历史字段）。
+        { k: 'ageDays', label: '账龄(天)', type: 'number', show: 0, req: 0 },
         { k: 'dueDate', label: '约定回款日', type: 'date', show: 0, req: 0 },
         { k: 'customer', label: '客户名称', type: 'text', show: 0, req: 0 }
       ]
@@ -317,7 +319,9 @@ window.FB = (function () {
         { k: 'ivDir', label: '进销项', type: 'select', show: 1, req: 1, options: ['销项', '进项'] },
         { k: 'type', label: '发票类型', type: 'select', show: 0, req: 0, options: ['增值税专用发票', '增值税普通发票', '电子发票'] },
         { k: 'invoiceNo', label: '发票号', type: 'text', show: 0, req: 0 },
-        { k: 'taxAmt', label: '税额', type: 'money', show: 0, req: 0 }
+        // v68：税率放在税额前面 —— 只填金额和税率，税额自动算，少一个手算错的机会
+        { k: 'taxRate', label: '税率', type: 'select', show: 1, req: 0, options: ['13%', '9%', '6%', '3%', '1%', '0%'] },
+        { k: 'taxAmt', label: '税额', type: 'money', show: 1, req: 0 }
       ]
     },
     {
@@ -1910,6 +1914,23 @@ window.FB = (function () {
       }
       d.version = 66;
     }
+    if (from < 68) {
+      // v67→v68：发票加「税率」（金额按不含税填，税额自动算）；应收的「账龄(天)」改成隐藏
+      // （那个字段一直没人读，逾期天数按到期日现算）。都只补字段定义，不动任何金额。
+      d.fields = d.fields || {};
+      var ivf68 = d.fields.invoice = d.fields.invoice || [];
+      if (!ivf68.some(function (f) { return f.k === 'taxRate'; })) {
+        var at68 = -1;
+        ivf68.forEach(function (f, i) { if (f.k === 'taxAmt' && at68 < 0) at68 = i; });
+        var tr68 = { k: 'taxRate', label: '税率', type: 'select', show: 1, req: 0, options: ['13%', '9%', '6%', '3%', '1%', '0%'] };
+        if (at68 >= 0) ivf68.splice(at68, 0, tr68); else ivf68.push(tr68);
+      }
+      var taxf68 = ivf68.filter(function (f) { return f.k === 'taxAmt'; })[0];
+      if (taxf68) taxf68.show = 1;   // 税额原来隐藏，基本模式没人填，增值税汇总永远是 0
+      var arf68 = (d.fields.receivable || []).filter(function (f) { return f.k === 'ageDays'; })[0];
+      if (arf68) arf68.show = 0;
+      d.version = 68;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -2524,6 +2545,13 @@ window.FB = (function () {
             { text: vs0.payable <= 0.005 ? '进项够抵，本月不用交' : ('还要交 ' + money(vs0.unpaid)), tone: vs0.payable <= 0.005 ? 'up' : 'down' }
           ];
           out.push(ov);
+          // v68：附加税费（增值税 × 12%）以前完全不算，老板以为交完增值税就完了
+          var osur = kv('附加税费参考', money(vs0.surtax), '附', 'amber');
+          osur.subs = [
+            { text: '按应交增值税 × ' + Math.round(vs0.surtaxRate * 100) + '%（城建税 7% + 教育费附加 3% + 地方教育附加 2%）', tone: 'flat' },
+            { text: vs0.payable > 0.005 ? '跟着增值税一起申报，别只交增值税' : '本月无应交增值税，通常也不用交附加', tone: 'flat' }
+          ];
+          out.push(osur);
         }
         out.push(withMom('tax', '本月应纳税额', '税', 'green'));
         var rows10 = monthly(k, month);
@@ -3535,6 +3563,20 @@ window.FB = (function () {
     });
   }
 
+  /* v68：发票税额自动算。金额按「不含税」填，选了税率、税额留空时自动补 taxAmt。
+     以前税额是隐藏字段（show:0），基本模式里根本没人填，增值税汇总永远是 0。 */
+  function autoInvoiceTax(rec) {
+    if (!rec) return rec;
+    if (rec.taxAmt != null && rec.taxAmt !== '' && Math.abs(+rec.taxAmt || 0) > 0.005) return rec;
+    var rt = rec.taxRate;
+    if (rt == null || rt === '') return rec;
+    var rate = +String(rt).replace('%', '');
+    if (!isFinite(rate) || rate < 0 || rate > 100) return rec;
+    var base = Math.abs(+rec.amount || 0);
+    if (base <= 0) return rec;
+    rec.taxAmt = round2(base * rate / 100);
+    return rec;
+  }
   function addRecord(k, rec, opt) {
     dropIndex();
     opt = opt || {};
@@ -3551,6 +3593,7 @@ window.FB = (function () {
     }
     // v31：成本记录按物料标准表自动带出标准单价/标准用量（用户自己填了就不动）
     if (k === 'cost') { try { applyMaterialStd(rec); } catch (e) { } }
+    if (k === 'invoice') autoInvoiceTax(rec);   // v68：金额 + 税率 → 税额
     if (k === 'collect' && autoSettleOn()) {
       var cAmt = +(rec.recovered != null ? rec.recovered : rec.amount) || 0;
       if (cAmt > 0) {
@@ -3616,6 +3659,13 @@ window.FB = (function () {
         }
         if (k === 'invoice') {
           // v67：发票改/删不再触碰收入（原 revertBill + billIncome 已删除）
+          // v68：改了金额或税率、又没明确给税额时，税额跟着重算
+          if ((patch.amount != null || patch.taxRate != null) && patch.taxAmt == null) {
+            var _inv = Object.assign({}, arr[i], patch);
+            delete _inv.taxAmt;
+            autoInvoiceTax(_inv);
+            if (_inv.taxAmt != null) patch.taxAmt = _inv.taxAmt;
+          }
         }
         if (k === 'collect' || k === 'income') {
           var oldM = String(arr[i].date || '').slice(0, 7);
@@ -3761,7 +3811,7 @@ window.FB = (function () {
       name: '基本模式',
       sub: '一个人做账：收、付、票、税、报表，够用就好',
       mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset'],
-      tools: ['todo', 'reports', 'reconcile', 'wizard', 'monthEnd', 'closing', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
+      tools: ['todo', 'reports', 'reconcile', 'wizard', 'monthEnd', 'closing', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
       btns: ['netpos', 'shareholder']
     },
     full: {
@@ -3863,6 +3913,9 @@ window.FB = (function () {
     { k: 'wizard', label: '月结向导', badge: '导', group: 'rpt' },
     { k: 'monthEnd', label: '月末处理', badge: '末', group: 'rpt' },
     { k: 'closing', label: '月结与期初余额', badge: '结', group: 'rpt' },
+    // v68：现金预测原来是隐藏模块，基本模式里根本点不进去 —— 而「这个月钱够不够花」
+    // 恰恰是一人做账最想知道的一句话。改成工具入口，不占模块位。
+    { k: 'cashfc', label: '现金预测', badge: '预', group: 'rpt' },
     { k: 'search', label: '全局搜索', badge: '搜', group: 'find' },
     { k: 'parties', label: '客户与供应商', badge: '户', group: 'find' },
     { k: 'batchImport', label: '收付款批量导入', badge: '批', group: 'find' },
@@ -4193,10 +4246,16 @@ window.FB = (function () {
       if (r.paid == null) return;
       paid = r2(paid + Math.abs(+r.paid || 0));
     });
+    // v68：附加税费（城建税+教育费附加+地方教育附加，合计 12%）按应交增值税计提，
+    // 以前完全不算 —— 老板以为交完增值税就完了。税率可在设置里改，默认 0.12。
+    var surRate = (db.settings && +db.settings.surtaxRate);
+    if (!isFinite(surRate) || surRate < 0 || surRate > 1) surRate = 0.12;
+    var surtax = r2(Math.max(0, pay) * surRate);
     return {
       outTax: outTax, outBase: outBase, outCnt: outCnt,
       inTax: inTax, inBase: inBase, inCnt: inCnt,
       payable: pay, paid: r2(paid), unpaid: r2(pay - paid),
+      surtax: surtax, surtaxRate: surRate,
       hasInvoice: (outCnt + inCnt) > 0
     };
   }
@@ -4238,6 +4297,57 @@ window.FB = (function () {
       // 有多少收入是「没开票的」（对账单新增 − 同客户销项票），负的部分不算
       uninvoiced: r2(rows.reduce(function (a, o) { return a + Math.max(0, r2(o.rev - o.billOut)); }, 0))
     };
+  }
+
+  /* v68：费用记了、钱还没付 —— 一键转成应付。
+     这是基本模式里最常走的一条路：月末把房租/水电/服务费按权责发生制记进费用，
+     但钱下个月才付。以前这笔费用没有任何「欠着」的载体，于是：
+       · 勾稽第 19 项（权益可推导性）差一笔；
+       · 勾稽第 21 项（间接法）经营现金净额比净利润多这一笔；
+       · 「该付名单」里也看不到它，付钱时又手工补一张应付单。
+     这里按「费用金额 − 已付金额 − 已挂过的应付」算差额，差额补一张应付单（src:'expense'）。 */
+  function expenseToPayable(month, opt) {
+    opt = opt || {};
+    var m = month || DATA_END;
+    var rows = liveRows('expense', m);
+    var made = [], skipped = [], total = 0;
+    rows.forEach(function (r) {
+      var amt = Math.abs(+r.amount || 0);
+      if (amt <= 0.005) return;
+      var paid = Math.abs(+(r.actualOut != null ? r.actualOut : 0) || 0);
+      // 报销冲抵借支的那部分不产生现金流出，也不算「欠供应商」——要一起减掉
+      var off = Math.abs(+r.offset || 0);
+      var gap = round2(amt - paid - off);
+      if (gap <= 0.005) return;
+      // 已经挂过就不再挂（同一个 expense 只挂一次）
+      var had = (db.records.payable || []).filter(function (p) {
+        return live(p) && p.src === 'expense' && p.linkedDoc === r.id;
+      })[0];
+      if (had) { skipped.push({ id: r.id, title: r.title, payable: had.id }); return; }
+      total = round2(total + gap);
+      made.push({ exp: r, gap: gap });
+    });
+    if (opt.dry) {
+      return { month: m, count: made.length, amount: total, list: made.map(function (x) {
+        return { id: x.exp.id, title: x.exp.title, party: x.exp.party || '', amount: x.gap, date: String(x.exp.date || '') };
+      }), skipped: skipped.length, dry: true };
+    }
+    var ids = [];
+    made.forEach(function (x) {
+      var e = x.exp;
+      var p = addRecord('payable', {
+        date: String(e.date || '').slice(0, 10) || (m + '-28'),
+        title: (e.title || '费用') + ' · 未付',
+        party: e.party || '待定供应商', dim: e.dim || '',
+        amount: x.gap, openAmt: x.gap, status: '处理中',
+        src: 'expense', linkedDoc: e.id,
+        dueDate: e.dueDate || '',
+        note: '由费用单「' + (e.title || '') + '」未付部分转入'
+      }, { silent: true });
+      if (p) ids.push(p.id);
+    });
+    if (ids.length) { rebuildRecvPaySeries(); save(); logAudit('create', 'payable', { ids: ids, from: 'expense' }); }
+    return { month: m, count: ids.length, amount: total, ids: ids, skipped: skipped.length, dry: false };
   }
 
   // 费用按功能分类（准则第八十一条：营业成本 / 销售费用 / 管理费用 / 研发费用 / 财务费用）
@@ -5507,6 +5617,10 @@ window.FB = (function () {
       // 它天生就不该再挂一次应收应付单 —— 原来也走进来报「没挂单」，每录一笔实收
       // 就多一条假警报，待办里永远清不干净。这类流水直接排除。
       if (f.source && f.sourceId) return;
+      // v68：对账单导入生成的实收/实付流水写的是 src:'statement'（老数据没有 source/sourceId），
+      // 上面那条排除条件正好落空 —— 每导一次对账单就凭空多几条「收付没挂单」，而认领会把
+      // 已经冲销过的余额再冲一次。这里把两种字段名都排除掉。
+      if (f.src === 'statement' || f.source === 'statement') return;
       var d = flowDirOf(f);
       if (dir && d !== dir) return;
       var c = flowClaims(f);
@@ -5671,6 +5785,10 @@ window.FB = (function () {
     var f = recOf('fund', fundId);
     if (!f) return { ok: false, msg: '找不到这笔流水' };
     if (String(f.status || '') === '已作废') return { ok: false, msg: '这笔流水已作废，不能认领' };
+    // v68：对账单导入时已经按「本期已收/已付」冲过往来，这笔流水不能再认一次，否则余额被冲两遍
+    if (f.src === 'statement' || f.source === 'statement') {
+      return { ok: false, msg: '这笔流水来自对账单导入，已经冲过往来，不用再认领' };
+    }
     var dir = flowDirOf(f);
     var kind = dir === 'out' ? 'payable' : 'receivable';
     if (docKind && docKind !== kind) {
@@ -5828,7 +5946,12 @@ window.FB = (function () {
 
   // 当月台账与单据的挂接情况（给「钱在哪」用）
   function claimSummary(month) {
-    var flows = monthly('fund', month).filter(function (f) { return String(f.status || '') !== '已作废'; });
+    // v68：对账单导入生成的实收/实付已经冲过往来，不能算进「没挂单」
+    var flows = monthly('fund', month).filter(function (f) {
+      if (String(f.status || '') === '已作废') return false;
+      if (f.src === 'statement' || f.source === 'statement') return false;
+      return true;
+    });
     var inAll = 0, outAll = 0, inClaimed = 0, outClaimed = 0, nIn = 0, nOut = 0;
     var list = [];
     flows.forEach(function (f) {
@@ -6185,6 +6308,34 @@ window.FB = (function () {
     save();
     return true;
   }
+
+  /* v68：客户账期（应收侧对称物）
+     以前只有供应商账期，应收单的到期日在表单里还是隐藏字段 —— 于是「账期」这个概念
+     在应收侧根本不存在，逾期只能回落到开单日，对账单导入的应收当月就被判成逾期。
+     这里把客户账期补上：导入对账单时按「期末日 + 账期」写 dueDate，下月带出时也不用重填。 */
+  function custTermsAll() {
+    var t = (db.settings && db.settings.custTerms) || {};
+    var out = {};
+    Object.keys(t).forEach(function (k) { out[k] = +t[k]; });
+    return out;
+  }
+  function custTermOf(party) {
+    var t = (db.settings && db.settings.custTerms) || {};
+    var v = t[String(party || '')];
+    return (v == null || v === '') ? null : +v;
+  }
+  function setCustTerm(party, days) {
+    var p = String(party || '').trim();
+    if (!p) return false;
+    var d = (days == null || days === '') ? null : Math.round(+days);
+    if (d != null && (isNaN(d) || d < 0 || d > 365)) return false;
+    if (!db.settings) db.settings = {};
+    db.settings.custTerms = db.settings.custTerms || {};
+    if (d == null) delete db.settings.custTerms[p];
+    else db.settings.custTerms[p] = d;
+    save();
+    return true;
+  }
   function _addDays(dateStr, n) {
     var ts = Date.parse(String(dateStr || '').slice(0, 10) + 'T00:00:00Z');
     if (isNaN(ts)) return '';
@@ -6356,7 +6507,7 @@ window.FB = (function () {
     });
     var rounds = {}, lastAt = {};
     (db.records.collect || []).forEach(function (c) {
-      if (!live(c)) return;
+      if (!live(c) || !isDunningRec(c)) return;   // v68：回款不算催收轮次
       var ar = (db.records.receivable || []).filter(function (x) { return x.id === c.recId; })[0];
       var p = String(c.party || c.customer || '').trim() || (ar ? (partyOf(ar) || '') : '');
       if (!p) return;
@@ -6489,29 +6640,49 @@ window.FB = (function () {
     };
   }
 
+  /* v68：collect 表里混着两种东西 —— 真的催收动作（logDunning：金额 0、带轮次、recId 指向应收）
+     和回款（对账单「本期已收」或批量回款：recovered > 0）。判断「催过没有」只能用前者。 */
+  function isDunningRec(c) {
+    if (!c) return false;
+    if ((+c.recovered || 0) > 0.005) return false;
+    if (c.src === 'statement' || c.src === 'stmtOpen') return false;
+    if (String(c.round || '') === '对账') return false;
+    return true;
+  }
   function dunningList(month, opt) {
     var m = month || (db.meta && db.meta.dataEnd) || (MONTHS[MONTHS.length - 1] || '');
     opt = opt || {};
     var minDays = opt.minDays != null ? +opt.minDays : 30;
     if (!m) return { month: '', list: [], count: 0, amount: 0, bad: 0, noAction: 0, total: 0 };
     var cols = (db.records.collect || []).filter(live);
+    // v68：collect 表里混着两种东西 —— 真的催收动作（logDunning，金额 0、带轮次）
+    // 和回款（对账单「本期已收」或批量回款，recovered > 0）。以前不分，
+    // 结果「刚收过款」被当成「刚催过」，noAction 永远 false、该催名单直接把这家降级。
+    var dunCols = cols.filter(isDunningRec);
+    var paidCols = cols.filter(function (c) { return !isDunningRec(c); });
     var rows = [];
     openBook('receivable', m).forEach(function (r) {
       var od = overdueInfo(r, m);
       if (!od.valid || !od.overdue) return;
       var who = partyOf(r) || '';
-      var my = cols.filter(function (c) { return normParty(c.party || '') === normParty(who); });
+      var key = normParty(who);
+      var my = dunCols.filter(function (c) { return normParty(c.party || '') === key; });
+      var paid = paidCols.filter(function (c) { return normParty(c.party || '') === key; });
       var last = my.map(function (c) { return String(c.date || ''); }).filter(Boolean).sort().pop() || '';
       var promise = my.map(function (c) { return String(c.promiseDate || ''); }).filter(Boolean).sort().pop() || '';
+      var paidAmt = r2(paid.reduce(function (a, c) { return a + (+c.recovered || 0); }, 0));
+      var paidLast = paid.map(function (c) { return String(c.date || ''); }).filter(Boolean).sort().pop() || '';
       var days = od.overdue;
       var noAction = !last;
       var level = (days >= 90 || (noAction && days >= minDays)) ? 'bad' : (days >= minDays ? 'warn' : 'info');
       var why = days >= 90 ? ('逾期 ' + days + ' 天，通常该走催收或核销了')
         : (noAction ? ('逾期 ' + days + ' 天，还没记过一次催收') : ('最近一次催收 ' + last));
+      if (paidAmt > 0.005) why += '；已回款 ' + money(paidAmt) + (paidLast ? '（' + paidLast + '）' : '');
       rows.push({
         id: r.id, party: who, date: String(r.date || ''), dueDate: String(r.dueDate || ''),
         amount: r2(+r.amount || 0), open: r2(+r.openAmt || 0), days: days,
         lastCollect: last, promiseDate: promise, rounds: my.length, noAction: noAction,
+        paidAmt: paidAmt, paidLast: paidLast,
         level: level, why: why
       });
     });
@@ -6566,7 +6737,7 @@ window.FB = (function () {
         push('ar', '逾期应收', 'dunning', '生成催收清单', dun.bad || dun.count, dun.badAmount || dun.amount, 'warn',
           dun.bad + ' 笔该重点催，其中 ' + dun.noAction + ' 笔一次都没催过');
       } else if (it.key === 'pnl') {
-        push('pnl', '损益联动', 'pnl', '去联动损益', 0, Math.abs(pnlGap(m)), 'fail', '把本月损益补进资产负债表');
+        push('pnl', '损益联动', 'pnl', '去月末处理', 0, Math.abs(pnlGap(m)), 'fail', '把本月损益补进资产负债表');
       } else if (it.key === 'reconcile') {
         push('reconcile', '账务勾稽', 'reconcile', '去看哪项对不上', 0, 0, 'fail', '');
       } else if (it.key === 'budget') {
@@ -6613,7 +6784,7 @@ window.FB = (function () {
       money(gap) + (Math.abs(gapNew) > 1 ? '（本月新增 ' + money(gapNew) + '）' : ''),
       Math.abs(gap) <= 1 ? ''
         : (Math.abs(gapNew) <= 1 ? '这是以前月份留下的差额，本月没再增加；本月新增的差额才是硬伤'
-          : '本月又新增了差额，去「联动损益」把本月损益补上'), 'pnl');
+          : '本月又新增了差额，去「月末处理 → 损益联动」把本月损益补上（费用没付钱的，先在费用页点「未付费用转应付」）'), 'pnl');
 
     var pend = m ? depreciationPending(m) : [];
     add('dep', '固定资产折旧', pend.length ? 'warn' : 'ok', pend.length ? pend.length + ' 项待提' : '已提完',
@@ -7045,11 +7216,18 @@ window.FB = (function () {
   // ================= v11：应收应付管理（统一账龄口径 / 到期分布 / 周转 / 坏账 / 迁徙 / 对账单） =================
   // 逾期信息：notDue = 尚未到期，overdue = 已逾期天数，leftDays = 距到期还有多少天
   function overdueInfo(r, month) {
-    var due = toTs((r && r.dueDate) || (r && r.date));
-    var end = monthEndTs(month || DATA_END);
-    if (!isFinite(due)) return { overdue: 0, notDue: false, leftDays: 0, valid: false };
+    var hasDue = !!(r && r.dueDate);
+    var dueStr = String((hasDue ? r.dueDate : (r && r.date)) || '').slice(0, 10);
+    var mStr = String(month || DATA_END).slice(0, 7);
+    // v68：纯日期比较（都取当天 00:00 的 UTC 时间戳）。以前拿「月末 23:59:59」减「到期日 00:00」，
+    // 到期日正好是月末时会差出 0.99 天、四舍五入成逾期 1 天 —— 对账单导入的应收就是这种情况。
+    var due = Date.parse(dueStr + 'T00:00:00Z');
+    var end = /^\d{4}-\d{2}$/.test(mStr) ? Date.parse(mStr + '-' + (daysInMonth(mStr) < 10 ? '0' : '') + daysInMonth(mStr) + 'T00:00:00Z') : toTs(mStr);
+    if (!isFinite(due) || !isFinite(end)) return { overdue: 0, notDue: false, leftDays: 0, valid: false, noDue: true };
     var diff = Math.round((end - due) / 86400000);
-    return { overdue: diff > 0 ? diff : 0, notDue: diff < 0, leftDays: diff < 0 ? -diff : 0, valid: true };
+    // v68：diff === 0 是「正好到期当天」，算未到期。以前算成逾期 0 天，落进「逾期 1–30 天」
+    // 那一档 —— 对账单导入的应收单日期就是期末日，于是当月 100% 被判成已逾期。
+    return { overdue: diff > 0 ? diff : 0, notDue: diff <= 0, leftDays: diff < 0 ? -diff : 0, valid: true, noDue: !hasDue };
   }
   var AGING_LABELS = ['未到期', '逾期 1–30 天', '逾期 31–60 天', '逾期 61–90 天', '逾期 90 天以上'];
   function agingBucketIndex(info) {
@@ -7096,17 +7274,20 @@ window.FB = (function () {
   function agingBuckets(kind, month) {
     var rows = openBook(kind, month);
     var items = AGING_LABELS.map(function (l) { return { label: l, amount: 0, count: 0, pct: 0 }; });
-    var total = 0;
+    var total = 0, noDue = 0;
     rows.forEach(function (r) {
       var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
       if (v <= 0.005) return;
-      var i = agingBucketIndex(overdueInfo(r, month));
+      var od = overdueInfo(r, month);
+      if (od.noDue) noDue++;
+      var i = agingBucketIndex(od);
       items[i].amount = items[i].amount + v;
       items[i].count++;
       total += v;
     });
     items.forEach(function (b) { b.amount = round2(b.amount); b.pct = total ? b.amount / total : 0; });
-    return { items: items, total: round2(total), count: rows.length };
+    // noDue：没填约定回款日的单数。这些单只能按开单日算账龄，界面上要说一句，别假装精确。
+    return { items: items, total: round2(total), count: rows.length, noDue: noDue };
   }
   // 到期分布：已逾期 / 未来 1–30 / 31–60 / 61–90 / 90 天以上
   function dueDistribution(kind, month, horizon) {
@@ -9079,12 +9260,22 @@ window.FB = (function () {
       return Math.abs(+r.taxAmt || 0) > Math.abs(+r.amount || 0) * 0.13 + 0.01;
     });
     var noNo = invRows.filter(function (r) { return !r.invoiceNo; });
+    // v68：发票号重号。以前只查「没填」，两个客户填了同一个号照样放行 ——
+    // 这种错到了税务比对那一步才炸，回来翻账最费劲。
+    var noSeen = {}, dupNo = [];
+    invRows.forEach(function (r) {
+      var no = String(r.invoiceNo || '').trim();
+      if (!no) return;
+      if (noSeen[no]) { if (dupNo.indexOf(no) < 0) dupNo.push(no); }
+      else noSeen[no] = 1;
+    });
     push('invoice',
-      !invRows.length ? 'warn' : (taxBad.length ? 'bad' : (noNo.length ? 'warn' : 'ok')),
+      !invRows.length ? 'warn' : (taxBad.length ? 'bad' : (dupNo.length ? 'bad' : (noNo.length ? 'warn' : 'ok'))),
       !invRows.length ? '本月没有发票记录'
         : (taxBad.length ? taxBad.length + ' 张票的税额超过票面 13%，先核对票面与税额'
-          : (noNo.length ? '票面合计 ' + money(invAmt, 0) + '，有 ' + noNo.length + ' 张没填发票号'
-            : '票面合计 ' + money(invAmt, 0) + '（销项 ' + invOut.length + ' 张 / 进项 ' + invIn.length + ' 张），税额相符')));
+          : (dupNo.length ? '发票号重复：' + dupNo.slice(0, 3).join('、') + (dupNo.length > 3 ? ' 等' : '') + '，同一个号用了两次'
+            : (noNo.length ? '票面合计 ' + money(invAmt, 0) + '，有 ' + noNo.length + ' 张没填发票号'
+              : '票面合计 ' + money(invAmt, 0) + '（销项 ' + invOut.length + ' 张 / 进项 ' + invIn.length + ' 张），税额相符、号不重'))));
 
     var costRows = liveRows('cost', month);
     var costAmt = sum(costRows, function (r) { return r.amount; });
@@ -9264,7 +9455,9 @@ window.FB = (function () {
     var rows = [];
     names.forEach(function (nm) {
       var open = stmtOpenBook(nm, month, kind);
-      rows.push([nm, open > 0 ? open : '', '', '', '', '']);
+      // v68：账期一并带出（客户取 custTerms，供应商取 payTerms），下月不用重填
+      var term = kind === 'payable' ? payTermOf(nm) : custTermOf(nm);
+      rows.push([nm, open > 0 ? open : '', '', '', '', term == null ? '' : term]);
     });
     return { rows: rows, parties: names.length };
   }
@@ -9301,13 +9494,14 @@ window.FB = (function () {
        差额 > 0（对账单比账上多）→ 补一张期初单（应收/应付）
        差额 < 0（对账单比账上少）→ 用冲销单把账面降下来（收款/付款，不进损益、不进资金）
        两边都不进收入/支出：期初调整不是本月的业务，塞进本期损益是最常见的「悄悄错」。 */
-    function applyOpenAdj(party, diff) {
+    function applyOpenAdj(party, diff, dueDate) {
       var adj = 0;
       if (diff > 0.005) {
         var rec = addRecord(kind, {
           date: startDate, title: mName + '期初调整', party: party, dim: defDim,
           amount: diff, openAmt: diff, status: '处理中',
           src: 'stmtOpen', memo: cash, stmtMonth: month, stmtBatch: batchId,
+          dueDate: dueDate || '',
           note: '对账单期初与账面差 ' + diff + '，按对账单为准'
         }, { silent: true, noUndo: true });
         if (rec) { made.push({ mod: kind, rec: JSON.parse(JSON.stringify(rec)) }); adj = diff; }
@@ -9357,6 +9551,18 @@ window.FB = (function () {
         return isFinite(n) ? n : NaN;
       };
       var openIn = asNum(raw.open), addedIn = asNum(raw.added), clearedIn = asNum(raw.cleared), closeIn = asNum(raw.close);
+      // v68：对账单里的「账期天数」原来前端解析了、后端整个丢掉 —— 于是导进来的应收没有到期日，
+      // 逾期只能回落到开单日，当月 100% 被判成已逾期。这里落成 dueDate，并顺手记成客户账期。
+      var termIn = asNum(raw.term);
+      var termOk = termIn != null && !isNaN(termIn) && termIn >= 0 && termIn <= 365;
+      var termDays = termOk ? Math.round(termIn) : (isPay ? payTermOf(party) : custTermOf(party));
+      if (termOk) {
+        if (!db.settings) db.settings = {};
+        var _tk = isPay ? 'payTerms' : 'custTerms';
+        db.settings[_tk] = db.settings[_tk] || {};
+        db.settings[_tk][party] = Math.round(termIn);
+      }
+      var dueDate = (termDays != null && termDays !== '') ? _addDays(endDate, termDays) : '';
       if (openIn != null && isNaN(openIn)) { res.errors.push({ line: line, msg: party + '：期初余额不是数字' }); return; }
       if (addedIn != null && isNaN(addedIn)) { res.errors.push({ line: line, msg: party + '：本期新增不是数字' }); return; }
       if (clearedIn != null && isNaN(clearedIn)) { res.errors.push({ line: line, msg: party + '：本期已' + (isPay ? '付' : '收') + '不是数字' }); return; }
@@ -9393,6 +9599,7 @@ window.FB = (function () {
         line: line, party: party, bookOpen: bookOpen, stmtOpen: openVal, added: added,
         cleared: cleared, close: closeVal, calcClose: calcClose, diffOpen: dOpen, diffClose: dClose,
         derivedCleared: derivedCleared, openFromBook: openFromBook,
+        term: termDays == null ? '' : termDays, dueDate: dueDate,
         status: 'ok', msg: '', ids: []
       };
       if (Math.abs(dOpen) > 0.005 && !accept) {
@@ -9430,7 +9637,7 @@ window.FB = (function () {
       }
 
       // ① 期初差额
-      if (Math.abs(dOpen) > 0.005) applyOpenAdj(party, dOpen);
+      if (Math.abs(dOpen) > 0.005) applyOpenAdj(party, dOpen, dueDate);
 
       // ② 本期新增 → 一张月度汇总单（负数按「冲减」处理：退货/折让，不能生成负额单据）
       if (Math.abs(added) > 0.005) {
@@ -9438,7 +9645,8 @@ window.FB = (function () {
           var doc = addRecord(kind, {
             date: endDate, title: mName + '对账单 · 新增', party: party, dim: defDim,
             amount: added, openAmt: added, status: '处理中',
-            src: 'statement', memo: cash, stmtMonth: month, stmtBatch: batchId
+            src: 'statement', memo: cash, stmtMonth: month, stmtBatch: batchId,
+            dueDate: dueDate
           }, { silent: true, noUndo: true });
           if (doc) {
             made.push({ mod: kind, rec: JSON.parse(JSON.stringify(doc)) });
@@ -9553,7 +9761,7 @@ window.FB = (function () {
     (st[kind] || (st[kind] = {}))[month] = {
       batch: batchId, at: new Date().toISOString(), rows: rows.length,
       parties: res.rows.filter(function (r) { return r.status !== 'conflict'; }).map(function (r) {
-        return { party: r.party, open: r.stmtOpen, added: r.added, cleared: r.cleared, close: r.close };
+        return { party: r.party, open: r.stmtOpen, added: r.added, cleared: r.cleared, close: r.close, term: r.term };
       })
     };
     save(true);
@@ -11460,7 +11668,7 @@ window.FB = (function () {
     undoHistory: undoHistory, clearUndo: function () { undoStack.length = 0; },
     incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
     incomeStatementRange: incomeStatementRange,
-    taxSplit: taxSplit, vatSummary: vatSummary, taxKind: taxKind, invoiceDir: invoiceDir, collectedBasis: collectedBasis,
+    taxSplit: taxSplit, vatSummary: vatSummary, expenseToPayable: expenseToPayable, taxKind: taxKind, invoiceDir: invoiceDir, collectedBasis: collectedBasis,
     backupStatus: backupStatus, expenseBreak: expenseBreak, depreciationBreak: depreciationBreak, cashClass: cashClass, cashSection: cashSection,
     fundFlowOf: fundFlowOf, incomeSplit: incomeSplit,
     // v29 标准成本与实际对比
@@ -11473,7 +11681,7 @@ window.FB = (function () {
     prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
     claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
     claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
-    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, chaseList: chaseList, payList: payList, payPlan: payPlan, payCalendar: payCalendar, payTermOf: payTermOf, payTermsAll: payTermsAll, setPayTerm: setPayTerm, claimTargets: claimTargets,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, chaseList: chaseList, payList: payList, payPlan: payPlan, payCalendar: payCalendar, payTermOf: payTermOf, payTermsAll: payTermsAll, setPayTerm: setPayTerm, custTermOf: custTermOf, custTermsAll: custTermsAll, setCustTerm: setCustTerm, claimTargets: claimTargets,
     unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
     flowDirOf: flowDirOf,
     writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,

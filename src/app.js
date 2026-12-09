@@ -577,10 +577,14 @@
       if (ST.mod === 'expense') {
         h += '<button class="btn ghost" data-act="advance"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 13c0-2 1.6-3.2 3.5-3.2S9.5 11 9.5 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M11.5 6.5h3m-1.5-1.5v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>借支与报销</button>';
         h += '<button class="btn ghost" data-act="prepaid"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5h10v9H3zM3 6.5h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 9.5h2.5M5.5 11.5h4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>押金与待摊</button>';
+        // v68：费用记了、钱还没付 —— 一键补一张应付，别让「欠着的那笔」在账外飘着
+        h += '<button class="btn ghost" data-act="exppay"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 4.5h6l3 3v5H3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 4.5v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.2 10.2h3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>未付费用转应付</button>';
       }
       if (ST.mod === 'receivable') {
         h += '<button class="btn ghost" data-act="aging"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h4v3h-4zM2.5 9.5h7v3h-7zM9 4.5h4.5v3H9z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>账龄分析</button>';
         h += '<button class="btn ghost" data-act="collectcal"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 4.5h10v9H3zM3 7h10M5.5 3v2.4M10.5 3v2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>催收日历</button>';
+        // v68：客户账期 —— 有了它，对账单导入的应收才有真实到期日，逾期天数才不是猜的
+        h += '<button class="btn ghost" data-act="custterm"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 5v3.2l2.2 1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>客户账期</button>';
       }
       if (ST.mod === 'fund' || ST.mod === 'receivable' || ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="claims"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 5.5h5v9h-5zM8.5 2.5h5v9h-5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M7.5 8h1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>流水认领单据</button>';
@@ -597,6 +601,9 @@
       }
       if (ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="pay"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 5.5h11v6h-11zM2.5 5.5l5.5-2 5.5 2M5.5 9h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>付款冲销</button>';
+      }
+      if (ST.mod === 'tax') {
+        h += '<button class="btn ghost" data-act="gensur"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5h10v9H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.6 6h1.4M9 6h1.4M5.6 8.4h1.4M9 8.4h1.4M5.6 10.8h4.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>生成附加税税单</button>';
       }
       if (ST.mod === 'invoice') {
         h += '<button class="btn ghost" data-act="billcmp"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h5v9h-5zM8.5 3.5h5v9h-5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9.8 6.5h2.4M9.8 8.6h2.4M9.8 10.7h1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>收入 × 开票对照</button>';
@@ -792,7 +799,9 @@
       '<span class="vs-op">=</span>' +
       '<span class="vs-res vs-' + payCls + '">应交 <b>' + moneyFmt(Math.max(0, v.payable)) + '</b>' +
       (v.payable <= 0.005 ? '<i>进项够抵，本月不用交</i>' : '') + '</span>' +
-      (k === 'invoice' ? '<span class="vs-note">把进项票的「进销项」选成「进项」，税额才算得进来</span>' : '') +
+      (k === 'invoice'
+        ? '<span class="vs-note">金额按发票上的「金额」填（不含税），选税率后税额自动算；作废票要另开一张红字票冲回，本系统不自动冲减</span>'
+        : '<span class="vs-note">附加税费按应交增值税 × ' + Math.round((v.surtaxRate || 0.12) * 100) + '% 计提，点「生成附加税税单」可一键落账</span>') +
       '</div>';
   }
 
@@ -1706,6 +1715,9 @@
       case 'advance': openAdvance(); break;
       case 'prepaid': openPrepaid(); break;
       case 'claims': openClaims(ST.mod === 'payable' ? 'out' : (ST.mod === 'receivable' ? 'in' : '')); break;
+      case 'custterm': openCustTerms(); break;
+      case 'exppay': openExpToPay(); break;
+      case 'gensur': openGenSurtax(); break;
       case 'shareholder': openShareholder(); break;
       case 'batchCollect': openBatchCollect(); break;
       case 'promise': openPromise(); break;
@@ -3237,11 +3249,11 @@
     }).join('');
     var body = '<div class="rpt-cash rpt-cash-3">' +
       '<div class="rc-cell"><div class="rc-k">对账单确认收入</div><div class="rc-v">' + moneyFmt(b.revAll) + '</div><div class="rc-s">' + (b.hasStmt ? '按月对账单「本期新增」' : '本月还没导对账单') + '</div></div>' +
-      '<div class="rc-cell"><div class="rc-k">销项票面合计</div><div class="rc-v">' + moneyFmt(b.outAll) + '</div><div class="rc-s">' + b.outCnt + ' 张销项票</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">销项票面合计</div><div class="rc-v">' + moneyFmt(b.outAll) + '</div><div class="rc-s">' + b.outCnt + ' 张销项票 · 不含税</div></div>' +
       '<div class="rc-cell"><div class="rc-k">其中没开票的收入</div><div class="rc-v">' + moneyFmt(b.uninvoiced) + '</div><div class="rc-s">不开票也照样确认收入</div></div>' +
     '</div>' +
     '<div class="rpt-note-s">两边是<b>两套独立台账</b>：应收与收入一律按对账单录入（开不开票都算收入），开票只做票面 / 税额 / 进销项管理，两者<b>互不回写、互不冲销</b>。所以这里的差额不是错误，是「哪些收入开了票、哪些没开」的对照。</div>' +
-    (b.rows.length ? ('<div class="preview-table pp-table"><table class="rpt"><thead><tr><th>客户</th><th class="num">对账单新增</th><th class="num">销项票面</th><th class="num">差额</th><th>说明</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+    (b.rows.length ? ('<div class="preview-table pp-table"><table class="rpt"><thead><tr><th>客户</th><th class="num">对账单新增<br><i class="th-sub">不含税</i></th><th class="num">销项票面<br><i class="th-sub">不含税</i></th><th class="num">差额</th><th>说明</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
       '<div class="adv-note">本月既没有对账单新增、也没有发票记录。先在「月度对账单」里导一行（期初 / 新增 / 已收 / 期末），或在发票页录几张票，这里就有对照了。</div>');
     var mk = modal({
       eyebrow: '发票', title: '收入 × 开票对照 · ' + U.mLabel(m),
@@ -10434,6 +10446,127 @@
     });
   }
 
+  /* ---------------- v68：客户账期 ---------------- */
+  function openCustTerms() {
+    var m = ST.month;
+    var ob, terms;
+    try { ob = FB.openBook('receivable', m) || []; terms = FB.custTermsAll(); } catch (e) { toast('取账期失败：' + e.message, 'err'); return; }
+    var seen = {}, names = [];
+    ob.forEach(function (r) { var p = String(r.party || '').trim(); if (!p) return; if (!seen[p]) { seen[p] = 1; names.push(p); } });
+    Object.keys(terms).forEach(function (p) { if (!seen[p]) { seen[p] = 1; names.push(p); } });
+    names.sort();
+    var rows = names.map(function (p) {
+      var t = terms[p];
+      return '<tr><td>' + esc(p) + '</td>' +
+        '<td><input class="inp ct-term" data-party="' + esc(p) + '" type="number" min="0" max="365" step="1" value="' + (t == null ? '' : t) + '" placeholder="不设" style="width:110px"></td>' +
+        '<td class="dim ct-hint">' + (t == null ? '只按应收单上的到期日排' : ('到期日 = 对账期末 + ' + t + ' 天')) + '</td></tr>';
+    }).join('');
+    var body = (names.length ? ('<div class="preview-table"><table class="rpt"><thead><tr><th>客户</th><th>账期（天）</th><th>怎么用</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+        '<div class="adv-note">现在没有未收的应收单，也没设过客户账期。等有应收了再回来设。</div>') +
+      '<div class="rpt-note-s">账期只用来<b>算到期日</b>：导入月度对账单时，应收的到期日 = 对账期末日 + 账期天数（对账单里填了「账期天数」就以它为准，并记到这里）。留空 = 不设账期，这笔按开单日算账龄，逾期天数是估的。</div>';
+    var mk = modal({
+      eyebrow: '应收', title: '客户账期',
+      sub: '给客户设账期，逾期天数才算得准',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn primary" id="ctSave">保存账期</button>'
+    });
+    Array.prototype.forEach.call(mk.querySelectorAll('.ct-term'), function (inp) {
+      inp.addEventListener('input', function () {
+        var td = inp.parentNode ? inp.parentNode.nextElementSibling : null;
+        if (!td) return;
+        var v = String(inp.value || '').trim();
+        td.textContent = v === '' ? '只按应收单上的到期日排' : ('到期日 = 对账期末 + ' + v + ' 天');
+      });
+    });
+    var saveBtn = mk.querySelector('#ctSave');
+    if (saveBtn) saveBtn.addEventListener('click', function () {
+      var n = 0, bad = 0;
+      Array.prototype.forEach.call(mk.querySelectorAll('.ct-term'), function (inp) {
+        var p = inp.getAttribute('data-party');
+        var raw = String(inp.value || '').trim();
+        var nv = raw === '' ? null : +raw;
+        if (raw !== '' && (isNaN(nv) || nv < 0 || nv > 365)) { bad++; return; }
+        var old = terms[p] == null ? null : terms[p];
+        if (nv !== old && FB.setCustTerm(p, nv)) n++;
+      });
+      if (bad) toast(bad + ' 个账期填得不对（0–365 天的整数），这几个没保存', 'err');
+      else toast(n ? ('已保存 ' + n + ' 个客户账期') : '账期没有变化', n ? 'ok' : '');
+      closeModal(mk);
+      setTimeout(function () { render(); }, 60);
+    });
+  }
+
+  /* ---------------- v68：未付费用转应付 ---------------- */
+  function openExpToPay() {
+    var m = ST.month, pv;
+    try { pv = FB.expenseToPayable(m, { dry: true }); } catch (e) { toast('取数失败：' + e.message, 'err'); return; }
+    var body = '';
+    if (!pv.count) {
+      body = '<div class="adv-note">本月没有「记了费用、钱还没付」的单子。<br>' +
+        '费用单里填了「实际付款」的，说明钱已经付了；没填或填得比金额少的，才会出现在这里。</div>';
+    } else {
+      body = '<div class="rpt-note-s">下面这些费用已经记进本月损益，但钱还没付（或只付了一部分）。' +
+        '生成应付单以后，「该付名单」能看到它们，资产负债表和间接法现金流量表也才对得上。</div>' +
+        '<div class="preview-table"><table class="rpt"><thead><tr><th>日期</th><th>费用</th><th>对方</th><th class="num">未付金额</th></tr></thead><tbody>' +
+        pv.list.map(function (x) {
+          return '<tr><td>' + esc(x.date) + '</td><td>' + esc(x.title || '') + '</td><td>' + esc(x.party || '—') + '</td><td class="num">' + moneyFmt(x.amount) + '</td></tr>';
+        }).join('') +
+        '</tbody><tfoot><tr><td colspan="3">合计 ' + pv.count + ' 笔</td><td class="num">' + moneyFmt(pv.amount) + '</td></tr></tfoot></table></div>';
+    }
+    var mk = modal({
+      eyebrow: '费用', title: '未付费用转应付',
+      sub: m + ' · 把「记了没付」的费用补成应付单',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        (pv.count ? '<button class="btn primary" id="eptGo">生成 ' + pv.count + ' 张应付（' + moneyFmt(pv.amount) + '）</button>' : '')
+    });
+    var goBtn = mk.querySelector('#eptGo');
+    if (goBtn) goBtn.addEventListener('click', function () {
+      var r;
+      try { r = FB.expenseToPayable(m); } catch (e) { toast('生成失败：' + e.message, 'err'); return; }
+      if (!r.count) { toast('没有可生成的费用', 'info'); }
+      else toast('已生成 ' + r.count + ' 张应付，共 ' + moneyFmt(r.amount), 'ok');
+      closeModal(mk);
+      setTimeout(function () { render(); }, 60);
+    });
+  }
+
+  /* ---------------- v68：附加税税单一键生成 ---------------- */
+  function openGenSurtax() {
+    var m = ST.month, vs;
+    try { vs = FB.vatSummary(m); } catch (e) { toast('取数失败：' + e.message, 'err'); return; }
+    if (!vs.hasInvoice) { toast('本月还没有发票记录，算不出附加税', 'info'); return; }
+    var body = '<div class="preview-table"><table class="rpt"><tbody>' +
+      '<tr><td>本月应交增值税</td><td class="num">' + moneyFmt(Math.max(0, vs.payable)) + '</td></tr>' +
+      '<tr><td>附加税费率</td><td class="num">' + Math.round(vs.surtaxRate * 100) + '%（城建税 7% + 教育费附加 3% + 地方教育附加 2%）</td></tr>' +
+      '<tr><td><b>应计提附加税费</b></td><td class="num"><b>' + moneyFmt(vs.surtax) + '</b></td></tr>' +
+      '</tbody></table></div>' +
+      '<div class="rpt-note-s">生成的是<b>一张待缴税单</b>（税务模块里），金额按应交增值税计提。' +
+      '实际申报时如果增值税变了，改了增值税那张税单，这里再生成一张补差就行 —— 重复生成不会自动去重，看清楚再点。</div>';
+    var mk = modal({
+      eyebrow: '税务', title: '生成附加税税单',
+      sub: m + ' · 按应交增值税计提',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        (vs.surtax > 0.005 ? '<button class="btn primary" id="gsGo">生成 ' + moneyFmt(vs.surtax) + ' 的附加税单</button>' : '')
+    });
+    var goBtn = mk.querySelector('#gsGo');
+    if (goBtn) goBtn.addEventListener('click', function () {
+      try {
+        FB.addRecord('tax', {
+          date: m + '-28', title: U.mLabel(m) + '附加税费',
+          dim: '附加税费', taxType: '附加税费',
+          amount: vs.surtax, taxAmt: vs.surtax, paid: 0,
+          status: '待缴纳', taxRate: vs.surtaxRate,
+          note: '按应交增值税 ' + vs.payable + ' × ' + Math.round(vs.surtaxRate * 100) + '% 计提'
+        });
+        toast('已生成附加税税单 ' + moneyFmt(vs.surtax), 'ok');
+      } catch (e) { toast('生成失败：' + e.message, 'err'); }
+      closeModal(mk);
+      setTimeout(function () { render(); }, 60);
+    });
+  }
+
   /* ---------------- v11：AR/AP 净头寸 ---------------- */
   function openNetPosition() {
     var np = FB.netPosition(null, ST.month, 12);
@@ -10517,7 +10650,10 @@
       '<div class="ag-sec"><div class="ag-title">账龄结构（按约定回款日算逾期，与 KPI / 对账表 / PPT 同一口径）</div>' +
       '<div class="ag-list">' + bars + '</div>' +
       '<div class="ag-foot">未结清合计 <b>' + moneyFmt(ab.total) + '</b> · 共 ' + ab.count + ' 笔' +
-      '<span class="ag-bad">已逾期 ' + moneyFmt(dd.past) + '，占 ' + U.pct(ab.total ? dd.past / ab.total : 0, 1) + '</span></div></div>' +
+      '<span class="ag-bad">已逾期 ' + moneyFmt(dd.past) + '，占 ' + U.pct(ab.total ? dd.past / ab.total : 0, 1) + '</span></div>' +
+      // v68：没填约定回款日的单，账龄只能按开单日估 —— 说清楚，别让老板拿估出来的数字去催
+      (ab.noDue ? '<div class="rpt-note-s">其中 ' + ab.noDue + ' 笔没填「约定回款日」，账龄是按开单日估的。到应收页点「客户账期」设好账期，导入对账单时会自动算出到期日。</div>' : '') +
+      '</div></div>' +
 
       '<div class="ag-sec"><div class="ag-title">到期分布（未来 30 / 60 / 90 天）</div>' +
       '<div class="ag-due"><div><span>已逾期</span><b class="bad">' + moneyFmt(dd.past) + '</b></div>' +
@@ -10719,6 +10855,9 @@
       case 'advance': openAdvance(); break;
       case 'prepaid': openPrepaid(); break;
       case 'claims': openClaims(ST.mod === 'payable' ? 'out' : (ST.mod === 'receivable' ? 'in' : '')); break;
+      case 'custterm': openCustTerms(); break;
+      case 'exppay': openExpToPay(); break;
+      case 'gensur': openGenSurtax(); break;
       case 'shareholder': openShareholder(); break;
       case 'selAllFiltered': selAllFiltered(); break;
       case 'dup': duplicateSaved(t.getAttribute('data-id')); break;

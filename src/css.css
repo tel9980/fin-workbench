@@ -2408,3 +2408,7 @@ html[data-theme="night"] .bk-remind{background:#2a2214;border-color:#4a3a1e;colo
 html[data-theme="night"] .vat-strip{background:#161f1b;border-color:#26332d}
 html[data-theme="night"] .vs-ok{background:#132a20;color:#8fd0ae}
 html[data-theme="night"] .vs-warn{background:#2a2214;color:#e0c48c}
+
+/* v68：表头里的小字口径说明（如「不含税」） */
+.th-sub{display:block;font-size:10px;font-style:normal;font-weight:400;color:var(--ink-4);letter-spacing:0}
+html[data-theme="night"] .th-sub{color:#7d8a84}

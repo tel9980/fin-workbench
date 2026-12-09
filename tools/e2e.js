@@ -3711,6 +3711,112 @@ function loadPlaywright() {
   ok('v67 改票不改收入', v67c.mid2 === v67c.before, JSON.stringify(v67c));
   ok('v67 删票不改收入', v67c.after === v67c.before, JSON.stringify(v67c));
 
+  console.log('\n— 19ae. v68 账期 / 未付费用 / 附加税');
+  await page.evaluate(() => {
+    FB.resetAll();
+    FB.initBook({ mode: 'blank', start: '2026-08', name: 'v68 e2e' });
+    FB.setMode('basic');
+    FB.setCustTerm('华东商贸', 45);
+    FB.importStatement([{ party: '华东商贸', open: 0, added: 200000, cleared: 0, close: 200000 }], { month: '2026-08', kind: 'receivable' });
+    FB.addRecord('expense', { date: '2026-08-10', title: '房租', dim: '房租', amount: 20000, actualOut: 0 });
+    FB.addRecord('invoice', { date: '2026-08-05', title: '销项', party: '华东商贸', amount: 100000, taxRate: '13%', ivDir: '销项', invoiceNo: 'FP-901' });
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('receivable');
+  });
+  await page.waitForTimeout(600);
+
+  const v68a = await page.evaluate(() => {
+    const ar = FB.openBook('receivable', '2026-08')[0];
+    const ab = FB.agingBuckets('receivable', '2026-08');
+    return { due: String(ar.dueDate || ''), first: ab.items[0].amount, overdue: ab.items.slice(1).reduce((a, x) => a + x.amount, 0),
+      noDue: ab.noDue, btn: !!document.querySelector('[data-act="custterm"]'),
+      claims: FB.claimSummary('2026-08').count };
+  });
+  ok('v68 应收带出到期日', v68a.due === '2026-10-15', v68a.due);
+  ok('v68 当月落在未到期', Math.abs(v68a.first - 200000) < 0.01, JSON.stringify(v68a));
+  ok('v68 当月没有逾期', Math.abs(v68a.overdue) < 0.01, String(v68a.overdue));
+  ok('v68 应收页有「客户账期」按钮', v68a.btn === true);
+  ok('v68 对账导入的实收不算未挂单', v68a.claims === 0, String(v68a.claims));
+
+  // 客户账期弹窗
+  await page.click('[data-act="custterm"]');
+  await page.waitForTimeout(600);
+  const v68b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
+    const inp = mk ? mk.querySelector('.ct-term') : null;
+    return { open: !!mk, txt: txt.slice(0, 300), val: inp ? inp.value : '' };
+  });
+  ok('v68 客户账期弹窗打开', v68b.open === true);
+  ok('v68 账期回显 45', v68b.val === '45', v68b.val);
+  ok('v68 弹窗说明到期日怎么算', /到期日/.test(v68b.txt), v68b.txt.slice(0, 200));
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(400);
+
+  // 未付费用转应付
+  await page.evaluate(() => { window.FBApp.go('expense'); });
+  await page.waitForTimeout(600);
+  ok('v68 费用页有「未付费用转应付」', await page.evaluate(() => !!document.querySelector('[data-act="exppay"]')));
+  await page.click('[data-act="exppay"]');
+  await page.waitForTimeout(600);
+  const v68c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
+    return { open: !!mk, txt: txt.slice(0, 300), go: !!document.querySelector('#eptGo') };
+  });
+  ok('v68 转应付弹窗打开', v68c.open === true);
+  ok('v68 弹窗列出房租', /房租/.test(v68c.txt), v68c.txt.slice(0, 200));
+  ok('v68 有生成按钮', v68c.go === true);
+  await page.click('#eptGo');
+  await page.waitForTimeout(700);
+  const v68d = await page.evaluate(() => ({
+    pays: FB.records('payable', '2026-08').length,
+    amt: FB.records('payable', '2026-08').reduce((a, r) => a + (+r.amount || 0), 0),
+    pnl: FB.closeCheck('2026-08').items.filter(i => i.key === 'pnl')[0].sev,
+    canClose: FB.closeCheck('2026-08').canClose
+  }));
+  ok('v68 生成 1 张应付', v68d.pays === 1, JSON.stringify(v68d));
+  ok('v68 应付金额 2 万', Math.abs(v68d.amt - 20000) < 0.01, String(v68d.amt));
+  ok('v68 损益联动变 ok', v68d.pnl === 'ok', v68d.pnl);
+  ok('v68 可以关账', v68d.canClose === true);
+
+  // 附加税
+  await page.evaluate(() => { window.FBApp.go('tax'); });
+  await page.waitForTimeout(600);
+  const v68e = await page.evaluate(() => {
+    const vs = FB.vatSummary('2026-08');
+    const txt = document.querySelector('#content') ? document.querySelector('#content').textContent.replace(/\s+/g, ' ') : '';
+    return { sur: vs.surtax, pay: vs.payable, btn: !!document.querySelector('[data-act="gensur"]'), txt: txt.slice(0, 600) };
+  });
+  ok('v68 附加税 = 应交 × 12%', Math.abs(v68e.sur - v68e.pay * 0.12) < 0.01, JSON.stringify(v68e));
+  ok('v68 税务页有「生成附加税税单」', v68e.btn === true);
+  ok('v68 税务页显示附加税费参考', /附加税费参考/.test(v68e.txt), v68e.txt.slice(0, 200));
+  await page.click('[data-act="gensur"]');
+  await page.waitForTimeout(600);
+  const v68f = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, go: !!document.querySelector('#gsGo'), txt: mk ? mk.textContent.replace(/\s+/g, ' ').slice(0, 300) : '' };
+  });
+  ok('v68 附加税弹窗打开', v68f.open === true);
+  ok('v68 弹窗写明计提比例', /12%|城建税/.test(v68f.txt), v68f.txt.slice(0, 200));
+  if (v68f.go) { await page.click('#gsGo'); await page.waitForTimeout(700); }
+  const v68g = await page.evaluate(() => {
+    const rows = FB.records('tax', '2026-08');
+    return { n: rows.length, amt: rows.length ? rows[0].amount : 0, type: rows.length ? rows[0].taxType : '' };
+  });
+  ok('v68 生成一张附加税单', v68g.n === 1, JSON.stringify(v68g));
+  ok('v68 税单类型是附加税费', v68g.type === '附加税费', v68g.type);
+
+  // 现金预测入口
+  const v68h = await page.evaluate(() => {
+    const keys = [];
+    FB.toolGroups('2026-08').forEach(g => g.items.forEach(it => keys.push(it.k)));
+    const navTxt = document.querySelector('#nav') ? document.querySelector('#nav').textContent : '';
+    return { keys: keys.join(','), has: keys.indexOf('cashfc') >= 0, nav: /现金预测/.test(navTxt) };
+  });
+  ok('v68 基本模式工具含现金预测', v68h.has === true, v68h.keys);
+  ok('v68 侧栏能看到现金预测', v68h.nav === true);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
