@@ -4331,16 +4331,19 @@
   }
   function packSampleStmt(kind) {
     var isPay = kind === 'payable';
+    // v72：列序对齐 STMT_HEAD（… 账期 / 税率 / 不开票 / 归属 / 业务日期 / 摘要 / 备注）
+    var bel = isPay ? '营业成本' : '产品销售';
+    var bel2 = isPay ? '销售费用' : '其他业务';
     return isPay
       ? [
-        ['华南包材', '', '68000', '30000', '', '30', '期初留空 = 自动取上月末账面'],
-        ['恒信物流', '', '25000', '25000', '', '15', ''],
-        ['城南五金', '', '', '', '', '45', '本月没往来就不填新增']
+        ['华南包材', '', '68000', '30000', '', '30', '', '', bel, '', '', '期初留空 = 自动取上月末账面'],
+        ['恒信物流', '', '25000', '25000', '', '15', '', '', bel2, '', '', ''],
+        ['城南五金', '', '', '', '', '45', '', '', '', '', '', '本月没往来就不填新增']
       ]
       : [
-        ['华东商贸', '', '125000', '80000', '', '30', '期初留空 = 自动取上月末账面'],
-        ['北方电子', '', '46000', '46000', '', '15', ''],
-        ['鼎盛机械', '', '', '', '', '45', '本月没往来就不填新增']
+        ['华东商贸', '', '125000', '80000', '', '30', '', '', bel, '', '', '期初留空 = 自动取上月末账面'],
+        ['北方电子', '', '46000', '46000', '', '15', '', '', bel2, '', '', ''],
+        ['鼎盛机械', '', '', '', '', '45', '', '', '', '', '', '本月没往来就不填新增']
       ];
   }
   function packTemplateSheets() {
@@ -5815,7 +5818,7 @@
       sumRows.push(['', '本月没有需要特别说明的问题。']);
     }
     sumRows.push([]);
-    sumRows.push(['说明：摘要里每个数都从既有口径算 —— 营业收入/净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 23 项。']);
+    sumRows.push(['说明：摘要里每个数都从既有口径算 —— 营业收入/净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 ' + reconTotal(p.to) + ' 项。']);
     // v44：钱在哪 —— 口袋 + 两个口径对照 + 差在哪（一起进月报包）
     var crr = FB.cashReality(p.to);
     var mny = [['钱在哪 · ' + crr.label, '单位：元'], [],
@@ -5981,7 +5984,7 @@
         one39.verdicts.forEach(function (v3) { h39 += '<li>' + esc(v3.text) + '</li>'; });
         h39 += '</ol>';
       }
-      h39 += '<div class="pa-one-note">摘要口径：营业收入 / 净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 23 项。</div></div>';
+      h39 += '<div class="pa-one-note">摘要口径：营业收入 / 净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 ' + reconTotal(p.to) + ' 项。</div></div>';
       blocks.push({ title: '经营摘要 · ' + p.label, html: h39, units: 22 });
     }
     // v44：钱在哪 —— 第二页（账面赚的 vs 卡里多的，以及钱在几个口袋里）
@@ -6120,6 +6123,16 @@
     printArea(html, '');
   }
 
+  // v72：勾稽项数在页脚写死过「23 项」，v71 加了第 24 项后就成了错话。
+  // 项数是固定清单，不随数据变，所以记一次就够。
+  var _reconTotalCache = {};
+  function reconTotal(month) {
+    var mk = month || ST.month;
+    if (_reconTotalCache[mk] == null) {
+      try { _reconTotalCache[mk] = FB.reconcile(mk).total; } catch (e) { _reconTotalCache[mk] = 24; }
+    }
+    return _reconTotalCache[mk];
+  }
   function openReports() {
     var tab = 'summary', range = 'month';
     // v66：成本差异 / 预算执行两个 tab 依赖成本、预算模块。基本模式里没有这两个模块，
@@ -6269,7 +6282,7 @@
             '<span class="op-dims">' + dimBtns + '</span></div></div>';
         }
         html += dimHtml;
-        html += '<div class="rpt-note">摘要里每个数都从既有口径算：营业收入 / 净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 23 项。' +
+        html += '<div class="rpt-note">摘要里每个数都从既有口径算：营业收入 / 净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 ' + reconTotal(sp.to) + ' 项。' +
           (sp.from !== sp.to ? '期间选的是「' + esc(sp.name) + '」，摘要固定按期间末月（' + esc(U.mLabel(sp.to)) + '）的单月口径。' : '') +
           '一页纸只是提请注意，具体到哪笔、哪个部门，点对应的表看。</div>';
         box.innerHTML = html;
@@ -9609,17 +9622,19 @@
 
   /* ---------------- v58：月度对账单导入 ---------------- */
   // v70：加「税率」「不开票」两列 —— 税率填了就按含税拆价税，不开票的不进「应开票未开」
-  var STMT_HEAD = ['客户/供应商', '期初余额', '本期新增', '本期已收(已付)', '期末余额', '账期天数', '税率', '不开票', '业务日期', '摘要', '备注'];
+  // v72：多一列「归属」—— 应付侧是费用归属（营业成本/销售费用/管理费用/…），应收侧是收入类别（主营/其他业务/营业外收入）
+  var STMT_HEAD = ['客户/供应商', '期初余额', '本期新增', '本期已收(已付)', '期末余额', '账期天数', '税率', '不开票', '归属', '业务日期', '摘要', '备注'];
   function stmtSample(kind) {
     var p = kind === 'payable' ? '华南包材' : '华东商贸';
     var p2 = kind === 'payable' ? '恒信物流' : '北方电子';
     var mm = ST.month || '2026-08';
+    var bel = kind === 'payable' ? '营业成本' : '产品销售';
     return [
-      ['', '', '', '', '', '', '', '', '', '', ''],
-      [p, '', '60000', '50000', '', '30', '13%', '', mm + '-05', '8/5 发货', '填了业务日期就按行出单，各算各的账期'],
-      [p, '', '65000', '30000+15000', '', '30', '13%', '', mm + '-20', '8/20 补货', '已收写 30000+15000 会拆成两笔，看得出哪天到账'],
-      [p2, '', '46000', '46000', '', '15', '6%', '不开票', '', '', '不开票也照样确认收入'],
-      ['鼎盛机械', '38000', '', '', '', '45', '', '', '', '', '不填日期 = 整月汇总一笔（老用法）']
+      ['', '', '', '', '', '', '', '', '', '', '', ''],
+      [p, '', '60000', '50000', '', '30', '13%', '', bel, mm + '-05', '8/5 发货', '填了业务日期就按行出单，各算各的账期'],
+      [p, '', '65000', '30000+15000', '', '30', '13%', '', bel, mm + '-20', '8/20 补货', '已收写 30000+15000 会拆成两笔，看得出哪天到账'],
+      [p2, '', '46000', '46000', '', '15', '6%', '不开票', kind === 'payable' ? '销售费用' : '其他业务', '', '', '不开票也照样确认收入'],
+      ['鼎盛机械', '38000', '', '', '', '45', '', '', '', '', '', '不填日期 = 整月汇总一笔（老用法）']
     ];
   }
   function openStmtImport(kind0, pre) {
@@ -9632,7 +9647,7 @@
       eyebrow: isPay ? '应付' : '应收',
       title: '月度对账单导入',
       sub: '一行一笔：期初 / 本期新增 / 本期已' + (isPay ? '付' : '收') + ' / 期末。同一家一个月可以写多行，填上「业务日期」就逐笔出单、各算各的账期；不填日期仍是一张月末汇总单。期初留空自动取上月末账面。',
-      size: 'wide',
+      size: 'xwide',
       body: '<div class="bc2">' +
         '<div class="bc2-tools">' +
         '<input type="month" id="stMonth" class="inp sm" value="' + esc(pre.month || ST.month) + '" style="width:150px">' +
@@ -9644,11 +9659,11 @@
         '</div>' +
         '<textarea id="stText" class="bc2-text" spellcheck="false" placeholder="' +
         '从 Excel 直接复制粘贴，第一行可以是表头，也可以直接贴数据：\n' +
-        '客户/供应商\t期初\t新增\t已收(已付)\t期末\t账期\t税率\t不开票\t业务日期\t摘要\n' +
-        '华东商贸\t\t60000\t50000\t\t30\t13%\t\t2026-08-05\t8/5 发货\n' +
-        '华东商贸\t\t65000\t30000+15000\t\t30\t13%\t\t2026-08-20\t8/20 补货\n' +
-        '城市服务\t\t45000\t\t\t30\t\t不开票\t\t\n' +
-        '（期初/期末留空最省事；已收写 30000+15000 会拆成两笔）"></textarea>' +
+        '客户/供应商\t期初\t新增\t已收(已付)\t期末\t账期\t税率\t不开票\t归属\t业务日期\t摘要\n' +
+        '华东商贸\t\t60000\t50000\t\t30\t13%\t\t产品销售\t2026-08-05\t8/5 发货\n' +
+        '华东商贸\t\t65000\t30000+15000\t\t30\t13%\t\t其他业务\t2026-08-20\t8/20 补货\n' +
+        '城市服务\t\t45000\t\t\t30\t\t不开票\t\t\t\n' +
+        '（期初/期末留空最省事；已收写 30000+15000 会拆成两笔；归属不填按默认）"></textarea>' +
         '<div class="bc2-opts">' +
         '<label class="chk"><input type="checkbox" id="stFund"' + (cash ? ' checked' : '') + '> 同时生成资金流水（' + (isPay ? '流出' : '流入') + '）</label>' +
         '<label class="chk"><input type="checkbox" id="stReport"' + (cash ? ' checked' : '') + '> ' +
@@ -9692,6 +9707,7 @@
           term: pick(cells, ['账期天数', '账期', 'term']),
           rate: pick(cells, ['税率', 'rate', 'taxRate']),
           noBill: pick(cells, ['不开票', '开票情况', 'noBill']),
+          belong: pick(cells, ['归属', '费用归属', '收入类别', '类别', 'belong']),
           date: pick(cells, ['业务日期', '日期', '发货日期', 'date']),
           note2: pick(cells, ['摘要', '事项', 'memo2']),
           note: pick(cells, ['备注', 'note'])
@@ -9729,13 +9745,17 @@
           '<td class="ta-r">' + moneyFmt(x.bookOpen) + (x.openFromBook ? '<i class="pst-note">已取用</i>' : '') + '</td>' +
           '<td class="ta-r">' + moneyFmt(x.stmtOpen) + '</td><td class="ta-r">' + moneyFmt(x.added) + '</td>' +
           '<td class="ta-r">' + moneyFmt(x.cleared) + (x.derivedCleared ? '<i class="pst-note">按期末反推</i>' : '') + '</td><td class="ta-r">' + moneyFmt(x.close) + '</td>' +
-          '<td class="ta-r">' + (x.taxRate || '—') + '</td>' +
-          '<td class="ta-r">' + (x.noBill ? '不开票' : '') + (x.tax > 0.005 ? '<i class="pst-note">税 ' + moneyFmt(x.tax) + '</i>' : '') + '</td>' +
+          '<td class="ta-r">' + (x.taxRate || '—') +
+          (x.tax > 0.005 ? '<i class="pst-note">税 ' + moneyFmt(x.tax) + '</i>' : '') +
+          (x.noBill ? '<i class="pst-note">不开票</i>' : '') + '</td>' +
+          '<td>' + esc(x.belong || '—') + (x.belongIn ? '' : '<i class="pst-note">默认</i>') + '</td>' +
           '<td>' + tagOf(x) + '</td></tr>';
       }).join('');
+      // v72：列太多（11 列）会顶出弹窗，把「税率」并进税额那一列，
+      // 只留 10 列；归属列必须看得见，不然用户填了也不知道有没有生效。
       var head = '<tr><th>#</th><th>' + who + '</th><th class="ta-r">账面期初</th><th class="ta-r">对账单期初</th>' +
         '<th class="ta-r">新增</th><th class="ta-r">已' + (isPay ? '付' : '收') + '</th><th class="ta-r">期末</th>' +
-        '<th class="ta-r">税率</th><th class="ta-r">不开票 / 税额</th><th>状态</th></tr>';
+        '<th class="ta-r">税率 / 税额</th><th>' + (isPay ? '费用归属' : '收入类别') + '</th><th>状态</th></tr>';
       var warn = [];
       if (r.dup) warn.push(r.dup + ' 家本月已按同额导过（跳过）');
       if (r.conflicts.length) warn.push(r.conflicts.length + ' 家期初和账面不符（拦下不导，勾「接受期初差异」才调整）');
@@ -9828,7 +9848,7 @@
       mask.querySelector('#stText').value = [STMT_HEAD.join('\t')].concat(pre.rows.map(function (r) {
         return [r.party || '', r.open == null ? '' : r.open, r.added == null ? '' : r.added,
           r.cleared == null ? '' : r.cleared, r.close == null ? '' : r.close,
-          r.term == null ? '' : r.term, r.rate || '', r.noBill || '',
+          r.term == null ? '' : r.term, r.rate || '', r.noBill || '', r.belong || '',
           r.date || '', r.note || '', ''].join('\t');
       })).join('\n');
       toast('已取回 ' + pre.rows.length + ' 行，改完直接重导；同额行会被当成重复跳过');

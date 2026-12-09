@@ -4295,6 +4295,80 @@ function loadPlaywright() {
   await page.evaluate(() => window.FBApp.closeAllModals());
   await page.waitForTimeout(300);
 
+  console.log('\n— 19af. v72 其他收支与费用归属');
+
+  // 费用表单里能看见「费用归属」，并且能选到营业成本
+  await page.evaluate(() => { window.FBApp.go('expense'); });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="add"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  const v72a = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
+    const sel = mk ? [...mk.querySelectorAll('select')].filter(s => [...s.options].some(o => /营业成本/.test(o.value) || /营业成本/.test(o.textContent)))[0] : null;
+    return { open: !!mk, has: /费用归属/.test(txt), sel: !!sel };
+  });
+  ok('v72 费用表单有「费用归属」', v72a.open === true && v72a.has === true, JSON.stringify(v72a));
+  ok('v72 费用归属能选营业成本', v72a.sel === true, JSON.stringify(v72a));
+  await page.evaluate(() => window.FBApp.closeAllModals());
+  await page.waitForTimeout(300);
+
+  // 营业外支出 / 财务费用 / 营业外收入各归各位；收入 KPI 与利润表同口径
+  const v72b = await page.evaluate(() => {
+    FB.addRecord('expense', { date: '2026-08-21', title: 'v72 罚款', amount: 500, dim: '罚款', budgetItem: '营业外支出', status: '已通过' });
+    FB.addRecord('expense', { date: '2026-08-21', title: 'v72 手续费', amount: 300, dim: '手续费', budgetItem: '财务费用', status: '已通过' });
+    FB.addRecord('income', { date: '2026-08-21', title: 'v72 补助', amount: 5000, dim: '营业外收入', status: '已完成' });
+    FB.addRecord('income', { date: '2026-08-21', title: 'v72 卖废料', amount: 2000, dim: '其他业务', status: '已完成' });
+    const st = FB.incomeStatement('2026-08');
+    const k = FB.kpi('income', '2026-08');
+    const rc = k.filter(x => /本月确认收入/.test(x.label))[0];
+    const num = rc ? parseFloat(String(rc.value).replace(/[^\d.-]/g, '')) : NaN;
+    return {
+      nonOpOut: st.nonOpOut, fin: st.fin, rev: st.rev, otherBiz: st.otherBiz, nonOpIn: st.nonOpIn,
+      hasOther: st.rows.some(r => /其中：其他业务收入/.test(r.label)), kpiRevNum: num,
+      sub: rc ? (rc.subs || []).map(x => x.text).join(' ; ') : ''
+    };
+  });
+  ok('v72 营业外支出进利润表', Math.abs(v72b.nonOpOut - 500) < 0.01, String(v72b.nonOpOut));
+  ok('v72 手续费进财务费用', Math.abs(v72b.fin - 300) < 0.01, String(v72b.fin));
+  ok('v72 营业外收入不算营业收入', Math.abs(v72b.nonOpIn - 5000) < 0.01, String(v72b.nonOpIn));
+  // KPI 里的金额是 money() 取整过的，容差留 1 元
+  ok('v72 收入 KPI 与利润表同口径', Math.abs(v72b.kpiRevNum - v72b.rev) <= 1, v72b.kpiRevNum + ' vs ' + v72b.rev);
+  ok('v72 KPI 提示营业外另有', /营业外收入/.test(v72b.sub), v72b.sub);
+  ok('v72 利润表有「其中：其他业务收入」', v72b.hasOther === true && Math.abs(v72b.otherBiz - 2000) < 0.01, JSON.stringify({ has: v72b.hasOther, v: v72b.otherBiz }));
+
+  // 对账单多一列「归属」，填销售费用就进销售费用
+  await page.evaluate(() => { window.FBApp.go('payable'); });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="stmtIn"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  const v72c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return { open: false };
+    const ta = mk.querySelector('#stText');
+    ta.value = '供应商\t期初\t新增\t已收\t期末\t账期\t税率\t不开票\t归属\t业务日期\t摘要\n' +
+      'v72探针供应商\t\t11300\t\t\t30\t13%\t\t销售费用\t\t\n' +
+      'v72探针供应商B\t\t11300\t\t\t30\t13%\t\t\t\t\n';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    const pv = mk.querySelector('#stPreview');
+    return {
+      open: true,
+      head: pv ? [...pv.querySelectorAll('th')].map(t => t.textContent.trim()).join('|') : '',
+      txt: pv ? pv.textContent.replace(/\s+/g, ' ') : ''
+    };
+  });
+  ok('v72 对账单预览有「费用归属」列', /费用归属/.test(v72c.head), v72c.head);
+  ok('v72 归属按填的走', /销售费用/.test(v72c.txt), v72c.txt.slice(0, 160));
+  ok('v72 归属不填标默认', /默认/.test(v72c.txt), v72c.txt.slice(0, 160));
+  await page.evaluate(() => window.FBApp.closeAllModals());
+  await page.waitForTimeout(300);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

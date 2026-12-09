@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 71;  // v71：增值税入账 / 待认证提醒 / 对账明细 / 台账 / 红冲 / 在途 / 票账差异
+  var VERSION = 72;  // v72：其他收支与费用归属（营业收入口径 / 费用归属可见 / 对账单归属列）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -234,7 +234,11 @@ window.FB = (function () {
         // v41：部门费用要能归到部门，这个字段以前没有 —— 费用报销的「部门」只能靠 seed 硬塞，
         // 手录的费用永远落在「未指定部门」，责任预算里的「部门费用」那一列就永远是 0。
         { k: 'owner', label: '责任部门', type: 'text', show: 0, req: 0 },
-        { k: 'budgetItem', label: '预算科目', type: 'select', show: 0, req: 0, options: ['销售费用', '管理费用', '研发费用', '财务费用', '营业外支出'] },
+        // v72：这个字段一直是 show:0 —— 利润表按它分营业成本/销售/管理/研发/财务/营业外，
+        // 但用户在表单里根本填不到，于是所有费用（含对账单导入的采购货款）全落进管理费用，
+        // 毛利永远是 0。改成可见，并补齐「营业成本 / 其他业务支出」两个口径。
+        { k: 'budgetItem', label: '费用归属', type: 'select', show: 1, req: 0,
+          options: ['营业成本', '销售费用', '管理费用', '研发费用', '财务费用', '营业外支出', '其他业务支出'] },
         { k: 'invoiceNo', label: '发票张数', type: 'number', show: 0, req: 0 },
         // v43-3：借支 / 报销冲抵。借支笔 amount=0、advance=借出的钱（只动现金不进退费）；
         // 报销笔 amount=实际费用、offset=冲抵借支（这部分不再产生现金流出）。
@@ -401,7 +405,9 @@ window.FB = (function () {
     receivable: ['产品销售', '加工服务', '项目服务', '设备销售'],
     collect: ['产品销售', '加工服务', '项目服务', '设备销售'],
     payable: ['采购货款', '服务费', '工程款', '其他应付'],
-    expense: ['差旅费', '办公费', '业务招待费', '交通通讯费'],
+    // v72：原来只有四个明细科目，罚款、捐赠、银行手续费、卖废料的成本都无处可归，
+    // 只能塞进「办公费」，利润表的功能分类永远只有管理费用一栏有数。
+    expense: ['差旅费', '办公费', '业务招待费', '交通通讯费', '其他', '手续费', '利息', '罚款', '捐赠'],
     fund: ['流入', '流出'],
     forecast: ['销售回款', '采购付款', '薪酬税费', '其他'],
     budget: ['销售预算', '管理预算', '研发预算', '资本预算', '标准成本'],
@@ -627,7 +633,10 @@ window.FB = (function () {
   // 演示账套生成器专用的维度池：DIMS 里新加的「投资收益 / 营业外收入」只给用户录单时用，
   // 不参与随机生成，否则整个演示账套的金额会跟着变（截图、文档数字全部失效）。
   var GEN_DIMS = {
-    income: ['产品销售', '加工服务', '项目服务', '其他业务']
+    income: ['产品销售', '加工服务', '项目服务', '其他业务'],
+    // v72：费用维度池扩容后，演示账套仍只用原来这四个 —— 否则随机分布一变，
+    // 演示金额、截图、文档里的数字全部漂移。
+    expense: ['差旅费', '办公费', '业务招待费', '交通通讯费']
   };
 
   function makeRecord(mk, month, amount, seq) {
@@ -1996,6 +2005,31 @@ window.FB = (function () {
       // 物料表加税率（开票明细选物料自动带税率）。都是加字段，不动任何金额。
       d.version = 71;
     }
+    if (from < 72) {
+      // v71→v72：费用归属（budgetItem）从隐藏改成可见，并补齐口径；费用明细维度扩容。
+      // 只改字段定义，不动任何金额与历史单据的分类结果。
+      d.version = 72;
+    }
+    // v72 幂等补字段：费用「费用归属」提成可见 + 维度池扩容（理由同 v70 那段，版本号可能已提前打上）
+    (function () {
+      d.fields = d.fields || {};
+      var ef = d.fields.expense = d.fields.expense || [];
+      var bi = null;
+      ef.forEach(function (f) { if (f.k === 'budgetItem') bi = f; });
+      var OPTS = ['营业成本', '销售费用', '管理费用', '研发费用', '财务费用', '营业外支出', '其他业务支出'];
+      if (bi) {
+        bi.label = '费用归属';
+        bi.show = 1;
+        bi.options = OPTS;
+      } else {
+        ef.push({ k: 'budgetItem', label: '费用归属', type: 'select', show: 1, req: 0, options: OPTS });
+      }
+      if (d.dims && Array.isArray(d.dims.expense)) {
+        ['其他', '手续费', '利息', '罚款', '捐赠'].forEach(function (x) {
+          if (d.dims.expense.indexOf(x) < 0) d.dims.expense.push(x);
+        });
+      }
+    })();
     // v71 幂等补字段：应收「在途金额」+ 物料税率（放在版本判断之外，理由同下面 v70 那段）
     (function () {
       d.fields = d.fields || {};
@@ -2405,18 +2439,38 @@ window.FB = (function () {
       }
 
       case 'income': {
+        // v72：全部改成「营业收入」口径（剔除投资收益与营业外收入）。
+        // 以前这里读 total('income')，一笔政府补助就能把「收入目标达成」顶到超额，
+        // 而同一页的利润表营业收入是剔过的 —— 两个口径，必须统一。
+        var revM = bizRev(month);
+        var revPrev = bizRev(prevMonth(month)), revYoy = bizRev(sameMonthLastYear(month));
+        var cRevM = change(revM, revPrev), cRevY = change(revM, revYoy);
+        var o1i = kv('本月确认收入', money(revM), '收', 'green');
+        o1i.subs = [subLine('环比', cRevM.pct, cRevM.dir), subLine('同比', cRevY.pct, cRevY.dir)];
         // v69：说清这个收入是「对账单确认的」还是「手工补录的」——基本模式两条路都能进
-        var o1i = withMom('income', '本月确认收入', '收', 'green');
-        var spI = srcSplit('income', month);
+        var spI = { stmt: 0, manual: 0 };
+        monthly('income', month).forEach(function (r) {
+          if (!live(r) || r.status === '已作废') return;
+          var d = String(r.dim || '');
+          if (d === '投资收益' || d === '营业外收入') return;
+          var a = Math.abs(+r.amount || 0);
+          if (r.src === 'statement' || r.src === 'stmtOpen') spI.stmt = r2(spI.stmt + a);
+          else spI.manual = r2(spI.manual + a);
+        });
         if (spI.stmt > 0.005 || spI.manual > 0.005) {
           o1i.subs.push({ text: '对账单确认 ' + money(spI.stmt) + ' · 手工录入 ' + money(spI.manual), tone: 'flat' });
+        }
+        var spN = incomeSplit(month);
+        var nonOpAll = r2(spN.invest + spN.nonOp);
+        if (nonOpAll > 0.005) {
+          o1i.subs.push({ text: '另有投资收益及营业外收入 ' + money(nonOpAll) + '，不计入营业收入', tone: 'flat' });
         }
         out.push(o1i);
         var rows = monthly(k, month);
         var collected = incomeCollected(month);
         var cb = collectedBasis(month);
         var o2 = kv('回款到账', money(collected), '支', 'blue');
-        o2.subs = [{ text: '回款率 ' + (total(k, month) ? pct(collected / total(k, month)) : '—'), tone: 'flat' },
+        o2.subs = [{ text: '回款率 ' + (revM ? pct(collected / revM) : '—'), tone: 'flat' },
           { text: '环比 ' + signed(change(collected, incomeCollected(prevMonth(month))).pct * 100, 1) + '%', tone: 'flat' }];
         var actIn = sum(rows, function (r) { return +r.actualIn || 0; });
         var actCnt = rows.filter(function (r) { return (+r.actualIn || 0) > 0.005; }).length;
@@ -2435,8 +2489,8 @@ window.FB = (function () {
         // v66：没有设目标就不显示达成率（原来 target=0 时 rate 记 0，界面写「0.0%」，看着像有目标却没完成）
         var targetRaw = (db.targets.income[mYear(month)] || 0) / 12;
         if (targetRaw > 0.005) {
-          var o4 = kv('收入目标达成', pct(total(k, month) / targetRaw), '资', 'purple');
-          o4.subs = [{ text: (total(k, month) >= targetRaw ? '超目标 ' : '距目标 ') + money(Math.abs(total(k, month) - targetRaw)), tone: total(k, month) >= targetRaw ? 'up' : 'down' }];
+          var o4 = kv('收入目标达成', pct(revM / targetRaw), '资', 'purple');
+          o4.subs = [{ text: (revM >= targetRaw ? '超目标 ' : '距目标 ') + money(Math.abs(revM - targetRaw)), tone: revM >= targetRaw ? 'up' : 'down' }];
           out.push(o4);
         } else {
           var o4b = kv('收入目标达成', '未设目标', '资', 'flat');
@@ -4845,7 +4899,7 @@ window.FB = (function () {
     return { admin: r2(admin), cost: r2(cost), sell: r2(sell), rd: r2(rd) };
   }
   function expenseBreak(month) {
-    var sell = 0, admin = 0, rd = 0, fin = 0, nonOpOut = 0;
+    var sell = 0, admin = 0, rd = 0, fin = 0, nonOpOut = 0, costIn = 0;
     // v43：不再只看「日期落在本月的单」，而是问每条费用单「本月该进多少」——
     // 常年房租/保险按月摊、押金不进损益，都靠 amortShareOf 一个口子算。
     // 一次性费用的 amortShareOf 就等于「日期在本月才算金额」，所以老数据结果一位不变。
@@ -4856,11 +4910,14 @@ window.FB = (function () {
       var b = String(r.budgetItem || '');
       if (b.indexOf('财务') >= 0) fin += a;
       else if (b.indexOf('营业外') >= 0) nonOpOut += a;
+      // v72：采购货款、卖废料的成本要进营业成本，不能挂在管理费用里 ——
+      // 挂错一行，毛利就从正数变 0，利润表最上面两行全失真。
+      else if (b.indexOf('营业成本') >= 0 || b.indexOf('其他业务支出') >= 0) costIn += a;
       else if (b.indexOf('销售') >= 0) sell += a;
       else if (b.indexOf('研发') >= 0) rd += a;
       else admin += a;
     });
-    return { sell: r2(sell), admin: r2(admin), rd: r2(rd), fin: r2(fin), nonOpOut: r2(nonOpOut) };
+    return { sell: r2(sell), admin: r2(admin), rd: r2(rd), fin: r2(fin), nonOpOut: r2(nonOpOut), costIn: r2(costIn) };
   }
   // 本月实际进损益的费用合计（摊销口径），给 KPI 与图表用
   function expenseMonthTotal(month) {
@@ -4873,16 +4930,26 @@ window.FB = (function () {
   }
 
   // 收入里不属于「营业收入」的部分：投资收益（营业利润之上）、营业外收入（营业利润之下）
+  // v72：另外把「其他业务收入」单独拎出来 —— 它是营业收入的一部分（准则第八十一条），
+  // 但基本模式里常用来记卖废料、零星出租这类钱，利润表要在营业收入下面给一行交代。
   function incomeSplit(month) {
-    var invest = 0, nonOp = 0;
+    var invest = 0, nonOp = 0, otherBiz = 0;
     monthly('income', month).forEach(function (r) {
       if (r.status === '已作废') return;
       var d = String(r.dim || '');
       var a = +r.amount || 0;
       if (d === '投资收益') invest += a;
       else if (d === '营业外收入') nonOp += a;
+      else if (d === '其他业务') otherBiz += a;
     });
-    return { invest: r2(invest), nonOp: r2(nonOp) };
+    return { invest: r2(invest), nonOp: r2(nonOp), otherBiz: r2(otherBiz) };
+  }
+  // v72：营业收入 = 收入合计 − 投资收益 − 营业外收入。
+  // KPI 以前直接用 total('income')，于是一笔政府补助就把「收入目标达成」顶到超额，
+  // 而利润表那边的营业收入是剔过的 —— 同一页两个口径，必须统一到这里。
+  function bizRev(month) {
+    var sp = incomeSplit(month);
+    return r2(total('income', month) - sp.invest - sp.nonOp);
   }
 
   /* ---------- v29：标准成本与实际对比（材料 / 人工 / 制造费用 三段差异） ----------
@@ -5376,8 +5443,10 @@ window.FB = (function () {
     eb.rd = r2(eb.rd + dbk.rd);
     var taxSurcharge = tx.sur;          // 只含附加税费 / 印花税等，不含增值税与所得税
     var incomeTax = tx.cit;             // 直接取税务模块「企业所得税计提」，不再按 25% 估算
+    // v72：费用单里标了「费用归属 = 营业成本 / 其他业务支出」的，并进营业成本
+    var costAll = r2(cost + eb.costIn);
     var periodExpense = r2(eb.sell + eb.admin + eb.rd + eb.fin);   // 期间费用合计（含财务费用）
-    var grossProfit = r2(rev - cost);
+    var grossProfit = r2(rev - costAll);
     // 营业利润 = 毛利 − 期间费用 − 职工薪酬 − 税金及附加 + 投资收益
     var opProfit = r2(grossProfit - periodExpense - payroll - taxSurcharge + inc.invest);
     // 利润总额 = 营业利润 + 营业外收入 − 营业外支出
@@ -5393,7 +5462,8 @@ window.FB = (function () {
     var netProfit = r2(profitTotal - incomeTax);
     var rate = (db.reports && db.reports.taxRate) || 0.25;
     return {
-      rev: rev, cost: r2(cost), expense: periodExpense, payroll: r2(payroll),
+      rev: rev, cost: costAll, expense: periodExpense, payroll: r2(payroll),
+      otherBiz: inc.otherBiz,
       taxSurcharge: r2(taxSurcharge), rate: rate,
       sell: eb.sell, admin: eb.admin, rd: eb.rd, fin: eb.fin,
       investIncome: inc.invest, nonOpIn: nonOpIn, nonOpOut: nonOpOut,
@@ -5413,8 +5483,15 @@ window.FB = (function () {
      「营业毛利」与「职工薪酬」保留为辅助行（aux），不参与准则行次编号：
      本项目职工薪酬单独成模块、没有分摊进成本费用，单列是为了不让人误以为重复计算。 */
   function statementRows(f) {
-    return [
-      { label: '一、营业收入', value: f.rev, level: 0, strong: true },
+    var rows = [
+      { label: '一、营业收入', value: f.rev, level: 0, strong: true }
+    ];
+    // v72：其他业务收入是营业收入的一部分，但用户常用来记卖废料、零星出租，
+    // 不单列一行就看不出「这个月收入里有 30 万不是主营」。有数才显示，没数不占行。
+    if ((+f.otherBiz || 0) > 0.005) {
+      rows.push({ label: '其中：其他业务收入', value: f.otherBiz, level: 1, aux: true });
+    }
+    rows.push(
       { label: '减：营业成本', value: f.cost, level: 1 },
       { label: '营业毛利（辅助）', value: f.grossProfit, level: 0, aux: true },
       { label: '减：税金及附加', value: f.taxSurcharge, level: 1 },
@@ -5430,7 +5507,8 @@ window.FB = (function () {
       { label: '三、利润总额', value: f.profitTotal, level: 0, strong: true },
       { label: '减：所得税费用', value: f.incomeTax, level: 1 },
       { label: '四、净利润', value: f.netProfit, level: 0, strong: true, total: true }
-    ];
+    );
+    return rows;
   }
 
   /* ---------------- v64：股东版月报一页纸 ----------------
@@ -10407,6 +10485,9 @@ window.FB = (function () {
         if (l2.raw.close != null && l2.raw.close !== '') m2.close = l2.raw.close;
         if (m2.term == null && l2.raw.term != null && l2.raw.term !== '') m2.term = l2.raw.term;
         if (m2.rate == null && (l2.raw.rate != null || l2.raw.taxRate != null)) m2.rate = l2.raw.rate != null ? l2.raw.rate : l2.raw.taxRate;
+        // v72：合并行时要把「归属」带上 —— 不带上，同家多行合并后归属就被丢了，
+        // 后面读 raw.belong 永远是空，只能回落默认值。
+        if (!m2.belong && l2.raw.belong != null && l2.raw.belong !== '') m2.belong = l2.raw.belong;
         if (/^(1|是|不开票|y|yes|true)$/i.test(String(l2.raw.noBill != null ? l2.raw.noBill : (l2.raw.nobill != null ? l2.raw.nobill : '')).trim())) m2.noBill = true;
       });
       if (hasA) m2.added = round2(sumA);
@@ -10448,6 +10529,23 @@ window.FB = (function () {
       var rateUse = _pr.kind === 'none' ? (partyTaxRateExplicit(party) || 0) : _pr.rate;
       var noBillIn = String(raw.noBill != null ? raw.noBill : (raw.nobill != null ? raw.nobill : '')).trim();
       var noBillFlag = /^(1|是|不开票|y|yes|true)$/i.test(noBillIn);
+      /* v72：对账单新增一列「归属」。
+         应付侧填的是「费用归属」—— 采购货款进营业成本，运费进销售费用，罚款进营业外支出；
+         应收侧填的是「收入类别」—— 主营、其他业务、营业外收入。
+         不填：应付默认营业成本（采购对账单本来就是进货，挂管理费用会让毛利永远是 0），
+         应收沿用原来的第一个收入类别。 */
+      var belongIn = String(raw.belong != null ? raw.belong : (raw.belonging != null ? raw.belonging : '')).trim();
+      var COST_ITEMS = ['营业成本', '销售费用', '管理费用', '研发费用', '财务费用', '营业外支出', '其他业务支出'];
+      var incCats = (db.dims || {}).income || ['产品销售'];
+      var belong = '';
+      if (belongIn) {
+        var pool = isPay ? COST_ITEMS : incCats;
+        for (var bi = 0; bi < pool.length; bi++) {
+          if (pool[bi] === belongIn || pool[bi].indexOf(belongIn) >= 0 || belongIn.indexOf(pool[bi]) >= 0) { belong = pool[bi]; break; }
+        }
+      }
+      var expBelong = isPay ? (belong || '营业成本') : '';
+      var incBelong = isPay ? '' : (belong || incDim);
       if (openIn != null && isNaN(openIn)) { res.errors.push({ line: line, msg: party + '：期初余额不是数字' }); return; }
       if (addedIn != null && isNaN(addedIn)) { res.errors.push({ line: line, msg: party + '：本期新增不是数字' }); return; }
       if (clearedIn != null && isNaN(clearedIn)) { res.errors.push({ line: line, msg: party + '：本期已' + (isPay ? '付' : '收') + '不是数字' }); return; }
@@ -10488,6 +10586,7 @@ window.FB = (function () {
         taxRate: rateUse ? (Math.round(rateUse * 10000) / 100) + '%' : '',
         net: splitGross(added, rateUse).net, tax: splitGross(added, rateUse).tax,
         noBill: noBillFlag,
+        belong: isPay ? expBelong : incBelong, belongIn: belongIn,
         lines: (raw.__lines || []).length, detail: !!raw.__detail,
         status: 'ok', msg: '', ids: []
       };
@@ -10540,7 +10639,8 @@ window.FB = (function () {
         if (!cash && reportOn) {
           var acc = addRecord(isPay ? 'expense' : 'income', {
             date: dateStr, title: mName + '对账单 · ' + (noteTxt || '新增'), party: party,
-            dim: isPay ? expDim : incDim, amount: sp.net, status: '已完成',
+            dim: isPay ? expDim : incBelong, amount: sp.net, status: '已完成',
+            budgetItem: isPay ? expBelong : undefined,
             grossAmount: amt, taxAmt: sp.tax,
             taxRate: rateUse ? (Math.round(rateUse * 10000) / 100) + '%' : '',
             noBill: noBillFlag ? '不开票' : '开票',
