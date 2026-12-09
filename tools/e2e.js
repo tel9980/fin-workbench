@@ -3690,9 +3690,9 @@ function loadPlaywright() {
       mask: document.querySelectorAll('.mask').length };
   });
   ok('v67 对照弹窗打开', v67b.open === true);
-  ok('v67 弹窗三个汇总数', /对账单确认收入/.test(v67b.txt) && /销项票面合计/.test(v67b.txt) && /应开票还没开/.test(v67b.txt), v67b.txt.slice(0, 120));
+  ok('v67 弹窗三个汇总数', /确认收入（不含税）/.test(v67b.txt) && /销项票面合计/.test(v67b.txt) && /应开票还没开/.test(v67b.txt), v67b.txt.slice(0, 120));
   ok('v67 弹窗写明两套台账', /互不回写|两套/.test(v67b.txt), v67b.txt.slice(0, 200));
-  ok('v67 表头 5 列（多一个不开票标记）且无进项列', v67b.ths.length === 6 && v67b.ths.indexOf('进项票面') < 0, JSON.stringify(v67b.ths));
+  ok('v67 表头 7 列（不开票标记 + v70 配票）且无进项列', v67b.ths.length === 7 && v67b.ths.indexOf('进项票面') < 0, JSON.stringify(v67b.ths));
   ok('v67 未开票客户在表里', /新锐科技/.test(v67b.txt), v67b.txt.slice(0, 200));
 
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
@@ -3913,7 +3913,9 @@ function loadPlaywright() {
     return { noBill: FB.isNoBill('新锐科技'), un: b.uninvoiced, nbAmt: b.noBillAmt };
   });
   ok('v69 勾上后记为不开票', v69f.noBill === true);
-  ok('v69 不开票后只剩红字冲回那 1 万应开票', v69f.un === 10000, String(v69f.un));
+  // v70：确认收入改为「全部收入单的净额」，上面手工补录的那 10 万也算进来，
+  // 于是华东的「应开票还没开」= 20 万收入 − 9 万已开 = 11 万（红字票 −1 万已冲减）
+  ok('v69 不开票后不算新锐那 6 万', v69f.un === 110000, String(v69f.un));
   ok('v69 单独汇总不开票金额', Math.abs(v69f.nbAmt - 60000) < 0.01, String(v69f.nbAmt));
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
   await page.waitForTimeout(400);
@@ -3951,7 +3953,7 @@ function loadPlaywright() {
     return { open: !!mk, txt: txt.slice(0, 300), ths: mk ? [...mk.querySelectorAll('th')].map(t => t.textContent.replace(/\s+/g, '')) : [] };
   });
   ok('v69 采购对照弹窗打开', v69i.open === true);
-  ok('v69 采购对照有对账单/进项票面/待认证', /对账单采购/.test(v69i.txt) && /进项票面/.test(v69i.txt) && /待认证/.test(v69i.txt), v69i.txt.slice(0, 160));
+  ok('v69 采购对照有采购/进项票面/待认证', /采购（不含税）/.test(v69i.txt) && /进项票面/.test(v69i.txt) && /待认证/.test(v69i.txt), v69i.txt.slice(0, 160));
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
   await page.waitForTimeout(400);
 
@@ -3976,6 +3978,145 @@ function loadPlaywright() {
   ok('v69 税务页有「生成所得税税单」', v69k.btn === true);
   ok('v69 税务页显示本季所得税参考', v69k.card === true);
   ok('v69 所得税按小微 5%', Math.abs(v69k.rate - 0.05) < 1e-9, String(v69k.rate));
+
+  // ---------------- v70：价税分离 / 税率自定义 / 不开票 / 对照口径 ----------------
+  console.log('\n— 19ae. v70 价税分离与税率自定义');
+  await page.evaluate(() => {
+    FB.resetAll(); FB.init();
+    FB.initBook({ name: 'v70', mode: 'blank', start: '2026-08' });
+    FB.setMode('basic');
+    FB.importStatement([
+      { party: '华东商贸', open: 0, added: 113000, cleared: 0, close: 113000, rate: '13%' },
+      { party: '新锐科技', open: 0, added: 53000, cleared: 0, close: 53000, rate: '6%' }
+    ], { month: '2026-08', kind: 'receivable' });
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('income');
+  });
+  await page.waitForTimeout(700);
+  const v70a = await page.evaluate(() => {
+    const inc = FB.records('income').filter(r => String(r.date).slice(0, 7) === '2026-08');
+    const ar = FB.records('receivable').filter(r => String(r.date).slice(0, 7) === '2026-08');
+    const bs = FB.balanceSheet('2026-08');
+    return {
+      inc: inc.map(r => r.amount), tax: inc.map(r => r.taxAmt), gross: inc.map(r => r.grossAmount),
+      ar: ar.map(r => r.amount),
+      liab: (bs.liabs.filter(x => x.label === '应交税费')[0] || {}).value,
+      equity: bs.totalEquity, balanced: bs.balanced,
+      total: FB.total('income', '2026-08')
+    };
+  });
+  ok('v70 含税 113,000 拆成净额 100,000', Math.abs(v70a.inc[0] - 100000) < 0.01, String(v70a.inc[0]));
+  ok('v70 拆出销项税 13,000', Math.abs(v70a.tax[0] - 13000) < 0.01, String(v70a.tax[0]));
+  ok('v70 记住含税总额', Math.abs(v70a.gross[0] - 113000) < 0.01, String(v70a.gross[0]));
+  ok('v70 6% 那张拆出 3,000', Math.abs(v70a.tax[1] - 3000) < 0.01, String(v70a.tax[1]));
+  ok('v70 应收仍按含税全额', Math.abs(v70a.ar[0] - 113000) < 0.01, String(v70a.ar[0]));
+  ok('v70 应交税费 = 两笔税额之和', Math.abs(v70a.liab - 16000) < 0.01, String(v70a.liab));
+  ok('v70 权益 = 净额收入合计', Math.abs(v70a.equity - 150000) < 0.01, String(v70a.equity));
+  ok('v70 资产负债表仍然平', v70a.balanced === true);
+  ok('v70 收入合计是不含税', Math.abs(v70a.total - 150000) < 0.01, String(v70a.total));
+
+  // 发票页：税率可输入 + 价税合计列 + 明细行
+  await page.evaluate(() => { window.FBApp.go('invoice'); });
+  await page.waitForTimeout(600);
+  const v70b = await page.evaluate(() => {
+    const ths = [...document.querySelectorAll('.table-scroll table.data th')].map(x => x.textContent.trim());
+    return { hasGross: ths.some(t => t.indexOf('价税合计') >= 0), ths: ths.slice(0, 14) };
+  });
+  ok('v70 发票表有「价税合计」列', v70b.hasGross === true, JSON.stringify(v70b.ths));
+
+  await page.evaluate(() => {
+    FB.addRecord('invoice', { date: '2026-08-20', title: '简易计税票', party: '华东商贸', amount: 100000, taxRate: '5%', ivDir: '销项', invoiceNo: 'FP-70' });
+    window.FBApp.go('invoice');
+  });
+  await page.waitForTimeout(600);
+  const v70c = await page.evaluate(() => {
+    const r = FB.records('invoice').filter(x => x.invoiceNo === 'FP-70')[0];
+    return { tax: r.taxAmt, gross: r.grossAmt };
+  });
+  ok('v70 5% 这种档位能录进去', Math.abs(v70c.tax - 5000) < 0.01, String(v70c.tax));
+  ok('v70 价税合计自动算', Math.abs(v70c.gross - 105000) < 0.01, String(v70c.gross));
+
+  // 发票表单：税率是文本输入（可选可写）、有明细块
+  await page.click('[data-act="add"]');
+  await page.waitForTimeout(600);
+  const v70d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const rate = mk.querySelector('#fld_taxRate');
+    return {
+      open: !!mk, tag: rate ? rate.tagName : '', type: rate ? rate.type : '',
+      list: rate ? rate.getAttribute('list') : '',
+      lines: !!mk.querySelector('#lnBox'), add: !!mk.querySelector('#lnAdd')
+    };
+  });
+  ok('v70 发票表单打开', v70d.open === true);
+  ok('v70 税率是文本输入（不是固定下拉）', v70d.tag === 'INPUT' && v70d.type === 'text', v70d.tag + '/' + v70d.type);
+  ok('v70 税率带常用档候选', !!v70d.list, String(v70d.list));
+  ok('v70 有「多税率明细」块', v70d.lines === true && v70d.add === true);
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(400);
+
+  // 对照弹窗：两边都是不含税 + 配票按钮
+  await page.click('[data-act="billcmp"]');
+  await page.waitForTimeout(700);
+  const v70e = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
+    return { txt: txt.slice(0, 260), pair: mk ? mk.querySelectorAll('[data-pair]').length : 0 };
+  });
+  ok('v70 对照写明「确认收入（不含税）」', /确认收入（不含税）/.test(v70e.txt), v70e.txt.slice(0, 100));
+  ok('v70 对照有「配票」按钮', v70e.pair >= 1, String(v70e.pair));
+  await page.click('[data-pair]');
+  await page.waitForTimeout(600);
+  const v70f = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, inv: !!mk.querySelector('#pairInv'), doc: !!mk.querySelector('#pairDoc'), ok: !!mk.querySelector('#pairOk') };
+  });
+  ok('v70 配票弹窗打开', v70f.open === true && v70f.inv && v70f.doc && v70f.ok);
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(400);
+
+  // 预算与目标：税率与口径
+  await page.evaluate(() => { window.FBApp.go('overview'); });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => { window.FBApp.go('invoice'); });
+  await page.waitForTimeout(300);
+  // 侧栏「账套与设置」默认折叠，按钮不可见；直接触发 click 走事件委托
+  await page.evaluate(() => {
+    var bt = document.querySelector('[data-act="budgetSet"]');
+    if (bt) bt.click();
+  });
+  await page.waitForTimeout(700);
+  const v70g = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return {
+      open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ') : '',
+      basis: !!mk.querySelector('#bs_basis'), rate: !!mk.querySelector('#bs_defrate'),
+      sur: !!mk.querySelector('#bs_surtax'), cit: !!mk.querySelector('#bs_cit')
+    };
+  });
+  ok('v70 预算与目标里有「税率与口径」', v70g.open === true && /税率与口径/.test(v70g.txt), v70g.txt.slice(0, 120));
+  ok('v70 有含税/不含税口径选择', v70g.basis === true);
+  ok('v70 有默认税率 / 附加税 / 所得税率', v70g.rate && v70g.sur && v70g.cit);
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    mk.querySelector('#bs_surtax').value = '6';
+    mk.querySelector('#bs_cit').value = '25';
+    mk.querySelector('#bsSave').click();
+  });
+  await page.waitForTimeout(700);
+  const v70h = await page.evaluate(() => FB.rateSettings());
+  ok('v70 附加税费率改成功', Math.abs(v70h.surtaxRate - 6) < 0.01, String(v70h.surtaxRate));
+  ok('v70 所得税率改成功', Math.abs(v70h.citRate - 25) < 0.01, String(v70h.citRate));
+
+  // 不开票两级：单据级
+  await page.evaluate(() => {
+    FB.addRecord('income', { date: '2026-08-25', title: '服务费（不开票）', party: '新锐科技', amount: 50000, noBill: '不开票' });
+  });
+  const v70i = await page.evaluate(() => {
+    const b = FB.billVsRevenue('2026-08');
+    return { nb: b.noBillAmt, un: b.uninvoiced };
+  });
+  ok('v70 单据级不开票单独汇总', Math.abs(v70i.nb - 50000) < 0.01, String(v70i.nb));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

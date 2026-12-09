@@ -820,7 +820,10 @@
       (k === 'invoice'
         ? '<span class="vs-note">金额按发票上的「金额」填（不含税），选税率后税额自动算；红字票填负数会直接冲减' +
           (redN ? '（本月 ' + redN + ' 张）' : '') + '；进项票记得标「已认证 / 待认证」，待认证的不抵</span>'
-        : '<span class="vs-note">附加税费按应交增值税 × ' + Math.round((v.surtaxRate || 0.12) * 100) + '% 计提，点「生成附加税税单」可一键落账</span>') +
+        : '<span class="vs-note">附加税费按应交增值税 × ' + Math.round((v.surtaxRate || 0.12) * 100) + '% 计提，点「生成附加税税单」可一键落账' +
+          ((v.exemptBase > 0.005 || v.zeroBase > 0.005)
+            ? '；免税 ' + moneyFmt(v.exemptBase) + ' / 零税率 ' + moneyFmt(v.zeroBase) + ' 不计销项（免税的进项不得抵扣）'
+            : '') + '</span>') +
       '</div>';
   }
 
@@ -3322,21 +3325,34 @@
             : '还有 ' + moneyFmt(-o.diff) + ' 收入没开票'));
       return '<tr' + (o.noBill ? ' class="nb-row"' : '') + '>' +
         '<td>' + esc(o.party) + '</td>' +
-        '<td class="num">' + moneyFmt(o.rev) + '</td>' +
+        '<td class="num">' + moneyFmt(o.revAll != null ? o.revAll : o.rev) + '</td>' +
         '<td class="num">' + moneyFmt(o.billOut) + '</td>' +
         '<td class="num ' + (Math.abs(o.diff) < 0.005 || o.noBill ? '' : 'neg') + '">' + (o.diff > 0 ? '+' : '') + moneyFmt(o.diff) + '</td>' +
         '<td class="cc-td-note">' + why + '</td>' +
         '<td><label class="nb-cell"><input type="checkbox" data-nobill="' + esc(o.party) + '"' + (o.noBill ? ' checked' : '') + '> 不开票</label></td>' +
+        '<td>' + (Math.abs(o.diff) > 0.005 ? '<button class="btn tiny ghost" data-pair="' + esc(o.party) + '">配票</button>' : '<span class="dim">已对平</span>') + '</td>' +
       '</tr>';
     }).join('');
+    // v70：确认收入一律取不含税净额；不开票的收入单列，不和「应开票未开」混在一起
+    var revAllIn = b.revAll + b.revNoBillAll;
+    var ytd = { rev: 0, out: 0, noBill: 0 };
+    try {
+      (FB.MONTHS || []).forEach(function (mm) {
+        if (mm.slice(0, 4) !== m.slice(0, 4) || mm > m) return;
+        var one = FB.billVsRevenue(mm);
+        ytd.rev += (one.revAll + one.revNoBillAll); ytd.out += one.outAll; ytd.noBill += one.revNoBillAll;
+      });
+    } catch (e) { }
     var body = '<div class="rpt-cash rpt-cash-3">' +
-      '<div class="rc-cell"><div class="rc-k">对账单确认收入</div><div class="rc-v">' + moneyFmt(b.revAll) + '</div><div class="rc-s">' + (b.hasStmt ? '按月对账单「本期新增」' : '本月还没导对账单') + '</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">确认收入（不含税）</div><div class="rc-v">' + moneyFmt(revAllIn) + '</div><div class="rc-s">' +
+        (b.hasStmt ? '按月对账单「本期新增」' : '本月还没导对账单') +
+        (b.revNoBillAll > 0.005 ? (' · 其中不开票 ' + moneyFmt(b.revNoBillAll) + ' / ' + b.noBillCnt + ' 户') : '') + '</div></div>' +
       '<div class="rc-cell"><div class="rc-k">销项票面合计</div><div class="rc-v">' + moneyFmt(b.outAll) + '</div><div class="rc-s">' + b.outCnt + ' 张销项票 · 不含税</div></div>' +
       '<div class="rc-cell"><div class="rc-k">应开票还没开</div><div class="rc-v">' + moneyFmt(b.uninvoiced) + '</div><div class="rc-s">' +
-        (b.noBillAmt > 0.005 ? ('另有不开票 ' + moneyFmt(b.noBillAmt) + ' · ' + b.noBillCnt + ' 户') : '不开票也照样确认收入') + '</div></div>' +
+        (ytd.rev > 0.005 ? ('本年累计 收入 ' + moneyFmt(ytd.rev) + ' · 开票 ' + moneyFmt(ytd.out)) : '只算该开票的那部分') + '</div></div>' +
     '</div>' +
     '<div class="rpt-note-s">两边是<b>两套独立台账</b>：应收与收入一律按对账单录入（开不开票都算收入），开票只做票面 / 税额 / 进销项管理，两者<b>互不回写、互不冲销</b>。所以这里的差额不是错误，是「哪些收入开了票、哪些没开」的对照。</div>' +
-    (b.rows.length ? ('<div class="preview-table pp-table"><table class="rpt"><thead><tr><th>客户</th><th class="num">对账单新增<br><i class="th-sub">不含税</i></th><th class="num">销项票面<br><i class="th-sub">不含税</i></th><th class="num">差额</th><th>说明</th><th>标记</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+    (b.rows.length ? ('<div class="preview-table pp-table"><table class="rpt"><thead><tr><th>客户</th><th class="num">对账单新增<br><i class="th-sub">不含税</i></th><th class="num">销项票面<br><i class="th-sub">不含税</i></th><th class="num">差额</th><th>说明</th><th>标记</th><th>配对</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
       '<div class="adv-note">本月既没有对账单新增、也没有发票记录。先在「月度对账单」里导一行（期初 / 新增 / 已收 / 期末），或在发票页录几张票，这里就有对照了。</div>');
     var mk = modal({
       eyebrow: '发票', title: '收入 × 开票对照 · ' + U.mLabel(m),
@@ -3354,6 +3370,9 @@
           closeModal(mk);
           openBillCompare();
         });
+      });
+      Array.prototype.forEach.call(mk.querySelectorAll('[data-pair]'), function (bt) {
+        bt.addEventListener('click', function () { openPairInvoice(bt.getAttribute('data-pair')); });
       });
       var vb = mk.querySelector('[data-vatsheet]');
       if (vb) vb.addEventListener('click', function () { openVatSheet(); });
@@ -3375,21 +3394,68 @@
         '<td class="num">' + moneyFmt(o.pay) + '</td>' +
         '<td class="num">' + moneyFmt(o.billIn) + '</td>' +
         '<td class="num' + (Math.abs(o.diff) < 0.005 ? '' : ' neg') + '">' + (o.diff > 0 ? '+' : '') + moneyFmt(o.diff) + '</td>' +
-        '<td class="cc-td-note">' + esc(why) + '</td></tr>';
+        '<td class="cc-td-note">' + esc(why) + '</td>' +
+        '<td><label class="nb-cell"><input type="checkbox" data-nobill="' + esc(o.party) + '"' + (o.noBill ? ' checked' : '') + '> 不开票</label></td></tr>';
     }).join('');
+    var payAllIn = b.payAll + b.payNoBillAll;
     var body = '<div class="rpt-cash rpt-cash-3">' +
-      '<div class="rc-cell"><div class="rc-k">对账单采购</div><div class="rc-v">' + moneyFmt(b.payAll) + '</div><div class="rc-s">' + (b.hasStmt ? '按月对账单「本期新增」' : '本月还没导应付对账单') + '</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">采购（不含税）</div><div class="rc-v">' + moneyFmt(payAllIn) + '</div><div class="rc-s">' +
+        (b.hasStmt ? '按月对账单「本期新增」' : '本月还没导应付对账单') +
+        (b.payNoBillAll > 0.005 ? (' · 其中不开票 ' + moneyFmt(b.payNoBillAll)) : '') + '</div></div>' +
       '<div class="rc-cell"><div class="rc-k">进项票面合计</div><div class="rc-v">' + moneyFmt(b.inAll) + '</div><div class="rc-s">' + b.inCnt + ' 张进项票 · 不含税</div></div>' +
       '<div class="rc-cell"><div class="rc-k">其中待认证</div><div class="rc-v">' + moneyFmt(b.pendingAll) + '</div><div class="rc-s">' +
         (b.pendingAll > 0.005 ? '未认证的进项不能抵，认证后再改状态' : '进项票都已认证') + '</div></div>' +
     '</div>' +
     '<div class="rpt-note-s">应付与费用一律按对账单 / 单据录入，进项票只做票面与抵扣管理，两边<b>互不回写</b>。差额不是错误：正数是先收到票、后确认采购（或含上期采购的票），负数是采购了还没拿到票。</div>' +
-    (b.rows.length ? ('<div class="preview-table pp-table"><table class="rpt"><thead><tr><th>供应商</th><th class="num">对账单新增<br><i class="th-sub">不含税</i></th><th class="num">进项票面<br><i class="th-sub">不含税</i></th><th class="num">差额</th><th>说明</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+    (b.rows.length ? ('<div class="preview-table pp-table"><table class="rpt"><thead><tr><th>供应商</th><th class="num">对账单新增<br><i class="th-sub">不含税</i></th><th class="num">进项票面<br><i class="th-sub">不含税</i></th><th class="num">差额</th><th>说明</th><th>标记</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
       '<div class="adv-note">本月既没有应付对账单新增、也没有进项票。先在「月度对账单」里导一行，或在发票页录几张进项票，这里就有对照了。</div>');
-    modal({
+    var mk2 = modal({
       eyebrow: '应付', title: '采购 × 进项对照 · ' + U.mLabel(m),
       sub: '进项票是独立台账，不回写应付；这里只把两边摆在一起看', size: 'wide',
       body: body, footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    if (mk2) {
+      Array.prototype.forEach.call(mk2.querySelectorAll('[data-nobill]'), function (cb) {
+        cb.addEventListener('change', function () {
+          FB.setNoBill(cb.getAttribute('data-nobill'), cb.checked);
+          toast(cb.checked ? '已标记「' + cb.getAttribute('data-nobill') + '」不开票（收据 / 白条采购）' : '已取消不开票标记', 'ok');
+          closeModal(mk2);
+          openPayCompare();
+        });
+      });
+    }
+  }
+
+  /* v70：把一张发票挂到具体单据上（只记关联，不改金额、不冲销）。
+     用途：跨月开票、一张票对应多笔业务时，能点开看清楚「这张票开的是哪一笔」。 */
+  function openPairInvoice(party) {
+    var m = ST.month;
+    var invs = (FB.records('invoice') || []).filter(function (r) {
+      return String(r.date || '').slice(0, 7) === m && FB.invoiceDir(r) !== 'in' && r.status !== '已作废';
+    });
+    var docs = (FB.records('income') || []).filter(function (r) {
+      return String(r.date || '').slice(0, 7) === m && r.status !== '已作废';
+    });
+    if (!invs.length) { toast('本月还没有销项票，先录一张', 'info'); return; }
+    var iopt = invs.map(function (r) {
+      return '<option value="' + esc(r.id) + '">' + esc((r.invoiceNo || '未填票号') + ' · ' + (r.party || '未填客户') + ' · ' + moneyFmt(r.amount || 0) + (r.docRef ? ' · 已配对' : '')) + '</option>';
+    }).join('');
+    var dopt = '<option value="">（不挂单据）</option>' + docs.map(function (r) {
+      return '<option value="' + esc(r.id) + '">' + esc((r.title || r.id) + ' · ' + (r.party || '') + ' · ' + moneyFmt(r.amount || 0)) + '</option>';
+    }).join('');
+    var mk = modal({
+      eyebrow: '发票', title: '配票 · ' + (party || ''), sub: U.mLabel(m) + ' · 只记关联，不动金额',
+      body: '<div class="fld"><label>发票</label><select class="inp" id="pairInv">' + iopt + '</select></div>' +
+        '<div class="fld"><label>对应单据</label><select class="inp" id="pairDoc">' + dopt + '</select></div>' +
+        '<p class="hint-s">跨月开票时，把票挂到它对应的那笔收入上，以后在发票详情里能直接看到。</p>',
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="pairOk">保存</button>'
+    });
+    mk.querySelector('#pairOk').addEventListener('click', function () {
+      var inv = mk.querySelector('#pairInv').value, doc = mk.querySelector('#pairDoc').value;
+      var r = FB.linkInvoice(inv, doc);
+      if (!r.ok) { toast(r.msg || '配对失败', 'err'); return; }
+      closeModal(mk);
+      toast(doc ? '已配对' : '已取消配对', 'ok');
     });
   }
 
@@ -4764,6 +4830,7 @@
     if (pl.length) body += '<datalist id="dl_party">' + pl.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
     var ol = FB.ownerOptions ? FB.ownerOptions() : [];
     if (ol.length) body += '<datalist id="dl_owner">' + ol.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
+    if (k === 'invoice') body += linesHTML(rec);
     if (k === 'collect') body += '<div class="settle-hint" id="settleHint"></div>';
     if (rec) body += attachHTML(rec);
     else body += '<div class="att-box"><div class="att-head"><span class="att-title">附件</span><span class="att-hint">保存这条记录后，可以在这里添加发票、回单、合同扫描件。</span></div></div>';
@@ -4819,6 +4886,7 @@
         inp.dispatchEvent(new Event('change', { bubbles: true }));
       });
     });
+    if (k === 'invoice') bindLines(mask);
     bindCalc(mask, fs);
     bindGuard(mask, k, fs);
     if (k === 'fund') bindTitleHabit(mask, rec);
@@ -4937,6 +5005,10 @@
         data[f.k] = val;
       });
       if (bad) { toast('请填写「' + bad + '」', 'err'); return null; }
+      if (k === 'invoice') {
+        var ls = readLines(mask);
+        if (ls.length) data.lines = ls; else data.lines = [];
+      }
       return data;
     }
 
@@ -5038,6 +5110,38 @@
     toast(m + ' 已关账，不能改数。要改先在「月结与期初」里开账，或在设置里允许修改已关账月份', 'err');
   }
 
+  /* v70：一张票多个税率（13% 货物 + 6% 服务）—— 以前只能拆成两张票。
+     明细存在时，金额与税额以明细合计为准（core 的 autoInvoiceTax 会重算）。 */
+  function linesHTML(rec) {
+    var ls = (rec && Array.isArray(rec.lines)) ? rec.lines : [];
+    var rows = ls.length ? ls : [{}];
+    var body = rows.map(function (l) { return lineRowHTML(l); }).join('');
+    return '<div class="ln-box" id="lnBox"><div class="ln-head"><span class="ln-title">多税率明细<i>（可选：一张票有多个税率时填这里，金额按不含税）</i></span>' +
+      '<button type="button" class="btn sm ghost" id="lnAdd">+ 加一行</button></div>' +
+      '<div class="ln-rows" id="lnRows">' + body + '</div>' +
+      '<div class="ln-sum" id="lnSum"></div></div>';
+  }
+  function lineRowHTML(l) {
+    l = l || {};
+    return '<div class="ln-row">' +
+      '<input class="inp sm ln-name" data-ln="name" placeholder="货物或服务名称" value="' + esc(l.name || '') + '">' +
+      '<input class="inp sm num ln-amt" data-ln="amount" inputmode="decimal" placeholder="金额" value="' + esc(l.amount == null ? '' : l.amount) + '">' +
+      '<input class="inp sm ln-rate" data-ln="rate" placeholder="税率" value="' + esc(l.rate == null ? '' : l.rate) + '" list="dl_ln_rate">' +
+      '<button type="button" class="ln-del" title="删掉这行">×</button>' +
+      '</div>';
+  }
+  function readLines(mask) {
+    var out = [];
+    $$('.ln-row', mask).forEach(function (row) {
+      var name = (row.querySelector('[data-ln="name"]') || {}).value || '';
+      var amt = numInput((row.querySelector('[data-ln="amount"]') || {}).value);
+      var rate = (row.querySelector('[data-ln="rate"]') || {}).value || '';
+      if (!isFinite(amt) || Math.abs(amt) < 0.005) return;
+      out.push({ name: String(name).trim(), amount: amt, rate: String(rate).trim() });
+    });
+    return out;
+  }
+
   function fieldInput(f, v, k) {
     var id = ' id="fld_' + esc(f.k) + '" data-k="' + f.k + '"';
     if (f.type === 'select') {
@@ -5063,6 +5167,26 @@
         ' value="' + esc(v === '' || v == null ? '' : (f.type === 'money' ? String(v) : String(v))) + '"' +
         ' placeholder="' + (f.type === 'money' ? '0.00（可写 12.5万 / 1200*1.13）' : '0（可写 3千 / 12*8）') + '">' +
         '<span class="calc-out" id="calc_' + esc(f.k) + '" aria-hidden="true"></span>';
+    }
+    if (f.type === 'rate') {
+      // v70：税率可输入。常用档做成候选，但允许手写 5 / 1.5 / 免税
+      var ropts = (f.options || ['13%', '9%', '6%', '5%', '3%', '1%', '0%']);
+      var rid = 'dl_rate_' + esc(f.k);
+      var rh = '<input class="inp" type="text" list="' + rid + '"' + id + ' value="' + esc(v == null ? '' : v) +
+        '" placeholder="13%（可写 5 / 1.5 / 免税）" autocomplete="off"><datalist id="' + rid + '">';
+      ropts.forEach(function (o) { rh += '<option value="' + esc(o) + '">'; });
+      rh += '<option value="免税"></datalist>';
+      return rh;
+    }
+    if (f.type === 'combo') {
+      // v70：税种可输入（房产税 / 残保金 / 环保税，固定 5 档装不下）
+      var copts = (f.options || []);
+      var cid = 'dl_combo_' + esc(f.k);
+      var ch = '<input class="inp" type="text" list="' + cid + '"' + id + ' value="' + esc(v == null ? '' : v) +
+        '" placeholder="选择或直接输入" autocomplete="off"><datalist id="' + cid + '">';
+      copts.forEach(function (o) { ch += '<option value="' + esc(o) + '">'; });
+      ch += '</datalist>';
+      return ch;
     }
     if (f.type === 'percent') {
       return '<input class="inp num" type="number" step="0.01"' + id + ' value="' + esc(v) + '" placeholder="0.00"><span class="suffix">%</span>';
@@ -7299,6 +7423,48 @@
   /* A2：金额框实时算式预览。
      算式本身早就在 numInput/calcExpr 里支持了，但没人知道 —— 输入「1200*1.13」时
      旁边直接显示「= ¥1,356」。纯数字不显示，免得满屏都是等号。 */
+  /* v70：多税率明细的增删与合计 */
+  function bindLines(mask) {
+    var box = mask.querySelector('#lnBox');
+    if (!box) return;
+    var rows = box.querySelector('#lnRows');
+    var sum = box.querySelector('#lnSum');
+    function recalc() {
+      var amt = 0, tax = 0, n = 0;
+      $$('.ln-row', box).forEach(function (row) {
+        var a = numInput((row.querySelector('[data-ln="amount"]') || {}).value);
+        if (!isFinite(a) || Math.abs(a) < 0.005) return;
+        var rt = String(((row.querySelector('[data-ln="rate"]') || {}).value || '')).trim();
+        var pr = FB.parseRate ? FB.parseRate(rt) : { rate: 0 };
+        amt += a; tax += a * (pr.rate || 0); n++;
+      });
+      if (sum) {
+        sum.innerHTML = n
+          ? '合计 不含税 <b>' + moneyFmt(amt) + '</b> · 税额 <b>' + moneyFmt(tax) + '</b> · 价税合计 <b>' + moneyFmt(amt + tax) + '</b>（保存后按这个数记账）'
+          : '不填明细就按上面的「金额 + 税率」算。';
+      }
+    }
+    box.addEventListener('input', recalc);
+    box.addEventListener('click', function (e) {
+      var del = e.target.closest('.ln-del');
+      if (del) {
+        var row = del.closest('.ln-row');
+        var all = $$('.ln-row', box);
+        if (all.length > 1) row.parentNode.removeChild(row);
+        else $$('input', row).forEach(function (i) { i.value = ''; });
+        recalc();
+        return;
+      }
+      if (e.target.closest('#lnAdd')) {
+        var wrap = document.createElement('div');
+        wrap.innerHTML = lineRowHTML({});
+        rows.appendChild(wrap.firstChild);
+        recalc();
+      }
+    });
+    recalc();
+  }
+
   function bindCalc(mask, fs) {
     fs.forEach(function (f) {
       if (f.type !== 'money' && f.type !== 'number') return;
@@ -7726,6 +7892,8 @@
           '<label class="pf-f"><span class="pf-fk">税号</span><input class="inp pf-in" data-pinfo="taxNo" maxlength="30" placeholder="选填，如 91310000MA1FL…" value="' + esc(pi.taxNo) + '"></label>' +
           '<label class="pf-f"><span class="pf-fk">地址电话</span><input class="inp pf-in" data-pinfo="addr" maxlength="60" placeholder="选填" value="' + esc(pi.addr) + '"></label>' +
           '<label class="pf-f"><span class="pf-fk">开户行账号</span><input class="inp pf-in" data-pinfo="bank" maxlength="60" placeholder="选填" value="' + esc(pi.bank) + '"></label>' +
+          // v70：这家默认几个点的票。填了以后，对账单导入时按它把含税额拆成收入 + 应交增值税
+          '<label class="pf-f"><span class="pf-fk">默认税率</span><input class="inp pf-in num" data-pinfo="taxRate" maxlength="6" placeholder="如 13（%，不填就不拆税）" value="' + esc(pi.taxRate || '') + '"></label>' +
           '<label class="pf-nb"><input type="checkbox" id="pfNoBill"' + (pi.noBill ? ' checked' : '') + '> 这家不开票（收入照常按对账单确认）</label>' +
         '</div>' +
         (pf.ovCount ? '<div class="rpt-note">这个单位有 ' + pf.ovCount + ' 笔逾期，最长 ' + pf.maxDays + ' 天，平均已挂 ' + Math.round(pf.avgLeft) + ' 天。</div>' : '') +
@@ -7738,7 +7906,7 @@
           var patch = {};
           patch[fk] = inp3.value;
           FB.setPartyInfo(name, patch);
-          var fn = { taxNo: '税号', addr: '地址电话', bank: '开户行账号' }[fk] || fk;
+          var fn = { taxNo: '税号', addr: '地址电话', bank: '开户行账号', taxRate: '默认税率' }[fk] || fk;
           toast(inp3.value ? '已保存「' + name + '」的' + fn : '已清空「' + name + '」的' + fn, 'ok');
           render();
         });
@@ -9284,15 +9452,16 @@
   }
 
   /* ---------------- v58：月度对账单导入 ---------------- */
-  var STMT_HEAD = ['客户/供应商', '期初余额', '本期新增', '本期已收(已付)', '期末余额', '账期天数', '备注'];
+  // v70：加「税率」「不开票」两列 —— 税率填了就按含税拆价税，不开票的不进「应开票未开」
+  var STMT_HEAD = ['客户/供应商', '期初余额', '本期新增', '本期已收(已付)', '期末余额', '账期天数', '税率', '不开票', '备注'];
   function stmtSample(kind) {
     var p = kind === 'payable' ? '华南包材' : '华东商贸';
     var p2 = kind === 'payable' ? '恒信物流' : '北方电子';
     return [
-      ['', '', '', '', '', '', ''],
-      [p, '', '125000', '80000', '', '30', '期初留空 = 自动取上月末账面'],
-      [p2, '', '46000', '46000', '', '15', ''],
-      ['鼎盛机械', '38000', '', '', '', '45', '关掉账期说明，只留数字也认']
+      ['', '', '', '', '', '', '', '', ''],
+      [p, '', '125000', '80000', '', '30', '13%', '', '期初留空 = 自动取上月末账面'],
+      [p2, '', '46000', '46000', '', '15', '6%', '不开票', '不开票也照样确认收入'],
+      ['鼎盛机械', '38000', '', '', '', '45', '', '', '关掉账期说明，只留数字也认']
     ];
   }
   function openStmtImport(kind0) {
@@ -9315,8 +9484,10 @@
         '<input id="stFile" type="file" accept=".xlsx,.xls,.csv" hidden>' +
         '</div>' +
         '<textarea id="stText" class="bc2-text" spellcheck="false" placeholder="' +
-        '从 Excel 直接复制粘贴，第一行可以是表头，也可以直接贴数据：\n' + STMT_HEAD.join('\t') + '\n' +
-        '华东商贸\t\t125000\t80000\t\t30\n' +
+        '从 Excel 直接复制粘贴，第一行可以是表头，也可以直接贴数据（税率写 13% / 6% / 免税，不开票写「不开票」）：\n' +
+        '客户/供应商\t期初\t新增\t已收(已付)\t期末\t账期\t税率\t不开票\n' +
+        '华东商贸\t\t125000\t80000\t\t30\t13%\t开票\n' +
+        '城市服务\t\t45000\t\t\t30\t\t不开票\n' +
         '（期初/期末留空最省事：期初自动取上月末账面，期末自动按「期初+新增-已收付」算）"></textarea>' +
         '<div class="bc2-opts">' +
         '<label class="chk"><input type="checkbox" id="stFund"' + (cash ? ' checked' : '') + '> 同时生成资金流水（' + (isPay ? '流出' : '流入') + '）</label>' +
@@ -9359,6 +9530,8 @@
           cleared: pick(cells, ['本期已收(已付)', '本期已收', '本期已付', '已收', '已付', '回款', 'cleared']),
           close: pick(cells, ['期末余额', '期末', '余额', 'close']),
           term: pick(cells, ['账期天数', '账期', 'term']),
+          rate: pick(cells, ['税率', 'rate', 'taxRate']),
+          noBill: pick(cells, ['不开票', '开票情况', 'noBill']),
           note: pick(cells, ['备注', 'note'])
         });
       }
@@ -9392,10 +9565,13 @@
           '<td class="ta-r">' + moneyFmt(x.bookOpen) + (x.openFromBook ? '<i class="pst-note">已取用</i>' : '') + '</td>' +
           '<td class="ta-r">' + moneyFmt(x.stmtOpen) + '</td><td class="ta-r">' + moneyFmt(x.added) + '</td>' +
           '<td class="ta-r">' + moneyFmt(x.cleared) + (x.derivedCleared ? '<i class="pst-note">按期末反推</i>' : '') + '</td><td class="ta-r">' + moneyFmt(x.close) + '</td>' +
+          '<td class="ta-r">' + (x.taxRate || '—') + '</td>' +
+          '<td class="ta-r">' + (x.noBill ? '不开票' : '') + (x.tax > 0.005 ? '<i class="pst-note">税 ' + moneyFmt(x.tax) + '</i>' : '') + '</td>' +
           '<td>' + tagOf(x) + '</td></tr>';
       }).join('');
       var head = '<tr><th>#</th><th>' + who + '</th><th class="ta-r">账面期初</th><th class="ta-r">对账单期初</th>' +
-        '<th class="ta-r">新增</th><th class="ta-r">已' + (isPay ? '付' : '收') + '</th><th class="ta-r">期末</th><th>状态</th></tr>';
+        '<th class="ta-r">新增</th><th class="ta-r">已' + (isPay ? '付' : '收') + '</th><th class="ta-r">期末</th>' +
+        '<th class="ta-r">税率</th><th class="ta-r">不开票 / 税额</th><th>状态</th></tr>';
       var warn = [];
       if (r.dup) warn.push(r.dup + ' 家本月已按同额导过（跳过）');
       if (r.conflicts.length) warn.push(r.conflicts.length + ' 家期初和账面不符（拦下不导，勾「接受期初差异」才调整）');
@@ -9802,6 +9978,26 @@
 
   /* v66：预算与目标可编辑。原来这两组数全库只有读（kpi 的「预算占用」「收入目标达成」、
      报表的「预算执行」都读它们），却没有任何入口能改，新账套还继承了演示的 860 万 / 1440 万。 */
+  /* v70：税率与价税口径。以前附加税费率 12%、所得税率 5% 只写在代码里，界面上完全改不了。 */
+  function rateSecHTML() {
+    var r = FB.rateSettings ? FB.rateSettings() : { priceBasis: 'gross', defaultTaxRate: 13, surtaxRate: 12, citRate: 5 };
+    var opt = function (v, t, cur) { return '<option value="' + v + '"' + (cur === v ? ' selected' : '') + '>' + t + '</option>'; };
+    return '<div class="bs-sec"><div class="bs-h">税率与口径</div>' +
+      '<div class="init-grid">' +
+      '<div class="field"><label for="bs_basis">对账单金额口径</label>' +
+      '<select class="inp" id="bs_basis">' + opt('gross', '含税（对账单上的金额包含税）', r.priceBasis) + opt('net', '不含税（对账单上的金额已经是净额）', r.priceBasis) + '</select>' +
+      '<span class="fhint">含税时，导入对账单会按税率拆成「收入 + 应交增值税」，应收仍按含税全额记</span></div>' +
+      '<div class="field"><label for="bs_defrate">默认税率</label>' +
+      '<input class="inp num" id="bs_defrate" type="number" step="0.01" value="' + esc(r.defaultTaxRate) + '"><span class="fhint">单子上没填税率时按这个拆（%），常用 13 / 9 / 6 / 5 / 3</span></div>' +
+      '</div>' +
+      '<div class="init-grid">' +
+      '<div class="field"><label for="bs_surtax">附加税费率</label>' +
+      '<input class="inp num" id="bs_surtax" type="number" step="0.01" value="' + esc(r.surtaxRate) + '"><span class="fhint">城建税 + 教育费附加 + 地方附加，合计一般是应交增值税的 12%（%），小微可减半</span></div>' +
+      '<div class="field"><label for="bs_cit">企业所得税率</label>' +
+      '<input class="inp num" id="bs_cit" type="number" step="0.01" value="' + esc(r.citRate) + '"><span class="fhint">小微 5%（%），一般 25%；只影响「本季所得税参考」</span></div>' +
+      '</div></div>';
+  }
+
   function openBudgetSet() {
     var b = FB.budgets() || {}, t = FB.targets() || {};
     var years = [];
@@ -9831,6 +10027,7 @@
       '<span class="fhint">算「预算占用」的分母；填 0 或留空就不显示这个指标</span></div>' +
       '</div>' +
       '<div class="init-grid">' + years.map(function (y) { return yRow('年度费用预算', '可选，用于年度视角', b.annual, y, 'bud'); }).join('') + '</div></div>' +
+      rateSecHTML() +
       '<div class="gd-tip">当前生效：收入目标 ' + (years.map(function (y) { return t.income && t.income[y] ? y + ' 年 ' + moneyFmt(t.income[y]) : ''; }).filter(Boolean).join('、') || '未设') +
       '；月度费用预算 ' + (b.expenseMonthly ? moneyFmt(b.expenseMonthly) : '未设') + '。</div>';
 
@@ -9855,6 +10052,17 @@
       if (!isFinite(mv) || mv < 0) mv = 0;
       FB.setBudget({ annual: bud, expenseMonthly: mv });
       FB.setTarget({ income: inc });
+      // v70：税率与口径一起存（含税 / 不含税决定对账单导入时拆不拆税）
+      var pb = mask.querySelector('#bs_basis'), dt = mask.querySelector('#bs_defrate');
+      var st = mask.querySelector('#bs_surtax'), ct = mask.querySelector('#bs_cit');
+      var patch = {};
+      if (pb) patch.priceBasis = pb.value;
+      [['defaultTaxRate', dt], ['surtaxRate', st], ['citRate', ct]].forEach(function (pair) {
+        if (!pair[1]) return;
+        var v = pair[1].value === '' ? null : +pair[1].value;
+        if (v != null && isFinite(v) && v >= 0 && v <= 100) patch[pair[0]] = v;
+      });
+      FB.setRateSettings(patch);
       closeModal(mask);
       toast('预算与目标已保存');
       render();
