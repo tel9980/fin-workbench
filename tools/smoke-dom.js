@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 84', /VERSION\s*=\s*84\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 85', /VERSION\s*=\s*85\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -727,6 +727,11 @@ ok('三个选择器都在', /id="bsTaxpayer"/.test(html) && /id="bsLevy"/.test(h
 ok('保存按钮', /id="bsTaxSave"/.test(html));
 ok('选了会写回设置', /taxpayer:\s*tp,\s*vatLevy:\s*levy,\s*citMode:\s*cm/.test(html));
 ok('免征线写在表里', /不超 10 万，免征/.test(html));
+
+console.log('\n— v85 · 月结体检无票检查');
+ok('体检里有 nobill 项', /add\('nobill'/.test(html));
+ok('无票项能一键去真实经营看', /bsheet:\s*function/.test(html));
+ok('提示写明「不是让你去补票」', /不是让你去补票/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

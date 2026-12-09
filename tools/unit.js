@@ -60,7 +60,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 84);
+eq('版本号', FB.version, 85);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -2720,7 +2720,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 84);
+eq('版本号', FB.version, 85);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -5977,6 +5977,26 @@ console.log('\n' + '='.repeat(46));
   eq('一般纳税人无发票 → 应交 0', t4.vat, 0);
   ok('身份记住了', t4.profile.taxpayer === 'general');
   eq('征收率默认 1%', t4.profile.levy, 0.01);
+
+  group('v85 · 月结体检里的无票检查（只提示，不拦关账）');
+
+  FB.newBook('v85 无票体检');
+  FB.addRecord('payable', { date: '2026-12-03', title: '采购', supplier: '宏远五金', dim: '采购货款', amount: 5000, noBill: '不开票', status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('payable', { date: '2026-12-04', title: '采购', supplier: '华南包材', dim: '采购货款', amount: 5000, noBill: '开票', status: '已完成' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var cc85 = FB.closeCheck('2026-12');
+  var it85 = cc85.items.filter(function (x) { return x.key === 'nobill'; })[0];
+  ok('有体检项 nobill', !!it85);
+  ok('无票只算不开票那笔（5000）', /5,000/.test(it85.value));
+  eq('无票占一半 → 待确认', it85.sev, 'warn');
+  ok('体检不因此拦关账', cc85.items.filter(function (x) { return x.key === 'nobill' && x.sev === 'fail'; }).length === 0);
+
+  /* 全都开票 → 没有这一项 */
+  FB.newBook('v85 全有票');
+  FB.addRecord('payable', { date: '2026-12-03', title: '采购', supplier: '甲', dim: '采购货款', amount: 5000, noBill: '开票', status: '已完成' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var cc85b = FB.closeCheck('2026-12');
+  eq('全有票 → 不出现 nobill', cc85b.items.filter(function (x) { return x.key === 'nobill'; }).length, 0);
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

@@ -2908,7 +2908,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 84;  // v84：简易税负（小规模/一般、查账/核定，税率可改）
+  var VERSION = 85;  // v85：月结体检加无票检查（不拦关账，只让人有数）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -10788,6 +10788,21 @@ window.FB = (function () {
         return moduleName(x.kind) + ' · ' + x.party + ' ' + money(x.amount);
       }).join('、') + '；对账单已经录过的，手工那张应该删掉') : '', 'dupcheck');
 
+    /* v85：无票业务体检 —— 只提示，不拦关账。
+       关账要问的是「账对不对」，不是「票齐不齐」；但无票多了汇算要调增，
+       得在月底就让人看见，别等到第二年汇算才吓一跳。 */
+    if (m) {
+      var nb85 = noBillFact(m);
+      var nbAll85 = r2((+nb85.revNoBill || 0) + (+nb85.costNoBill || 0));
+      if (nbAll85 > 0.005) {
+        var rt85 = +nb85.noRatio || 0;
+        add('nobill', '无票业务', rt85 >= 50 ? 'warn' : 'ok',
+          nb85.nNo + ' 笔 · ' + money(nbAll85) + '（' + rt85.toFixed(1) + '%）',
+          rt85 >= 50 ? '一半以上没票：这部分成本汇算要调增，提前把钱留出来（不是让你去补票）'
+            : '无票占比 ' + rt85.toFixed(1) + '%，属正常范围；报表里已按实际发生入账',
+          'bsheet');
+      }
+    }
     var pend = m ? depreciationPending(m) : [];
     add('dep', '固定资产折旧', pend.length ? 'warn' : 'ok', pend.length ? pend.length + ' 项待提' : '已提完',
       pend.length ? '这些资产本月还没提折旧，提了利润才是真的' : '', 'asset');
@@ -22824,6 +22839,7 @@ window.SHAREHOLDER = (function () {
     receivable: function () { go('receivable'); },
     payable: function () { go('payable'); },
     dupcheck: function () { openDupCheck(); },
+    bsheet: function () { openBossSheet(); },
     fund: function () { go('fund'); }
   };
   function openCloseCheck(month) {

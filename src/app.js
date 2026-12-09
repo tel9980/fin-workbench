@@ -4535,6 +4535,7 @@
     receivable: function () { go('receivable'); },
     payable: function () { go('payable'); },
     dupcheck: function () { openDupCheck(); },
+    bsheet: function () { openBossSheet(); },
     fund: function () { go('fund'); }
   };
   function openCloseCheck(month) {
