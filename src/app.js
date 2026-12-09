@@ -619,6 +619,7 @@
       }
       if (ST.mod === 'receivable' || ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="parties"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="6" cy="6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11" cy="9.6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.6 13.4c0-1.8 1.5-2.9 3.4-2.9M8.6 13.4c0-1.4 1.1-2.2 2.4-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>名称归一</button>';
+        h += '<button class="btn ghost" data-act="agentbook"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="5.4" cy="5.6" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11" cy="10.4" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.4 7.6v2.2c0 1 .8 1.6 1.8 1.6h1.4M9 4.2h1.6c1 0 1.6.6 1.6 1.6v2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>代收代付</button>';
         h += '<button class="btn ghost" data-act="contra"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 5.5h7M8 3l2.5 2.5L8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 10.5H6M8 8l-2.5 2.5L8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>应收应付互抵</button>';
         h += '<button class="btn ghost" data-act="stmtIn"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5 9.2h6M5 11h3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>月度对账单</button>';
         h += '<button class="btn ghost" data-act="stmtBatches"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5h10v9H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 6h5M5.5 8h5M5.5 10h2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>导入批次</button>';
@@ -1217,6 +1218,7 @@
   // v24：手机卡片只显示这几列，其余折叠（12 个字段全铺开要 320px，一屏只看得下两条）
   var ROW_KEY = { date: 1, title: 1, party: 1, customer: 1, supplier: 1, amount: 1, status: 1 };
 
+  function round2Like(n) { return Math.round((+n || 0) * 100) / 100; }
   // v23：行 HTML 抽成独立函数——分页渲染、分段追加、手机卡片化都用它
   function rowHTML(r, fs) {
     var h = '';
@@ -1228,9 +1230,15 @@
         });
         if (ST.mod === 'income' || ST.mod === 'receivable' || ST.mod === 'payable') {
           var og = FB.originOf(r);
+          var agAmt90 = round2Like(+r.agentAmt || 0);
           h += '<td class="col-origin" data-label="来源"><span class="origin-tag og-' + og.k + '" title="' +
             (og.k === 'manual' ? '手工录入：月底导对账单时，同客户同月同额会识别为重复，不会两边都算'
-              : (og.k === 'open' ? '期初余额带入' : '对账单导入')) + '">' + og.label + '</span></td>';
+              : (og.k === 'open' ? '期初余额带入' : '对账单导入')) + '">' + og.label + '</span>' +
+            (agAmt90 > 0.005
+              ? '<span class="agent-tag" title="这张单上 ' + moneyFmt(agAmt90) + ' 是别的单位' +
+                (ST.mod === 'payable' ? '代付' : '代收') + '的（A 付的是 B 的货款）。点上面「代收代付」看明细">' +
+                (ST.mod === 'payable' ? '代付 ' : '代收 ') + (FB.moneyShort ? FB.moneyShort(agAmt90) : moneyFmt(agAmt90)) + '</span>' : '') +
+            '</td>';
         }
         h += '<td class="col-act"><div class="row-actions">' +
           '<button class="icon-btn row-more" data-act="rowMore" aria-expanded="false" title="展开全部字段">' +
@@ -2059,6 +2067,7 @@
       case 'bossSheet': openBossSheet(); break;
       case 'dayBook': openDayBook(); break;
       case 'contra': openContra(); break;
+      case 'agentbook': openAgentBook(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
       case 'paywait': openPayWait(); break;
@@ -2554,6 +2563,71 @@
   }
 
   /* ---------------- 应收应付互抵：A 欠我、我也欠 A，同时对冲 ---------------- */
+  /* v90：代收代付明细（12.10.md ③）
+     A 付的是 B 的货款 —— 这种跨户冲销在单据上只留一个「代收/代付」标签，
+     金额到底怎么来的，得有一张按结算方摊开的明细表，出问题才能对得上。 */
+  function openAgentBook(month) {
+    var m = month || ST.month;
+    var state = { sp: '', bp: '' };
+    function tbl() {
+      var d = FB.agentDetails(m, { settleParty: state.sp, bizParty: state.bp });
+      var h = '<div class="ab-sum">' +
+        '<div><span>代收（别人替我们收）</span><b>' + moneyFmt(d.rows.filter(function (x) { return x.dir === 'in'; }).reduce(function (a, x) { return a + x.amount; }, 0)) + '</b></div>' +
+        '<div><span>代付（别人替我们付）</span><b>' + moneyFmt(d.rows.filter(function (x) { return x.dir === 'out'; }).reduce(function (a, x) { return a + x.amount; }, 0)) + '</b></div>' +
+        '<div><span>笔数</span><b>' + d.count + '</b></div>' +
+        '</div>';
+      if (!d.rows.length) {
+        return h + '<div class="ab-empty">这个月没有跨户冲销（代收代付）。<br>常见场景：客户 A 付的其实是客户 B 的货款，付款时在「逐笔收付」里勾了 B 的单（跨户）。</div>';
+      }
+      h += '<table class="ab-tbl"><thead><tr><th>日期</th><th>类型</th><th>业务方（单子上的）</th><th>结算方（实际收付的）</th><th class="num">金额</th><th>单子摘要</th></tr></thead><tbody>';
+      d.rows.forEach(function (x) {
+        h += '<tr><td>' + esc(x.date || x.month) + '</td><td>' + x.kind + '</td><td>' + esc(x.bizParty || '—') + '</td>' +
+          '<td class="ab-sp">' + esc(x.settleParty || '—') + '</td><td class="num">' + moneyFmt(x.amount) + '</td>' +
+          '<td class="dim">' + esc(x.docTitle || '') + '</td></tr>';
+      });
+      h += '</tbody></table>';
+      if (d.settleParties.length) {
+        h += '<div class="ab-by">按结算方：' + d.settleParties.slice(0, 12).map(function (p) {
+          return '<button class="ab-chip" data-sp="' + esc(p.party) + '">' + esc(p.party || '—') + ' ' + moneyFmt(p.amount) + '</button>';
+        }).join(' ') + '</div>';
+      }
+      return h;
+    }
+    modal({
+      eyebrow: 'CROSS-PARTY', title: '代收代付明细 · ' + m, size: 'wide',
+      sub: '跨户冲销：单子记在 B 名下，钱却是 A 收/付的。这里按结算方摊开，出问题能直接对上人。',
+      body: '<div class="ab-filter"><label>结算方 <input id="abSp" class="inp" placeholder="模糊匹配，如 张"></label>' +
+        '<label>业务方 <input id="abBp" class="inp" placeholder="单子上的往来单位"></label>' +
+        '<button class="btn ghost" id="abReset">清空筛选</button></div>' +
+        '<div id="abTbl">' + tbl() + '</div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    function refresh() {
+      var box = document.getElementById('abTbl');
+      if (box) box.innerHTML = tbl();
+      bindChips();
+    }
+    function bindChips() {
+      document.querySelectorAll('#abTbl .ab-chip').forEach(function (b) {
+        b.addEventListener('click', function () {
+          state.sp = b.dataset.sp || '';
+          var sp = document.getElementById('abSp'); if (sp) sp.value = state.sp;
+          refresh();
+        });
+      });
+    }
+    var sp = document.getElementById('abSp'), bp = document.getElementById('abBp');
+    if (sp) sp.addEventListener('input', function () { state.sp = sp.value; refresh(); });
+    if (bp) bp.addEventListener('input', function () { state.bp = bp.value; refresh(); });
+    var rs = document.getElementById('abReset');
+    if (rs) rs.addEventListener('click', function () {
+      state.sp = ''; state.bp = '';
+      if (sp) sp.value = ''; if (bp) bp.value = '';
+      refresh();
+    });
+    bindChips();
+  }
+
   function openContra() {
     var cands = (FB.contraCandidates ? FB.contraCandidates(ST.month) : []) || [];
     if (!cands.length) {
@@ -9399,6 +9473,13 @@
           '<div class="sx-kpi-c"><span>现金余额</span><b>' + moneyFmt(sh.cash) + '</b><i>' + (sh.cashDelta >= 0 ? '比上月末多 ' : '比上月末少 ') + moneyFmt(Math.abs(sh.cashDelta)) + '</i></div>' +
           '<div class="sx-kpi-c"><span>应收未收</span><b>' + moneyFmt(sh.arTotal) + '</b><i>其中逾期 ' + moneyFmt(sh.arOverdue) + '</i></div>' +
         '</div>' +
+        (function () {
+          var ex = FB.shareholderExtras ? FB.shareholderExtras(m) : { lines: [] };
+          if (!ex.lines || !ex.lines.length) return '';
+          return '<div class="sx-extra">' + ex.lines.map(function (ln) {
+            return '<div class="sx-x sx-x-' + ln.level + '"><b>' + esc(ln.title) + '</b><span>' + esc(ln.text) + '</span></div>';
+          }).join('') + '</div>';
+        })() +
         '<div class="sx-cols">' +
           '<div class="sx-col">' +
             '<h4>钱是怎么赚的</h4>' +
@@ -13135,6 +13216,7 @@
       case 'bossSheet': openBossSheet(); break;
       case 'dayBook': openDayBook(); break;
       case 'contra': openContra(); break;
+      case 'agentbook': openAgentBook(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
       case 'billcmp': openBillCompare(); break;

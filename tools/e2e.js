@@ -4761,6 +4761,80 @@ function loadPlaywright() {
   ok('v89 现金按全额 12000 收进来', Math.abs(v89c.taxFull - 12000) < 0.01, String(v89c.taxFull));
   ok('v89 冲货款基数 10700（税点不冲单）', Math.abs(v89c.base - 10700) < 0.01, String(v89c.base));
 
+  console.log('\n— 19f. v90 代收代付：A 付 B 的货款，单据贴标签、明细按结算方摊开');
+  const v90a = await page.evaluate(() => {
+    const out = {};
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    FB.newBook('E2E90 代收代付');
+    const b = FB.addRecord('receivable', { date: '2026-08-05', title: 'B 的货款', party: 'E2E90B', amount: 8000, status: '处理中' }, { silent: true });
+    FB.addRecord('receivable', { date: '2026-08-08', title: 'C 的货款', party: 'E2E90C', amount: 5000, status: '处理中' }, { silent: true });
+    FB.flowBatch([{ dir: 'in', date: '2026-08-20', amount: 8000, party: 'E2E90A', targets: [b.id], account: 'G银行', note: 'A 付的是 B 的货款' }], { dedupe: false });
+    FBApp.go('receivable');
+    const tag = document.querySelector('.agent-tag');
+    out.tag = !!tag;
+    out.tagText = tag ? tag.textContent.trim() : '';
+    const btn = document.querySelector('[data-act="agentbook"]');
+    out.btn = !!btn;
+    if (btn) btn.click();
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    out.modal = !!mk;
+    out.rows = mk ? mk.querySelectorAll('.ab-tbl tbody tr').length : 0;
+    const r0 = mk ? mk.querySelector('.ab-tbl tbody tr') : null;
+    out.rowText = r0 ? r0.textContent.replace(/\s+/g, ' ').trim() : '';
+    out.sumText = mk && mk.querySelector('.ab-sum') ? mk.querySelector('.ab-sum').textContent.replace(/\s+/g, ' ').trim() : '';
+    const sp = mk && mk.querySelector('#abSp');
+    if (sp) { sp.value = 'E2E90A'; sp.dispatchEvent(new Event('input', { bubbles: true })); }
+    out.kept = mk ? mk.querySelectorAll('.ab-tbl tbody tr').length : -1;
+    if (sp) { sp.value = '查无此人'; sp.dispatchEvent(new Event('input', { bubbles: true })); }
+    out.emptied = mk ? mk.querySelectorAll('.ab-tbl tbody tr').length : -1;
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    return out;
+  });
+  ok('v90 单据行上出现「代收」标签', v90a.tag === true, String(v90a.tagText));
+  ok('v90 标签写明代收金额', /代收\s*8,?000/.test(v90a.tagText), v90a.tagText);
+  ok('v90 工具栏有「代收代付」按纽', v90a.btn === true);
+  ok('v90 明细面板打开', v90a.modal === true);
+  ok('v90 明细里有 1 条', v90a.rows === 1, String(v90a.rows));
+  ok('v90 明细写清业务方 B', v90a.rowText.indexOf('E2E90B') >= 0, v90a.rowText);
+  ok('v90 明细写清结算方 A', v90a.rowText.indexOf('E2E90A') >= 0, v90a.rowText);
+  ok('v90 汇总里代收 8,000', /8,?000/.test(v90a.sumText), v90a.sumText);
+  ok('v90 按结算方 A 能筛到', v90a.kept === 1, String(v90a.kept));
+  ok('v90 筛不到的人 → 空', v90a.emptied === 0, String(v90a.emptied));
+
+  console.log('\n— 19g. v90 股东版三条前瞻');
+  const v90b = await page.evaluate(() => {
+    const out = {};
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    /* 报表弹窗没有独立导航项（从勾稽/向导里进），这里用同一套事件代理点进去：
+       建一个临时 data-act="reports" 按纽，走的是真实分发，不是直接调内部函数。 */
+    const tmp = document.createElement('button');
+    tmp.setAttribute('data-act', 'reports');
+    tmp.style.display = 'none';
+    document.body.appendChild(tmp);
+    tmp.click();
+    tmp.remove();
+    const b = document.querySelector('#rptSheet');
+    out.btn = !!b;
+    if (b) b.click();
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    out.paper = !!(mk && mk.querySelector('#sxPaper'));
+    out.modal = !!mk;
+    const ex = mk && mk.querySelector('.sx-extra');
+    out.has = !!ex;
+    out.n = ex ? ex.querySelectorAll('.sx-x').length : 0;
+    out.texts = ex ? [...ex.querySelectorAll('.sx-x')].map(x => x.textContent.replace(/\s+/g, ' ').trim()) : [];
+    out.lv = ex ? [...ex.querySelectorAll('.sx-x')].map(x => (/sx-x-(ok|warn|bad|muted)/.exec(x.className) || [])[1]).join(',') : '';
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    return out;
+  });
+  ok('v90 报表页有「股东版一页纸」按纽', v90b.btn === true);
+  ok('v90 股东版打开（一页纸在弹窗里）', v90b.paper === true);
+  ok('v90 股东版多了三条前瞻', v90b.n === 3, String(v90b.n));
+  ok('v90 第一条讲现金安全垫', /现金还能撑几个月|够撑|算不出能撑/.test(v90b.texts[0] || ''), v90b.texts[0]);
+  ok('v90 第二条讲客户集中度', /客户集中度|前三大客户/.test(v90b.texts[1] || ''), v90b.texts[1]);
+  ok('v90 第三条讲逾期结构', /逾期结构|逾期/.test(v90b.texts[2] || ''), v90b.texts[2]);
+  ok('v90 三条都带等级色', /^(ok|warn|bad|muted),(ok|warn|bad|muted),(ok|warn|bad|muted)$/.test(v90b.lv), v90b.lv);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

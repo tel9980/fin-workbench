@@ -752,6 +752,21 @@ ok('粘贴表认「票据号」列', /ticket: pick\(cells/.test(html));
 ok('预览表头有税点另收和税率', /<th>税率<\/th><th class="ta-r">税点另收<\/th>/.test(html));
 ok('小按钮样式有', /\.btn-xs\s*\{/.test(html));
 
+console.log('\n— v90 · 股东版三条前瞻 / 月结去认款 / 代收代付');
+ok('核心有 shareholderExtras', /function shareholderExtras\(/.test(html) && /shareholderExtras:\s*shareholderExtras/.test(html));
+ok('三条都挂在股东版上', /FB\.shareholderExtras \? FB\.shareholderExtras\(m\)/.test(html) && /sx-extra/.test(html) && /sx-x-/.test(html));
+ok('股东版样式有', /\.sx-extra\s*\{/.test(html) && /\.sx-x-bad\s*\{/.test(html));
+ok('核心有 agentDetails（按结算方摊明细）', /function agentDetails\(/.test(html) && /agentDetails:\s*agentDetails/.test(html));
+ok('跨户冲销会留痕（noteAgent）', /function noteAgent\(/.test(html) && (html.match(/noteAgent\(/g) || []).length >= 4);
+ok('行上有橙色「代收/代付」标签', /agent-tag/.test(html) && /'代付 ' : '代收 '/.test(html));
+ok('工具栏有「代收代付」入口', /data-act="agentbook"/.test(html));
+ok('面板函数 openAgentBook', /function openAgentBook\(/.test(html));
+ok('两处 case 分发都接了', (html.match(/case 'agentbook': openAgentBook\(\);/g) || []).length === 2);
+ok('明细可按结算方/业务方筛', /id="abSp"/.test(html) && /id="abBp"/.test(html));
+ok('明细样式有', /\.ab-tbl\s*\{/.test(html) && /\.ab-chip\s*\{/.test(html));
+ok('体检说清「几笔没挂上 + 该收/该付」', /笔没挂到单上/.test(html) && /该收 ' \+ moneyShort/.test(html));
+ok('体检结果指向「去处理」', /点「去处理」直接进自动核销/.test(html) && /'claims'/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

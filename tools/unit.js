@@ -62,7 +62,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, PKG_MAJOR);
+eq('版本号', String(FB.version), String(PKG_MAJOR));
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -2722,7 +2722,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, PKG_MAJOR);
+eq('版本号', String(FB.version), String(PKG_MAJOR));
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -6076,6 +6076,61 @@ console.log('\n' + '='.repeat(46));
   eq('单据也退干净了', (FB.records('receivable') || []).length, 0);
   var un89b = FB.undoStatementBatch(bid89, { force: true });
   eq('再撤一次 → 明确报错', un89b.ok, false);
+})();
+
+
+/* ---------------- v90：股东版三句话 / 收付挂单去哪 / 代收代付明细 ---------------- */
+group('v90 · 股东版三条前瞻 + 月结体检去认款 + 代收代付明细');
+(function () {
+  // ① 演示账套上三条都能给出一句人话（不是空串，也不是 "undefined"）
+  var ex90 = FB.shareholderExtras('2026-08');
+  eq('三条都在', ex90.lines.length, 3);
+  var keys90 = ex90.lines.map(function (l) { return l.key; }).join(',');
+  eq('三条分别是 安全垫/集中度/逾期', keys90, 'runway,concentration,aging');
+  ok('每条都有话', ex90.lines.every(function (l) { return l.text && l.text.length > 6 && l.text.indexOf('undefined') < 0; }), JSON.stringify(ex90.lines.map(function (l) { return l.text; })));
+  ok('每条都有等级', ex90.lines.every(function (l) { return ['ok', 'warn', 'bad', 'muted'].indexOf(l.level) >= 0; }));
+  ok('安全垫算得出月份', ex90.runway == null || ex90.runway > 0, String(ex90.runway));
+  ok('集中度不超过 100%', ex90.concentration.share >= 0 && ex90.concentration.share <= 1.0001, String(ex90.concentration.share));
+  near('逾期三段相加 = 逾期合计', ex90.aging.d30 + ex90.aging.d60 + ex90.aging.d90, ex90.aging.overdue, 0.02);
+
+  // ② 收付挂单那句：说清「几笔、该收多少、该付多少」，并且指向去处理
+  var cc90 = FB.closeCheck('2026-08');
+  var ck90 = (cc90.items || []).filter(function (it) { return it.key === 'claims'; })[0];
+  ok('体检里有收付挂单这一项', !!ck90);
+  ok('没挂上时会说「去处理」', !ck90 || ck90.sev === 'ok' || /去处理/.test(ck90.note || ''), ck90 && ck90.note);
+  ok('收付挂单能一键跳到认款', !ck90 || ck90.go === 'claims', ck90 && ck90.go);
+
+  // ③ 代收代付：A 付 B 的单 → 单据留痕 + 明细能按结算方筛出来
+  FB.newBook('v90 代收代付');
+  var b90 = FB.addRecord('receivable', { date: '2026-08-05', title: 'B 的货款', party: 'B客户', dim: '销售', amount: 8000, openAmt: 8000, status: '处理中' }, { silent: true });
+  FB.addRecord('receivable', { date: '2026-08-08', title: 'C 的货款', party: 'C客户', dim: '销售', amount: 5000, openAmt: 5000, status: '处理中' }, { silent: true });
+  var fbr90 = FB.flowBatch([{
+    dir: 'in', date: '2026-08-20', amount: 8000, party: 'A客户',
+    targets: [b90.id], account: 'G银行', note: 'A 付的是 B 的货款'
+  }], { dedupe: false });
+  eq('入账 1 笔', fbr90.ok, 1);
+  var b90r = (FB.records('receivable') || []).filter(function (r) { return r.id === b90.id; })[0];
+  near('B 的单被冲平', b90r.openAmt, 0);
+  near('单据上记了代收金额', +b90r.agentAmt || 0, 8000);
+  eq('代收日志 1 条', (b90r.agentLog || []).length, 1);
+  eq('日志里记的是实际收钱的 A', (b90r.agentLog || [])[0].party, 'A客户');
+  eq('日志里同时留着业务方 B', (b90r.agentLog || [])[0].biz, 'B客户');
+  eq('日志方向是流入', (b90r.agentLog || [])[0].dir, 'in');
+  var ad90 = FB.agentDetails('2026-08');
+  eq('明细里有 1 条', ad90.count, 1);
+  near('代收合计 8000', ad90.total, 8000);
+  eq('结算方是 A', ad90.rows[0].settleParty, 'A客户');
+  eq('业务方是 B', ad90.rows[0].bizParty, 'B客户');
+  eq('类型是应收', ad90.rows[0].kind, '应收');
+  eq('按结算方 A 能筛出来', FB.agentDetails('2026-08', { settleParty: 'A' }).count, 1);
+  eq('按结算方 张三 筛不出来', FB.agentDetails('2026-08', { settleParty: '张三' }).count, 0);
+  eq('按业务方 B 能筛出来', FB.agentDetails('2026-08', { bizParty: 'B' }).count, 1);
+  eq('按业务方 C 筛不出来', FB.agentDetails('2026-08', { bizParty: 'C' }).count, 0);
+  eq('九月看八月这笔 → 空', FB.agentDetails('2026-09').count, 0);
+  // 同户收钱不该被记成代收（不然每张单都贴标签，标签就没意义了）
+  var fbr90b = FB.flowBatch([{ dir: 'in', date: '2026-08-21', amount: 5000, party: 'C客户', targets: [(FB.records('receivable') || []).filter(function (r) { return r.title === 'C 的货款'; })[0].id], account: 'G银行' }], { dedupe: false });
+  eq('同户入账 1 笔', fbr90b.ok, 1);
+  eq('同户不记代收（明细还是 1 条）', FB.agentDetails('2026-08').count, 1);
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

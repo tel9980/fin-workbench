@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 89;  // v89：收钱四件事落到行上（收清/整户/结清抹零/核销）+ 导入批次整批撤回 + 粘贴表接税点另收
+  var VERSION = 90;  // v90：股东版三条前瞻 + 月结体检一键去认款 + 代收代付按结算方出明细
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -3340,6 +3340,7 @@ window.FB = (function () {
         // 两边都要留痕：收款单记 applied，应收单记 settledBy，勾稽第 15 项靠它对平
         r.settledBy = r.settledBy || [];
         r.settledBy.push({ collect: currentCollectId || null, at: month || String(r.date || '').slice(0, 7), amt: take });
+        noteAgent(r, take, party, currentCollectId, true, month);
       }
     });
     /* 余额序列读的是 mIdxCache 里的快照：这里改了 openAmt 不重建，
@@ -3370,6 +3371,7 @@ window.FB = (function () {
         if (r.openAmt <= 0.005) { r.openAmt = 0; if (r.status !== '已作废') r.status = '已完成'; }
         r.settledBy = r.settledBy || [];
         r.settledBy.push({ pay: currentPayId || null, at: month || String(r.date || '').slice(0, 7), amt: take });
+        noteAgent(r, take, party, currentPayId, false, month);
       }
     });
     if (!dryRun) rebuildRecvPaySeries();
@@ -6181,6 +6183,87 @@ window.FB = (function () {
     });
     return max;
   }
+  /* ---------------- v90：股东版三条前瞻（12.10.md ①） ----------------
+     股东版原来只有「已经发生的数」，没有「接下来会怎样」。补三条一眼能懂的话：
+     ① 现金安全垫：账上的钱 ÷ 近 3 个月平均现金支出 = 还能撑几个月
+     ② 收入集中度：前三大客户占本年累计收入的比重（>60% 就是「客户太集中」）
+     ③ 逾期结构：逾期 60 天以上占逾期总额多少（36 天回款 ≈ 应收周转 21-36 天） */
+  function shareholderExtras(month) {
+    month = /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : MONTH_START;
+    var lines = [];
+    /* ① 现金安全垫 —— 只算实际付出去的钱，内部转账不算支出 */
+    var cash = round2(balanceOf('fund', month));
+    var outSum = 0, outMonths = 0;
+    for (var i = 0; i < 3; i++) {
+      var mm = mShift(month, -i);
+      if (!mm) continue;
+      var s3 = round2(monthly('fund', mm).filter(function (f) {
+        if (String(f.status || '') === '已作废') return false;
+        if (f.src === 'transfer' || f.source === 'transfer') return false;
+        return flowDirOf(f) === 'out';
+      }).reduce(function (a, f) { return a + Math.abs(+f.amount || 0); }, 0));
+      if (s3 > 0.005) outMonths++;
+      outSum = round2(outSum + s3);
+    }
+    var avgOut = outMonths ? round2(outSum / 3) : 0;
+    var runway = avgOut > 0.005 ? Math.round(cash / avgOut * 10) / 10 : null;
+    var rLevel = runway == null ? 'muted' : (runway < 2 ? 'bad' : (runway < 3 ? 'warn' : 'ok'));
+    lines.push({
+      key: 'runway', level: rLevel, go: 'fund', title: '现金还能撑几个月',
+      text: runway == null
+        ? '近 3 个月没有现金支出，算不出还能撑几个月'
+        : '账上的钱够撑 ' + runway + ' 个月（近 3 个月月均支出 ' + moneyShort(avgOut) + '）'
+          + (rLevel === 'bad' ? ' —— 不到 2 个月，该收的钱要抓紧收' : '')
+    });
+    /* ② 收入集中度 —— 前三大客户占本年累计收入（不含投资收益/营业外） */
+    var fy = month.slice(0, 4);
+    var byCust = {}, revAll = 0;
+    (db.records.income || []).forEach(function (r) {
+      if (!live(r)) return;
+      if (r.invest || r.nonOp) return;
+      var d = String(r.date || '').slice(0, 7);
+      if (!d || d.slice(0, 4) !== fy || d > month) return;
+      var p = normParty(String(r.customer || r.party || '')) || '(未填客户)';
+      var v = round2(+r.amount || 0);
+      if (v <= 0.005) return;
+      byCust[p] = round2((byCust[p] || 0) + v);
+      revAll = round2(revAll + v);
+    });
+    var cList = Object.keys(byCust).map(function (k) { return { party: k, v: byCust[k] }; })
+      .sort(function (a, b) { return b.v - a.v; });
+    var top3 = round2(cList.slice(0, 3).reduce(function (a, x) { return a + x.v; }, 0));
+    var cShare = revAll > 0.005 ? top3 / revAll : 0;
+    var cLevel = revAll <= 0.005 ? 'muted' : (cShare > 0.75 ? 'bad' : (cShare > 0.6 ? 'warn' : 'ok'));
+    lines.push({
+      key: 'concentration', level: cLevel, go: 'receivable', title: '客户集中度',
+      text: revAll <= 0.005
+        ? fy + ' 年还没有收入，算不出客户集中度'
+        : '前三大客户占今年收入 ' + pctShort(cShare) + '（' + cList.slice(0, 3).map(function (x) { return x.party; }).join('、') + '）'
+          + (cLevel === 'bad' ? ' —— 过分依赖，跑掉一家就伤筋动骨' : '')
+    });
+    /* ③ 逾期结构 —— 逾期 30/60/90 天以上 */
+    var arB = agingBuckets('receivable', month);
+    var d30 = round2(arB.items[1] ? arB.items[1].amount : 0);
+    var d60 = round2(arB.items[2] ? arB.items[2].amount : 0);
+    var d90 = round2((arB.items[3] ? arB.items[3].amount : 0) + (arB.items[4] ? arB.items[4].amount : 0));
+    var overdue = round2(d30 + d60 + d90);
+    var p60 = overdue > 0.005 ? (d60 + d90) / overdue : 0;
+    var aLevel = overdue <= 0.005 ? 'ok' : (p60 > 0.3 ? 'bad' : (p60 > 0.2 ? 'warn' : 'ok'));
+    lines.push({
+      key: 'aging', level: aLevel, go: 'aging', title: '逾期结构',
+      text: overdue <= 0.005
+        ? '应收没有逾期，账期管得不错'
+        : '逾期 ' + moneyShort(overdue) + '，其中 60 天以上 ' + moneyShort(d60 + d90) + '（' + pctShort(p60) + '）'
+          + (d90 > 0.005 ? '、90 天以上 ' + moneyShort(d90) : '')
+          + (aLevel === 'bad' ? ' —— 60 天以上的欠款要专人跟' : '')
+    });
+    return {
+      month: month, cash: cash, avgOut: avgOut, runway: runway,
+      concentration: { rev: revAll, top3: top3, share: cShare, top: cList.slice(0, 3) },
+      aging: { d30: d30, d60: d60, d90: d90, overdue: overdue, p60: p60 },
+      lines: lines
+    };
+  }
   function moneyShort(n) {
     var v = Math.abs(+n || 0);
     if (v >= 10000) return (Math.round(v / 100) / 100).toFixed(2).replace(/\.00$/, '') + ' 万';
@@ -8090,9 +8173,14 @@ window.FB = (function () {
       pend.length ? '这些资产本月还没提折旧，提了利润才是真的' : '', 'asset');
 
     var cs = m ? claimSummary(m) : { count: 0, inLeft: 0, outLeft: 0 };
+    var csParts = [];
+    if (cs.count) {
+      if (cs.inLeft > 0.005) csParts.push('该收 ' + moneyShort(cs.inLeft));
+      if (cs.outLeft > 0.005) csParts.push('该付 ' + moneyShort(cs.outLeft));
+    }
     add('claims', '收付挂单', cs.count ? 'warn' : 'ok',
-      cs.count ? cs.count + ' 笔 ¥' + num(cs.inLeft + cs.outLeft) : '都挂上了',
-      cs.count ? '没认到单据的钱，钱在哪那页的差额就解释不清' : '', 'claims');
+      cs.count ? cs.count + ' 笔没挂到单上' + (csParts.length ? '（' + csParts.join(' / ') + '）' : '') : '都挂上了',
+      cs.count ? '这些钱没对到自己的单，账上差额就解释不清。点「去处理」直接进自动核销（先预演再认）' : '', 'claims');
 
     var ob = m ? _overdueOf('receivable', m) : { amt: 0, n: 0 };
     add('ar', '逾期应收', ob.amt > 0.005 ? 'warn' : 'ok',
@@ -12235,6 +12323,62 @@ window.FB = (function () {
      这是「A 付的其实是 B 的货款」「一笔款分冲三张单」的唯一正确做法：
      钱与单的对应关系由人来指，不由日期猜。targets = [{id, amt?}]，
      amt 省略就按该单剩余未结额冲满。 */
+  /* ---------- v90：代收代付 ----------
+     钱不是单据上那个往来单位打的（A 付 B 的货款）。这里不新增单据类型，
+     只在被冲的那张单上留一行「谁打的、替谁打的」：单据归属不变（仍挂 B），
+     所以两个维度都查得到 —— 按业务方 B 看单据，按结算方 A 看明细。 */
+  function noteAgent(r, amt, settleParty, byId, isRecv, mk) {
+    var sp = String(settleParty || '').trim();
+    if (!r || !sp) return false;
+    var biz = String((isRecv ? r.party : (r.supplier || r.party)) || '').trim();
+    if (!biz) return false;
+    if (normParty(biz) === normParty(sp)) return false;
+    r.agentAmt = round2((+r.agentAmt || 0) + (+amt || 0));
+    r.agentLog = (r.agentLog || []).concat([{
+      party: sp, biz: biz, amt: round2(+amt || 0),
+      date: String(mk || '').slice(0, 7), by: byId || null, dir: isRecv ? 'in' : 'out'
+    }]);
+    return true;
+  }
+  /* 代收代付明细：按发生月份 + 结算方/业务方模糊筛选 */
+  function agentDetails(month, filter) {
+    filter = filter || {};
+    var mk = /^\d{4}-\d{2}$/.test(String(month || '')) ? String(month) : '';
+    var sp = normParty(String(filter.settleParty || '').trim());
+    var bp = normParty(String(filter.bizParty || '').trim());
+    var rows = [], total = 0;
+    ['receivable', 'payable'].forEach(function (k) {
+      var isRecv = k === 'receivable';
+      (db.records[k] || []).forEach(function (r) {
+        if (String(r.status || '') === '已作废') return;
+        var bizRaw = String((isRecv ? r.party : (r.supplier || r.party)) || '').trim();
+        var bizN = normParty(bizRaw);
+        (r.agentLog || []).forEach(function (a) {
+          var m2 = String(a.date || '').slice(0, 7);
+          if (mk && m2 && m2 !== mk) return;
+          var spRaw = String(a.party || '').trim();
+          if (sp && normParty(spRaw).indexOf(sp) < 0) return;
+          if (bp && bizN.indexOf(bp) < 0) return;
+          var amt = round2(+a.amt || 0);
+          rows.push({
+            month: m2 || mk, date: String(a.date || ''), kind: isRecv ? '应收' : '应付',
+            dir: isRecv ? 'in' : 'out', dirText: isRecv ? '代收' : '代付', docTitle: String(r.title || ''),
+            docDate: String(r.date || '').slice(0, 10),
+            bizParty: bizRaw || '—', settleParty: spRaw || '—', amount: amt
+          });
+          total = round2(total + amt);
+        });
+      });
+    });
+    rows.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)) || (b.amount - a.amount); });
+    var bySettle = {};
+    rows.forEach(function (x) { bySettle[x.settleParty] = round2((bySettle[x.settleParty] || 0) + x.amount); });
+    return {
+      month: mk, rows: rows, count: rows.length, total: total,
+      settleParties: Object.keys(bySettle).map(function (k) { return { party: k, amount: bySettle[k] }; })
+        .sort(function (a, b) { return b.amount - a.amount; })
+    };
+  }
   function settleTargets(kind, amount, targets, month, opts) {
     var dryRun = opts && opts.dryRun;
     var isRecv = kind !== 'payable';
@@ -12263,6 +12407,8 @@ window.FB = (function () {
         r.settledBy.push(isRecv
           ? { collect: currentCollectId || null, at: month || String(r.date || '').slice(0, 7), amt: take }
           : { pay: currentPayId || null, at: month || String(r.date || '').slice(0, 7), amt: take });
+        /* v90：这笔钱如果是从别的往来单位打过来的，记成代收/代付 */
+        noteAgent(r, take, opts && opts.party, isRecv ? currentCollectId : currentPayId, isRecv, month);
       }
     });
     /* 钱没分完：默认把余款按 FIFO 接着冲（同户），冲完还有剩就是预收/预付。
@@ -14300,7 +14446,8 @@ window.FB = (function () {
     basis: basis, basisLabel: basisLabel, setBasis: setBasis,
     billVsRevenue: billVsRevenue,
     importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd, stmtCarryRows: stmtCarryRows,
-    shareholderSheet: shareholderSheet,
+    shareholderSheet: shareholderSheet, shareholderExtras: shareholderExtras,
+    agentDetails: agentDetails, moneyShort: moneyShort, pctShort: pctShort,
     nextThreeThings: nextThreeThings,
     bookName: function () { return (db.settings && db.settings.bookName) || (db.meta && db.meta.bookName) || ''; },
     importPack: importPack, PACK_SHEETS: PACK_SHEETS, packAoaToRows: packAoaToRows, packKindOf: packKindOf,
