@@ -60,7 +60,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 83);
+eq('版本号', FB.version, 84);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -2720,7 +2720,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 83);
+eq('版本号', FB.version, 84);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -5934,6 +5934,49 @@ console.log('\n' + '='.repeat(46));
   /* 现金口径之外：应收应付不混进这本账 */
   ok('应付未付进单独字段', typeof dk.payOpen === 'number');
   ok('一日一行总笔数 = 各日笔数之和', dk.rows.reduce(function (a, r) { return a + r.count; }, 0) === 4);
+
+  group('v84 · 简易税负：小规模 / 一般、查账 / 核定');
+
+  FB.newBook('v84 税负');
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit', surtaxRate: 0.12, citRate: 0.05, deemedRate: 0.1 });
+  FB.addRecord('income', { date: '2026-12-10', title: '款', customer: '甲', dim: '销售商品', amount: 202000, status: '已完成' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+
+  var t1 = FB.taxSimple('2026-12');
+  eq('小规模 1%：含税收 202000 → 不含税 200000', t1.salesEx, 200000);
+  eq('增值税 2000', t1.vat, 2000);
+  eq('附加 240', t1.surtax, 240);
+  eq('总收入记 202000', t1.rev, 202000);
+  ok('超过 10 万，不免征', !t1.exempt);
+
+  /* 免税线：月销售额（不含税）≤10 万 */
+  FB.newBook('v84 免税');
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit' });
+  FB.addRecord('income', { date: '2026-12-10', title: '款', customer: '甲', dim: '销售商品', amount: 90909, status: '已完成' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var t2 = FB.taxSimple('2026-12');
+  ok('不含税 90000 ≤ 10 万 → 免征', t2.exempt);
+  eq('免征增值税 0', t2.vat, 0);
+  eq('免征没有附加', t2.surtax, 0);
+
+  /* 核定征收：收入 × 应税所得率 × 税率，跟利润无关 */
+  FB.newBook('v84 核定');
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0, citMode: 'deemed', deemedRate: 0.1, citRate: 0.05 });
+  FB.addRecord('income', { date: '2026-12-10', title: '款', customer: '甲', dim: '销售商品', amount: 90000, status: '已完成' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var t3 = FB.taxSimple('2026-12');
+  eq('核定基数 = 90000 × 10% = 9000', t3.citBase, 9000);
+  eq('核定所得税 = 9000 × 5% = 450', t3.cit, 450);
+  eq('合计 = 0 + 0 + 450', t3.total, 450);
+
+  /* 一般纳税人：走发票台账。没有发票 → 0，不凭空造税 */
+  FB.newBook('v84 一般');
+  FB.setSettings({ taxpayer: 'general', citMode: 'audit' });
+  FB.afterBatch({ noSave: true });
+  var t4 = FB.taxSimple('2026-12');
+  eq('一般纳税人无发票 → 应交 0', t4.vat, 0);
+  ok('身份记住了', t4.profile.taxpayer === 'general');
+  eq('征收率默认 1%', t4.profile.levy, 0.01);
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

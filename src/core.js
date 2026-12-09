@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 83;  // v83：收支一本账（按日摊开现金日记账）
+  var VERSION = 84;  // v84：简易税负（小规模/一般、查账/核定，税率可改）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -10296,6 +10296,52 @@ window.FB = (function () {
     });
     return { month: m, quarter: q.name, from: q.from, to: q.to, profit: r2(profit), rate: rate, tax: tax, paid: paid, unpaid: r2(tax - paid), hasProfit: Math.abs(profit) > 0.005 };
   }
+  /* ---------- v84：简易税负（按你实际的纳税身份算，不套别人的口径） ----------
+     小工厂多半是小规模纳税人：增值税按征收率（1% / 3% / 免税）算，月销售额不超 10 万免征；
+     所得税要么查账（利润 × 税率），要么核定（收入 × 应税所得率 × 税率）。
+     两种口径差一倍是常事，不能替用户默认 —— 所以给选择器，选了就记住。 */
+  function taxProfile() {
+    var st = db.settings || {};
+    var levy = +st.vatLevy;
+    if (!isFinite(levy) || levy < 0 || levy > 0.13) levy = 0.01;
+    var deemed = +st.deemedRate;
+    if (!isFinite(deemed) || deemed <= 0 || deemed > 1) deemed = 0.1;
+    var cit = +st.citRate;
+    if (!isFinite(cit) || cit <= 0 || cit > 1) cit = 0.05;
+    var sur = +st.surtaxRate;
+    if (!isFinite(sur) || sur < 0 || sur > 1) sur = 0.12;
+    return {
+      taxpayer: st.taxpayer === 'general' ? 'general' : 'small',
+      levy: levy, mode: st.citMode === 'deemed' ? 'deemed' : 'audit',
+      deemedRate: deemed, citRate: cit, surtaxRate: sur,
+      vatFreeMonthly: 100000
+    };
+  }
+  function taxSimple(month) {
+    var m = String(month || DATA_END).slice(0, 7);
+    var p = taxProfile();
+    var rev = r2(total('income', m));
+    var f = incomeStatementRange(m + '-01', m + '-31');
+    var profit = r2(+f.netProfit || 0);
+    var vat = 0, surtax = 0, exempt = false, salesEx = rev, vs = null;
+    if (p.taxpayer === 'general') {
+      vs = vatSummary(m);
+      vat = r2(Math.max(0, +vs.payable || 0));
+      surtax = r2(+vs.surtax || 0);
+    } else {
+      salesEx = p.levy > 0 ? r2(rev / (1 + p.levy)) : rev;
+      exempt = p.levy > 0 && salesEx > 0 && salesEx <= p.vatFreeMonthly;
+      vat = exempt ? 0 : r2(salesEx * p.levy);
+      surtax = r2(vat * p.surtaxRate);
+    }
+    var citBase = p.mode === 'deemed' ? r2(Math.max(0, salesEx) * p.deemedRate) : profit;
+    var cit = r2(Math.max(0, citBase) * p.citRate);
+    return {
+      month: m, profile: p, rev: rev, salesEx: r2(salesEx),
+      vat: vat, surtax: surtax, cit: cit, citBase: r2(citBase),
+      total: r2(vat + surtax + cit), exempt: exempt, profit: profit, vs: vs
+    };
+  }
   /* v69：本年累计的销项 / 进项 / 应交（发票页头部用） */
   function vatYtd(month) {
     var m = String(month || DATA_END).slice(0, 7);
@@ -13952,7 +13998,7 @@ window.FB = (function () {
     budgetLookup: budgetLookup, todayLine: todayLine,
     partyTagOf: partyTagOf, setPartyTag: setPartyTag, partyTagValues: partyTagValues,
     partyTagSummary: partyTagSummary, partyProfile: partyProfile, PARTY_TAG_DIMS: PARTY_TAG_DIMS,
-    onePager: onePager, bossSheet: bossSheet, dayBook: dayBook, noBillFact: noBillFact, citAddBack: citAddBack, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
+    onePager: onePager, bossSheet: bossSheet, dayBook: dayBook, noBillFact: noBillFact, citAddBack: citAddBack, taxProfile: taxProfile, taxSimple: taxSimple, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
     ownerHeads: ownerHeads, ownerHead: ownerHead, setOwnerHead: setOwnerHead,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,

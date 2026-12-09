@@ -2315,6 +2315,32 @@
       '<tr><td>企业所得税</td><td class="ta-r">' + moneyFmt(b.tax.cit) + '</td><td>已计提数</td></tr>' +
       '<tr class="sum"><td>合计</td><td class="ta-r">' + moneyFmt(b.tax.total) + '</td><td></td></tr>' +
       '</tbody></table>' +
+      (function () {
+        var ts = FB.taxSimple(ST.month), p = ts.profile;
+        var lb = (p.taxpayer === 'general' ? '一般纳税人' : '小规模纳税人') + ' · ' + (p.mode === 'deemed' ? '核定征收' : '查账征收');
+        return '<table class="bs-tb" id="bsTax"><thead><tr><th>按你的征收方式算</th><th class="ta-r">本月</th><th>怎么来的</th></tr></thead><tbody>' +
+          '<tr><td>销售额（不含税）</td><td class="ta-r">' + moneyFmt(ts.salesEx) + '</td><td>' + lb + '</td></tr>' +
+          '<tr><td>增值税</td><td class="ta-r">' + moneyFmt(ts.vat) + '</td><td>' +
+            (p.taxpayer === 'general' ? '销项 − 进项（按发票台账）' : (ts.exempt ? '月销售额不超 10 万，免征' : '征收率 ' + pct(p.levy * 100))) + '</td></tr>' +
+          '<tr><td>附加税费</td><td class="ta-r">' + moneyFmt(ts.surtax) + '</td><td>增值税 × ' + pct(p.surtaxRate * 100) + '</td></tr>' +
+          '<tr><td>企业所得税</td><td class="ta-r">' + moneyFmt(ts.cit) + '</td><td>' +
+            (p.mode === 'deemed' ? '收入 × 应税所得率 ' + pct(p.deemedRate * 100) + ' × ' + pct(p.citRate * 100) : '利润 ' + moneyFmt(ts.profit) + ' × ' + pct(p.citRate * 100)) + '</td></tr>' +
+          '<tr class="sum"><td>本月税费合计</td><td class="ta-r">' + moneyFmt(ts.total) + '</td><td>不算在成本里，单列</td></tr>' +
+          '</tbody></table>' +
+          '<div class="fb-opts bs-taxset">' +
+          '<label class="chk">身份 <select class="inp" id="bsTaxpayer">' +
+            '<option value="small"' + (p.taxpayer === 'small' ? ' selected' : '') + '>小规模纳税人</option>' +
+            '<option value="general"' + (p.taxpayer === 'general' ? ' selected' : '') + '>一般纳税人</option></select></label>' +
+          '<label class="chk">征收率 <select class="inp" id="bsLevy">' +
+            '<option value="0.01"' + (Math.abs(p.levy - 0.01) < 1e-6 ? ' selected' : '') + '>1%</option>' +
+            '<option value="0.03"' + (Math.abs(p.levy - 0.03) < 1e-6 ? ' selected' : '') + '>3%</option>' +
+            '<option value="0"' + (p.levy === 0 ? ' selected' : '') + '>免税 / 不开票</option></select></label>' +
+          '<label class="chk">所得税 <select class="inp" id="bsCitMode">' +
+            '<option value="audit"' + (p.mode === 'audit' ? ' selected' : '') + '>查账征收</option>' +
+            '<option value="deemed"' + (p.mode === 'deemed' ? ' selected' : '') + '>核定征收</option></select></label>' +
+          '<button class="btn ghost sm" id="bsTaxSave">按这个口径重算</button>' +
+          '</div>';
+      })() +
       '<div class="bs-note">' +
       '<b>' + (ab.year || '') + ' 年无票成本累计 ' + moneyFmt(ab.costNoBill || 0) + '</b>' +
       '（' + (ab.nNo || 0) + ' 笔）。按所得税法，没有合法凭证的成本不能税前扣除 —— ' +
@@ -2331,6 +2357,15 @@
       body: body,
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn primary" id="bsExport">导出这张表</button>'
+    });
+    mask.querySelector('#bsTaxSave').addEventListener('click', function () {
+      var tp = mask.querySelector('#bsTaxpayer').value;
+      var levy = +mask.querySelector('#bsLevy').value;
+      var cm = mask.querySelector('#bsCitMode').value;
+      FB.setSettings({ taxpayer: tp, vatLevy: levy, citMode: cm });
+      toast('已按 ' + (tp === 'general' ? '一般纳税人' : '小规模') + ' / ' + (cm === 'deemed' ? '核定' : '查账') + ' 重算');
+      mask.remove();
+      openBossSheet();
     });
     mask.querySelector('#bsExport').addEventListener('click', function () {
       try {

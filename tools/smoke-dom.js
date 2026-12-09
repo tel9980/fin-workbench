@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 83', /VERSION\s*=\s*83\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 84', /VERSION\s*=\s*84\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -719,6 +719,14 @@ ok('两处 case 分发都接了', (html.match(/case 'dayBook': openDayBook\(\);/
 ok('样式 .db-it', /\.db-it\s*\{/.test(html) && /\.db-tb\s+summary/.test(html));
 ok('明细用 details 展开（不靠脚本）', /<details><summary>/.test(html));
 ok('导出这本账按钮', /id="dbExport"/.test(html));
+
+console.log('\n— v84 · 简易税负');
+ok('核心有 taxSimple / taxProfile', /function taxSimple\(/.test(html) && /function taxProfile\(/.test(html) && /taxSimple:\s*taxSimple/.test(html));
+ok('一页纸里有「按你的征收方式算」', /id="bsTax"/.test(html) && /按你的征收方式算/.test(html));
+ok('三个选择器都在', /id="bsTaxpayer"/.test(html) && /id="bsLevy"/.test(html) && /id="bsCitMode"/.test(html));
+ok('保存按钮', /id="bsTaxSave"/.test(html));
+ok('选了会写回设置', /taxpayer:\s*tp,\s*vatLevy:\s*levy,\s*citMode:\s*cm/.test(html));
+ok('免征线写在表里', /不超 10 万，免征/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

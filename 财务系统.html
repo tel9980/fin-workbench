@@ -2719,6 +2719,10 @@ html.night .gs-row mark { background: #6b5a1f; color: #f5e7b8; }
 .db-it-ck { font-size: 11px; color: #1e8250; }
 .db-tb td.db-bal { font-weight: 600; }
 
+/* v84：税负选择器 */
+.bs-taxset{margin-top:8px;align-items:center}
+.bs-taxset .inp{height:30px;font-size:13px}
+
 </style>
 <!-- SheetJS 约 880KB：raw-deflate 压缩后再 base64（约 420KB），首次用到 Excel 功能时同步解压执行。
      放在 head 是因为 shell() 会重建 body，body 里的模板会被清掉。 -->
@@ -2904,7 +2908,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 83;  // v83：收支一本账（按日摊开现金日记账）
+  var VERSION = 84;  // v84：简易税负（小规模/一般、查账/核定，税率可改）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -13181,6 +13185,52 @@ window.FB = (function () {
     });
     return { month: m, quarter: q.name, from: q.from, to: q.to, profit: r2(profit), rate: rate, tax: tax, paid: paid, unpaid: r2(tax - paid), hasProfit: Math.abs(profit) > 0.005 };
   }
+  /* ---------- v84：简易税负（按你实际的纳税身份算，不套别人的口径） ----------
+     小工厂多半是小规模纳税人：增值税按征收率（1% / 3% / 免税）算，月销售额不超 10 万免征；
+     所得税要么查账（利润 × 税率），要么核定（收入 × 应税所得率 × 税率）。
+     两种口径差一倍是常事，不能替用户默认 —— 所以给选择器，选了就记住。 */
+  function taxProfile() {
+    var st = db.settings || {};
+    var levy = +st.vatLevy;
+    if (!isFinite(levy) || levy < 0 || levy > 0.13) levy = 0.01;
+    var deemed = +st.deemedRate;
+    if (!isFinite(deemed) || deemed <= 0 || deemed > 1) deemed = 0.1;
+    var cit = +st.citRate;
+    if (!isFinite(cit) || cit <= 0 || cit > 1) cit = 0.05;
+    var sur = +st.surtaxRate;
+    if (!isFinite(sur) || sur < 0 || sur > 1) sur = 0.12;
+    return {
+      taxpayer: st.taxpayer === 'general' ? 'general' : 'small',
+      levy: levy, mode: st.citMode === 'deemed' ? 'deemed' : 'audit',
+      deemedRate: deemed, citRate: cit, surtaxRate: sur,
+      vatFreeMonthly: 100000
+    };
+  }
+  function taxSimple(month) {
+    var m = String(month || DATA_END).slice(0, 7);
+    var p = taxProfile();
+    var rev = r2(total('income', m));
+    var f = incomeStatementRange(m + '-01', m + '-31');
+    var profit = r2(+f.netProfit || 0);
+    var vat = 0, surtax = 0, exempt = false, salesEx = rev, vs = null;
+    if (p.taxpayer === 'general') {
+      vs = vatSummary(m);
+      vat = r2(Math.max(0, +vs.payable || 0));
+      surtax = r2(+vs.surtax || 0);
+    } else {
+      salesEx = p.levy > 0 ? r2(rev / (1 + p.levy)) : rev;
+      exempt = p.levy > 0 && salesEx > 0 && salesEx <= p.vatFreeMonthly;
+      vat = exempt ? 0 : r2(salesEx * p.levy);
+      surtax = r2(vat * p.surtaxRate);
+    }
+    var citBase = p.mode === 'deemed' ? r2(Math.max(0, salesEx) * p.deemedRate) : profit;
+    var cit = r2(Math.max(0, citBase) * p.citRate);
+    return {
+      month: m, profile: p, rev: rev, salesEx: r2(salesEx),
+      vat: vat, surtax: surtax, cit: cit, citBase: r2(citBase),
+      total: r2(vat + surtax + cit), exempt: exempt, profit: profit, vs: vs
+    };
+  }
   /* v69：本年累计的销项 / 进项 / 应交（发票页头部用） */
   function vatYtd(month) {
     var m = String(month || DATA_END).slice(0, 7);
@@ -16837,7 +16887,7 @@ window.FB = (function () {
     budgetLookup: budgetLookup, todayLine: todayLine,
     partyTagOf: partyTagOf, setPartyTag: setPartyTag, partyTagValues: partyTagValues,
     partyTagSummary: partyTagSummary, partyProfile: partyProfile, PARTY_TAG_DIMS: PARTY_TAG_DIMS,
-    onePager: onePager, bossSheet: bossSheet, dayBook: dayBook, noBillFact: noBillFact, citAddBack: citAddBack, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
+    onePager: onePager, bossSheet: bossSheet, dayBook: dayBook, noBillFact: noBillFact, citAddBack: citAddBack, taxProfile: taxProfile, taxSimple: taxSimple, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
     ownerHeads: ownerHeads, ownerHead: ownerHead, setOwnerHead: setOwnerHead,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,
@@ -20554,6 +20604,32 @@ window.SHAREHOLDER = (function () {
       '<tr><td>企业所得税</td><td class="ta-r">' + moneyFmt(b.tax.cit) + '</td><td>已计提数</td></tr>' +
       '<tr class="sum"><td>合计</td><td class="ta-r">' + moneyFmt(b.tax.total) + '</td><td></td></tr>' +
       '</tbody></table>' +
+      (function () {
+        var ts = FB.taxSimple(ST.month), p = ts.profile;
+        var lb = (p.taxpayer === 'general' ? '一般纳税人' : '小规模纳税人') + ' · ' + (p.mode === 'deemed' ? '核定征收' : '查账征收');
+        return '<table class="bs-tb" id="bsTax"><thead><tr><th>按你的征收方式算</th><th class="ta-r">本月</th><th>怎么来的</th></tr></thead><tbody>' +
+          '<tr><td>销售额（不含税）</td><td class="ta-r">' + moneyFmt(ts.salesEx) + '</td><td>' + lb + '</td></tr>' +
+          '<tr><td>增值税</td><td class="ta-r">' + moneyFmt(ts.vat) + '</td><td>' +
+            (p.taxpayer === 'general' ? '销项 − 进项（按发票台账）' : (ts.exempt ? '月销售额不超 10 万，免征' : '征收率 ' + pct(p.levy * 100))) + '</td></tr>' +
+          '<tr><td>附加税费</td><td class="ta-r">' + moneyFmt(ts.surtax) + '</td><td>增值税 × ' + pct(p.surtaxRate * 100) + '</td></tr>' +
+          '<tr><td>企业所得税</td><td class="ta-r">' + moneyFmt(ts.cit) + '</td><td>' +
+            (p.mode === 'deemed' ? '收入 × 应税所得率 ' + pct(p.deemedRate * 100) + ' × ' + pct(p.citRate * 100) : '利润 ' + moneyFmt(ts.profit) + ' × ' + pct(p.citRate * 100)) + '</td></tr>' +
+          '<tr class="sum"><td>本月税费合计</td><td class="ta-r">' + moneyFmt(ts.total) + '</td><td>不算在成本里，单列</td></tr>' +
+          '</tbody></table>' +
+          '<div class="fb-opts bs-taxset">' +
+          '<label class="chk">身份 <select class="inp" id="bsTaxpayer">' +
+            '<option value="small"' + (p.taxpayer === 'small' ? ' selected' : '') + '>小规模纳税人</option>' +
+            '<option value="general"' + (p.taxpayer === 'general' ? ' selected' : '') + '>一般纳税人</option></select></label>' +
+          '<label class="chk">征收率 <select class="inp" id="bsLevy">' +
+            '<option value="0.01"' + (Math.abs(p.levy - 0.01) < 1e-6 ? ' selected' : '') + '>1%</option>' +
+            '<option value="0.03"' + (Math.abs(p.levy - 0.03) < 1e-6 ? ' selected' : '') + '>3%</option>' +
+            '<option value="0"' + (p.levy === 0 ? ' selected' : '') + '>免税 / 不开票</option></select></label>' +
+          '<label class="chk">所得税 <select class="inp" id="bsCitMode">' +
+            '<option value="audit"' + (p.mode === 'audit' ? ' selected' : '') + '>查账征收</option>' +
+            '<option value="deemed"' + (p.mode === 'deemed' ? ' selected' : '') + '>核定征收</option></select></label>' +
+          '<button class="btn ghost sm" id="bsTaxSave">按这个口径重算</button>' +
+          '</div>';
+      })() +
       '<div class="bs-note">' +
       '<b>' + (ab.year || '') + ' 年无票成本累计 ' + moneyFmt(ab.costNoBill || 0) + '</b>' +
       '（' + (ab.nNo || 0) + ' 笔）。按所得税法，没有合法凭证的成本不能税前扣除 —— ' +
@@ -20570,6 +20646,15 @@ window.SHAREHOLDER = (function () {
       body: body,
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn primary" id="bsExport">导出这张表</button>'
+    });
+    mask.querySelector('#bsTaxSave').addEventListener('click', function () {
+      var tp = mask.querySelector('#bsTaxpayer').value;
+      var levy = +mask.querySelector('#bsLevy').value;
+      var cm = mask.querySelector('#bsCitMode').value;
+      FB.setSettings({ taxpayer: tp, vatLevy: levy, citMode: cm });
+      toast('已按 ' + (tp === 'general' ? '一般纳税人' : '小规模') + ' / ' + (cm === 'deemed' ? '核定' : '查账') + ' 重算');
+      mask.remove();
+      openBossSheet();
     });
     mask.querySelector('#bsExport').addEventListener('click', function () {
       try {

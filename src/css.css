@@ -2683,3 +2683,7 @@ html.night .gs-row mark { background: #6b5a1f; color: #f5e7b8; }
 .db-it-note { color: var(--ink-3); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-it-ck { font-size: 11px; color: #1e8250; }
 .db-tb td.db-bal { font-weight: 600; }
+
+/* v84：税负选择器 */
+.bs-taxset{margin-top:8px;align-items:center}
+.bs-taxset .inp{height:30px;font-size:13px}
