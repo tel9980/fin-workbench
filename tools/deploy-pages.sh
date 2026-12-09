@@ -13,6 +13,17 @@ cd "$(dirname "$0")/.."
 [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "缺少 CLOUDFLARE_API_TOKEN"; exit 1; }
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY NODE_USE_ENV_PROXY 2>/dev/null || true
 
+# v88：栈目录 .env 里的 CLOUDFLARE_ACCOUNT_ID 还是旧账号（fb907…），跟 token 实际所属账号（7362…）不一致，
+# wrangler 会报 `Authentication error [code: 10000]`，而错误信息只说「检查 token 权限」，很容易查半天。
+# 这里优先用项目自己记录过的账号（.wrangler/cache/pages.json），没有才回落到环境变量。
+if [ -f .wrangler/cache/pages.json ]; then
+  ACC=$(node -e "try{console.log(require('./.wrangler/cache/pages.json').account_id||'')}catch(e){}" 2>/dev/null || true)
+  if [ -n "$ACC" ] && [ "$ACC" != "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+    echo "==> 账号校正：环境里是 ${CLOUDFLARE_ACCOUNT_ID:-空}，改用项目记录的 $ACC"
+    export CLOUDFLARE_ACCOUNT_ID="$ACC"
+  fi
+fi
+
 BRANCH="${1:-master}"
 
 echo "==> 1/3 构建单文件"
