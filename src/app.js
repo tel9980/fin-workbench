@@ -898,6 +898,27 @@
       '<button class="vs-btn" data-act="transitlist">查看 / 到账</button></div>';
   }
 
+  /* v88：税费台账（指南 5.3）—— 另外收 − 另外付 − 上缴 = 手上压着。
+     这一条线和「欠款」彻底分开：欠款只看金额，票和税只影响这一块。 */
+  function taxStripHTML(k) {
+    if (k !== 'tax') return '';
+    var t;
+    try { t = FB.taxLedger(ST.month); } catch (e) { return ''; }
+    if (!t.hasData) return '';
+    var holdCls = t.holding > 0.005 ? 'warn' : (t.holding < -0.005 ? 'info' : 'ok');
+    var holdNote = t.holding > 0.005 ? '<i>收进来还没交上</i>'
+      : (t.holding < -0.005 ? '<i>负数＝自己先垫了</i>' : '<i>收、付、交平了</i>');
+    return '<div class="vat-strip tax-strip"><span class="vs-h">税费台账（税点这条线）</span>' +
+      '<span class="vs-item">另外收 <b>' + moneyFmt(t.received) + '</b><i>' + t.recvList.length + ' 笔</i></span>' +
+      '<span class="vs-op">−</span>' +
+      '<span class="vs-item">另外付 <b>' + moneyFmt(t.paid) + '</b><i>' + t.paidList.length + ' 笔</i></span>' +
+      '<span class="vs-op">−</span>' +
+      '<span class="vs-item">已上缴 <b>' + moneyFmt(t.remitted) + '</b><i>' + t.remitList.length + ' 张</i></span>' +
+      '<span class="vs-op">=</span>' +
+      '<span class="vs-res vs-' + holdCls + '">手上压着 <b>' + moneyFmt(t.holding) + '</b>' + holdNote + '</span>' +
+      '</div>';
+  }
+
   function vatStripHTML(k) {
     if (k !== 'invoice' && k !== 'tax') return '';
     var v;
@@ -1066,6 +1087,7 @@
     h += dupHintHTML(k);
     h += accountTableHTML(k);
     h += vatStripHTML(k);
+    h += taxStripHTML(k);
     h += transitStripHTML(k);
     h += miniStatsHTML(k);
     h += '<div class="panels">' +
@@ -5794,13 +5816,23 @@
           hint.innerHTML = '填写收款金额后，会按「同客户优先、日期最早优先」自动冲销应收未收余额';
           return;
         }
-        var pv = FB.settlePreview(amt, party, ST.month);
-        hint.innerHTML = pv.applied.length
+        // v88：税点另收的那部分不冲欠款 —— 预览要用「扣掉税点之后」的钱
+        var taxEl = mask.querySelector('[data-k="taxExtra"]');
+        var taxModeEl = mask.querySelector('[data-k="taxExtraNotOffset"]');
+        var taxX = taxEl ? (numInput(taxEl.value) || 0) : 0;
+        var taxJoin = taxModeEl && String(taxModeEl.value).indexOf('并入') === 0;
+        var settleAmt = (taxX > 0.005 && !taxJoin) ? Math.max(0, amt - taxX) : amt;
+        var pv = FB.settlePreview(settleAmt, party, ST.month);
+        var taxNote = (taxX > 0.005 && !taxJoin)
+          ? '<br>其中 <b>' + moneyFmt(taxX) + '</b> 是「税点另收」，单独记进税费台账，不冲欠款' +
+            (taxJoin ? '' : '（要把它当货款冲掉，把「税点是否冲货款」改成「并入货款」）')
+          : '';
+        hint.innerHTML = (pv.applied.length
           ? '将冲销 <b>' + pv.applied.length + '</b> 笔应收，合计 <b>' + moneyFmt(pv.total) + '</b>' +
-            (pv.leftover > 0.005 ? '；余 <b>' + moneyFmt(pv.leftover) + '</b> 找不到对应应收，将按挂账处理' : '')
-          : '当前没有可冲销的应收未收余额，本次收款将全部挂账';
+            (pv.leftover > 0.005 ? '；多出的 <b>' + moneyFmt(pv.leftover) + '</b> 会记成 <b>预收</b>（不是欠款变多）' : '')
+          : '当前没有可冲销的应收未收余额，这笔钱会全额记成 <b>预收</b>') + taxNote;
       };
-      ['recovered', 'amount', 'party'].forEach(function (key) {
+      ['recovered', 'amount', 'party', 'taxExtra', 'taxExtraNotOffset'].forEach(function (key) {
         var el = mask.querySelector('[data-k="' + key + '"]');
         if (!el) return;
         el.addEventListener('input', refreshHint);
@@ -5863,6 +5895,39 @@
           var d0 = dup[0];
           if (!window.confirm('可能重复录入：' + String(data.date || '').slice(0, 10) + ' 已经有一条「' +
             (d0.title || '（无事项）') + '」' + moneyFmt(+d0.amount || 0) + '。\n确定还要再录一条吗？')) return;
+        }
+      }
+      /* v88 P0-2：收钱别记成新开单（指南 4.2.1）。
+         小白最常犯、最难发现的错：客户还钱，他去「新增应收/收入」记一笔 ——
+         欠款不减反增（7000 → 12000），月底对账才发现。
+         这里保存前探一下：同客户 + 金额等于某张未结单（或差在抹零额度内）。
+         只提醒不改行为；点「取消」直接把他带到收款表单，欠款就变成减少。 */
+      if (!id) {
+        var g = null;
+        try { g = FB.newReceiptGuard(k, data); } catch (e0) { g = null; }
+        if (g) {
+          var g0 = g.hits[0];
+          var sameAmt = Math.abs(g0.diff) <= 0.005;
+          var okNew = window.confirm(
+            '等一下 —— 这更像是「客户还钱」，不是「新开一张单」。\n\n' +
+            g.party + ' 手上还有 ' + g.hits.length + ' 张没结的应收，其中「' + (g0.title || '（无事项）') +
+            '」还欠 ' + moneyFmt(g0.open) + '。\n' +
+            (sameAmt ? '你填的 ' + moneyFmt(g.amount) + ' 和这张正好一样。\n'
+                     : '你填的 ' + moneyFmt(g.amount) + ' 和它只差 ' + moneyFmt(g0.diff) + '（像是抹零）。\n') +
+            '\n· 是收到钱 → 点「取消」，我带你按「收款」记，欠款会减少\n' +
+            '· 确实又开了一张新单 → 点「确定」，欠款会增加\n');
+          if (!okNew) {
+            var pre = { date: data.date || (ST.month + '-01'), party: g.party, amount: g.amount,
+              recovered: g.amount, title: '收到' + g.party + '货款' };
+            closeModal(mask);
+            // v88：openRecord 的第一个参数是「记录 id」，要跳到别的模块得先切模块再开空表单，
+            // 直接 openRecord('collect', pre) 会把 'collect' 当 id、还留在应收模块里 —— 试过，开出来是「编辑应收账款」。
+            ST.mod = 'collect'; ST.page = 1; ST.q = ''; ST.sel = {};
+            render();
+            toast('已转到「收款」——保存后欠款减少，不是增加', 'info');
+            openRecord(null, pre);
+            return;
+          }
         }
       }
       var recMonth = String(data.date || '').slice(0, 7);

@@ -4529,6 +4529,95 @@ function loadPlaywright() {
   ok('v73 新账套有「开始用」卡片', v73i.has === true, v73i.head);
   ok('v73 卡片有四步', v73i.steps === 4, String(v73i.steps));
 
+  console.log('\n— 19d. v88 税点另收不冲货款 + 收钱别记成新开单');
+  const v88a = await page.evaluate(async () => {
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    const out = {};
+    FB.initBook({ mode: 'blank', start: '2026-01', name: 'E2E v88',
+      opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+    FB.addRecord('receivable', { date: '2026-01-05', title: '1月货款', party: 'E2E88客户', amount: 11300, status: '处理中' });
+    const c = FB.addRecord('collect', {
+      date: '2026-01-15', title: '收到货款', party: 'E2E88客户',
+      amount: 12600, recovered: 12600, ticket: '有票', taxExtra: 1300,
+      taxExtraNotOffset: '不冲货款（单独记）', status: '已完成'
+    });
+    out.settled = c.settled;
+    out.arOpen = FB.balanceOf('receivable', '2026-01');
+    out.led1 = FB.taxLedger('2026-01');
+    const profit0 = FB.incomeStatement('2026-01').netProfit;
+    const cash0 = FB.balanceOf('fund', '2026-01');
+    const t = FB.addRecord('tax', { date: '2026-01-20', title: '缴增值税', taxType: '增值税', taxAmt: 900, isRemit: '上缴', status: '已完成' });
+    out.led2 = FB.taxLedger('2026-01');
+    out.dCash = Math.round((FB.balanceOf('fund', '2026-01') - cash0) * 100) / 100;
+    out.dProfit = Math.round((FB.incomeStatement('2026-01').netProfit - profit0) * 100) / 100;
+    out.taxFlow = (FB.db.records.fund || []).filter(f => f.source === 'tax' && f.sourceId === t.id).length;
+    // 护栏要查「未结单」——上面那张 11300 已收清，另开一张 5000 的留着没结
+    FB.addRecord('receivable', { date: '2026-01-06', title: '2月货款', party: 'E2E88客户', amount: 5000, status: '处理中' });
+    out.guardHit = !!(FB.newReceiptGuard('receivable', { party: 'E2E88客户', amount: 5000 }));
+    out.guardMiss = !(FB.newReceiptGuard('receivable', { party: 'E2E88客户', amount: 99999 }));
+    FBApp.go('tax');
+    return out;
+  });
+  await page.waitForTimeout(600);
+  const v88b = await page.evaluate(() => {
+    const st = document.querySelector('.tax-strip');
+    return {
+      has: !!st,
+      txt: st ? st.textContent.replace(/\s+/g, ' ').trim() : ''
+    };
+  });
+  ok('v88 税点另收：冲掉 11300（不是 12600）', Math.abs(v88a.settled - 11300) < 0.01, String(v88a.settled));
+  ok('v88 冲完应收清零', Math.abs(v88a.arOpen) < 0.01, String(v88a.arOpen));
+  ok('v88 税费台账另外收 1300', Math.abs(v88a.led1.received - 1300) < 0.01, String(v88a.led1.received));
+  ok('v88 上缴后手上压着 400', Math.abs(v88a.led2.holding - 400) < 0.01, String(v88a.led2.holding));
+  ok('v88 上缴只动现金（-900）', Math.abs(v88a.dCash + 900) < 0.01, String(v88a.dCash));
+  ok('v88 上缴不动利润', Math.abs(v88a.dProfit) < 0.01, String(v88a.dProfit));
+  ok('v88 上缴生成缴税流水 1 条', v88a.taxFlow === 1, String(v88a.taxFlow));
+  ok('v88 收钱护栏命中同额单', v88a.guardHit === true);
+  ok('v88 差太远不拦', v88a.guardMiss === true);
+  ok('v88 税务页有税费台账条', v88b.has === true);
+  ok('v88 台账条写明「手上压着」', v88b.txt.indexOf('手上压着') >= 0, v88b.txt.slice(0, 80));
+
+  // UI：收款表单能看到「税点另收 / 税点是否冲货款」；新增应收会弹护栏并转去收款
+  const v88c = await page.evaluate(() => {
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    FBApp.go('collect');
+    const b = [...document.querySelectorAll('[data-act="add"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { ok: !!mk, tax: !!(mk && mk.querySelector('#fld_taxExtra')), tk: !!(mk && mk.querySelector('#fld_ticket')) };
+  });
+  ok('v88 收款表单有「税点另收」', v88c.tax === true);
+  ok('v88 收款表单有「开票情况」', v88c.tk === true);
+  await page.evaluate(() => { document.querySelectorAll('.mask').forEach(x => x.remove()); });
+  const v88d = await page.evaluate(() => {
+    FBApp.go('receivable');
+    const b = [...document.querySelectorAll('[data-act="add"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    let asked = '';
+    const realConfirm = window.confirm;
+    window.confirm = (msg) => { asked = String(msg); return false; };
+    const setV = (id, v) => { const el = mk.querySelector('#' + id); if (el) el.value = v; };
+    setV('fld_title', '又想开一张单');
+    setV('fld_party', 'E2E88客户');
+    setV('fld_amount', '5000');
+    const save = mk.querySelector('#saveRec');
+    if (save) save.click();
+    window.confirm = realConfirm;
+    return { asked: asked.slice(0, 300) };
+  });
+  await page.waitForTimeout(500);
+  const v88e = await page.evaluate(() => {
+    const after = [...document.querySelectorAll('.modal')].pop();
+    const head = after ? ((after.querySelector('h3') || {}).textContent || '') : '';
+    return { head: head.trim(), ticket: !!(after && after.querySelector('#fld_ticket')) };
+  });
+  ok('v88 新增同额应收会弹护栏', v88d.asked.indexOf('客户还钱') >= 0, v88d.asked.slice(0, 80));
+  ok('v88 点取消直接转到收款表单', v88e.head.indexOf('应收催收') >= 0 && v88e.ticket === true, v88e.head);
+  await page.evaluate(() => { document.querySelectorAll('.mask').forEach(x => x.remove()); });
+  await page.waitForTimeout(300);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

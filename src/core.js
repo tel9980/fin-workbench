@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 87;  // v87：修「税率与口径」改了不生效（patch 拼好忘了写库）
+  var VERSION = 88;  // v88：税点另收/另付不冲货款 + 税费台账（另外收−另外付−上缴=手上压着）+ 收钱别记成新开单护栏
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -201,6 +201,13 @@ window.FB = (function () {
       trendMode: 'sum',
       fields: [
         { k: 'recovered', label: '已催回金额', type: 'money', show: 0, req: 0 },
+        /* v88：指南「收付款时说一句：这笔有没有票」，原来只有收入/应付单能标开票，
+           收到的这笔钱本身没法标，票和钱两条线就对不上。这里逐笔标。 */
+        { k: 'ticket', label: '开票情况', type: 'select', show: 1, req: 0, options: ['有票', '没票', '部分开票'] },
+        /* v88 指南 5.3：开票时客户随手把税钱一起打过来（货款 11300 + 税点 1300 = 打 12600）。
+           这笔税不冲货款，单独记进税费台账；勾「并入货款」才当货款冲。 */
+        { k: 'taxExtra', label: '税点另收', type: 'money', show: 1, req: 0 },
+        { k: 'taxExtraNotOffset', label: '税点是否冲货款', type: 'select', show: 1, req: 0, options: ['不冲货款（单独记）', '并入货款'] },
         { k: 'round', label: '催收轮次', type: 'select', show: 1, req: 0, options: ['第1轮', '第2轮', '第3轮', '第4轮'] },
         { k: 'promiseDate', label: '承诺回款日', type: 'date', show: 0, req: 0 },
         { k: 'ageDays', label: '逾期天数', type: 'number', show: 0, req: 0 },
@@ -219,6 +226,10 @@ window.FB = (function () {
         // v70：供应商也有开票 / 不开票两种（收据、白条采购）
         { k: 'noBill', label: '开票情况', type: 'select', show: 1, req: 0, options: ['开票', '不开票'] },
         { k: 'paid', label: '已支付金额', type: 'money', show: 0, req: 0 },
+        /* v88 指南 5.3：供应商要税点才开票时，我们另给的那笔税钱（10000 货款 + 1300 税点 = 付 11300）
+           也不冲货款，单独进税费台账「另外付出」那一侧。 */
+        { k: 'taxExtra', label: '税点另付', type: 'money', show: 1, req: 0 },
+        { k: 'taxExtraNotOffset', label: '税点是否冲货款', type: 'select', show: 1, req: 0, options: ['不冲货款（单独记）', '并入货款'] },
         { k: 'dueDate', label: '到期日', type: 'date', show: 1, req: 0 },
         { k: 'supplier', label: '供应商', type: 'text', show: 0, req: 0 }
       ]
@@ -315,6 +326,10 @@ window.FB = (function () {
         { k: 'taxType', label: '税种', type: 'combo', show: 1, req: 0, options: ['增值税', '企业所得税', '附加税费', '印花税', '个人所得税', '房产税', '土地使用税', '残疾人就业保障金'] },
         { k: 'taxAmt', label: '应纳税额', type: 'money', show: 0, req: 0 },
         { k: 'paid', label: '已缴纳', type: 'money', show: 0, req: 0 },
+        /* v88 指南 5.3：交税要记「上缴」这一条，不能记成「支出」——
+           记成支出会把利润再砍一刀（税已经从利润里扣过了）。
+           这里给每张税单标「计提 / 上缴」，税费台账只拿「上缴」的去减「手上压着」。 */
+        { k: 'isRemit', label: '税单性质', type: 'select', show: 1, req: 0, options: ['计提', '上缴'] },
         { k: 'taxRate', label: '税率', type: 'percent', show: 0, req: 0 }
       ]
     },
@@ -3216,6 +3231,90 @@ window.FB = (function () {
     rec.settled = 0;
     return round2(back);
   }
+  /* ---------- v88：税点另收 / 另付（指南 5.3） ----------
+     场景：货款 11300（含税），客户把税钱也一起打过来，实际到账 12600。
+     这 1300 不是还货款，是「另外收的税」—— 冲进应收会把欠款冲多，
+     冲不完的还会变成预收，账上就多出一笔莫名其妙的预收。
+     所以算「拿去冲单的钱」时先把税点摘出来，除非明确勾了「并入货款」。 */
+  function settleBaseOf(rec, amtKey) {
+    if (!rec) return 0;
+    var amt = +(rec[amtKey] != null && rec[amtKey] !== '' ? rec[amtKey] : rec.amount) || 0;
+    var tax = round2(Math.abs(+rec.taxExtra || 0));
+    if (tax <= 0.005) return round2(amt);
+    // 只有明确选了「并入货款」才不摘；空值按指南默认「不冲货款」处理
+    if (rec.taxExtraNotOffset && String(rec.taxExtraNotOffset).indexOf('并入') === 0) return round2(amt);
+    return round2(Math.max(0, amt - tax));
+  }
+
+  /* 税费台账 —— 指南 5.3 那个表：另外收 − 另外付 − 上缴 = 手上压着。
+     正数 = 收进来还没交上；负数 = 自己先垫了。 */
+  function taxLedger(month) {
+    var m = String(month || DATA_END).slice(0, 7);
+    var recv = 0, paid = 0, remit = 0;
+    var recvList = [], paidList = [], remitList = [];
+    function inRange(d) {
+      var mk = String(d || '').slice(0, 7);
+      return !!mk && mk <= m;
+    }
+    (db.records.collect || []).forEach(function (r) {
+      if (!live(r) || !inRange(r.date)) return;
+      var t = round2(Math.abs(+r.taxExtra || 0));
+      if (t <= 0.005) return;
+      recv += t;
+      recvList.push({ id: r.id, date: String(r.date || '').slice(0, 10), party: partyOf(r) || '', amount: t, title: r.title || '' });
+    });
+    (db.records.payable || []).forEach(function (r) {
+      if (!live(r) || !inRange(r.date)) return;
+      var t = round2(Math.abs(+r.taxExtra || 0));
+      if (t <= 0.005) return;
+      paid += t;
+      paidList.push({ id: r.id, date: String(r.date || '').slice(0, 10), party: partyOf(r) || '', amount: t, title: r.title || '' });
+    });
+    (db.records.tax || []).forEach(function (r) {
+      if (!live(r) || String(r.isRemit || '') !== '上缴' || !inRange(r.date)) return;
+      var t = round2(Math.abs(+r.taxAmt != null ? +r.taxAmt : +r.amount || 0));
+      if (t <= 0.005) return;
+      remit += t;
+      remitList.push({ id: r.id, date: String(r.date || '').slice(0, 10), party: partyOf(r) || '', amount: t, title: r.title || '' });
+    });
+    recv = round2(recv); paid = round2(paid); remit = round2(remit);
+    var holding = round2(recv - paid - remit);
+    return {
+      month: m, received: recv, paid: paid, remitted: remit, holding: holding,
+      recvList: recvList, paidList: paidList, remitList: remitList,
+      hasData: recvList.length + paidList.length + remitList.length > 0
+    };
+  }
+
+  /* ---------- v88 P0-2：收钱别记成新开单（指南 4.2.1） ----------
+     小白最常见的错：客户还钱，他去「新增应收」里记一笔。
+     结果欠款不减反增（7000 → 12000），而且当时看不出来，月底对账才发现。
+     这里在保存「新增应收/收入」前探一下：同客户 + 金额等于某张未结单（或差在抹零额度内）。
+     只是提醒，不是拦截 —— 判断权还在人手上。 */
+  function newReceiptGuard(k, data) {
+    if (k !== 'receivable' && k !== 'income') return null;
+    var party = String((data && (data.customer || data.party)) || '').trim();
+    if (!party) return null;
+    var amt = Math.abs(+(data && data.amount) || 0);
+    if (amt <= 0.005) return null;
+    var hit = [], openSum = 0;
+    (db.records.receivable || []).forEach(function (r) {
+      if (!live(r)) return;
+      if (String(partyOf(r) || '').trim() !== party) return;
+      var open = round2(r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (open <= 0.005) return;
+      openSum += open;
+      // 同额，或差在抹零额度内（500 元）—— 这两种八成就是回款
+      if (Math.abs(amt - open) <= 500.005) {
+        hit.push({ id: r.id, title: r.title || '', date: String(r.date || '').slice(0, 10), open: open, diff: round2(amt - open) });
+      }
+    });
+    if (!hit.length) return null;
+    // 最近的那张排前面
+    hit.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    return { party: party, amount: round2(amt), hits: hit, openSum: round2(openSum) };
+  }
+
   function settlePreview(amount, party, month) { return settleInMonth(amount, month || '', party, true); }
   // 本月优先：本月有未收余额时先冲本月，避免「在 8 月付钱却去冲 2025 年的老账」
   function receivablePoolOf(month, party, cross) {
@@ -4243,7 +4342,8 @@ window.FB = (function () {
        应交增值税整体抬高）。要进「待认证」提醒，在表单里把「认证状态」选成待认证；
        表单那边选「进项」时会自动预选待认证，省一步。 */
     if (k === 'collect' && autoSettleOn()) {
-      var cAmt = +(rec.recovered != null ? rec.recovered : rec.amount) || 0;
+      // v88：税点另收的那部分钱不冲货款（默认），只进税费台账
+      var cAmt = settleBaseOf(rec, 'recovered');
       if (cAmt > 0) {
         currentCollectId = rec.id;
         // v79：批量回款/明细入账可以在单据级勾「跨户对冲」或「差额冲平」，
@@ -4265,7 +4365,8 @@ window.FB = (function () {
        的未付单。原来只有 collect 有自动冲销，付款没有 —— 钱付出去了，老应付还挂着，
        账上就多出一笔根本没欠的钱（实测宏远五金付 15600，应付仍是 15600）。 */
     if (k === 'payable' && (+rec.paid || 0) > 0.005 && (+rec.openAmt || 0) <= 0.005 && autoSettleOn()) {
-      var pAmt80 = round2(+rec.paid);
+      // v88：同上，另付给供应商的税点不冲应付
+      var pAmt80 = settleBaseOf(rec, 'paid');
       currentPayId = rec.id;
       var pt80 = payInMonth(pAmt80, String(rec.date || '').slice(0, 7), rec.supplier || rec.party, false, !!rec.cross);
       currentPayId = null;
@@ -4281,6 +4382,8 @@ window.FB = (function () {
     syncSeriesFor(k, opt);
     // 收入/支出单填了「实际到账 / 实际付款」金额时，同步生成对应资金台账流水
     if (k === 'income' || k === 'expense') syncActualFlow(k, rec, opt);
+    // v88：税单标「上缴」时生成一条资金流出（只动现金、不动利润）
+    if (k === 'tax') { try { syncTaxFlow(rec, opt); } catch (e) { } }
     // 收款单是回款口径的唯一数据源：新增/删除后立刻把收入单的「回款金额」重算一遍
     // v78：批量写入时逐条重算是 O(N²)（每条都全表 filter 当月收入+收款单），
     // 交给调用方收尾调一次 syncCollectedAll()；单条写入仍走原路径。
@@ -4323,7 +4426,8 @@ window.FB = (function () {
         if (k === 'collect') {
           revertSettlement(arr[i]);           // 先把旧冲销退回去，再按新金额重算
           if (autoSettleOn()) {
-            var nAmt = +((patch.recovered != null ? patch.recovered : arr[i].recovered != null ? arr[i].recovered : patch.amount != null ? patch.amount : arr[i].amount)) || 0;
+            // v88：合并新旧值后按同一口径算「拿去冲单的钱」（税点另收不冲货款）
+            var nAmt = settleBaseOf(Object.assign({}, arr[i], patch), 'recovered');
             currentCollectId = arr[i].id;
             var st2 = settleInMonth(nAmt, String((patch.date || arr[i].date) || '').slice(0, 7), patch.party != null ? patch.party : arr[i].party);
             currentCollectId = null;
@@ -4352,6 +4456,8 @@ window.FB = (function () {
         arr[i] = Object.assign({}, arr[i], patch);
         syncSeriesFor(k);
         if (k === 'income' || k === 'expense') syncActualFlow(k, arr[i]);
+        // v88：税单改成「上缴」会生成/更新那条缴税流出，改回「计提」就摘掉
+        if (k === 'tax') { try { syncTaxFlow(arr[i]); } catch (e) { } }
         pushUndo({ type: 'update', mod: k, rec: before, label: '编辑「' + (arr[i].title || id) + '」' });
         logAudit('update', k, arr[i], { before: before });
         rebuildMonths();
@@ -4369,6 +4475,7 @@ window.FB = (function () {
     if (rec && k === 'collect') { revertSettlement(rec); rebuildRecvPaySeries(); }
     if (rec && (k === 'receivable' || k === 'payable')) unlinkSettlements(k, rec);
     if (rec && (k === 'income' || k === 'expense')) removeActualFlow(k, rec.id);
+    if (rec && k === 'tax') { try { removeTaxFlow(rec.id); } catch (e) { } }
     db.records[k] = arr.filter(function (r) { return r.id !== id; });
     if (rec) fireFileHook(attachIdsOf([rec]));
     syncSeriesFor(k);
@@ -4390,6 +4497,7 @@ window.FB = (function () {
     if (k === 'collect') removed.forEach(function (r) { revertSettlement(r); });
     if (k === 'receivable' || k === 'payable') removed.forEach(function (r) { unlinkSettlements(k, r); });
     if (k === 'income' || k === 'expense') removed.forEach(function (r) { removeActualFlow(k, r.id); });
+    if (k === 'tax') removed.forEach(function (r) { try { removeTaxFlow(r.id); } catch (e) { } });
     db.records[k] = (db.records[k] || []).filter(function (r) { return !set[r.id]; });
     fireFileHook(attachIdsOf(removed));
     syncSeriesFor(k);
@@ -8260,7 +8368,11 @@ window.FB = (function () {
       var hit = null;
       for (var i = 0; i < pool.length; i++) { if (pool[i].id === r.sourceId) { hit = pool[i]; break; } }
       if (!hit) { orphan.push(r.id); return; }
-      var want = r2(r.source === 'income' ? (hit.actualIn || 0) : (hit.actualOut || 0));
+      /* v88：税单「上缴」生成的流出，金额比对的是税单的应纳额（它没有 actualOut 字段） */
+      var want = r2(r.source === 'income' ? (hit.actualIn || 0)
+        : (r.source === 'tax'
+          ? (+hit.taxAmt != null && hit.taxAmt !== '' ? +hit.taxAmt : (+hit.amount || 0))
+          : (hit.actualOut || 0)));
       if (Math.abs(r2(r.amount) - want) > 0.01) mismatch.push(r.id);
     });
     add('22', '资金流水来源完整性：自动生成的流水 ↔ 对应收入/支出单',
@@ -8321,6 +8433,28 @@ window.FB = (function () {
       badDiff.length ? ('有 ' + badDiff.length + ' 张单的差额合计超过了单据金额（' + badDiff.slice(0, 3).join('、') + '）') :
         '差额台账正常',
       '到「应收/应付」打开该单的差额记录逐条撤销，再重新按正确金额冲销',
+      'fail');
+
+    // 26. 税费台账（v88）：税点另收/另付不能超过这笔收付的金额，否则等于把货款当税记了
+    var badTax = [];
+    [['collect', 'recovered'], ['payable', 'paid']].forEach(function (pair) {
+      (db.records[pair[0]] || []).forEach(function (r) {
+        if (!live(r)) return;
+        var t = round2(Math.abs(+r.taxExtra || 0));
+        if (t <= 0.005) return;
+        var base = round2(Math.abs(+(r[pair[1]] != null && r[pair[1]] !== '' ? r[pair[1]] : r.amount) || 0));
+        if (base <= 0.005 || t > base + 0.005) badTax.push(r.id);
+      });
+    });
+    var tl26 = taxLedger(month);
+    add('26', '税费台账：每笔「税点另收/另付」不超过该笔收付金额',
+      0, r2(badTax.length), 0.005,
+      badTax.length
+        ? ('有 ' + badTax.length + ' 笔的税点超过了这笔钱本身（' + badTax.slice(0, 3).join('、') + '）')
+        : ('另外收 ' + num(tl26.received) + '，另外付 ' + num(tl26.paid) + '，已上缴 ' + num(tl26.remitted) +
+           '，手上压着 ' + num(tl26.holding) + (tl26.holding < -0.005 ? '（负数是自己先垫了）' : '')),
+      '到「收款/应付」打开那几条记录，把「税点另收（付）」改成不超过这笔钱本身的数；' +
+      '如果税点是单独付的，别填在这张单上，另开一张税单',
       'fail');
 
     return {
@@ -13161,6 +13295,51 @@ window.FB = (function () {
     return false;
   }
 
+  /* ---------- v88：上缴税金自动落一条资金流出 ----------
+     指南 5.3 的原话：交税记「上缴」，别记「支出」——
+     记成支出会把利润再砍一刀（税已经从利润里扣过了），记成上缴只动现金、不动利润。
+     所以税单标「上缴」时，这里替用户生成一条「流出」流水（不走支出模块），
+     现金跟着少，利润表不受影响。删税单时这条流水一并摘掉。 */
+  function taxFlowOf(id) {
+    return (db.records.fund || []).filter(function (r) { return r.source === 'tax' && r.sourceId === id; });
+  }
+  function syncTaxFlow(rec, opt) {
+    if (!rec) return null;
+    var want = String(rec.isRemit || '') === '上缴'
+      ? round2(+(rec.taxAmt != null && rec.taxAmt !== '' ? rec.taxAmt : rec.amount) || 0) : 0;
+    var existing = taxFlowOf(rec.id);
+    if (want <= 0.005) {
+      if (existing.length) {
+        db.records.fund = (db.records.fund || []).filter(function (r) { return !(r.source === 'tax' && r.sourceId === rec.id); });
+        if (!(opt && opt.batch)) { try { rebaseCashSeries(); } catch (e) { } }
+      }
+      return null;
+    }
+    var tgt = existing[0];
+    if (tgt) {
+      tgt.date = rec.date || tgt.date;
+      tgt.month = String(rec.date || '').slice(0, 7);
+      tgt.title = '缴税 · ' + (rec.taxType || rec.title || '');
+      tgt.amount = want;
+      return tgt;
+    }
+    var flow = {
+      id: newId('fund'), date: rec.date, month: String(rec.date || '').slice(0, 7),
+      title: '缴税 · ' + (rec.taxType || rec.title || ''), party: rec.party || '税务局',
+      dim: '流出', direction: '流出', amount: want, status: '已完成',
+      account: rec.account || 'G银行', source: 'tax', sourceId: rec.id
+    };
+    db.records.fund.push(flow);
+    if (!(opt && opt.batch)) { try { rebaseCashSeries(); } catch (e) { } }
+    return flow;
+  }
+  function removeTaxFlow(id) {
+    var before = (db.records.fund || []).length;
+    db.records.fund = (db.records.fund || []).filter(function (r) { return !(r.source === 'tax' && r.sourceId === id); });
+    if ((db.records.fund || []).length !== before) { rebaseCashSeries(); return true; }
+    return false;
+  }
+
   /* ---------- v8：期初余额按对账金额批量导入 / 导出 ---------- */
   var OPEN_ITEMS = [
     ['cash', '期初货币资金', '建账日库存现金 + 银行卡合计'],
@@ -14086,6 +14265,7 @@ window.FB = (function () {
     useTemplate: useTemplate, recentCombos: recentCombos, partyOptions: partyOptions,
     settleInMonth: settleInMonth, payInMonth: payInMonth, applySettlement: applySettlement,
     settleFlat: settleFlat, settleDiff: settleDiff, diffBook: diffBook, diffSplit: diffSplit,
+    taxLedger: taxLedger, newReceiptGuard: newReceiptGuard, settleBaseOf: settleBaseOf,
     diffSettings: diffSettings, setDiffSettings: setDiffSettings, undoDiff: undoDiff,
     settleTargets: settleTargets, flowBatch: flowBatch, smartMatch: smartMatch,
     rateOptions: rateOptions, setRateOptions: setRateOptions, contraSettle: contraSettle, contraCandidates: contraCandidates,

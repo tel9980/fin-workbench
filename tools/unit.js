@@ -355,8 +355,8 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
   const rc = FB.reconcile('2026-08');
-  ok('勾稽项目数 = 25', rc.total === 25, rc.total);
-  eq('跨模块真核对 13 项', rc.cross.length, 13);
+  ok('勾稽项目数 = 26', rc.total === 26, rc.total);
+  eq('跨模块真核对 14 项', rc.cross.length, 14);
   eq('定义性恒等 9 项', rc.identity.length, 9);
   eq('提示项 2 项', rc.warns.length, 2);
   ok('定义性恒等全部成立', rc.identity.every((it) => it.ok));

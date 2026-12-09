@@ -2541,6 +2541,9 @@ html.night .ri-row.ri-sum b { color: #f0b37e; }
 .tk-s { font-size: 11.5px; color: var(--ink-4, #9ca3af); }
 .tr-strip { border-color: #cfe3f5; background: #f4f9fd; }
 html.night .tr-strip { background: #16202b; border-color: #24405a; }
+/* v88：税费台账条 —— 和增值税条区分开（紫灰底），一眼看出是「税点那条线」不是欠款 */
+.tax-strip { border-color: #d8d2e6; background: #f7f5fb; }
+html.night .tax-strip { background: #1b1723; border-color: #372f45; }
 .ri-hint { font-size: 11.5px; color: var(--ink-3); padding-top: 4px; line-height: 1.5; }
 .icon-btn.on { color: #15803d; }
 @media (max-width: 760px) { .tk-cards { grid-template-columns: 1fr; } }
