@@ -24,6 +24,29 @@ if [ -f .wrangler/cache/pages.json ]; then
   fi
 fi
 
+# v89.1：.env 里的 CLOUDFLARE_API_TOKEN 属于「另一个账号」（fb907…，只有 stocknote/yuban 那几个项目），
+# 拿它去发 fin-workbench（在 7362… 名下）会报 `Authentication error [code: 10000]` —— 而错误信息只说
+# 「检查 token 权限」，很容易查半天。CLOUDFLARE_DNS_TOKEN 反而能访问 7362 的 Pages 项目。
+# 这里先探一次：当前 token 能不能看见目标账号的 Pages；看不见就自动换成能看见的那个。
+if [ "${SKIP_TOKEN_PROBE:-0}" != "1" ]; then
+  PROBE=$(node -e '
+    const tok = process.env.CLOUDFLARE_API_TOKEN || "", tok2 = process.env.CLOUDFLARE_DNS_TOKEN || "", acc = process.env.CLOUDFLARE_ACCOUNT_ID || "";
+    if (!tok || !acc) { console.log("skip"); process.exit(0); }
+    const probe = (t) => fetch(`https://api.cloudflare.com/client/v4/accounts/${acc}/pages/projects`, { headers: { Authorization: "Bearer " + t } })
+      .then(r => r.json()).then(j => !!j.success).catch(() => false);
+    probe(tok).then(ok => {
+      if (ok) { console.log("ok"); return; }
+      if (!tok2) { console.log("fail"); return; }
+      return probe(tok2).then(ok2 => console.log(ok2 ? "swap" : "fail"));
+    });
+  ' 2>/dev/null || echo skip)
+  case "$PROBE" in
+    swap) echo "==> 令牌校正：当前 CLOUDFLARE_API_TOKEN 看不到账号 $CLOUDFLARE_ACCOUNT_ID，改用 CLOUDFLARE_DNS_TOKEN"
+          export CLOUDFLARE_API_TOKEN="$CLOUDFLARE_DNS_TOKEN" ;;
+    fail) echo "!! 两个 token 都看不到账号 $CLOUDFLARE_ACCOUNT_ID 的 Pages，先去检查 .env"; exit 1 ;;
+  esac
+fi
+
 BRANCH="${1:-master}"
 
 echo "==> 1/3 构建单文件"
