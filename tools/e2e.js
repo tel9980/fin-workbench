@@ -3646,6 +3646,71 @@ function loadPlaywright() {
   await page.evaluate(() => { const m = [...document.querySelectorAll('.mask')].pop(); if (m) { const c = m.querySelector('[data-close]'); if (c) c.click(); } });
   await page.waitForTimeout(300);
 
+  console.log('\n— 19ad. v67 开票与收入/应收拆耦');
+  // 建一套干净账套：对账单 3 家 + 销项票 2 张 + 进项票 1 张
+  await page.evaluate(() => {
+    FB.resetAll();
+    FB.initBook({ mode: 'blank', start: '2026-08', name: 'v67 e2e' });
+    FB.setMode('basic');
+    FB.importStatement([
+      { party: '华东商贸', open: 0, added: 386000, cleared: 300000, close: 86000 },
+      { party: '新锐科技', open: 0, added: 298000, cleared: 0, close: 298000 },
+      { party: '城市服务', open: 0, added: 245000, cleared: 200000, close: 45000 }
+    ], { month: '2026-08', kind: 'receivable' });
+    FB.addRecord('invoice', { date: '2026-08-04', title: '销项·华东', party: '华东商贸', amount: 386000, taxAmt: 44340, ivDir: '销项' });
+    FB.addRecord('invoice', { date: '2026-08-10', title: '销项·城市', party: '城市服务', amount: 245000, taxAmt: 28180, ivDir: '销项' });
+    FB.addRecord('invoice', { date: '2026-08-12', title: '进项·原料', party: '优采供应链', amount: 158000, taxAmt: 18165, ivDir: '进项' });
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('invoice');
+  });
+  await page.waitForTimeout(700);
+
+  const v67a = await page.evaluate(() => {
+    const inc = FB.total('income', '2026-08'), ar = FB.total('receivable', '2026-08');
+    const bk = FB.billVsRevenue('2026-08');
+    const kpis = FB.kpi('invoice', '2026-08').map(x => x.label).join('|');
+    const ikpis = FB.kpi('income', '2026-08').map(x => x.label).join('|');
+    return { inc: inc, ar: ar, rev: bk.revAll, out: bk.outAll, un: bk.uninvoiced, rows: bk.rows.length,
+      kpis: kpis, ikpis: ikpis, btn: !!document.querySelector('[data-act="billcmp"]') };
+  });
+  ok('v67 对账单进收入（929,000）', Math.abs(v67a.rev - 929000) < 0.01, String(v67a.rev));
+  ok('v67 销项票面只按票面（631,000）', Math.abs(v67a.out - 631000) < 0.01, String(v67a.out));
+  ok('v67 未开票收入 298,000', Math.abs(v67a.un - 298000) < 0.01, String(v67a.un));
+  ok('v67 发票 KPI 无「待开票」', v67a.kpis.indexOf('待开票') < 0, v67a.kpis);
+  ok('v67 收入 KPI 无「待开票」', v67a.ikpis.indexOf('待开票') < 0, v67a.ikpis);
+  ok('v67 发票页有「收入 × 开票对照」按钮', v67a.btn === true);
+
+  // 点开对照弹窗
+  await page.click('[data-act="billcmp"]');
+  await page.waitForTimeout(700);
+  const v67b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
+    return { open: !!mk, txt: txt.slice(0, 400), ths: mk ? [...mk.querySelectorAll('th')].map(t => t.textContent) : [],
+      mask: document.querySelectorAll('.mask').length };
+  });
+  ok('v67 对照弹窗打开', v67b.open === true);
+  ok('v67 弹窗三个汇总数', /对账单确认收入/.test(v67b.txt) && /销项票面合计/.test(v67b.txt) && /没开票的收入/.test(v67b.txt), v67b.txt.slice(0, 120));
+  ok('v67 弹窗写明两套台账', /互不回写|两套/.test(v67b.txt), v67b.txt.slice(0, 200));
+  ok('v67 表头 4 列无进项列', v67b.ths.length === 5 && v67b.ths.indexOf('进项票面') < 0, JSON.stringify(v67b.ths));
+  ok('v67 未开票客户在表里', /新锐科技/.test(v67b.txt), v67b.txt.slice(0, 200));
+
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(500);
+  // 录票不产生收入：直接改一张票再删
+  const v67c = await page.evaluate(() => {
+    const before = FB.total('income', '2026-08');
+    const inv = FB.addRecord('invoice', { date: '2026-08-20', title: '临时票', party: '客户丁', amount: 50000, taxAmt: 5752, ivDir: '销项' });
+    const mid = FB.total('income', '2026-08');
+    FB.updateRecord('invoice', inv.id, { amount: 60000 });
+    const mid2 = FB.total('income', '2026-08');
+    FB.deleteRecord('invoice', inv.id);
+    return { before: before, mid: mid, mid2: mid2, after: FB.total('income', '2026-08') };
+  });
+  ok('v67 录票不改收入', v67c.mid === v67c.before, JSON.stringify(v67c));
+  ok('v67 改票不改收入', v67c.mid2 === v67c.before, JSON.stringify(v67c));
+  ok('v67 删票不改收入', v67c.after === v67c.before, JSON.stringify(v67c));
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
