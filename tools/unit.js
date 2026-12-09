@@ -60,7 +60,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 73);
+eq('版本号', FB.version, 80);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -353,8 +353,8 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
   const rc = FB.reconcile('2026-08');
-  ok('勾稽项目数 = 24', rc.total === 24, rc.total);
-  eq('跨模块真核对 12 项', rc.cross.length, 12);
+  ok('勾稽项目数 = 25', rc.total === 25, rc.total);
+  eq('跨模块真核对 13 项', rc.cross.length, 13);
   eq('定义性恒等 9 项', rc.identity.length, 9);
   eq('提示项 2 项', rc.warns.length, 2);
   ok('定义性恒等全部成立', rc.identity.every((it) => it.ok));
@@ -2720,7 +2720,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 73);
+eq('版本号', FB.version, 80);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -5390,6 +5390,425 @@ group('v73 · 性能与高效便捷（自动补全 / 存储用量 / 版本）');
   ok('带 MB 数', si.mb > 0);
 })();
 
+// ---------- v76 · 批量写保护（一次导入不再逐条整表重算）----------
+(function () {
+  ok('导出 afterBatch', typeof FB.afterBatch === 'function');
+  ok('导出 syncCollectedAll', typeof FB.syncCollectedAll === 'function');
+
+  // ① 第一次就在新月份导入：月份边界必须先按数据重建，否则余额序列只覆盖旧月份
+  //    （实测过的坑：先重建序列会把 2026-08 的余额算成 0）
+  FB.resetAll(); FB.init();
+  FB.newBook('批量保护-首月');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  var rows = [];
+  for (var i = 0; i < 20; i++) rows.push({ party: '批客户' + i, open: '', added: 1000, cleared: 400, close: '' });
+  var imp = FB.importStatement(rows, { kind: 'receivable', month: '2026-08' });
+  eq('20 行应收落账', (FB.records('receivable') || []).length, 20);
+  near('本期新增汇总 20000', imp.created.added, 20000);
+  near('资金余额跟到新月份', FB.balanceOf('fund', '2026-08'), 8000);
+  near('应收余额 12000', FB.balanceOf('receivable', '2026-08'), 12000);
+  near('收入侧回款金额 8000',
+    (FB.monthly('income', '2026-08') || []).reduce(function (a, r) { return a + (+r.collected || 0); }, 0), 8000);
+  eq('导入后勾稽无失败', FB.reconcile('2026-08').failedCross, 0);
+  eq('收款单 20 张', (FB.records('fund') || []).length, 20);
+
+  // ② 批量导入只重算「动过的月份」：别的手填回款不能被顺手归零
+  FB.resetAll(); FB.init();
+  FB.newBook('批量保护-月份隔离');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  var manual = FB.addRecord('income', { date: '2026-09-10', title: '手填回款', party: '老客户', amount: 5000 });
+  manual.collected = 4321;                 // 没有对应收款单的手填值
+  FB.importStatement([{ party: '新客户', open: '', added: 1000, cleared: 400, close: '' }],
+    { kind: 'receivable', month: '2026-08' });
+  var back = (FB.records('income') || []).filter(function (x) { return x.id === manual.id; })[0];
+  ok('未动月份的收入单还在', !!back);
+  eq('手填回款没被顺手归零', back && back.collected, 4321);
+})();
+
+// ---------- v79 · 月度对账重复导入保护（同一份表再导一次不许把应收算两遍）----------
+(function () {
+  FB.resetAll(); FB.init();
+  FB.newBook('月度对账查重');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  var aoa = [['客户', '本期应收', '本期实收', '业务日期', '约定回款日', '备注'],
+    ['查重A', 10000, 8000, '2026-08-05', '', ''],
+    ['查重B', 20000, 20000, '2026-08-06', '', ''],
+    ['查重C', 30000, 0, '2026-08-07', '', '']];
+  var r1 = FB.importMonthlyRecon('receivable', aoa, { month: '2026-08' });
+  eq('首导 3 行全建', r1.ar, 3);
+  eq('首导 2 笔回款', r1.cash, 2);
+  near('首导应收 60000', r1.arTotal, 60000);
+  eq('首导不报重复', r1.dup, 0);
+
+  // ① 原样再导一次：一条都不许新增
+  var r2 = FB.importMonthlyRecon('receivable', aoa, { month: '2026-08' });
+  eq('重导不建应收单', r2.ar, 0);
+  eq('重导不记回款', r2.cash, 0);
+  eq('重导报 5 条重复', r2.dup, 5);
+  eq('重导后应收单还是 3 张', (FB.records('receivable') || []).length, 3);
+  eq('重导后收款单还是 2 张', (FB.records('collect') || []).length, 2);
+  eq('重导后资金流水还是 2 条', (FB.records('fund') || []).length, 2);
+  near('重导后应收余额没翻倍', FB.balanceOf('receivable', '2026-08'), 32000);
+  eq('重导后勾稽仍无失败', FB.reconcile('2026-08').failedCross, 0);
+  ok('重复行说明了原因', r2.dupRows.length === 5 && /同额|不同/.test(r2.dupRows[0].why));
+
+  // ② 金额改了也不许同一家挂两张
+  var aoa2 = [['客户', '本期应收', '本期实收'],
+    ['查重A', 15000, 8000]];
+  var r3 = FB.importMonthlyRecon('receivable', aoa2, { month: '2026-08' });
+  eq('金额不同不新建', r3.ar, 0);
+  eq('金额不同算重复（应收不同 + 回款同额）', r3.dup, 2);
+  ok('说明里点了金额差', /不同/.test(r3.dupRows[0].why));
+  eq('该家仍只有 1 张单', (FB.records('receivable') || []).filter(function (x) { return (x.customer || x.party) === '查重A'; }).length, 1);
+
+  // ③ 明确要重导时 force 才放行
+  FB.newBook('月度对账查重-强制');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.importMonthlyRecon('receivable', aoa, { month: '2026-08' });
+  var r4 = FB.importMonthlyRecon('receivable', aoa, { month: '2026-08', force: true });
+  eq('force 时不查重', r4.dup, 0);
+  eq('force 时照建 3 张', r4.ar, 3);
+  eq('force 后共 6 张（用户自己选的）', (FB.records('receivable') || []).length, 6);
+
+  // ④ 写盘失败必须回调 onError —— 应用层靠它挂「数据只在内存里」的持久横幅
+  var errs = [];
+  var bakOnError = FB.onError;
+  FB.onError = function (m) { errs.push(m); };
+  var bakSet = localStorage.setItem, bakErrLog = console.error;
+  var bakLog = ctx.console && ctx.console.error;
+  console.error = function () { };                       // 这一条按设计会打日志，测试里静音
+  if (ctx.console) ctx.console.error = function () { };
+  localStorage.setItem = function () { throw new Error('QuotaExceededError'); };
+  try { FB.save(true); } catch (e) { }
+  localStorage.setItem = bakSet;
+  console.error = bakErrLog;
+  if (ctx.console) ctx.console.error = bakLog;
+  FB.onError = bakOnError;
+  ok('写盘失败会回调 onError', errs.length > 0 && /写入失败/.test(String(errs[0] || '')));
+  ok('onError 文案点明空间不足', /空间不足/.test(String(errs[0] || '')));
+
+  // ⑤ monthlyReconDone：导入前先问一句「这个月导过没有」
+  var dn = FB.monthlyReconDone('receivable', '2026-08');
+  eq('预检报 6 张单（含 force 重导的 3 张）', dn.count, 6);
+  ok('预检按家去重仍是 3 家', dn.parties.length === 3);
+  near('预检带合计金额 120000', dn.amount, 120000);
+})();
+
 console.log('\n' + '='.repeat(46));
+// ---------- v78 · 应收应付以对账单为准（来源可辨 + 口径核对）----------
+(function () {
+  FB.resetAll(); FB.init();
+  FB.newBook('对账口径');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  // ① 来源判定：三种来路必须分得开
+  eq('对账单导入 → 对账单', FB.originOf({ src: 'statement' }).label, '对账单');
+  eq('月度对账导入 → 对账单', FB.originOf({ src: 'monthlyRecon' }).label, '对账单');
+  eq('期初带入 → 期初', FB.originOf({ src: 'stmtOpen' }).label, '期初');
+  eq('没有来源 → 手工', FB.originOf({}).label, '手工');
+  eq('来源色调分开', FB.originOf({ src: 'statement' }).k, 'stmt');
+  // ② 先把账面和对账单做成一致，核对条应当报「平」
+  var rows = [
+    { party: '账核A', open: 0, added: 20000, cleared: 5000, close: 15000 },
+    { party: '账核B', open: 0, added: 8000, cleared: 0, close: 8000 }
+  ];
+  var st = FB.importStatement(rows, { kind: 'receivable', month: '2026-10' });
+  eq('对账单导入无冲突', st.conflicts.length, 0);
+  var c1 = FB.stmtBookCheck('receivable', '2026-10');
+  ok('本月导过对账单', c1.hasStmt);
+  near('对账单期末合计 23000', c1.stmtClose, 23000);
+  near('账面未收合计 23000', c1.bookOpen, 23000);
+  ok('两边一致时 ok 为真', c1.ok);
+  eq('一致时不列逐户差额', c1.rows.length, 0);
+  // ③ 手工再补一笔，差额必须当场被算出来并点出是哪家
+  FB.addRecord('receivable', { date: '2026-10-15', title: '零星补录', party: '另加客户', amount: 5000, status: '已完成' });
+  var c2 = FB.stmtBookCheck('receivable', '2026-10');
+  near('账面涨到 28000', c2.bookOpen, 28000);
+  near('差额 −5000（对账单比账面少）', c2.diff, -5000);
+  ok('不再判定为平', !c2.ok);
+  eq('列出一家差额', c2.rows.length, 1);
+  eq('差额指向那家手工单', c2.rows[0].party, '另加客户');
+  near('该家差额 −5000', c2.rows[0].diff, -5000);
+  // ④ 来源分得清、账还算得平：核对条是新加的展示，不许动任何金额
+  var recs = FB.records('receivable') || [];
+  eq('对账单导入的 2 张 + 手工 1 张', recs.length, 3);
+  eq('两张标对账单来源', recs.filter(function (r) { return FB.originOf(r).k === 'stmt'; }).length, 2);
+  eq('一张标手工来源', recs.filter(function (r) { return FB.originOf(r).k === 'manual'; }).length, 1);
+  eq('加了来源判定后勾稽仍无失败', FB.reconcile('2026-10').failedCross, 0);
+})();
+
+// ---------- v79 · 差额口径 + 账户两条线 + 指单入账 ----------
+(function () {
+  FB.resetAll(); FB.init();
+
+  group('v79 · 差额口径（抹零/取整/现金折扣不挂在单上）');
+
+  FB.newBook('v79 差额账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  // 三张小额应收，同户同一天 —— 用来试「整户结清后小尾巴自动冲平」
+  FB.addRecord('receivable', { date: '2026-11-03', title: '零星货款A', party: '抹零客户', amount: 4000.40, status: '已完成' });
+  FB.addRecord('receivable', { date: '2026-11-04', title: '零星货款B', party: '抹零客户', amount: 4000.40, status: '已完成' });
+  FB.addRecord('receivable', { date: '2026-11-05', title: '零星货款C', party: '抹零客户', amount: 4255.20, status: '已完成' });
+  var own = FB.balanceOf('receivable', '2026-11');
+  near('该户未结 12256.00', own, 12256);
+
+  // ① policy=off：差额不许自动冲，余额必须原样挂在单上
+  FB.setDiffSettings({ diffPolicy: 'off' });
+  var offRes = FB.settleFlat('receivable', 12000, '2026-11', '抹零客户', { flat: true });
+  ok('policy=off 时拒绝自动冲平', !offRes.flat);
+  near('冲完还挂 256 没动', FB.balanceOf('receivable', '2026-11'), 256);
+
+  // ② policy=expense：整户结清，256 差额自动落营业外支出（同一笔操作里一起做）
+  FB.newBook('v79 差额账套二');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.setDiffSettings({ diffPolicy: 'expense', diffCap: 5 });
+  FB.addRecord('receivable', { date: '2026-11-03', title: '零星货款A', party: '抹零客户', amount: 4000.40, status: '已完成' });
+  FB.addRecord('receivable', { date: '2026-11-04', title: '零星货款B', party: '抹零客户', amount: 4000.40, status: '已完成' });
+  FB.addRecord('receivable', { date: '2026-11-05', title: '零星货款C', party: '抹零客户', amount: 4255.20, status: '已完成' });
+  var p2 = FB.settleFlat('receivable', 12000, '2026-11', '抹零客户', { flat: true });
+  var dsp = FB.diffSplit('2026-11');
+  ok('自动冲平差额 > 0', p2.flat > 0);
+  near('差额落营业外支出', dsp.expense, 256);
+
+  // ③ 超过上限的大额差异不许被当抹零洗掉
+  FB.newBook('v79 上限账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.setDiffSettings({ diffPolicy: 'expense', diffCap: 5 });
+  FB.addRecord('receivable', { date: '2026-11-06', title: '大额货款', party: '大额客户', amount: 100000, status: '已完成' });
+  var capRes = FB.settleFlat('receivable', 50000, '2026-11', '大额客户', { flat: true });
+  ok('差额超上限被拒', !!capRes.flatRefused || capRes.flat === 0);
+  near('余额仍挂 50000', FB.balanceOf('receivable', '2026-11'), 50000);
+
+  group('v79 · 账户有票 / 现金两条线');
+
+  FB.newBook('v79 账户账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.setAccount('G银行', 'bill');
+  FB.setAccount('微信', 'cash');
+  ok('账户里有 G银行', FB.accountList().some(function (a) { return a.name === 'G银行' && a.kind === 'bill'; }));
+  ok('账户里有 微信 且是现金', FB.accountList().some(function (a) { return a.name === '微信' && a.kind === 'cash'; }));
+  eq('accountKindOf 认得出票账', FB.accountKindOf('G银行'), 'bill');
+  eq('accountKindOf 认得出零钱箱', FB.accountKindOf('微信'), 'cash');
+  eq('没设过的账户默认有票', FB.accountKindOf('没这个账户'), 'bill');
+
+  FB.addRecord('fund', { date: '2026-11-10', title: '收到现金', dim: '流入', amount: 3000, account: '微信', status: '已完成' });
+  FB.addRecord('fund', { date: '2026-11-11', title: '银行进账', dim: '流入', amount: 8000, account: 'G银行', status: '已完成' });
+  var ab = FB.accountBalanceByKind('2026-11');
+  ok('按两条线小计', ab && ab.bill && ab.cash);
+  near('有票线净 8000', ab.bill.net, 8000);
+  near('现金线净 3000', ab.cash.net, 3000);
+  near('合计 11000', ab.total, 11000);
+
+  group('v79 · 逐笔收付指单入账（A 付的其实是 B 的货款）');
+
+  FB.newBook('v79 指单账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.setDiffSettings({ diffPolicy: 'expense', diffCap: 5, crossParty: true });
+  FB.setAccount('G银行', 'bill');
+  var a1 = FB.addRecord('receivable', { date: '2026-10-05', title: '甲方货款', party: '甲方', amount: 8000, status: '已完成' });
+  var b1 = FB.addRecord('receivable', { date: '2026-10-08', title: '乙方货款', party: '乙方', amount: 6800, status: '已完成' });
+  var c1 = FB.addRecord('receivable', { date: '2026-10-12', title: '丙方货款', party: '丙方', amount: 5000, status: '已完成' });
+
+  // ① 指名单冲：钱是甲方付的，却指名冲乙方的单
+  var fb1 = FB.flowBatch([{
+    dir: 'in', date: '2026-10-20', amount: 6800, party: '甲方',
+    targets: [b1.id], account: 'G银行', note: '甲方代乙方付款'
+  }], { dedupe: false });
+  eq('入账 1 笔', fb1.ok, 1);
+  eq('冲销 1 张单', fb1.settledN, 1);
+  eq('乙方那张已结清', (FB.records('receivable') || []).filter(function (r) { return r.id === b1.id; })[0].status, '已完成');
+  near('乙方未结归零', (FB.records('receivable') || []).filter(function (r) { return r.id === b1.id; })[0].openAmt, 0);
+  near('甲方单没被动', (FB.records('receivable') || []).filter(function (r) { return r.id === a1.id; })[0].openAmt, 8000);
+
+  // ② 一笔钱分冲三张（指定金额）
+  var fb2 = FB.flowBatch([{
+    dir: 'in', date: '2026-10-25', amount: 9000, party: '甲方',
+    targets: [{ id: a1.id, amt: 4000 }, { id: c1.id, amt: 5000 }],
+    account: 'G银行', note: '一笔分冲两张'
+  }], { dedupe: false });
+  eq('分冲两张单', fb2.settledN, 2);
+  near('甲方剩 4000', (FB.records('receivable') || []).filter(function (r) { return r.id === a1.id; })[0].openAmt, 4000);
+  near('丙方结清', (FB.records('receivable') || []).filter(function (r) { return r.id === c1.id; })[0].openAmt, 0);
+
+  // ③ 指单时不会重复冲（自动 FIFO 被还回去了）
+  var sumSettled = 0;
+  (FB.records('receivable') || []).forEach(function (r) {
+    (r.settledBy || []).forEach(function (x) { sumSettled += (+x.amt || 0); });
+  });
+  near('冲销总额 = 6800 + 9000', sumSettled, 15800);
+
+  // ④ 生成的资金流水带 sourceId，撤销时一起退
+  var fbs = (FB.records('fund') || []).filter(function (r) { return r.sourceId; });
+  eq('两笔收付各生成一条带线索的流水', fbs.length, 2);
+
+  // ⑤ 指不到单时如实报 missed，不静默吞
+  var fb3 = FB.flowBatch([{
+    dir: 'in', date: '2026-10-26', amount: 1000, party: '甲方',
+    targets: ['不存在的单据号'], account: 'G银行', note: '指错了'
+  }], { dedupe: false, tail: false });
+  ok('指不到单会如实说', fb3.ok === 1 && fb3.settledAmt === 0);
+  eq('指错时留下预收，不退回 FIFO 乱冲', (FB.records('receivable') || []).filter(function (r) { return (+r.openAmt || 0) > 0.005; }).length, 1);
+
+  group('v79 · 对账差异 → 营业外收支方向');
+
+  FB.newBook('v79 方向账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  // 应收少收 300：我方损失，应进营业外支出
+  var d1 = FB.addRecord('receivable', { date: '2026-11-02', title: '少收的', party: '让步客户', amount: 5000, status: '已完成' });
+  FB.settleDiff('receivable', d1.id, 300, 'out', '抹零', '2026-11-20');
+  var dsp1 = FB.diffSplit('2026-11');
+  near('应收少收 → 支出 300', dsp1.expense, 300);
+  near('应收少收不进收入', dsp1.income, 0);
+  // 应付少付 200：我方利得，应进营业外收入
+  var d2 = FB.addRecord('payable', { date: '2026-11-03', title: '少付的', party: '让步供应商', amount: 4000, status: '已完成' });
+  FB.settleDiff('payable', d2.id, 200, 'out', '供应商让步', '2026-11-20');
+  var dsp2 = FB.diffSplit('2026-11');
+  near('应付少付 → 收入 200', dsp2.income, 200);
+  near('应付少付不进支出（仍 300）', dsp2.expense, 300);
+
+  // ⑥ 差额台账自洽：差额合计不能超过单据金额
+  var rc79 = FB.reconcile('2026-11');
+  ok('勾稽 25 项里含差额自洽', rc79.total >= 25);
+  eq('差额没超过单据金额', rc79.failed, 0);
+
+  group('v79 · 应收应付互抵（A 欠我、我也欠 A，同时对冲）');
+
+  FB.newBook('v79 互抵账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.addRecord('receivable', { date: '2026-11-05', title: '卖给互抵客户', party: '互抵客户', amount: 8000, status: '已完成' });
+  FB.addRecord('payable', { date: '2026-11-06', title: '向互抵客户采购', party: '互抵客户', amount: 5000, status: '已完成' });
+  var ct = FB.contraSettle('互抵客户', 10000, '2026-11');
+  ok('互抵成功', ct.ok === true);
+  near('可抵上限取两边较小者 5000', ct.amount, 5000);
+  near('互抵后应收还剩 3000', FB.balanceOf('receivable', '2026-11', '互抵客户'), 3000);
+  near('互抵后应付清零', FB.balanceOf('payable', '2026-11', '互抵客户'), 0);
+  eq('互抵写入一条对账线索（同一个 contraId 串两边）',
+    (FB.records('receivable') || []).filter(function (r) {
+      return (r.settledBy || []).some(function (x) { return String(x.contra || '').indexOf('contra-') === 0; });
+    }).length, 1);
+  var ct2 = FB.contraSettle('没有往来的人', 1000, '2026-11');
+  ok('没有往来户时如实拒绝', ct2.ok === false && !!ct2.why);
+  // 互抵必须能撤销：两边一起加回去，不能只退一边
+  ok('互抵进撤销栈', FB.undoHistory().some(function (e) { return e.type === 'contra'; }));
+  FB.undo();
+  near('撤销后应收回到 8000', FB.balanceOf('receivable', '2026-11', '互抵客户'), 8000);
+  near('撤销后应付回到 5000', FB.balanceOf('payable', '2026-11', '互抵客户'), 5000);
+
+  group('v79 · 逐笔收付按行税率价税分离');
+
+  FB.newBook('v79 逐笔税率账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  var txRow = FB.addRecord('receivable', { date: '2026-11-07', title: '含税货款', party: '含税客户', amount: 11300, status: '已完成' });
+  var fbt = FB.flowBatch([{
+    dir: 'in', date: '2026-11-08', amount: 11300, party: '含税客户',
+    targets: [txRow.id], account: 'G银行', rate: '13%'
+  }], { dedupe: false, tail: false });
+  ok('整单冲销成功', fbt.ok === 1 && Math.abs(fbt.settledAmt - 11300) < 0.005);
+  var txRec = (FB.records('collect') || []).filter(function (r) { return String(r.party) === '含税客户'; })[0] || {};
+  near('行税率 13% 拆出净额 10000', txRec.netAmt, 10000);
+  near('税额 1300', txRec.taxAmt, 1300);
+  eq('税率留痕为百分数', txRec.taxRate, 13);
+
+  var txRow2 = FB.addRecord('receivable', { date: '2026-11-09', title: '免税货款', party: '免税客户', amount: 5000, status: '已完成' });
+  FB.flowBatch([{
+    dir: 'in', date: '2026-11-10', amount: 5000, party: '免税客户',
+    targets: [txRow2.id], account: 'G银行', rate: '免税'
+  }], { dedupe: false, tail: false });
+  var txRec2 = (FB.records('collect') || []).filter(function (r) { return String(r.party) === '免税客户'; })[0] || {};
+  eq('免税行标 exempt', txRec2.taxKind, 'exempt');
+  near('免税不拆税额', txRec2.taxAmt, 0);
+  near('免税净额等于金额', txRec2.netAmt, 5000);
+})();
+
+(function () {
+  group('v80 · 付款自动冲应付 + 互抵计入勾稽');
+
+  /* 付款单落在 records.payable 里，自身未结额必须为 0，而且要顺手冲掉该供应商的老应付。
+     原来：付 15600 后应付余额还是 15600（一笔钱记两遍）。 */
+  FB.newBook('v80 付款冲应付账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.addRecord('payable', { date: '2026-10-14', title: '采购货款', party: '宏远五金', amount: 15600, status: '已完成' }, { silent: true });
+  var pBefore = FB.balanceOf('payable', '2026-11', '宏远五金');
+  near('付款前应付挂着 15600', pBefore, 15600);
+  var pRes = FB.flowBatch([{ dir: 'out', date: '2026-11-12', amount: 15600, party: '宏远五金', account: 'G银行' }],
+    { dedupe: false, fund: true });
+  eq('付款入账一笔', pRes.ok, 1);
+  near('付款后应付清零', FB.balanceOf('payable', '2026-11', '宏远五金'), 0);
+  var payRecs = (FB.records('payable') || []).filter(function (r) { return String(r.party) === '宏远五金' && String(r.date) === '2026-11-12'; });
+  eq('付款单自身未结额为 0', (+((payRecs[0] || {}).openAmt) || 0), 0);
+  ok('付款单记下了冲了哪张单', !!((payRecs[0] || {}).applied || []).length);
+
+  /* 互抵要计入第 15 项勾稽（收款单冲销 ↔ 应收单已冲销），否则永远差一笔。 */
+  FB.newBook('v80 互抵勾稽账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.addRecord('receivable', { date: '2026-11-02', title: '货款', party: '两面户', amount: 5000, status: '已完成' }, { silent: true });
+  FB.addRecord('payable', { date: '2026-11-03', title: '采购', party: '两面户', amount: 3000, status: '已完成' }, { silent: true });
+  var ctRes = FB.contraSettle('两面户', Infinity, '2026-11');
+  near('互抵 3000', ctRes.amount, 3000);
+  var rcv = FB.reconcile('2026-11');
+  var it15 = (rcv.items || []).filter(function (x) { return x.no === '15'; })[0] || {};
+  ok('第15项勾稽认互抵', it15.ok === true);
+
+  /* 撤销互抵后余额与勾稽都得回去。 */
+  FB.undo();
+  near('撤销后应收回 5000', FB.balanceOf('receivable', '2026-11', '两面户'), 5000);
+  near('撤销后应付回 3000', FB.balanceOf('payable', '2026-11', '两面户'), 3000);
+  var rcv2 = FB.reconcile('2026-11');
+  var it15b = (rcv2.items || []).filter(function (x) { return x.no === '15'; })[0] || {};
+  ok('撤销后第15项仍平', it15b.ok === true);
+})();
+
+(function () {
+  group('v80 · 智能认款（先猜再让人点头）');
+
+  FB.newBook('v80 智能认款账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  var sa = FB.addRecord('receivable', { date: '2026-11-01', title: '货款A', party: '甲', amount: 12000, status: '已完成' }, { silent: true, batch: true });
+  var sb = FB.addRecord('receivable', { date: '2026-11-02', title: '货款B', party: '乙', amount: 6800, status: '已完成' }, { silent: true, batch: true });
+  var sc = FB.addRecord('receivable', { date: '2026-11-03', title: '货款C', party: '乙', amount: 3200, status: '已完成' }, { silent: true, batch: true });
+  var sd = FB.addRecord('receivable', { date: '2026-11-04', title: '货款D', party: '丙', amount: 9500, status: '已完成' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+
+  var m = FB.smartMatch([
+    { dir: 'in', date: '2026-11-10', party: '甲', amount: 12000 },
+    { dir: 'in', date: '2026-11-11', party: '乙', amount: 10000 },
+    { dir: 'in', date: '2026-11-12', party: '丙', amount: 9258 },
+    { dir: 'in', date: '2026-11-13', party: '丁', amount: 9500 },
+    { dir: 'in', date: '2026-11-14', party: '戊', amount: 777 }
+  ], '2026-11');
+
+  eq('五行都有结果', m.length, 5);
+  eq('同户一分不差 → 100 分', m[0].conf, 100);
+  eq('认到甲那张单', m[0].ids[0], sa.id);
+  eq('两张单合计正好 → 92 分', m[1].conf, 92);
+  eq('合计认到两张', m[1].ids.length, 2);
+  near('合计金额 10000', m[1].amt, 10000);
+  eq('差额像抹零 → 85 分', m[2].conf, 85);
+  eq('抹零认到丙那张', m[2].ids[0], sd.id);
+  near('冲后余 -242（客户少付）', m[2].after, -242);
+  eq('金额对得上别家 → 40 分', m[3].conf, 40);
+  eq('跨户认到丙的单', m[3].ids[0], sd.id);
+  eq('完全对不上 → 0 分', m[4].conf, 0);
+  eq('对不上时不给单据', m[4].ids.length, 0);
+
+  /* 建议阶段一分钱都不许动（balanceOf 只到月，按户自己加） */
+  var openOf = function (party) {
+    return (FB.records('receivable') || []).filter(function (r) { return String(r.party) === party && r.status !== '已作废'; })
+      .reduce(function (s, r) { return s + (+r.openAmt || 0); }, 0);
+  };
+  near('列出建议后甲仍挂 12000', openOf('甲'), 12000);
+  near('列出建议后乙仍挂 10000', openOf('乙'), 10000);
+
+  /* 采纳建议入账：指单 + tail:false，余款留预收 */
+  var run = FB.flowBatch([
+    { dir: 'in', date: '2026-11-10', amount: 12000, party: '甲', targets: m[0].ids, account: 'G银行' },
+    { dir: 'in', date: '2026-11-12', amount: 9258, party: '丙', targets: m[2].ids, account: 'G银行' }
+  ], { dedupe: false, fund: true, tail: false });
+  eq('认款入账两笔', run.ok, 2);
+  near('甲清掉', openOf('甲'), 0);
+  near('丙仍挂 242', openOf('丙'), 242);
+  /* 钱比单少时不是「余款」，是单上还剩 242 没付 */
+  near('没钱剩（都冲完了）', run.leftoverTotal, 0);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

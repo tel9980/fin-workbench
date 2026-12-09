@@ -1414,6 +1414,9 @@ html[data-theme="night"] .tr-open{ color: #f0b26a; }
 @media print {
   .print-foot.pa-foot { position: static; margin-top: 4pt; }
 }
+/* v75: print size selector */
+.print-size-row { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; }
+.print-size-row select { font-size: 11px; padding: 2px 4px; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #333; }
 /* ---- v7：打印专用区域（报表 / 明细） ---- */
 #printArea { display: none; }
 @media print {
@@ -1430,6 +1433,9 @@ html[data-theme="night"] .tr-open{ color: #f0b26a; }
   #printArea .pa-two > div { flex: 1; }
   #printArea .pa-chk { margin-top: 6pt; font-size: 9.5pt; color: #333; }
   @page { margin: 14mm; }
+  #printArea .pa-page[data-size="a5"] { font-size: 9pt; }
+  #printArea .pa-page[data-size="letter"] { font-size: 11pt; }
+  #printArea .pa-page[data-size="a4"] { font-size: 10pt; }
 }
 
 /* ---- v7：全局搜索 ---- */
@@ -1785,8 +1791,10 @@ table.rpt.cmp td.num{white-space:nowrap}
 .cp-amt{font-variant-numeric:tabular-nums;font-weight:600;flex:0 0 auto}
 
 .uh-list{border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden}
-.uh-row{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:13px;border-bottom:1px solid var(--line-2)}
+.uh-row{display:grid;grid-template-columns:54px 1fr 120px 100px;align-items:center;gap:10px;padding:8px 12px;font-size:13px;border-bottom:1px solid var(--line-2)}
 .uh-row:last-child{border-bottom:0}
+.uh-actor{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.uh-time{color:var(--ink-3);font-variant-numeric:tabular-nums;font-size:11.5px;text-align:right}
 .uh-row.on{background:rgba(var(--brand-rgb),.09)}
 .uh-step{flex:0 0 54px;font-size:11px;color:var(--ink-3);letter-spacing:.3px}
 .uh-row.on .uh-step{color:var(--brand-text);font-weight:600}
@@ -1938,6 +1946,9 @@ table.rpt.cmp td.num{white-space:nowrap}
 
 .stmt-tabs{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:11px}
 .stmt-tabs .chip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink);font-weight:600}.rc-err { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(196, 92, 58, .07); border: 1px solid rgba(196, 92, 58, .2); }
+/* v79：跳过重复行不是错误，用中性色，别跟「出错」抢注意力 */
+.rc-dup { background: rgba(45, 106, 79, .06); border-color: rgba(45, 106, 79, .22); }
+.mforce-line { margin: 8px 0 2px; }
 .rc-err b { font-size: 12.5px; color: #a8471f; }
 .rc-err ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-2); line-height: 1.7; }
 
@@ -2580,3 +2591,60 @@ html.night .start-step .ss-no { background: #1b1e24; border-color: #2b3038; }
 .gs-rchip:hover { border-color: #177048; color: #177048; }
 .gs-row mark, .gs-title mark, .gs-party mark { background: #fde68a; color: inherit; padding: 0 1px; border-radius: 2px; }
 html.night .gs-row mark { background: #6b5a1f; color: #f5e7b8; }
+
+/* ---- v80：应收 / 应付 / 收入的「来源」列与对账单口径核对条 ---- */
+.col-origin { width: 74px; }
+.origin-tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; line-height: 1.6; white-space: nowrap; }
+.og-stmt { background: rgba(45, 106, 79, .12); color: #2d6a4f; }
+.og-open { background: rgba(90, 90, 100, .12); color: #555; }
+.og-manual { background: rgba(180, 120, 30, .13); color: #8a5a12; }
+.og-exp { background: rgba(90, 90, 100, .1); color: #666; }
+
+.stmt-band { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px;
+  padding: 9px 12px; border-radius: 8px; font-size: 13px; border: 1px solid transparent; }
+.stmt-band .sb-k { font-weight: 600; }
+.stmt-band .sb-v { font-variant-numeric: tabular-nums; }
+.stmt-band .sb-s { color: var(--t2, #666); font-size: 12px; }
+.stmt-band.ok { background: rgba(45, 106, 79, .07); border-color: rgba(45, 106, 79, .2); }
+.stmt-band.warn { background: rgba(180, 120, 30, .09); border-color: rgba(180, 120, 30, .28); }
+.stmt-band.none { background: rgba(90, 90, 100, .06); border-color: rgba(90, 90, 100, .16); }
+.stmt-band .btn { margin-left: auto; }
+.origin-note { margin: 0 0 10px; font-size: 12px; }
+
+/* ---------- v79：差额口径 / 账户档案 / 逐笔收付 ---------- */
+.acc-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.acc-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card-2); }
+.acc-row .acc-name { flex: 1 1 auto; font-size: 13px; font-weight: 600; }
+.acc-row .acc-kind { flex: 0 0 150px; }
+.acc-add { display: flex; align-items: center; gap: 8px; }
+.acc-add #bs_newacc { flex: 1 1 auto; }
+.acc-add #bs_newkind { flex: 0 0 150px; }
+
+.fb-wrap { display: flex; flex-direction: column; gap: 10px; }
+.fb-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.fb-text { width: 100%; min-height: 128px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.6; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card-2); color: var(--ink); resize: vertical; }
+.fb-opts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; }
+.fb-preview { max-height: 260px; overflow: auto; }
+.fb-preview table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.fb-preview th, .fb-preview td { padding: 5px 8px; border-bottom: 1px solid var(--line-2); text-align: left; white-space: nowrap; }
+.fb-preview th { font-weight: 600; color: var(--ink-2); background: var(--card-2); position: sticky; top: 0; }
+.fb-preview tr.bad td { background: rgba(180, 40, 40, .07); }
+.fb-preview tr.dup td { color: var(--ink-3); }
+.fb-preview .ta-r { text-align: right; }
+.fb-count { font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+.fb-empty { padding: 22px; text-align: center; color: var(--ink-3); font-size: 12px; }
+.fb-err { padding: 10px 12px; border-radius: 8px; background: rgba(180, 40, 40, .08); border: 1px solid rgba(180, 40, 40, .25); font-size: 12px; }
+.fb-err ul { margin: 6px 0 0; padding-left: 18px; }
+.diff-band { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; padding: 8px 12px; border-radius: 8px; background: var(--card-2); border: 1px solid var(--line); font-size: 12px; }
+.diff-band b { font-variant-numeric: tabular-nums; }
+.acc-split { display: flex; gap: 10px; flex-wrap: wrap; }
+.acc-card { flex: 1 1 180px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card-2); }
+.acc-card .ac-h { font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+.acc-card .ac-v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* v80：智能认款 —— 绿=可直接采纳，黄=要看一眼，红=找不到单据 */
+.sm-acc { width: auto; min-width: 90px; height: 24px; padding: 0 6px; font-size: 12px; }
+.fb-wrap table tr.sm-row.ok td { background: rgba(30, 130, 80, .06); }
+.fb-wrap table tr.sm-row.warn td { background: rgba(190, 140, 30, .09); }
+.fb-wrap table tr.sm-row.bad td { background: rgba(180, 40, 40, .06); }
+.fb-wrap table tr.sm-row.bad { opacity: .72; }

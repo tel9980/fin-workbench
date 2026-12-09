@@ -112,6 +112,21 @@
     var n = +v;
     return PAGE_SIZES.indexOf(n) >= 0 ? n : 20;
   }
+  /* v76：纸型选择器只改了每页行数，@page 仍是写死的 A4 —— 选 Letter / A5 打出来
+     还是 A4，内容按 A5 排却被塞进 A4 纸里。这里按选择动态下发 @page 规则。
+     后插入的 @page 规则会覆盖样式表里那条硬编码的 A4。 */
+  function applyPrintSize() {
+    var sz = { a4: 'A4', letter: 'Letter', a5: 'A5' }[ST.printSize] || 'A4';
+    try {
+      var el = document.getElementById('printPageRule');
+      if (!el) {
+        el = document.createElement('style');
+        el.id = 'printPageRule';
+        (document.head || document.body || document.documentElement).appendChild(el);
+      }
+      el.textContent = '@page{size:' + sz + ';margin:14mm}';
+    } catch (e) { }
+  }
   var __st0 = FB.settings() || {};
   var ST = {
     mod: __st0.lastMod || 'overview',
@@ -122,9 +137,11 @@
     sort: { key: 'date', dir: -1 },
     sel: {},
     trendN: ([12, 24].indexOf(+__st0.trendN) >= 0) ? +__st0.trendN : 6,   // 趋势图看几个月
+    printSize: __st0.printSize || 'a4',
     charts: [],
     chartMap: {}
   };
+  applyPrintSize();          // v76：启动即按上次选的纸型下发 @page
   // 趋势区间切换（6 / 12 / 24 个月）——跨年比较就看 24 个月
   function trendSeg() {
     var n = ST.trendN || 6;
@@ -289,7 +306,12 @@
       pill.title = '自动保存已关闭，请点此手动保存';
     }
   };
-  FB.onError = function (m) { toast(m, 'err'); };
+  FB.onError = function (m) {
+    toast(m, 'err');
+    // v79：写盘失败意味着「改的东西只在内存里」，一条几秒就消失的 toast 太轻了 ——
+    // 关掉页面就没了，得挂一条持久横幅，并给一个「先导备份」的出口。
+    if (/写入失败|空间不足|quota/i.test(String(m || ''))) saveFailedBar();
+  };
 
   /* ---------------- 外壳 ---------------- */
   function shell() {
@@ -357,6 +379,18 @@
       if (!b) return;
       go(b.getAttribute('data-mod'));
       closeNav();
+    });
+    $('#nav').addEventListener('click', function (e) {
+      var act = e.target.closest('[data-act]');
+      if (act && act.getAttribute('data-act') === 'backup') { closeNav(); openBackup(); return; }
+    });
+    // v76：存储计量那一条是 role=button + tabindex=0，键盘用户能聚焦却按不动 —— 补上回车/空格。
+    $('#nav').addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+      var act = e.target.closest('[data-act="backup"]');
+      if (!act) return;
+      e.preventDefault();
+      closeNav(); openBackup();
     });
     document.addEventListener('keydown', function (e) {
       // C-7：? 打开快捷键面板
@@ -548,6 +582,13 @@
       '<svg viewBox="0 0 16 16" width="12" height="12"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
       '<button class="chip" data-act="month-latest"' + (isLatest ? ' data-on' : '') + '>最新月</button>' +
       '</div>' +
+      '<div class="print-size-row">' +
+      '<span class="print-size-label">打印</span>' +
+      '<select id="printSizeSel">' +
+      '<option value="a4">A4</option>' +
+      '<option value="letter">Letter</option>' +
+      '<option value="a5">A5</option>' +
+      '</select></div>' +
       '<div class="toolbar-note"><span class="live-dot"></span>当月' + (isOverview ? '全模块' : '') + '数据已联动更新</div>' +
       '<div class="toolbar-actions">';
 
@@ -568,11 +609,15 @@
       }
       if (ST.mod === 'collect') {
         h += '<button class="btn ghost" data-act="batchCollect"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h6M2.5 8h6M2.5 11.5h6M11 5.5v6M8 8.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>批量回款</button>';
+        // v79：一笔钱分冲多张单、A 付的其实是 B 的货款 —— 只能靠人指，不能靠日期猜
+        h += '<button class="btn ghost" data-act="flowBatch"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 8h7M6.5 4.5L3 8l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 3.5v9M13.5 6v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>逐笔收付</button>';
+        h += '<button class="btn ghost" data-act="smartMatch"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.2l1.6 3.4 3.7.5-2.7 2.6.7 3.7L8 10.6l-3.3 1.8.7-3.7L2.7 6.1l3.7-.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>智能认款</button>';
         h += '<button class="btn ghost" data-act="promise"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="5.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 4.8V8l2.2 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>承诺回款</button>';
         h += '<button class="btn ghost" data-act="chase"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 12.5V8.2M6.4 12.5V4.6M9.8 12.5V7M13.2 12.5V3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>该催名单</button>';
       }
       if (ST.mod === 'receivable' || ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="parties"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="6" cy="6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11" cy="9.6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.6 13.4c0-1.8 1.5-2.9 3.4-2.9M8.6 13.4c0-1.4 1.1-2.2 2.4-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>名称归一</button>';
+        h += '<button class="btn ghost" data-act="contra"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 5.5h7M8 3l2.5 2.5L8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 10.5H6M8 8l-2.5 2.5L8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>应收应付互抵</button>';
         h += '<button class="btn ghost" data-act="stmtIn"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5 9.2h6M5 11h3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>月度对账单</button>';
         h += '<button class="btn ghost" data-act="stmtledger"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5h10v9H3z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 6.5h10M3 9.5h10M6.4 3.5v9" stroke="currentColor" stroke-width="1.2"/></svg>对账单台账</button>';
         h += '<button class="btn ghost" data-act="arap"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M6 6.5v6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>对账表</button>';
@@ -605,6 +650,8 @@
       }
       if (ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="batchPay"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h6M2.5 8h6M2.5 11.5h6M11 5.5v6M8 8.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>批量付款</button>';
+        h += '<button class="btn ghost" data-act="flowBatch"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 8h7M6.5 4.5L3 8l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 3.5v9M13.5 6v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>逐笔收付</button>';
+        h += '<button class="btn ghost" data-act="smartMatch"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.2l1.6 3.4 3.7.5-2.7 2.6.7 3.7L8 10.6l-3.3 1.8.7-3.7L2.7 6.1l3.7-.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>智能认款</button>';
       }
       if (ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="payplan"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 4.5h10v9H3zM3 7h10M5.5 3v2.4M10.5 3v2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>付款计划</button>';
@@ -896,6 +943,34 @@
   }
 
   /* v69：同一笔钱录两遍的提示条。只提示，不自动删 */
+  /* v80：应收 / 应付页顶那条「对账单 vs 账面」核对条。
+     口径是你定的：应收应付以对账单录入为准，所以「对账单期末」和「账面未收」本该相等；
+     不等只有两种原因 —— 有业务没进对账单，或对账单里有行没落成单据。当场看见比月底才见强。 */
+  function stmtBandHTML(k) {
+    if (k !== 'receivable' && k !== 'payable') return '';
+    var who = (k === 'payable' ? '应付' : '应收');
+    var c = FB.stmtBookCheck(k, ST.month);
+    if (!c.hasStmt) {
+      return '<div class="stmt-band none">' +
+        '<span class="sb-k">对账单口径</span>' +
+        '<span class="sb-v">本月还没导' + who + '对账单</span>' +
+        '<span class="sb-s">账面' + (k === 'payable' ? '未付' : '未收') + ' ' + moneyFmt(c.bookOpen) + ' 来自手工单</span>' +
+        '<button class="btn ghost sm" data-act="stmtIn">去导入</button></div>';
+    }
+    var tone = c.ok ? 'ok' : 'warn';
+    var top = c.rows.slice(0, 3).map(function (x) {
+      return esc(x.party) + ' ' + (x.diff > 0 ? '+' : '') + moneyFmt(x.diff);
+    }).join(' · ');
+    return '<div class="stmt-band ' + tone + '">' +
+      '<span class="sb-k">对账单口径</span>' +
+      '<span class="sb-v">对账单期末 ' + moneyFmt(c.stmtClose) + ' / 账面' + (k === 'payable' ? '未付' : '未收') + ' ' + moneyFmt(c.bookOpen) + '</span>' +
+      (c.ok
+        ? '<span class="sb-s">两边一致，可以放心用对账单做准</span>'
+        : '<span class="sb-s">差 ' + moneyFmt(c.diff) + '：' + c.rows.length + ' 家有差额' +
+          (top ? '（' + top + (c.rows.length > 3 ? ' 等' : '') + '）' : '') + '</span>') +
+      '<button class="btn ghost sm" data-act="stmtledger">看逐户</button></div>';
+  }
+
   function dupHintHTML(k) {
     if (['income', 'expense', 'receivable', 'payable'].indexOf(k) < 0) return '';
     var list;
@@ -985,6 +1060,7 @@
     var k = ST.mod, M = MOD[k];
     var kpis = FB.kpi(k, ST.month);
     var h = '<div class="kpis">' + kpis.map(kpiHTML).join('') + '</div>';
+    h += stmtBandHTML(k);
     h += dupHintHTML(k);
     h += accountTableHTML(k);
     h += vatStripHTML(k);
@@ -1125,6 +1201,12 @@
           h += '<td data-k="' + f.k + '" data-label="' + esc(f.label) + '"' + (ROW_KEY[f.k] ? '' : ' class="minor"') +
             (f.type === 'select' ? '' : ' title="双击编辑"') + '>' + fmtCell(f, r) + '</td>';
         });
+        if (ST.mod === 'income' || ST.mod === 'receivable' || ST.mod === 'payable') {
+          var og = FB.originOf(r);
+          h += '<td class="col-origin" data-label="来源"><span class="origin-tag og-' + og.k + '" title="' +
+            (og.k === 'manual' ? '手工录入：月底导对账单时，同客户同月同额会识别为重复，不会两边都算'
+              : (og.k === 'open' ? '期初余额带入' : '对账单导入')) + '">' + og.label + '</span></td>';
+        }
         h += '<td class="col-act"><div class="row-actions">' +
           '<button class="icon-btn row-more" data-act="rowMore" aria-expanded="false" title="展开全部字段">' +
           '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 6.5L8 10l4-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
@@ -1166,6 +1248,8 @@
 
   function tableHTML() {
     var k = ST.mod;
+    // v80：应收 / 应付 / 收入一律以对账单为准，那就得让人一眼看出每张单从哪来
+    var hasOrigin = (k === 'income' || k === 'receivable' || k === 'payable');
     var fs = FB.visibleFields(k);
     var rows = filteredRows();
     // v73：选「全部」时封顶 1000 条——万级数据一次性铺进 DOM 会把主线程拖死
@@ -1202,13 +1286,14 @@
       h += '<th scope="col" data-sort="' + f.k + '"' + (cw ? ' style="width:' + cw + 'px"' : (f.width ? ' style="width:' + f.width + '"' : '')) +
         ' class="sortable">' + esc(f.label) + '<span class="arrow">' + arrow + '</span><span class="col-resizer" data-col="' + f.k + '"></span></th>';
     });
+    if (hasOrigin) h += '<th class="col-origin" scope="col" title="这张单从哪来：对账单导入 / 期初余额 / 手工录入">来源</th>';
     h += '<th class="col-act" scope="col">操作</th></tr></thead><tbody>';
 
     if (!view.length) {
       // 区分「本月真的没录」和「搜索没搜到」两种空态
       var emptyMsg = ST.q ? ('没有找到包含「' + esc(ST.q) + '」的记录') : (U.mLabel(ST.month) + ' 还没有录入数据');
       var emptyHint = ST.q ? '换个关键词，或清空搜索看本月全部记录。' : '可以从 Excel 批量导入，也可以从任意一个月复制一份月度数据再来改。';
-      h += '<tr><td colspan="' + (fs.length + 2) + '"><div class="empty">' +
+      h += '<tr><td colspan="' + (fs.length + 2 + (hasOrigin ? 1 : 0)) + '"><div class="empty">' +
         '<div class="empty-icon">' + (ST.q ? '⌕' : '▤') + '</div><p>' + emptyMsg + '</p>' +
         '<p class="empty-hint">' + emptyHint + '</p>' +
         (ST.q ? '<button class="btn ghost sm" data-act="clearSearch">清空搜索</button>'
@@ -1723,6 +1808,13 @@
       FB.setSettings({ pageSize: ST.size });
       refreshTable();
     });
+    var pss = $('#printSizeSel');
+    if (pss) pss.addEventListener('change', function () {
+      ST.printSize = pss.value;
+      FB.setSettings({ printSize: ST.printSize });
+      applyPrintSize();
+      refreshTable();
+    });
     drainChunks();
     $$('th[data-sort]', card).forEach(function (th) {
       th.addEventListener('click', function (e) {
@@ -1925,6 +2017,9 @@
       case 'certify': openCertify(); break;
       case 'shareholder': openShareholder(); break;
       case 'batchCollect': openBatchCollect(); break;
+      case 'flowBatch': openFlowBatch(); break;
+      case 'smartMatch': openSmartMatch(); break;
+      case 'contra': openContra(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
       case 'paywait': openPayWait(); break;
@@ -1951,6 +2046,328 @@
     rows.forEach(function (r) { ST.sel[r.id] = true; });
     refreshTable();
     toast('已选中 ' + rows.length + ' 条（含其它分页）', 'ok');
+  }
+
+  /* ---------------- v79：逐笔收付明细批量入账 ---------------- */
+  /* 一行 = 一笔真实的钱进出，可以指名单张应收/应付。
+     「A 付的其实是 B 的货款」就在这里指定 —— 不靠日期猜，靠人点。 */
+  function openFlowBatch() {
+    var accounts = (FB.accountNames ? FB.accountNames() : []) || ['基本户'];
+    var body = '<div class="fb-wrap">' +
+      '<div class="fb-tools">' +
+      '<button class="btn ghost sm" id="fbDemo">填入示例</button>' +
+      '<button class="btn ghost sm" id="fbPick">从应收/应付待结清单里选单</button>' +
+      '<label class="btn ghost sm" for="fbFile">选择文件…</label>' +
+      '<input id="fbFile" type="file" accept=".xlsx,.xls,.csv" hidden>' +
+      '</div>' +
+      '<textarea id="fbText" class="fb-text" spellcheck="false" placeholder="从 Excel 直接粘贴。第一行是表头：\n方向\t日期\t金额\t往来单位\t指定单据\t账户\t税率\t摘要\n收\t2026-08-15\t12000\t华东商贸\t\tG银行\t收到货款（抹零 258）\n付\t2026-08-16\t8000\t宏远五金\t\tG银行\t代付华东商贸的货款\n（「指定单据」留空 = 按同户 FIFO 自动冲；填单据号可指定，多个用逗号隔开）"></textarea>' +
+      '<div class="fb-opts">' +
+      '<label class="chk"><input type="checkbox" id="fbFund" checked> 同时记资金流水</label>' +
+      '<label class="chk"><input type="checkbox" id="fbDiff" checked> 整户结清后自动冲平抹零差额</label>' +
+      '<label class="chk"><input type="checkbox" id="fbCross"> 允许跨户对冲（钱冲完自己的单再冲别家）</label>' +
+      '<label class="chk"><input type="checkbox" id="fbDedupe" checked> 跳过重复</label>' +
+      '</div>' +
+      '<div id="fbPreview" class="fb-preview"><div class="fb-empty">还没有数据。粘贴表格，或点「填入示例」看格式。</div></div>' +
+      '</div>';
+    var mask = modal({
+      eyebrow: '批量录入',
+      title: '逐笔收付明细',
+      sub: '一行一笔钱。可以指名单张单据 —— A 付的其实是 B 的货款、一笔钱分冲三张单，都在这里。',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="fbRun">开始入账</button>'
+    });
+
+    function parse() {
+      var txt = mask.querySelector('#fbText').value.trim();
+      if (!txt) return [];
+      var lines = txt.split(/\r?\n/).filter(function (l) { return l.trim(); });
+      var sep = lines[0].indexOf('\t') >= 0 ? '\t' : (lines[0].indexOf(',') >= 0 ? ',' : /\s{2,}/);
+      var head = String(lines[0]).split(sep).map(function (h) { return h.trim(); });
+      var idx = {};
+      head.forEach(function (h, i) { idx[h] = i; });
+      var pick = function (cells, names) {
+        for (var i = 0; i < names.length; i++) if (idx[names[i]] != null) return cells[idx[names[i]]];
+        for (var q = 0; q < names.length; q++) {
+          for (var h in idx) if (String(h).indexOf(names[q]) === 0) return cells[idx[h]];
+        }
+        return '';
+      };
+      var out = [];
+      for (var i = 1; i < lines.length; i++) {
+        var cells = String(lines[i]).split(sep).map(function (c) { return String(c).trim().replace(/^"|"$/g, ''); });
+        if (!cells.join('')) continue;
+        var dTxt = pick(cells, ['方向', '收/付', '收支', '类型', 'dir']);
+        var dir = /^收|收入|进|流入|回款/.test(dTxt) ? 'in' : (/^付|支|支出|出|流出/.test(dTxt) ? 'out' : '');
+        var tgt = pick(cells, ['指定单据', '单据号', '关联单据', 'targets']);
+        out.push({
+          dir: dir, date: pick(cells, ['日期', '业务日期', 'date']),
+          amount: pick(cells, ['金额', 'amount']),
+          party: pick(cells, ['往来单位', '客户', '供应商', '对方', 'party']),
+          targets: String(tgt || '').split(/[,，;\s]+/).filter(Boolean),
+          account: pick(cells, ['账户', '银行账户', 'account']),
+          rate: pick(cells, ['税率', 'rate', 'taxRate']),
+          note: pick(cells, ['摘要', '备注', '事项', 'note'])
+        });
+      }
+      return out;
+    }
+
+    function preview() {
+      var rows = parse();
+      var box = mask.querySelector('#fbPreview');
+      if (!rows.length) { box.innerHTML = '<div class="fb-empty">还没有数据。</div>'; return; }
+      var head = '<tr><th>#</th><th>方向</th><th>日期</th><th>往来单位</th><th class="ta-r">金额</th><th>指定单据</th><th>账户</th><th>摘要</th></tr>';
+      var body = rows.slice(0, 8).map(function (r, i) {
+        var bad = !r.dir || !FB.normDate(r.date) || !FB.parseAmt(r.amount);
+        return '<tr class="' + (bad ? 'bad' : '') + '"><td>' + (i + 1) + '</td><td>' + (r.dir === 'in' ? '收' : r.dir === 'out' ? '付' : '—') +
+          '</td><td>' + esc(FB.normDate(r.date) || r.date || '—') + '</td><td>' + esc(r.party || '—') + '</td><td class="ta-r">' +
+          (FB.parseAmt(r.amount) ? moneyFmt(FB.parseAmt(r.amount)) : '—') + '</td><td>' + esc((r.targets || []).join(' / ') || '自动') +
+          '</td><td>' + esc(r.account || '—') + '</td><td>' + esc(r.rate || '不拆') + '</td><td>' + esc(r.note || '—') + '</td></tr>';
+      }).join('');
+      box.innerHTML = '<div class="fb-count">读到 <b>' + rows.length + '</b> 行' + (rows.length > 8 ? '，只显示前 8 行' : '') +
+        '；标红的方向/日期/金额有问题，入账时会跳过</div>' +
+        '<table><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
+    }
+    mask.querySelector('#fbText').addEventListener('input', preview);
+    mask.querySelector('#fbDemo').addEventListener('click', function () {
+      mask.querySelector('#fbText').value = [
+        ['方向', '日期', '金额', '往来单位', '指定单据', '账户', '税率', '摘要'].join('\t'),
+        ['收', ST.month + '-05', '12000', '华东商贸', '', 'G银行', '13%', '8 月货款，抹零 258'].join('\t'),
+        ['收', ST.month + '-08', '6800', '恒信实业', '', 'N银行', '免税', '微信收款转存'].join('\t'),
+        ['付', ST.month + '-10', '8000', '宏远五金', '', 'G银行', '6%', '代付华东商贸的货款'].join('\t'),
+        ['付', ST.month + '-12', '1500', '鸿运五金', '', '微信', '', '零星采购'].join('\t')
+      ].join('\n');
+      preview();
+    });
+    mask.querySelector('#fbPick').addEventListener('click', function () {
+      var rs = (FB.records('receivable') || []).filter(function (r) { return (+r.openAmt || 0) > 0.005 && r.status !== '已作废'; });
+      if (!rs.length) { toast('当前没有未结应收', 'warn'); return; }
+      var body2 = '<div class="fb-preview"><table><thead><tr><th></th><th>日期</th><th>客户</th><th>事项</th><th class="ta-r">未收</th><th>单据号</th></tr></thead><tbody>' +
+        rs.slice(0, 60).map(function (r, i) {
+          return '<tr><td><input type="checkbox" class="pickone" value="' + esc(r.id) + '"></td><td>' + esc(r.date) + '</td><td>' + esc(r.party || '') +
+            '</td><td>' + esc(r.title || '') + '</td><td class="ta-r">' + moneyFmt(r.openAmt) + '</td><td class="mono">' + esc(r.id) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+      var mk2 = modal({
+        eyebrow: '选单', title: '从待结清的应收里选单', size: 'wide',
+        body: '<p class="modal-text">勾选后会把单据号填进「指定单据」列，可以从里面挑一张或几张。</p>' + body2,
+        footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="pickOk">填入</button>'
+      });
+      mk2.querySelector('#pickOk').addEventListener('click', function () {
+        var ids = [];
+        mk2.querySelectorAll('.pickone').forEach(function (c) { if (c.checked) ids.push(c.value); });
+        if (!ids.length) { toast('没有勾选', 'warn'); return; }
+        var area = mask.querySelector('#fbText');
+        area.value = area.value.trimEnd() + '\n' + ['收', ST.month + '-15', '', '', ids.join(','), 'G银行', '按指定单据冲销'].join('\t');
+        closeModal(mk2); preview();
+        toast('已加一行，补上金额和往来单位就能入账', 'ok');
+      });
+    });
+    mask.querySelector('#fbFile').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      var fr = new FileReader();
+      fr.onload = function () {
+        try {
+          var X = XL();
+          var wb = X.read(new Uint8Array(fr.result), { type: 'array' });
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          var aoa = X.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+          mask.querySelector('#fbText').value = aoa.filter(function (r) { return r.join('').trim(); })
+            .map(function (r) { return r.join('\t'); }).join('\n');
+          preview();
+          toast('已读入 ' + Math.max(0, aoa.length - 1) + ' 行', 'ok');
+        } catch (err) { toast('文件读不出来：' + err.message, 'err'); }
+      };
+      fr.readAsArrayBuffer(f);
+    });
+    mask.querySelector('#fbRun').addEventListener('click', function () {
+      var rows = parse();
+      if (!rows.length) { toast('还没有数据', 'warn'); return; }
+      var diffOn = mask.querySelector('#fbDiff').checked;
+      rows.forEach(function (r) { if (diffOn) r.diff = true; });
+      var res = FB.flowBatch(rows, {
+        fund: mask.querySelector('#fbFund').checked,
+        dedupe: mask.querySelector('#fbDedupe').checked
+      });
+      var msg = '入账 ' + res.ok + ' 笔';
+      if (res.settledN) msg += '，冲销 ' + res.settledN + ' 张单共 ' + moneyFmt(res.settledAmt);
+      if (res.flat) msg += '，冲平差额 ' + moneyFmt(res.flat);
+      if (res.funds) msg += '，另记资金流水 ' + res.funds + ' 笔';
+      if (res.dup) msg += '，跳过重复 ' + res.dup;
+      toast(msg, res.ok ? 'ok' : 'warn');
+      if (res.errors && res.errors.length) {
+        mask.querySelector('#fbPreview').innerHTML = '<div class="fb-err"><b>' + res.errors.length + ' 行没入账：</b><ul>' +
+          res.errors.slice(0, 12).map(function (e) { return '<li>第 ' + e.line + ' 行：' + esc(e.msg) + '</li>'; }).join('') +
+          '</ul></div>';
+      } else { closeModal(mask); render(); }
+    });
+  }
+
+  /* ---------------- v80：智能认款 —— 先猜，再让人点头 ---------------- */
+  /* 从银行流水/微信账单粘一批「钱」进来，系统按四档打分猜该冲哪几张单：
+     同户一分不差 / 两三张合计正好 / 差额像抹零 / 金额对得上别家的单。
+     分数低的行不自动采纳，人勾了才入账 —— 猜错比不猜更糟。 */
+  function openSmartMatch() {
+    var body = '<div class="fb-wrap">' +
+      '<div class="fb-tools">' +
+      '<button class="btn ghost sm" id="smDemo">填入示例</button>' +
+      '<label class="btn ghost sm" for="smFile">选择文件…</label>' +
+      '<input id="smFile" type="file" accept=".xlsx,.xls,.csv" hidden>' +
+      '</div>' +
+      '<p class="bc-tip">粘贴银行流水 / 微信账单的「收付、日期、金额、对方」。不用管对应哪张单 —— 先算一份建议，你看着改。</p>' +
+      '<textarea id="smText" class="fb-text" spellcheck="false" placeholder="第一行是表头：\n方向\t日期\t金额\t往来单位\n收\t2026-08-15\t12000\t华东商贸\n付\t2026-08-16\t8000\t宏远五金\n收\t2026-08-18\t9258\t恒信实业"></textarea>' +
+      '<div class="fb-opts">' +
+      '<label class="chk"><input type="checkbox" id="smHigh" checked> 只采纳 85 分以上（一分不差 / 合计正好 / 像抹零）</label>' +
+      '<label class="chk"><input type="checkbox" id="smFund" checked> 同时记资金流水</label>' +
+      '<label class="chk"><input type="checkbox" id="smAccount"> 默认账户</label>' +
+      '<select class="inp sm-acc" id="smAccName"></select>' +
+      '</div>' +
+      '<div id="smPreview" class="fb-preview"><div class="fb-empty">还没有数据。粘贴流水，或点「填入示例」看格式。</div></div>' +
+      '</div>';
+    var mask = modal({
+      eyebrow: '批量录入',
+      title: '智能认款',
+      sub: '把一批钱丢进来，系统按同户优先、金额吻合度打分，猜该冲哪几张单。猜得准的自动勾上，拿不准的留给人看。',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="smRun">按建议入账</button>'
+    });
+    var accNames = (FB.accountNames ? FB.accountNames() : []) || ['基本户'];
+    var accSel = mask.querySelector('#smAccName');
+    accSel.innerHTML = accNames.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('');
+
+    function parse() {
+      var txt = mask.querySelector('#smText').value.trim();
+      if (!txt) return [];
+      var lines = txt.split(/\r?\n/).filter(function (l) { return l.trim(); });
+      var sep = lines[0].indexOf('\t') >= 0 ? '\t' : (lines[0].indexOf(',') >= 0 ? ',' : /\s{2,}/);
+      var head = String(lines[0]).split(sep).map(function (h) { return h.trim(); });
+      var idx = {};
+      head.forEach(function (h, i) { idx[h] = i; });
+      var pick = function (cells, names) {
+        for (var i = 0; i < names.length; i++) if (idx[names[i]] != null) return cells[idx[names[i]]];
+        for (var q = 0; q < names.length; q++) {
+          for (var h in idx) if (String(h).indexOf(names[q]) === 0) return cells[idx[h]];
+        }
+        return '';
+      };
+      var out = [];
+      for (var i = 1; i < lines.length; i++) {
+        var cells = String(lines[i]).split(sep).map(function (c) { return String(c).trim().replace(/^"|"$/g, ''); });
+        if (!cells.join('')) continue;
+        var dTxt = pick(cells, ['方向', '收/付', '收支', '类型', 'dir']);
+        var dir = /^收|收入|进|流入|回款/.test(dTxt) ? 'in' : (/^付|支|支出|出|流出/.test(dTxt) ? 'out' : 'in');
+        out.push({
+          dir: dir, date: pick(cells, ['日期', '交易日期', 'date']),
+          amount: pick(cells, ['金额', '发生额', 'amount']),
+          party: pick(cells, ['往来单位', '对方', '对方户名', '客户', '供应商', 'party']),
+          note: pick(cells, ['摘要', '备注', '用途', 'note'])
+        });
+      }
+      return out;
+    }
+
+    var lastMatched = [];
+    function preview() {
+      var rows = parse();
+      var box = mask.querySelector('#smPreview');
+      if (!rows.length) { box.innerHTML = '<div class="fb-empty">还没有数据。</div>'; lastMatched = []; return; }
+      lastMatched = FB.smartMatch(rows, ST.month) || [];
+      var high = mask.querySelector('#smHigh').checked;
+      var head = '<tr><th><input type="checkbox" id="smAll"></th><th>#</th><th>方向</th><th>日期</th><th>往来单位</th><th class="ta-r">金额</th>' +
+        '<th>置信</th><th>建议冲</th><th class="ta-r">冲后余</th><th>依据</th></tr>';
+      var bodyRows = lastMatched.slice(0, 40).map(function (m, i) {
+        var take = m.conf > 0 && (!high || m.conf >= 85);
+        var cls = m.conf >= 85 ? 'ok' : (m.conf > 0 ? 'warn' : 'bad');
+        return '<tr class="sm-row ' + cls + '" data-i="' + i + '">' +
+          '<td><input type="checkbox" class="sm-ck"' + (take ? ' checked' : '') + (m.conf > 0 ? '' : ' disabled') + '></td>' +
+          '<td>' + m.line + '</td><td>' + (m.dir === 'in' ? '收' : '付') + '</td>' +
+          '<td>' + esc(FB.normDate(m.date) || m.date || '—') + '</td>' +
+          '<td>' + esc(m.party || '—') + '</td>' +
+          '<td class="ta-r">' + moneyFmt(m.amount) + '</td>' +
+          '<td>' + (m.conf ? m.conf : '—') + '</td>' +
+          '<td>' + (m.conf ? m.ids.length + ' 张 ' + moneyFmt(m.amt) : '找不到') + '</td>' +
+          '<td class="ta-r">' + (m.conf ? moneyFmt(m.after) : '—') + '</td>' +
+          '<td>' + esc(m.why) + '</td></tr>';
+      }).join('');
+      var picked = lastMatched.filter(function (m, i) { return m.conf > 0 && (!high || m.conf >= 85); }).length;
+      box.innerHTML = '<div class="fb-count">读到 <b>' + rows.length + '</b> 行；能自动认上的 <b>' + picked + '</b> 行' +
+        (lastMatched.length > 40 ? '（只显示前 40 行）' : '') + '。绿=可直接采纳，黄=要你看一眼，红=找不到对应单据</div>' +
+        '<table><thead>' + head + '</thead><tbody>' + bodyRows + '</tbody></table>';
+      var all = mask.querySelector('#smAll');
+      if (all) all.addEventListener('change', function () {
+        mask.querySelectorAll('.sm-ck').forEach(function (ck) { if (!ck.disabled) ck.checked = all.checked; });
+      });
+    }
+    mask.querySelector('#smText').addEventListener('input', preview);
+    mask.querySelector('#smHigh').addEventListener('change', preview);
+    mask.querySelector('#smDemo').addEventListener('click', function () {
+      mask.querySelector('#smText').value = [
+        ['方向', '日期', '金额', '往来单位'].join('\t'),
+        ['收', ST.month + '-05', '12000', '华东商贸'].join('\t'),
+        ['收', ST.month + '-08', '9258', '恒信实业'].join('\t'),
+        ['付', ST.month + '-10', '8000', '宏远五金'].join('\t')
+      ].join('\n');
+      preview();
+    });
+    mask.querySelector('#smRun').addEventListener('click', function () {
+      var cks = Array.prototype.slice.call(mask.querySelectorAll('.sm-ck'));
+      var rows = [];
+      cks.forEach(function (ck) {
+        if (!ck.checked) return;
+        var tr = ck.closest('tr');
+        var m = lastMatched[+tr.getAttribute('data-i')];
+        if (!m || !m.conf) return;
+        rows.push({
+          dir: m.dir, date: FB.normDate(m.date) || (ST.month + '-01'), amount: m.amount,
+          party: m.party, targets: m.ids, account: accSel.value,
+          rate: '', note: '智能认款（' + m.conf + ' 分）'
+        });
+      });
+      if (!rows.length) { toast('没有勾选任何一行', 'warn'); return; }
+      var res = FB.flowBatch(rows, { fund: mask.querySelector('#smFund').checked, dedupe: true, tail: false });
+      var msg = '入账 ' + (res.ok || 0) + ' 笔，冲销 ' + (res.settledN || 0) + ' 张单共 ' + moneyFmt(res.settledAmt || 0);
+      if (res.leftoverTotal) msg += '；余款 ' + moneyFmt(res.leftoverTotal) + ' 留作预收预付';
+      toast(msg, res.ok ? 'ok' : 'warn');
+      closeModal(mask); render();
+    });
+    preview();
+  }
+
+  /* ---------------- 应收应付互抵：A 欠我、我也欠 A，同时对冲 ---------------- */
+  function openContra() {
+    var cands = (FB.contraCandidates ? FB.contraCandidates(ST.month) : []) || [];
+    if (!cands.length) {
+      toast('当前没有两边都还挂着的往来户，没得抵', 'warn');
+      return;
+    }
+    var body = '<div class="fb-preview"><table><thead><tr><th></th><th>往来单位</th><th class="ta-r">应收未收</th><th class="ta-r">应付未付</th><th class="ta-r">可抵</th><th class="ta-r">抵后差额</th></tr></thead><tbody>' +
+      cands.map(function (c, i) {
+        return '<tr><td><input type="checkbox" class="pickone" value="' + esc(c.party) + '" data-cap="' + c.cap + '"></td><td>' + esc(c.party) +
+          '</td><td class="ta-r">' + moneyFmt(c.rc) + '</td><td class="ta-r">' + moneyFmt(c.py) +
+          '</td><td class="ta-r">' + moneyFmt(c.cap) + '</td><td class="ta-r">' + moneyFmt(c.gap) + '</td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<p class="modal-text">勾选的户会按「两边较小的那个数」同时对冲。钱一分不动，只是两边的账一起减 —— 只做一边就会出现「我付了钱、应收还挂着」的假象。</p>';
+    var mk = modal({
+      eyebrow: '互抵', title: '应收应付对冲 · ' + ST.month, size: 'wide',
+      sub: 'A 欠我 10 万、我也欠 A 8 万：两边同时对冲 8 万，剩我应收 2 万。',
+      body: body,
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="ctrRun">开始互抵</button>'
+    });
+    mk.querySelector('#ctrRun').addEventListener('click', function () {
+      var picked = [];
+      mk.querySelectorAll('.pickone').forEach(function (c) { if (c.checked) picked.push(c.value); });
+      if (!picked.length) { toast('没有勾选', 'warn'); return; }
+      var total = 0, failed = [];
+      picked.forEach(function (p) {
+        var r = FB.contraSettle(p, Infinity, ST.month);
+        if (r.ok) total = Math.round((total + r.amount) * 100) / 100; else failed.push(p + '：' + r.why);
+      });
+      var msg = '互抵 ' + picked.length + ' 户，共冲 ' + moneyFmt(total);
+      toast(msg + (failed.length ? '；' + failed.length + ' 户没抵成' : ''), failed.length ? 'warn' : 'ok');
+      closeModal(mk); render();
+    });
   }
 
   /* ---------------- 批量回款：一张回款清单挂多个客户 ---------------- */
@@ -1999,11 +2416,14 @@
         var rec = FB.addRecord('collect', {
           date: ST.month + '-01', title: party + ' 批量回款', party: party,
           dim: (FB.dims('collect')[0] || ''), amount: amt, recovered: amt, status: '已完成'
-        });
+        }, { batch: true });
         made++;
         if (rec && rec.applied) { settledN += rec.applied.length; settledAmt += rec.settled || 0; }
       });
       if (!made) { toast('没有填写任何金额', 'warn'); return; }
+      /* v79 性能：以前几百个客户逐条 addRecord，每条都全表重算一次回款合计，
+         O(N²) —— 500 户实测 2.9 秒。批量标记后收尾统一重建一次。 */
+      FB.afterBatch({ noSave: true });
       closeModal(mask);
       ST.page = 1;
       render();
@@ -3017,6 +3437,19 @@
         '<ul class="gd-list"><li>8/12 → 收入管理 新增一条，金额 126000，状态「处理中」。</li>' +
         '<li>9/10 收到钱 → 应收催收 新增一条收款单，金额 126000，客户填「华东商贸」。</li>' +
         '<li>保存后系统提示「已自动冲销应收 1 笔」—— 那条应收的未收余额就变成 0 了。</li></ul>'
+    },
+    {
+      t: '客户付款对不上单子怎么办',
+      b: '<p class="gd-p">小公司的钱经常<b>不是一对一</b>：A 打来的钱其实是 B 的货款，一笔钱分着冲三张单，供应商付了 8 万只认 7 万 9 千 8（抹零、取整、含税不含税）。这几件事都有专门的地方做，不用自己凑。</p>' +
+        '<table class="gd-table"><thead><tr><th>实际发生了什么</th><th>用哪里</th></tr></thead><tbody>' +
+        '<tr><td>一笔钱要冲好几张单，或者 A 付的是 B 的货款</td><td>应收/应付 →「逐笔收付」</td></tr>' +
+        '<tr><td>A 欠我 10 万、我也欠 A 8 万，说好抵掉</td><td>应收/应付 →「应收应付互抵」</td></tr>' +
+        '<tr><td>客户少付几十上百块，抹零了</td><td>逐笔收付里勾「整户结清后自动冲平」</td></tr>' +
+        '<tr><td>一次录十几笔收付款</td><td>逐笔收付 —— 从 Excel 直接粘进去</td></tr>' +
+        '</tbody></table>' +
+        '<div class="gd-warn"><b>指单据不是猜日期。</b>「指定单据」那一列留空，它就按同户最早的单自动冲；填了单据号，就只冲你指的那几张。指错了它会停下来告诉你，不会顺手把钱冲到别的单上。</div>' +
+        '<p class="gd-p"><b>抹零不用手工调。</b>整户结清后剩下的小尾巴（比如 12556 收到 12000），勾了「自动冲平」就记成营业外收支 —— 少收记支出、少付记收入，方向是它自己判的。差额占单据比例太大（超过上限）时会拦下来问，不会悄悄抹掉。</p>' +
+        '<div class="gd-tip">「有票账户」和「现金」是两条线：G 银行这类有票账户进对账与票账对照；N 银行 + 微信当现金零钱箱，只记收支。在「账套设置 → 账户档案」里分。</div>'
     },
     {
       t: '月底 20 分钟收尾',
@@ -4974,7 +5407,17 @@
             (c.count > 1 ? ' ×' + c.count : '') + '</button>';
         }).join('') + '</div>' : '') +
       '</div>';
-    var body = tplBar + '<div class="form-grid">';
+    /* v80：应收 / 应付 / 收入的表单先说清口径 —— 正式账走对账单，这里录的是零星往来。 */
+    var originNote = '';
+    if (!rec && (k === 'income' || k === 'receivable' || k === 'payable')) {
+      var oc = FB.stmtBookCheck(k === 'income' ? 'receivable' : k, ST.month);
+      originNote = '<div class="adv-note origin-note"><b>正式账以「月度对账单」为准</b>' +
+        '，这里录的是临时 / 零星往来。' +
+        (oc.hasStmt
+          ? '本月已导过对账单。同客户同月同额的单据会被识别为重复，不会两边都算。'
+          : '本月还没导对账单，月底导一次就能和这里的手工单一起核对。') + '</div>';
+    }
+    var body = tplBar + originNote + '<div class="form-grid">';
     /* v73：不常填的字段（show:0，比如合同号、现金流项目）收进「更多字段」，
        常用表单从十几项降到七八项；展开状态记在 ST 上，同一会话里保持。 */
     var extraBody = '', extraN = 0;
@@ -5774,7 +6217,7 @@
     subBits.push('共 ' + rows.length + ' 条');
     var bkName = (FB.books().filter(function (x) { return x.current; })[0] || {}).name || '财务工作台';
     var stampStr = new Date().toLocaleString('zh-CN', { hour12: false });
-    var PER_PAGE = 26;   // A4 竖排、14mm 页边距下比较稳的行数
+    var PER_PAGE = { a4: 26, letter: 28, a5: 18 }[ST.printSize] || 26;
     var pages = [];
     for (var i = 0; i < rows.length; i += PER_PAGE) pages.push(rows.slice(i, i + PER_PAGE));
     if (!pages.length) pages = [[]];
@@ -6283,7 +6726,7 @@
   function reconTotal(month) {
     var mk = month || ST.month;
     if (_reconTotalCache[mk] == null) {
-      try { _reconTotalCache[mk] = FB.reconcile(mk).total; } catch (e) { _reconTotalCache[mk] = 24; }
+      try { _reconTotalCache[mk] = FB.reconcileCached(mk).total; } catch (e) { _reconTotalCache[mk] = 24; }
     }
     return _reconTotalCache[mk];
   }
@@ -7184,7 +7627,7 @@
   }
 
   /* ---------------- 审计日志与撤销 ---------------- */
-  var ACT_LABEL = { seed: '初始化', init: '初始化账套', create: '新增', update: '编辑', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改', import: '导入', reset: '重置', close: '关账', reopen: '开账', opening: '期初', pay: '付款冲销' };
+  var ACT_LABOR = { seed: '初始化', init: '初始化账套', create: '新增', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改', import: '导入', reset: '重置', close: '关账', reopen: '开账', opening: '期初', pay: '付款', arp: '核销', autofix: '自动修复', batch: '批量', claim: '认领', claimBatch: '批量认领', copyMonth: '复制月度', depreciation: '折旧', depreciationUndo: '折旧撤销', dispose: '处置', dunning: '催收', forecast: '预测', habitForget: '遗忘习惯', match: '匹配', merge: '合并', modeSwitch: '模式切换', modulePreset: '模块预设', moduleToggle: '模块开关', noBill: '无单据', ownerHead: '所有者', ownerSnap: '所有者快照', ownerSnapDel: '所有者快照删除', partyInfo: '合作方信息', partyTag: '合作方标签', prepaid: '预付款', purge: '清除', rate: '费率', settings: '设置', target: '目标', template: '模板', unWriteOff: '取消核销', unclaim: '取消认领', undispose: '取消处置', update: '更新', writeOff: '核销', yearClose: '年结', yearReopen: '重新年结', '模板包导入': '模板包导入' };
   function openAudit() {
     var fMod = '', fAct = '', fQ = '';
     function rows() {
@@ -7208,18 +7651,20 @@
         var detail = a.count ? ('共 ' + a.count + ' 条') : '';
         if (a.month) detail = a.month;
         if (a.note) detail = a.note;
+        var actor = a.actor || '—';
         return '<div class="audit-row"><span class="au-time">' + ts + '</span>' +
-          '<span class="au-act au-' + esc(a.action) + '">' + esc(ACT_LABEL[a.action] || a.action) + '</span>' +
+          '<span class="au-actor">' + esc(actor) + '</span>' +
+          '<span class="au-act au-' + esc(a.action) + '">' + esc(ACT_LABOR[a.action] || a.action) + '</span>' +
           '<span class="au-mod">' + esc(modName) + '</span>' +
           '<span class="au-title">' + esc(a.title || detail || '') + '</span></div>';
       }).join('') + '</div>';
     }
     function exportCSV() {
       var log = rows();
-      if (!log.length) { toast('没有可导出的记录', 'warn'); return; }
-      var head = ['时间', '动作', '模块', '对象', '备注'];
+      if (!log.length) { toast('没有可导出的操作记录', 'warn'); return; }
+      var head = ['时间', '操作人', '动作', '模块', '对象', '备注'];
       var lines = [head.join(',')].concat(log.map(function (a) {
-        var cells = [new Date(a.t).toLocaleString('zh-CN'), ACT_LABEL[a.action] || a.action,
+        var cells = [new Date(a.t).toLocaleString('zh-CN'), a.actor || '', ACT_LABOR[a.action] || a.action,
           a.mod && MOD[a.mod] ? FB.moduleName(a.mod) : '系统', a.title || '', a.note || (a.count ? '共 ' + a.count + ' 条' : (a.month || ''))];
         return cells.map(function (c) {
           var t = String(c == null ? '' : c).replace(/"/g, '""');
@@ -7709,15 +8154,18 @@
     var list = FB.undoHistory();
     var rows = list.map(function (x, i) {
       return '<div class="uh-row' + (i === 0 ? ' on' : '') + '">' +
-        '<span class="uh-step">' + (i === 0 ? '最近' : '退 ' + i + ' 步') + '</span>' +
-        '<span class="uh-label">' + esc(x.label) + '</span></div>';
+        '<span class="uh-step">' + (i === 0 ? '最近' : '退' + i + '步') + '</span>' +
+        '<span class="uh-label">' + esc(x.label) + '</span>' +
+        '<span class="uh-actor">' + esc(x.actor || '') + '</span>' +
+        '<span class="uh-time">' + esc(x.at || '') + '</span>' +
+      '</div>';
     }).join('');
     var body = list.length
       ? '<p class="modal-text">撤销只能<b>一步一步往回退</b>，退到你想停的那一步为止（每点一次「撤销一步」就回退上面一条）。' +
-        '这里最多留 ' + list.length + ' 步，刷新页面后还在。</p><div class="uh-list">' + rows + '</div>'
-      : '<p class="modal-text">还没有可撤销的操作。新增、编辑、删除、批量导入、折旧计提都会记在这里。</p>';
+        '这里最多留' + list.length + '步，刷新页面后还在。</p><div class="uh-list">' + rows + '</div>'
+      : '<p class="modal-text">还没有可撤销的操作。新增、编辑、删除、批量导入、折旧计提都会记录在这里。</p>';
     var mask = modal({
-      eyebrow: '操作历史', title: '最近能撤销的操作',
+      eyebrow: '操作历史', title: '最近可撤销的操作',
       sub: 'Ctrl / ⌘ + Z 也可以，只是看不到退的是哪几步',
       body: body,
       footer: '<button class="btn ghost" data-close>关闭</button>' +
@@ -8133,6 +8581,7 @@
       '<div class="rc-cell"><span>未' + (isPay ? '付' : '收') + '差额</span><b>' + moneyFmt(r.gap) + '</b></div>' +
       '<div class="rc-cell"><span>单据 / 回款</span><b>' + r.ar + ' / ' + r.cash + '</b></div>' +
       (r.skipped ? '<div class="rc-cell"><span>没填金额（已跳过）</span><b>' + r.skipped + ' 行</b></div>' : '') +
+      (r.dup ? '<div class="rc-cell"><span>本月已导过（已跳过）</span><b>' + r.dup + ' 项</b></div>' : '') +
       '</div>' +
       (det.length
         ? '<div class="rc-scroll"><table class="data mini"><thead><tr><th>#</th><th>' + (isPay ? '供应商' : '客户') +
@@ -8145,6 +8594,14 @@
               '</td><td class="num">' + moneyFmt(x.cash) + '</td><td class="num">' + moneyFmt(x.diff) + '</td><td>' + tag + '</td></tr>';
           }).join('') + '</tbody></table></div>'
         : '<p class="me-hint">这次没有逐行明细。</p>') +
+      (r.dupRows && r.dupRows.length
+        ? '<div class="rc-err rc-dup"><b>跳过 ' + r.dupRows.length + ' 项（本月已经导过，没有再记一遍）</b><ul>' +
+          r.dupRows.slice(0, 20).map(function (d) {
+            return '<li>第 ' + d.line + ' 行 · ' + esc(d.name) + '：' + esc(d.why) + '</li>';
+          }).join('') + '</ul>' +
+          (r.dupRows.length > 20 ? '<p class="me-hint">只列前 20 条。</p>' : '') +
+          '<p class="me-hint">真要重来一遍，回导入面板勾「本月已导过也重导」。</p></div>'
+        : '') +
       (r.errors && r.errors.length
         ? '<div class="rc-err"><b>以下行没进来（' + r.errors.length + ' 行）</b><ul>' +
           r.errors.slice(0, 20).map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') +
@@ -8594,7 +9051,7 @@
 
   function openReconcile() {
     var month = ST.month;
-    var r = FB.reconcile(month);
+    var r = FB.reconcileCached(month);
     var rowHTML = function (it) {
       var cls = it.ok ? 'ok' : (it.kind === 'warn' ? 'warn' : 'bad');
       var icon = it.ok ? '✓' : (it.kind === 'warn' ? 'i' : '!');
@@ -10641,6 +11098,41 @@
       '</div></div>';
   }
 
+  /* v79：差额口径 + 账户档案。抹零/取整/现金折扣、有票账户与现金零钱箱都在这一节。 */
+  function diffSecHTML() {
+    var d = FB.diffSettings ? FB.diffSettings() : { policy: 'expense', crossParty: false, capPct: 5 };
+    var accs = FB.accountList ? FB.accountList() : [];
+    var opt = function (v, t, cur) { return '<option value="' + v + '"' + (cur === v ? ' selected' : '') + '>' + t + '</option>'; };
+    var accRows = accs.map(function (a) {
+      return '<div class="acc-row" data-name="' + esc(a.name) + '">' +
+        '<span class="acc-name">' + esc(a.name) + '</span>' +
+        '<select class="inp acc-kind">' + opt('bill', '有票（银行）', a.kind) + opt('cash', '现金（零钱箱）', a.kind) + '</select>' +
+        '<button class="btn ghost sm acc-del" type="button">删除</button></div>';
+    }).join('');
+    return '<div class="bs-sec"><div class="bs-h">差额口径（抹零 / 取整 / 现金折扣）</div>' +
+      '<p class="field-hint">客户欠 12,258 付 12,000 是常态。以前差额只能一直挂在单上；这里定它去哪儿。' +
+      '差额只在「整户结清、且差额占比不超过下面的上限」时自动冲平，超过就如实留着让人看。</p>' +
+      '<div class="init-grid">' +
+      '<div class="field"><label for="bs_diffpol">差额去向</label>' +
+      '<select class="inp" id="bs_diffpol">' +
+      opt('expense', '落营业外支出 / 营业外收入（推荐）', d.policy) +
+      opt('hold', '只挂账，不动损益', d.policy) +
+      opt('off', '关掉自动差额，余额继续挂在单上', d.policy) + '</select>' +
+      '<span class="fhint">少收的记营业外支出-现金折扣，少付/多收的记营业外收入-供应商让步；挂账只是台账留痕</span></div>' +
+      '<div class="field"><label for="bs_diffcap">自动冲平上限</label>' +
+      '<input class="inp num" id="bs_diffcap" type="number" step="0.1" value="' + esc(d.capPct) + '"><span class="fhint">差额占整户未结余额超过这个百分比就不自动冲（%）。默认 5%，防大额差异被当抹零洗掉</span></div>' +
+      '</div>' +
+      '<label class="chk"><input type="checkbox" id="bs_cross"' + (d.crossParty ? ' checked' : '') + '> 允许跨户对冲：钱不够冲自己的单时，接着冲别家的单（同户优先，A 付的其实是 B 的货款）</label>' +
+      '</div>' +
+      '<div class="bs-sec"><div class="bs-h">账户档案（有票 / 现金 两条线）</div>' +
+      '<p class="field-hint">有票账户（银行）走对账单与票账对照；现金零钱箱（微信、备用金）只记收支，不进票账勾稽。' +
+      '余额表会按这两条线分别小计。</p>' +
+      '<div class="acc-list" id="bs_acclist">' + (accRows || '<div class="bc2-empty">还没有账户</div>') + '</div>' +
+      '<div class="acc-add"><input class="inp" id="bs_newacc" placeholder="新账户名，如 微信 / N 银行"><select class="inp" id="bs_newkind"><option value="bill">有票（银行）</option><option value="cash">现金（零钱箱）</option></select>' +
+      '<button class="btn ghost sm" type="button" id="bs_addacc">添加</button></div>' +
+      '</div>';
+  }
+
   function openBudgetSet() {
     var b = FB.budgets() || {}, t = FB.targets() || {};
     var years = [];
@@ -10671,6 +11163,7 @@
       '</div>' +
       '<div class="init-grid">' + years.map(function (y) { return yRow('年度费用预算', '可选，用于年度视角', b.annual, y, 'bud'); }).join('') + '</div></div>' +
       rateSecHTML() +
+      diffSecHTML() +
       '<div class="gd-tip">当前生效：收入目标 ' + (years.map(function (y) { return t.income && t.income[y] ? y + ' 年 ' + moneyFmt(t.income[y]) : ''; }).filter(Boolean).join('、') || '未设') +
       '；月度费用预算 ' + (b.expenseMonthly ? moneyFmt(b.expenseMonthly) : '未设') + '。</div>';
 
@@ -10681,6 +11174,46 @@
       footer: '<button class="btn ghost" data-close>取消</button>' +
         '<button class="btn primary" id="bsSave">保存</button>'
     });
+
+    // v79：账户增删（改完立刻重绘这一节，不必关modal再进）
+    var accBox = mask.querySelector('#bs_acclist');
+    var redrawAcc = function () {
+      var list = FB.accountList();
+      accBox.innerHTML = list.length ? list.map(function (a) {
+        return '<div class="acc-row" data-name="' + esc(a.name) + '">' +
+          '<span class="acc-name">' + esc(a.name) + '</span>' +
+          '<select class="inp acc-kind"><option value="bill"' + (a.kind === 'bill' ? ' selected' : '') + '>有票（银行）</option>' +
+          '<option value="cash"' + (a.kind === 'cash' ? ' selected' : '') + '>现金（零钱箱）</option></select>' +
+          '<button class="btn ghost sm acc-del" type="button">删除</button></div>';
+      }).join('') : '<div class="bc2-empty">还没有账户</div>';
+    };
+    var addBtn = mask.querySelector('#bs_addacc');
+    if (addBtn) addBtn.addEventListener('click', function () {
+      var nEl = mask.querySelector('#bs_newacc'), kEl = mask.querySelector('#bs_newkind');
+      var n = String(nEl.value || '').trim();
+      if (!n) { toast('先写个账户名', 'warn'); return; }
+      FB.setAccount(n, kEl.value);
+      nEl.value = '';
+      redrawAcc();
+      toast('已添加账户「' + n + '」', 'ok');
+    });
+    if (accBox) {
+      accBox.addEventListener('click', function (ev) {
+        var del = ev.target.closest && ev.target.closest('.acc-del');
+        if (!del) return;
+        var row = del.closest('.acc-row');
+        var nm = row.getAttribute('data-name');
+        FB.delAccount(nm);
+        redrawAcc();
+        toast('已删除账户「' + nm + '」', 'ok');
+      });
+      accBox.addEventListener('change', function (ev) {
+        var sel = ev.target.closest && ev.target.closest('.acc-kind');
+        if (!sel) return;
+        var row = sel.closest('.acc-row');
+        FB.setAccount(row.getAttribute('data-name'), sel.value);
+      });
+    }
 
     mask.querySelector('#bsSave').addEventListener('click', function () {
       var inc = {}, bud = {};
@@ -10706,6 +11239,20 @@
         if (v != null && isFinite(v) && v >= 0 && v <= 100) patch[pair[0]] = v;
       });
       FB.setRateSettings(patch);
+      // v79：差额口径与账户档案一起存
+      var dpol = mask.querySelector('#bs_diffpol'), dcap = mask.querySelector('#bs_diffcap');
+      var crossEl = mask.querySelector('#bs_cross');
+      FB.setDiffSettings({
+        diffPolicy: dpol ? dpol.value : undefined,
+        diffCap: dcap ? dcap.value : undefined,
+        crossParty: crossEl ? crossEl.checked : undefined
+      });
+      var accs = [];
+      $$('.acc-row', mask).forEach(function (row) {
+        accs.push({ name: row.getAttribute('data-name'), kind: row.querySelector('.acc-kind').value });
+      });
+      accs.forEach(function (a) { FB.setAccount(a.name, a.kind, { silent: true }); });
+      FB.save && FB.save(true);
       closeModal(mask);
       toast('预算与目标已保存');
       render();
@@ -11076,6 +11623,9 @@
       '<button class="btn ghost sm" id="arapMpaste"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M6 3.5h4M4.5 3.5h-1v10h9v-10h-1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 8h5M5.5 10.5h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>从 Excel 粘贴</button>' +
       '<span class="adj-hint">复制「' + who + ' / 本期' + (isPay ? '应付' : '应收') + ' / 本期' + (isPay ? '实付' : '实收') + '」三列（含表头）直接贴进来，不用先存文件</span>' +
       '</div>' +
+      // v79：默认查重。本月已经导过的行会整行跳过（不会把应收算两遍）；
+      // 只有明确要重来一遍时才勾这个 —— 勾了就是你自己要求「再记一遍」。
+      '<label class="switch-line mforce-line"><input type="checkbox" id="arapMforce"><span>本月已导过也重导（不查重，会产生第二套单）</span></label>' +
       '<div class="paste-box" id="arapMbox" hidden>' +
       '<div class="paste-head">粘贴区<span>从 Excel 选中三列复制，Ctrl+V 贴到这里</span></div>' +
       '<textarea id="arapMta" class="paste-ta" placeholder="' + who + '\t本期' + (isPay ? '应付' : '应收') + '\t本期' + (isPay ? '实付' : '实收') + '"></textarea>' +
@@ -11148,19 +11698,30 @@
     });
 
     mask.querySelector('#arapMimport').addEventListener('click', function () {
+      // v79：先告诉一句「这个月已经导过 N 家」，再开文件框
+      try {
+        var done = FB.monthlyReconDone(kind, ST.month);
+        if (done.count) {
+          toast('本月已导过 ' + done.count + ' 家的月度对账（合计 ' + moneyFmt(done.amount) + '）：同额的行会自动跳过，勾「已导过也重导」才会再记一遍', 'warn');
+        }
+      } catch (e) { }
       mask.querySelector('#arapMfile').click();
     });
 
     function applyMonthly(aoa) {
       if (!aoa || !aoa.length) { toast('没有可导入的内容', 'warn'); return; }
-      var r = FB.importMonthlyRecon(kind, aoa, { month: ST.month });
+      var forceEl = mask.querySelector('#arapMforce');
+      var force = !!(forceEl && forceEl.checked);
+      var r = FB.importMonthlyRecon(kind, aoa, { month: ST.month, force: force });
       if (!r.lines) {
         toast('没有解析到有效行：' + ((r.errors && r.errors[0]) || '检查表头是否为「' + who + ' / 本期' + (isPay ? '应付' : '应收') + '」'), 'err');
         return;
       }
       closeModal(mask); render();
       toast('月度对账已导入：' + r.lines + ' 行，实' + (isPay ? '付' : '收') + ' ' + moneyFmt(r.cashTotal) +
-        (r.skipped ? '；' + r.skipped + ' 行没填金额，已跳过' : ''));
+        (r.dup ? '；' + r.dup + ' 行本月已导过，已跳过（没有算两遍）' : '') +
+        (r.skipped ? '；' + r.skipped + ' 行没填金额，已跳过' : ''),
+        r.dup && !r.ar && !r.cash ? 'warn' : '');
       openReconResult(kind, r);
     }
     mask.querySelector('#arapMpaste').addEventListener('click', function () {
@@ -11293,7 +11854,7 @@
         if (hit) { chk = PMS[i]; break; }
       }
       try {
-        var rc = FB.reconcile(chk);
+        var rc = FB.reconcileCached(chk);
         var closed = FB.isClosed(chk);
         hint.className = 'pp-hint ' + (rc.ok ? 'ok' : 'bad');
         hint.innerHTML = '<span class="pp-dot"></span>' +
@@ -12081,6 +12642,9 @@
       case 'toggleSettle': toggleSettle(); break;
       case 'print': printCurrentPage(); break;
       case 'batchCollect': openBatchCollect(); break;
+      case 'flowBatch': openFlowBatch(); break;
+      case 'smartMatch': openSmartMatch(); break;
+      case 'contra': openContra(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
       case 'billcmp': openBillCompare(); break;
@@ -12145,6 +12709,29 @@
   render();
 
   /* v18：上次写盘没写完（配额满 / 直接关标签页）—— 先提醒，别让人拿半截数据做决策 */
+  /* v79：保存失败横幅。只挂一条（重复失败不叠加），带明确出口 ——
+     先导备份、再清理旧月份或换台机器，而不是让用户对着「空间不足」四个字发愣。 */
+  function saveFailedBar() {
+    try {
+      if (document.querySelector('.health-bar.save-fail')) return;
+      var host = document.querySelector('.main');
+      var content = host && host.querySelector('.content');
+      if (!host || !content) return;
+      var mbTxt = '';
+      try {
+        var si = FB.storageInfo();
+        mbTxt = '（本机已用 ' + si.mb + ' MB / 5 MB）';
+      } catch (e) { }
+      var bar = document.createElement('div');
+      bar.className = 'health-bar err save-fail';
+      bar.innerHTML = '⚠ 保存没写进去：本机存储空间可能已满' + esc(mbTxt) +
+        '。这次改的内容只在这一页里，关掉就没了 —— 先导一份备份，再清理旧月份或换个浏览器。' +
+        '<button class="btn ghost sm" data-act="backup">先导一份备份</button>' +
+        '<button class="hb-close" data-act="healthClose" aria-label="关闭提示">×</button>';
+      host.insertBefore(bar, content);
+    } catch (e) { }
+  }
+
   (function bootInterrupted() {
     try {
       if (!FB.saveInterrupted || !FB.saveInterrupted()) return;
@@ -12164,7 +12751,7 @@
      数据被导入/手改弄坏时，用户不该等到自己想起来去点「数据校验」才发现。 */
   (function bootHealth() {
     try {
-      var r = FB.reconcile(ST.month);
+      var r = FB.reconcileCached(ST.month);
       if (!r || r.noData || !r.failedCross) return;
       var host = document.querySelector('.main');
       var content = host && host.querySelector('.content');

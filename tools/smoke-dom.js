@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 73', /VERSION\s*=\s*73\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 80', /VERSION\s*=\s*80\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -596,6 +596,99 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v47 · 预演把没自动认的摊开', /没自动认的（/.test(html) && /为什么没认/.test(html));
   ok('v47 · 自动认领提示行样式', /\.cl-auto-line\{/.test(html));
   ok('v47 · 迁移块存在且在 46 之后', /if \(from < 47\)/.test(html) && html.indexOf('if (from < 46)') < html.indexOf('if (from < 47)'));
+
+  // ---- v76 · 批量写保护 / 纸型 / 存储计量 ----
+  ok('v76 · 纸型选择器在工具栏', /id="printSizeSel"/.test(html) && /<option value="letter">Letter<\/option>/.test(html));
+  ok('v76 · 纸型联动 @page', /function applyPrintSize\(\)/.test(html) && /@page\{size:' \+ sz/.test(html));
+  ok('v76 · 启动即下发纸型', /applyPrintSize\(\);          \/\/ v76/.test(html));
+  ok('v76 · 切纸型后重绘', /applyPrintSize\(\);\s*refreshTable\(\);/.test(html));
+  ok('v76 · 存储计量可点进备份', /data-act="backup" role="button" tabindex="0"/.test(html) && /getAttribute\('data-act'\) === 'backup'\) \{ closeNav\(\); openBackup\(\);/.test(html));
+  ok('v76 · 存储计量键盘可达', /e\.key !== ' ' && e\.key !== 'Spacebar'/.test(html) && /closest\('\[data-act="backup"\]'\)/.test(html));
+  ok('v76 · 批量收尾重建月份', /function afterBatch\(opt\)\{?/.test(html) || /function afterBatch\(opt\)/.test(html));
+  ok('v76 · addRecord 批量不再逐条算回款', /if \(opt\.batch\) _batchCollectedMonths\[_mk\] = 1;/.test(html));
+
+  // ---- v79 · 月度对账重复导入保护 ----
+  ok('v79 · 导入前有「本月已导过」提示', /本月已导过 ' \+ done\.count \+ ' 家的月度对账/.test(html));
+  ok('v79 · 有「已导过也重导」开关', /id="arapMforce"/.test(html) && /本月已导过也重导（不查重/.test(html));
+  ok('v79 · 开关传进 force', /FB\.importMonthlyRecon\(kind, aoa, \{ month: ST\.month, force: force \}\)/.test(html));
+  ok('v79 · 勾了才传 force', /var force = !!\(forceEl && forceEl\.checked\)/.test(html));
+  ok('v79 · 结果提示报跳过行数', /行本月已导过，已跳过（没有算两遍）/.test(html));
+  ok('v79 · 查重按月份+往来单位+金额', /prevAr\[r\.party\] \|\| \[\]\)\.push\(round2\(\+r\.amount \|\| 0\)\)/.test(html));
+  ok('v79 · 新单带 monthlyRecon 标记', /src: 'monthlyRecon', stmtMonth: month,/.test(html));
+  ok('v79 · 导出 monthlyReconDone', /monthlyReconDone: monthlyReconDone,/.test(html));
+
+  // ---- v79 · 对账结果里看得见「哪些行被跳过」----
+  ok('v79 · 结果汇总有跳过格', /本月已导过（已跳过）/.test(html));
+  ok('v79 · 结果列出去重明细', /跳过 ' \+ r\.dupRows\.length \+ ' 项（本月已经导过/.test(html));
+  ok('v79 · 明细带行号与原因', /第 ' \+ d\.line \+ ' 行 · ' \+ esc\(d\.name\) \+ '：' \+ esc\(d\.why\)/.test(html));
+  ok('v79 · 提示怎么强制重导', /回导入面板勾「本月已导过也重导」/.test(html));
+  ok('v79 · 跳过区块用中性色', /\.rc-dup \{ background: rgba\(45, 106, 79, \.06\)/.test(html));
+
+  // ---- v79 · 保存失败要挂持久横幅，不能只闪一条 toast ----
+  ok('v79 · 写盘失败触发横幅', /\/写入失败\|空间不足\|quota\/i\.test\(String\(m \|\| ''\)\)\) saveFailedBar\(\)/.test(html));
+  ok('v79 · 横幅只挂一条', /querySelector\('\.health-bar\.save-fail'\)\) return/.test(html));
+  ok('v79 · 横幅点明「只在这一页里」', /这次改的内容只在这一页里，关掉就没了/.test(html));
+  ok('v79 · 横幅带已用容量', /本机已用 ' \+ si\.mb \+ ' MB \/ 5 MB/.test(html));
+  ok('v79 · 横幅有导备份出口', /health-bar err save-fail[\s\S]{0,400}data-act="backup"/.test(html));
+
+  // ---- v78 · 应收应付以对账单为准 ----
+  ok('v78 · 列表有「来源」列', /if \(hasOrigin\) h \+= '<th class="col-origin"/.test(html));
+  ok('v78 · 来源列只给收入/应收/应付', /var hasOrigin = \(k === 'income' \|\| k === 'receivable' \|\| k === 'payable'\)/.test(html));
+  ok('v78 · 行内渲染来源标签', /FB\.originOf\(r\)/.test(html));
+  ok('v78 · 空态列宽跟着来源列走', /fs\.length \+ 2 \+ \(hasOrigin \? 1 : 0\)/.test(html));
+  ok('v78 · 页面顶有对账单核对条', /function stmtBandHTML\(k\)/.test(html));
+  ok('v78 · 核对条报对账单期末 vs 账面', /对账单期末 ' \+ moneyFmt\(c\.stmtClose\)/.test(html));
+  ok('v78 · 没导过对账单时引导去导入', /本月还没导' \+ who \+ '对账单/.test(html));
+  ok('v78 · 新增表单先讲口径', /正式账以「月度对账单」为准/.test(html));
+  ok('v78 · 来源列样式在位', /\.origin-tag/.test(html) && /\.og-stmt/.test(html));
+  ok('v78 · 核对条样式在位', /\.stmt-band\.warn/.test(html));
+
+  // ---- v79 · 差额口径（抹零/折扣/让步）----
+  ok('v79 · 差额去向三档', /id="bs_diffpol"/.test(html) && /落营业外支出 \/ 营业外收入/.test(html));
+  ok('v79 · 冲平上限可调', /id="bs_diffcap"/.test(html) && /差额占整户未结余额超过这个百分比就不自动冲/.test(html));
+  ok('v79 · 跨户对冲开关', /id="bs_cross"/.test(html) && /A 付的其实是 B 的货款/.test(html));
+  ok('v79 · 差分方向按「我方吃了还是占了」', /var isGain = \(k === 'payable'\) \? \(x\.dir === 'out'\) : \(x\.dir === 'in'\)/.test(html));
+  ok('v79 · 差分超上限拒绝冲平', /flatRefused/.test(html) && /diffCap/.test(html));
+  ok('v79 · 差额台账逐条可撤', /function undoDiff\(/.test(html));
+  ok('v79 · 勾稽第 25 项查差额', /差额台账：每张单的抹零\/折扣合计不超过单据金额/.test(html));
+
+  // ---- v79 · 账户有票/现金两条线 ----
+  ok('v79 · 账户档案在设置里', /id="bs_acclist"/.test(html) && /有票（银行）/.test(html) && /现金（零钱箱）/.test(html));
+  ok('v79 · 可增删改账户', /id="bs_addacc"/.test(html) && /FB\.delAccount\(nm\)/.test(html) && /FB\.setAccount\(row\.getAttribute\('data-name'\), sel\.value\)/.test(html));
+  ok('v79 · 账户余额按两条线小计', /accountBalanceByKind/.test(html) && /bill: \{/.test(html) && /cash: \{/.test(html));
+
+  // ---- v79 · 逐笔收付明细 ----
+  ok('v79 · 面板存在', /function openFlowBatch\(/.test(html) && /逐笔收付明细/.test(html));
+  ok('v79 · 两个模块都能点开', (html.match(/case 'flowBatch': openFlowBatch\(\); break;/g) || []).length === 2);
+  ok('v79 · 工具栏有按钮', /data-act="flowBatch"/.test(html) && /逐笔收付</.test(html));
+  ok('v79 · 可指名单张单据', /指定单据/.test(html) && /function settleTargets\(/.test(html));
+  ok('v79 · 指单前先还掉自动 FIFO', /revertPay\(saved\.applied \|\| \[\]\)/.test(html));
+  ok('v79 · 余款默认续冲 FIFO', /opts\.tail !== false/.test(html));
+  ok('v79 · 批量入账生成资金流水', /function flowBatch\(rows, opt\)/.test(html) && /sourceId: saved\.id/.test(html));
+  ok('v79 · 一次可勾多张单', /class="pickone"/.test(html) && /ids\.join\(','\)/.test(html));
+
+  // ---- v79 · 互抵 + 逐笔税率 ----
+  ok('v79 · 互抵面板存在', /function openContra\(/.test(html) && /应收应付互抵/.test(html));
+  ok('v79 · 互抵两个模块都能点开', (html.match(/case 'contra': openContra\(\); break;/g) || []).length === 2);
+  ok('v79 · 互抵按两边较小者对冲', /function contraSettle\(/.test(html) && /Math\.min\(rcTotal, pyTotal/.test(html));
+  ok('v79 · 互抵两边各自留痕', /appliedRc/.test(html) && /appliedPy/.test(html) && /contra: contraId/.test(html));
+  ok('v79 · 互抵候选只列两边都挂账的户', /function contraCandidates\(/.test(html) && /if \(!\(py\[k\] > 0\.005\)\) return;/.test(html));
+  ok('v79 · 逐笔收付能填税率', /税率/.test(html) && /rate: pick\(cells, \['税率'/.test(html));
+  ok('v79 · 行税率优先于档案税率', /raw\.rate != null \? raw\.rate : raw\.taxRate/.test(html));
+  ok('v79 · 含税按行拆净额与税额', /rec\.netAmt = sp79\.net/.test(html) && /rec\.taxAmt = sp79\.tax/.test(html));
+  ok('v79 · 免税/不征留痕', /rec\.taxKind = _pr79\.kind/.test(html) && /'exempt'/.test(html));
+
+console.log('\n— v80 · 智能认款');
+ok('智能认款核心函数存在', /function smartMatch\(/.test(html));
+ok('智能认款已导出', /smartMatch:\s*smartMatch/.test(html));
+ok('四档打分都在', html.indexOf("'同户金额一分不差'") > 0 && html.indexOf("'两张单合计正好'") > 0 &&
+   html.indexOf('像抹零') > 0 && html.indexOf('金额对得上别家') > 0);
+ok('认款面板存在', /function openSmartMatch\(/.test(html) && /id="smPreview"/.test(html));
+ok('认款面板有表头解析', /id="smText"/.test(html) && /id="smRun"/.test(html));
+ok('两个模块都能点开智能认款', (html.match(/case 'smartMatch': openSmartMatch\(\); break;/g) || []).length === 2);
+ok('工具栏有智能认款按钮', (html.match(/data-act="smartMatch"/g) || []).length === 2);
+ok('高分自动勾选', /id="smHigh" checked/.test(html));
+ok('认款余款汇总', /leftoverTotal/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
