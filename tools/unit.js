@@ -3,6 +3,8 @@
  * 用法：node tools/unit.js
  * 直接 eval src/core.js（数据层不依赖 DOM），用假 localStorage 跑真实逻辑。 */
 'use strict';
+const PKG_MAJOR = parseInt(require(require('path').join(__dirname,'..','package.json')).version.split('.')[0], 10);
+
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -60,7 +62,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 86);
+eq('版本号', FB.version, PKG_MAJOR);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -2720,7 +2722,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 86);
+eq('版本号', FB.version, PKG_MAJOR);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {

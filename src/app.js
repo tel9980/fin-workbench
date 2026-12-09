@@ -11421,8 +11421,11 @@
         var v = pair[1].value === '' ? null : +pair[1].value;
         if (v != null && isFinite(v) && v >= 0 && v <= 100) patch[pair[0]] = v;
       });
+      /* v87：patch 之前只是拼出来、忘了真正写进去 —— 勾稽/报表一直用默认 12%/5%，
+         改了保存也不生效（e2e「v70 附加税费率改成功」两项红了好几版才发现）。 */
+      if (Object.keys(patch).length) FB.setRateSettings(patch);
       /* v80：留空 = 不设默认税率（不拆税）。setRateSettings 里空值会被跳过，
-         所以这里显式写 0 表示「关掉猜税率」。 */
+         所以这里显式写 0 表示「关掉猜税率」。放 patch 之后，空值才算数。 */
       var dtEl = mask.querySelector('#bs_defrate');
       if (dtEl && String(dtEl.value).trim() === '') {
         FB.setRateSettings({ defaultTaxRate: 0 });

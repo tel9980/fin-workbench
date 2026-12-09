@@ -33,7 +33,11 @@ const STEPS = [
   { name: '死代码体检', cmd: 'node', args: ['tools/lint-dead.js', '--strict'] },
   { name: 'CSS 变量层级', cmd: 'node', args: ['tools/css-levels.js', '--check'] },
   { name: '对比度', cmd: 'node', args: ['tools/contrast.js'] },
-  { name: '版本号一致', cmd: 'node', args: ['tools/version-sync.js'] }
+  { name: '版本号一致', cmd: 'node', args: ['tools/version-sync.js'] },
+  /* 浏览器端到端：804 项，是唯一能抓到「按钮接了但没写库」这类 bug 的一层。
+     没装浏览器 / 缺系统库时跳过（不是失败）——CI 里装了依赖，会真正跑。 */
+  { name: '浏览器端到端', cmd: 'node', args: ['tools/e2e.js'], needsBuild: true,
+    skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i }
 ].filter((s) => !(s.skipIf === 'noBuild' && noBuild));
 
 if (onlyList) {
@@ -63,6 +67,11 @@ for (const step of STEPS) {
   const r = run(step);
   if (r.missing) {
     console.log('跳过（命令不可用）');
+    results.push({ name: step.name, state: 'skip', ms: r.ms });
+    continue;
+  }
+  if (!r.ok && step.skipOn && step.skipOn.test(r.out)) {
+    console.log('跳过（没有可用的浏览器）');
     results.push({ name: step.name, state: 'skip', ms: r.ms });
     continue;
   }

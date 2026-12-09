@@ -10,7 +10,7 @@
 | 照着把乱账录进去（六种常见情形） | [小会计操作卡.md](小会计操作卡.md) |
 | 看每一版改了什么、为什么改 | [优化方案.md](优化方案.md) |
 | 查某一轮的详细方案 | [docs/ 索引](docs/README.md) |
-| 改代码 / 跑测试 | `npm test`（10 项体检一次跑完，约 4 秒）；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
+| 改代码 / 跑测试 | `npm test`（11 项体检一次跑完；含浏览器端到端 804 项，机器上没有浏览器会自动跳过）；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
 | 看同类开源项目怎么做的 | [开源调研.md](开源调研.md) |
 
 **直接用**：[cw.1211.cc.cd](https://cw.1211.cc.cd/)（镜像 [fin-workbench-7pj.pages.dev](https://fin-workbench-7pj.pages.dev/)）—— 数据存在本机浏览器，不需要账号。
