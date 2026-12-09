@@ -60,7 +60,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 66);
+eq('版本号', FB.version, 67);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -2718,7 +2718,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 66);
+eq('版本号', FB.version, 67);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -4430,7 +4430,7 @@ group('v66 · 基本模式优化（空账套 / 对账反推 / 向导跳过 / 进
 (function () {
   // —— P0-4：进销项标记 + 增值税口径 + 进项不回写收入 ——
   FB.initBook({ mode: 'blank', start: '2026-07', name: 'v66 进销项' });
-  FB.addRecord('invoice', { date: '2026-07-05', title: '销项票一张', party: '客户甲', amount: 113000, invoiced: 113000, taxAmt: 13000, ivDir: '销项' });
+  FB.addRecord('invoice', { date: '2026-07-05', title: '销项票一张', party: '客户甲', amount: 113000, taxAmt: 13000, ivDir: '销项' });
   FB.addRecord('invoice', { date: '2026-07-08', title: '进项票一张', party: '供应商乙', amount: 56500, taxAmt: 6500, ivDir: '进项' });
   var v = FB.vatSummary('2026-07');
   eq('销项税额', v.outTax, 13000);
@@ -4438,9 +4438,11 @@ group('v66 · 基本模式优化（空账套 / 对账反推 / 向导跳过 / 进
   eq('应交 = 销项 - 进项', v.payable, 6500);
   eq('销项发票张数', v.outCnt, 1);
   eq('进项发票张数', v.inCnt, 1);
-  // 进项票不该被当成开票回写收入
+  // v67：任何票都不回写收入/应收 —— 开票是独立台账
   var inv2 = FB.addRecord('invoice', { date: '2026-07-09', title: '进项票第二张', party: '供应商丙', amount: 22600, taxAmt: 2600, ivDir: '进项' });
-  eq('进项票不回写开票进度', +inv2.billed || 0, 0);
+  eq('发票不回写收入单', FB.total('income', '2026-07'), 0);
+  eq('发票不产生应收', FB.total('receivable', '2026-07'), 0);
+  eq('发票无回写痕迹', +inv2.billed || 0, 0);
   // 兼容演示旧值 'in' / 'out'
   eq('旧值 in 认进项', FB.invoiceDir({ ivDir: 'in' }), 'in');
   eq('旧值 out 认销项', FB.invoiceDir({ ivDir: 'out' }), 'out');
@@ -4476,6 +4478,79 @@ group('v66 · 基本模式优化（空账套 / 对账反推 / 向导跳过 / 进
   ok('导出后算刚备份过', b1.stale === false && b1.days === 0, JSON.stringify(b1));
   FB.db.meta.lastBackupAt = new Date(Date.now() - 40 * 864e5).toISOString();
   ok('40 天没备份要提醒', FB.backupStatus().stale === true);
+  FB.resetAll(); FB.init();
+})();
+
+(function () {
+  // —— v67：开票与收入/应收彻底拆耦 ——
+  FB.initBook({ mode: 'blank', start: '2026-05', name: 'v67 拆耦' });
+
+  // ① 落一张销项票：不产生收入、不产生应收
+  var inv = FB.addRecord('invoice', { date: '2026-05-06', title: '销项票', party: '客户甲', amount: 113000, taxAmt: 13000, ivDir: '销项' });
+  eq('销项票不生成收入', FB.total('income', '2026-05'), 0);
+  eq('销项票不生成应收', FB.total('receivable', '2026-05'), 0);
+  ok('销项票没有回写痕迹', !inv.applied || inv.applied.length === 0, JSON.stringify(inv.applied));
+  ok('销项票没有 billed 字段', inv.billed == null, String(inv.billed));
+
+  // ② 改票、删票：收入与应收仍然是 0（以前 revertBill/billIncome 会来回动）
+  FB.updateRecord('invoice', inv.id, { amount: 226000, taxAmt: 26000 });
+  eq('改票不影响收入', FB.total('income', '2026-05'), 0);
+  eq('改票不影响应收', FB.total('receivable', '2026-05'), 0);
+  FB.deleteRecord('invoice', inv.id);
+  eq('删票不影响收入', FB.total('income', '2026-05'), 0);
+  eq('删票不影响应收', FB.total('receivable', '2026-05'), 0);
+
+  // ③ 对账单是应收/收入的唯一来源：只填期初/新增/已收/期末
+  FB.importStatement([
+    { party: '客户甲', open: 0, added: 113000, cleared: 113000, close: 0 },
+    { party: '客户乙', open: 0, added: 50000, cleared: 0, close: 50000 }
+  ], { month: '2026-05', kind: 'receivable' });
+  eq('对账单新增进应收', FB.total('receivable', '2026-05'), 163000);
+  ok('对账单新增进收入', FB.total('income', '2026-05') > 0, String(FB.total('income', '2026-05')));
+  ok('已收进收款单', FB.incomeCollected('2026-05') > 0, String(FB.incomeCollected('2026-05')));
+
+  // ④ 不导对账单、只开票 → 收入 × 开票对照应显示「开票多、收入 0」
+  var bv = FB.billVsRevenue('2026-05');
+  ok('对照有行', bv.rows.length >= 2, JSON.stringify(bv.rows.map(function (r) { return r.party; })));
+  var rowA = bv.rows.filter(function (r) { return r.party === '客户甲'; })[0];
+  eq('客户甲对账单新增 = 11.3 万', rowA.rev, 113000);
+  eq('客户甲没有销项票', rowA.billOut, 0);
+
+  // ⑤ 再补一张票 → 对照里只剩差额，不动任何收入/应收
+  var incBefore = FB.total('income', '2026-05'), arBefore = FB.total('receivable', '2026-05');
+  FB.addRecord('invoice', { date: '2026-05-20', title: '补开票', party: '客户乙', amount: 30000, taxAmt: 3451, ivDir: '销项' });
+  eq('补开票不改收入', FB.total('income', '2026-05'), incBefore);
+  eq('补开票不改应收', FB.total('receivable', '2026-05'), arBefore);
+  var bv2 = FB.billVsRevenue('2026-05');
+  eq('客户乙销项票面 3 万', bv2.rows.filter(function (r) { return r.party === '客户乙'; })[0].billOut, 30000);
+  eq('全局差额 = 销项票面 - 对账单新增（3 万 - 16.3 万）', bv2.diffAll, -133000);
+  eq('没开票的收入 = 16.3 - 3', bv2.uninvoiced, 133000);
+  // 进项票按全局汇总，不塞进按客户的收入对照
+  FB.addRecord('invoice', { date: '2026-05-21', title: '进项票', party: '供应商甲', amount: 56500, taxAmt: 6500, ivDir: '进项' });
+  var bv3 = FB.billVsRevenue('2026-05');
+  eq('进项票面进全局', bv3.inAll, 56500);
+  ok('进项票不新增收入对照行', bv3.rows.filter(function (r) { return r.party === '供应商甲'; }).length === 0, JSON.stringify(bv3.rows.map(function (r) { return r.party; })));
+
+  // ⑥ 发票 KPI 按票面，且不再有「待开票」卡
+  var ik = FB.kpi('invoice', '2026-05');
+  ok('发票 KPI 没有待开票卡', !ik.some(function (x) { return /待开票/.test(x.label); }), JSON.stringify(ik.map(function (x) { return x.label; })));
+  ok('发票 KPI 有进项卡', ik.some(function (x) { return /进项/.test(x.label); }), JSON.stringify(ik.map(function (x) { return x.label; })));
+  var i2 = FB.kpi('income', '2026-05');
+  ok('收入 KPI 没有待开票卡', !i2.some(function (x) { return /待开票/.test(x.label); }), JSON.stringify(i2.map(function (x) { return x.label; })));
+
+  // ⑦ 勾稽第 9 项改成税额量级校验
+  var rc = FB.reconcile('2026-05');
+  var it9 = rc.items.filter(function (x) { return x.no === '9'; })[0];
+  ok('勾稽 9 项改成税额校验', /税额/.test(it9.name), it9.name);
+  eq('税额正常时 9 项通过', it9.ok, true);
+  FB.addRecord('invoice', { date: '2026-05-25', title: '税额填错', party: '客户丙', amount: 10000, taxAmt: 5000, ivDir: '销项' });
+  var it9b = FB.reconcile('2026-05').items.filter(function (x) { return x.no === '9'; })[0];
+  eq('税额超 13% 时 9 项报错', it9b.ok, false);
+
+  // ⑧ 向导 / 体检的发票步不再谈开票进度
+  var wiz = FB.wizardState('2026-05').steps.filter(function (x) { return x.id === 'invoice'; })[0];
+  ok('向导发票步不提开票进度', !/未开票/.test(wiz.detail || ''), wiz.detail);
+
   FB.resetAll(); FB.init();
 })();
 

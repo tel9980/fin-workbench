@@ -598,6 +598,9 @@
       if (ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="pay"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 5.5h11v6h-11zM2.5 5.5l5.5-2 5.5 2M5.5 9h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>付款冲销</button>';
       }
+      if (ST.mod === 'invoice') {
+        h += '<button class="btn ghost" data-act="billcmp"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h5v9h-5zM8.5 3.5h5v9h-5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9.8 6.5h2.4M9.8 8.6h2.4M9.8 10.7h1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>收入 × 开票对照</button>';
+      }
       if (ST.mod === 'bankrec') {
         h += '<button class="btn ghost" data-act="bankMatch"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>自动勾对</button>';
       }
@@ -1682,6 +1685,7 @@
         render();
         break;
       case 'dup': duplicateSaved(id); break;
+      case 'billcmp': openBillCompare(); break;
       case 'stmt': openStatement(ST.mod, btn.getAttribute('data-party')); break;
       case 'payExp': doPayExpense(id); break;
       case 'bankMatch': doBankMatch(); break;
@@ -2816,7 +2820,7 @@
     {
       t: '数字对不上怎么办',
       b: '<p class="gd-p">最怕的是「账不对但不知道哪不对」。「数据勾稽校验」一屏列 22 项，分三组逐项告诉你对不对：</p>' +
-        '<ul class="gd-list"><li><b>跨模块核对 11 项</b>：应收余额 ↔ 明细未收合计、资金余额 ↔ 上月余额 + 本月净流量、开票额 ≤ 发票金额、收入回款 ↔ 收款单分摊、收款冲销两头是否一致、税种能否归类、自动生成的资金流水是否还有对应单据…</li>' +
+        '<ul class="gd-list"><li><b>跨模块核对 11 项</b>：应收余额 ↔ 明细未收合计、资金余额 ↔ 上月余额 + 本月净流量、发票票面与税额是否相符、收入回款 ↔ 收款单分摊、收款冲销两头是否一致、税种能否归类、自动生成的资金流水是否还有对应单据…</li>' +
         '<li><b>提示项 2 项</b>：权益可推导性（差额来自「损益没和往来/资金联动」，属管理口径）、间接法核对（经营现金净额 ↔ 净利润 + 折旧 − 应收增加 + 应付增加）</li>' +
         '<li><b>定义性恒等 9 项</b>：资产 = 负债 + 权益、现金三段净额 = 净增加这类表内算术，永远成立，列出来只是让你确认口径</li></ul>' +
         '<div class="gd-tip">红的点进去看那行右侧的说明，通常一句话就指出该去哪个模块改；「处理：」那行给的是具体操作。跨模块核对全绿说明这套账内部自洽。</div>' +
@@ -3213,6 +3217,40 @@
   // ===== v54：该付名单 =====
   // 应收那边追着别人要（该催名单）；应付这边反过来 —— 欠着的钱拖久了会被断供、涨价、扣信用。
   // 按供应商聚合，先说「先付谁」：逾期最久 → 快到期 → 金额大的。
+  /* v67：收入 × 开票对照 —— 只对照，不回写。应收/收入以对账单为准，开票另做台账。 */
+  function openBillCompare() {
+    var m = ST.month;
+    var b;
+    try { b = FB.billVsRevenue(m); } catch (e) { toast('取对照失败：' + e.message, 'err'); return; }
+    var rows = b.rows.map(function (o) {
+      var cls = Math.abs(o.diff) < 0.005 ? 'ok' : (o.diff > 0 ? 'warn' : 'warn');
+      var why = Math.abs(o.diff) < 0.005 ? '开票与收入一致'
+        : (o.diff > 0 ? '开票比确认收入多 ' + moneyFmt(o.diff) + '（预开票 / 上期收入本期开票）'
+          : '还有 ' + moneyFmt(-o.diff) + ' 收入没开票');
+      return '<tr>' +
+        '<td>' + esc(o.party) + '</td>' +
+        '<td class="num">' + moneyFmt(o.rev) + '</td>' +
+        '<td class="num">' + moneyFmt(o.billOut) + '</td>' +
+        '<td class="num ' + (Math.abs(o.diff) < 0.005 ? '' : 'neg') + '">' + (o.diff > 0 ? '+' : '') + moneyFmt(o.diff) + '</td>' +
+        '<td class="cc-td-note">' + why + '</td>' +
+      '</tr>';
+    }).join('');
+    var body = '<div class="rpt-cash rpt-cash-3">' +
+      '<div class="rc-cell"><div class="rc-k">对账单确认收入</div><div class="rc-v">' + moneyFmt(b.revAll) + '</div><div class="rc-s">' + (b.hasStmt ? '按月对账单「本期新增」' : '本月还没导对账单') + '</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">销项票面合计</div><div class="rc-v">' + moneyFmt(b.outAll) + '</div><div class="rc-s">' + b.outCnt + ' 张销项票</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">其中没开票的收入</div><div class="rc-v">' + moneyFmt(b.uninvoiced) + '</div><div class="rc-s">不开票也照样确认收入</div></div>' +
+    '</div>' +
+    '<div class="rpt-note-s">两边是<b>两套独立台账</b>：应收与收入一律按对账单录入（开不开票都算收入），开票只做票面 / 税额 / 进销项管理，两者<b>互不回写、互不冲销</b>。所以这里的差额不是错误，是「哪些收入开了票、哪些没开」的对照。</div>' +
+    (b.rows.length ? ('<div class="preview-table pp-table"><table class="rpt"><thead><tr><th>客户</th><th class="num">对账单新增</th><th class="num">销项票面</th><th class="num">差额</th><th>说明</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+      '<div class="adv-note">本月既没有对账单新增、也没有发票记录。先在「月度对账单」里导一行（期初 / 新增 / 已收 / 期末），或在发票页录几张票，这里就有对照了。</div>');
+    var mk = modal({
+      eyebrow: '发票', title: '收入 × 开票对照 · ' + U.mLabel(m),
+      sub: '开票是独立台账，不回写收入；这里只把两边摆在一起看', size: 'wide',
+      body: body, footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    return mk;
+  }
+
   function openPayWait(month) {
     var m = ST.month;
     var pw, mk;
@@ -3583,7 +3621,7 @@
     '',
     '【四张表】',
     '1. 货币资金：一行一个账户（基本户 / 一般户 / 现金 / 微信 / 支付宝），金额是那天账上的余额。',
-    '2. 应收期初：一行一个客户，金额是「已开票/已交货但还没收到」的钱；约定回款日可空。',
+    '2. 应收期初：一行一个客户，金额是「已交付但还没收到」的钱（按对账单口径，与开票无关）；约定回款日可空。',
     '3. 应付期初：一行一个供应商，金额是「已收货但还没付」的钱；约定付款日可空。',
     '4. 固定资产：一行一台设备/车/装修，原值是买入价，累计折旧是不清楚就填 0。',
     '',
@@ -3708,7 +3746,8 @@
     '· 同一张表导两遍不会重复入账（按 日期+收/支+金额+对方+摘要 判重）。',
     '',
     '【注意】这里是「实收实付」口径：钱到了才记。给股东/税务看的报表如果是权责发生制，',
-    '        收入应当按「已开票/已交付」确认，而不是按到账确认 —— 两者差额就是应收/应付。',
+    '        收入应当按对账单上的「本期新增」确认，而不是按到账确认 —— 两者差额就是应收/应付；' +
+    '        开票是另一套并行台账（票面 / 税额 / 进销项），不影响收入与应收。',
     '',
     '【报表怎么看】记完这批之后，利润表里「收入/支出」就是本月实际收付；',
     '        资产负债表的应收应付仍然来自对账单导入（谁还欠我、我还欠谁）。'
@@ -4651,9 +4690,6 @@
       }
       if (k === 'collect' && saved && saved.applied && saved.applied.length) {
         toast('已自动冲销应收 ' + saved.applied.length + ' 笔，共 ' + moneyFmt(saved.settled || 0), 'ok');
-      }
-      if (k === 'invoice' && saved && saved.applied && saved.applied.length) {
-        toast('已回写收入「已开票金额」' + saved.applied.length + ' 笔，共 ' + moneyFmt(saved.billed || 0), 'ok');
       }
       // E1（v23）：保存并继续——表单留着，接着录下一条
       if (keepOpen && !id) {
@@ -6940,7 +6976,7 @@
      不进 new 模块、不复制表单逻辑 —— 选完直接 go(k) + openRecord(null)。 */
   function openQuickAdd() {
     var picks = [
-      { k: 'income', t: '收', name: '收入', sub: '卖出去、开票、确认收入' },
+      { k: 'income', t: '收', name: '收入', sub: '卖出去、按对账单确认收入' },
       { k: 'expense', t: '费', name: '费用', sub: '报销、日常开销' },
       { k: 'collect', t: '催', name: '收款', sub: '客户回款、冲应收' },
       { k: 'payable', t: '付', name: '应付', sub: '进货、外包、该付的钱' }
@@ -10662,6 +10698,7 @@
       case 'batchCollect': openBatchCollect(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
+      case 'billcmp': openBillCompare(); break;
       case 'paywait': openPayWait(); break;
       case 'cashfc': openForecast(); break;
       case 'batchPay': openBatchPay(); break;

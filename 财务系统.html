@@ -2629,7 +2629,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 66;                  // v66：基本模式优化（空账套清洗 / 对账反推 / 向导跳过 / 进销项联动）
+  var VERSION = 67;                  // v67：开票与收入/应收彻底拆耦（发票只做票的台账）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -2779,7 +2779,6 @@ window.FB = (function () {
         { k: 'collected', label: '回款金额', type: 'money', show: 0, req: 0 },
         { k: 'actualIn', label: '实际到账金额', type: 'money', show: 1, req: 0 },
         { k: 'linkedPnl', label: '损益联动', type: 'text', show: 1, req: 0 },
-        { k: 'invoiced', label: '已开票金额', type: 'money', show: 0, req: 0 },
         { k: 'contract', label: '合同编号', type: 'text', show: 0, req: 0 },
         { k: 'target', label: '月度目标', type: 'money', show: 0, req: 0 }
       ]
@@ -2918,7 +2917,7 @@ window.FB = (function () {
     },
     {
       k: 'invoice', name: '发票管理', badge: '票',
-      sub: '销项开票、发票台账与开票进度跟踪',
+      sub: '销项 / 进项发票台账与税额核对，与应收收入各自独立',
       trendTitle: '发票管理月度趋势', trendSub: '近 6 个月开票金额',
       // v66：原来按「发票类型」汇总，可基本模式里没人填类型，图上永远只有一根「未分类」。
       // 改按进销项拆，起码能一眼看出这个月开了多少、收了多少票。
@@ -2928,8 +2927,7 @@ window.FB = (function () {
         { k: 'ivDir', label: '进销项', type: 'select', show: 1, req: 1, options: ['销项', '进项'] },
         { k: 'type', label: '发票类型', type: 'select', show: 0, req: 0, options: ['增值税专用发票', '增值税普通发票', '电子发票'] },
         { k: 'invoiceNo', label: '发票号', type: 'text', show: 0, req: 0 },
-        { k: 'taxAmt', label: '税额', type: 'money', show: 0, req: 0 },
-        { k: 'invoiced', label: '已开票金额', type: 'money', show: 0, req: 0 }
+        { k: 'taxAmt', label: '税额', type: 'money', show: 0, req: 0 }
       ]
     },
     {
@@ -4925,11 +4923,8 @@ window.FB = (function () {
           o2.subs.push({ text: '本月还没有回款记录', tone: 'flat' });
         }
         out.push(o2);
-        var unbilled = sum(rows, function (r) { return (r.amount || 0) - (r.invoiced || 0); });
-        var cntUnbilled = rows.filter(function (r) { return (r.invoiced || 0) < (r.amount || 0); }).length;
-        var o3 = kv('待开票金额', money(unbilled), '利', 'amber');
-        o3.subs = [{ text: cntUnbilled + ' 笔待处理', tone: 'flat' }];
-        out.push(o3);
+        // v67：删除「待开票金额」——开票与收入已拆成两套独立台账，收入单不再有开票进度，
+        // 这个数永远等于全部收入额，只会误导。
         // v66：没有设目标就不显示达成率（原来 target=0 时 rate 记 0，界面写「0.0%」，看着像有目标却没完成）
         var targetRaw = (db.targets.income[mYear(month)] || 0) / 12;
         if (targetRaw > 0.005) {
@@ -5169,13 +5164,15 @@ window.FB = (function () {
         // 它的税额也会被算成销项税额 —— 销项/进项一抵消，税额卡就直接看错。
         var outRows = rows11.filter(function (r) { return invoiceDir(r) === 'out'; });
         var inRows = rows11.filter(function (r) { return invoiceDir(r) === 'in'; });
-        var invAmt = sum(outRows, function (r) { return r.invoiced || 0; });
-        var o1 = kv('本月开票金额', money(invAmt), '票', 'green');
+        // v67：发票只做票的台账，口径统一按票面 amount（不再读 invoiced），
+        // 「待开票」这个概念随回写引擎一起消失。
+        var invAmt = sum(outRows, function (r) { return r.amount || 0; });
+        var o1 = kv('本月销项票面', money(invAmt), '票', 'green');
         o1.subs = [{ text: outRows.length + ' 张销项票' + (inRows.length ? ' · 进项 ' + inRows.length + ' 张' : ''), tone: 'flat' }];
         out.push(o1);
-        var unbilled2 = sum(outRows, function (r) { return Math.max(0, (r.amount || 0) - (r.invoiced || 0)); });
-        var o2 = kv('待开票金额', money(unbilled2), '支', 'amber');
-        o2.subs = [{ text: outRows.filter(function (r) { return (r.invoiced || 0) < (r.amount || 0); }).length + ' 笔待开', tone: 'flat' }];
+        var inAmt = sum(inRows, function (r) { return r.amount || 0; });
+        var o2 = kv('本月进项票面', money(inAmt), '支', 'blue');
+        o2.subs = [{ text: inRows.length ? inRows.length + ' 张进项票' : '本月未收进项票', tone: 'flat' }];
         out.push(o2);
         var taxAmt = sum(outRows, function (r) { return r.taxAmt || 0; });
         var o3 = kv('销项税额', money(taxAmt), '利', 'blue');
@@ -5346,7 +5343,6 @@ window.FB = (function () {
         var r = (db.records[it.mod] || []).filter(function (x) { return x.id === it.rec.id; })[0];
         if (!r) return;
         if (it.mod === 'collect') revertSettlement(r);
-        if (it.mod === 'invoice') { currentInvoiceId = r.id; revertBill(r); }
       });
       (e.recs || []).forEach(function (it) {
         if (it.mod === 'income' || it.mod === 'expense') removeActualFlow(it.mod, it.rec.id);
@@ -6177,17 +6173,8 @@ window.FB = (function () {
         if (!opt.batch) rebuildRecvPaySeries();
       }
     }
-    // v66：只有销项票才回写收入的开票进度 —— 进项票是采购来的票，算进收入会让收入虚增
-    if (k === 'invoice' && autoSettleOn() && invoiceDir(rec) === 'out') {
-      // 开票即回写收入「已开票金额」（同客户优先、本月优先，不串户）
-      var bAmt = +(rec.invoiced != null ? rec.invoiced : rec.amount) || 0;
-      if (bAmt > 0) {
-        currentInvoiceId = rec.id;
-        var bl = billIncome(bAmt, String(rec.date || '').slice(0, 7), rec.party);
-        rec.applied = bl.applied;
-        rec.billed = bl.total;
-      }
-    }
+    // v67：开票不再回写收入。发票是独立台账（票面 / 税额 / 进销项），
+    // 应收与收入的唯一来源是对账单（importStatement）。
     db.records[k].push(rec);
     syncSeriesFor(k, opt);
     // 收入/支出单填了「实际到账 / 实际付款」金额时，同步生成对应资金台账流水
@@ -6238,14 +6225,7 @@ window.FB = (function () {
           rebuildRecvPaySeries();
         }
         if (k === 'invoice') {
-          revertBill(arr[i]);
-          if (autoSettleOn()) {
-            currentInvoiceId = arr[i].id;
-            var nb = +((patch.invoiced != null ? patch.invoiced : arr[i].invoiced != null ? arr[i].invoiced : patch.amount != null ? patch.amount : arr[i].amount)) || 0;
-            var bl2 = billIncome(nb, String((patch.date || arr[i].date) || '').slice(0, 7), patch.party != null ? patch.party : arr[i].party);
-            patch.applied = bl2.applied;
-            patch.billed = bl2.total;
-          }
+          // v67：发票改/删不再触碰收入（原 revertBill + billIncome 已删除）
         }
         if (k === 'collect' || k === 'income') {
           var oldM = String(arr[i].date || '').slice(0, 7);
@@ -6272,7 +6252,6 @@ window.FB = (function () {
     var rec = arr.filter(function (r) { return r.id === id; })[0];
     if (rec && !guardClosed(k, rec.date, opt)) return false;
     if (rec && k === 'collect') { revertSettlement(rec); rebuildRecvPaySeries(); }
-    if (rec && k === 'invoice') { currentInvoiceId = rec.id; revertBill(rec); }
     if (rec && (k === 'receivable' || k === 'payable')) unlinkSettlements(k, rec);
     if (rec && (k === 'income' || k === 'expense')) removeActualFlow(k, rec.id);
     db.records[k] = arr.filter(function (r) { return r.id !== id; });
@@ -6294,7 +6273,6 @@ window.FB = (function () {
     var blocked = removed.filter(function (r) { return !guardClosed(k, r.date, opt); });
     if (blocked.length) return false;
     if (k === 'collect') removed.forEach(function (r) { revertSettlement(r); });
-    if (k === 'invoice') removed.forEach(function (r) { currentInvoiceId = r.id; revertBill(r); });
     if (k === 'receivable' || k === 'payable') removed.forEach(function (r) { unlinkSettlements(k, r); });
     if (k === 'income' || k === 'expense') removed.forEach(function (r) { removeActualFlow(k, r.id); });
     db.records[k] = (db.records[k] || []).filter(function (r) { return !set[r.id]; });
@@ -6830,6 +6808,45 @@ window.FB = (function () {
       inTax: inTax, inBase: inBase, inCnt: inCnt,
       payable: pay, paid: r2(paid), unpaid: r2(pay - paid),
       hasInvoice: (outCnt + inCnt) > 0
+    };
+  }
+
+  /* v67：开票与「对账单口径收入」的对照（只对照，不回写）
+     用户口径：应收 / 收入一律以对账单录入为准，有的是开票的、有的是不开票的；
+     开票另做一套台账。所以这里不去「冲销」任何东西，只把两边摆在一起，
+     让「这个月确认了多少收入、其中开了多少票」一眼可见，差多少也不报错。 */
+  function billVsRevenue(month) {
+    var st = ((db.stmt || {}).receivable || {})[month] || null;
+    var byParty = {};
+    var stamp = function (n) { var k = normParty(n) || '（未填客户）'; byParty[k] = byParty[k] || { party: k, rev: 0, billOut: 0, billIn: 0, cntOut: 0 }; return byParty[k]; };
+    if (st && st.parties) st.parties.forEach(function (p) { stamp(p.party).rev = r2(stamp(p.party).rev + (+p.added || 0)); });
+    monthly('invoice', month).forEach(function (r) {
+      if (!live(r) || r.status === '已作废') return;
+      if (!r.party) return;
+      var o = stamp(r.party);
+      if (invoiceDir(r) === 'in') { o.billIn = r2(o.billIn + Math.abs(+r.amount || 0)); }
+      else { o.billOut = r2(o.billOut + Math.abs(+r.amount || 0)); o.cntOut++; }
+    });
+    var rows = Object.keys(byParty).map(function (k) {
+      var o = byParty[k];
+      o.diff = r2(o.billOut - o.rev);   // 正数＝开票比确认收入多（预开票 / 上期收入本期开票）
+      return o;
+    }).filter(function (o) { return Math.abs(o.rev) > 0.005 || Math.abs(o.billOut) > 0.005; })
+      .sort(function (a, b) { return Math.abs(b.diff) - Math.abs(a.diff) });
+
+    // 全局对照：销项票面 / 对账单新增。进项票是采购来的票，跟客户收入无关，单独汇总。
+    var revAll = 0, outAll = 0, outCnt = 0, inAll = 0;
+    rows.forEach(function (o) { revAll = r2(revAll + o.rev); outAll = r2(outAll + o.billOut); outCnt += o.cntOut; });
+    monthly('invoice', month).forEach(function (r) {
+      if (!live(r) || r.status === '已作废') return;
+      if (invoiceDir(r) === 'in') inAll = r2(inAll + Math.abs(+r.amount || 0));
+    });
+    return {
+      month: month, rows: rows, hasStmt: !!(st && st.parties && st.parties.length),
+      revAll: revAll, outAll: outAll, outCnt: outCnt, inAll: inAll,
+      diffAll: r2(outAll - revAll),
+      // 有多少收入是「没开票的」（对账单新增 − 同客户销项票），负的部分不算
+      uninvoiced: r2(rows.reduce(function (a, o) { return a + Math.max(0, r2(o.rev - o.billOut)); }, 0))
     };
   }
 
@@ -9410,15 +9427,20 @@ window.FB = (function () {
     add('8', '现金流量表净增加额 ↔ 资金台账本月变动', cf.net, r2(fundBal - prevBal), 0.01,
       '两张表对同一笔钱的表述必须一致（同一数据源，属恒等）', '', 'identity');
 
-    // 9. 发票金额 ≥ 已开票金额（口径校验，非恒等式）
-    var invAmt = total('invoice', month);
-    var invoiced = sum(monthly('invoice', month), function (r) { return r.invoiced || 0; });
-    var it9 = add('9', '发票管理：开票总额 ≤ 发票记录金额合计', Math.min(invoiced, invAmt), invoiced, 0.01,
-      '单条记录里已开票金额不应超过该条发票金额');
-    if (it9.ok) {
-      it9.note = '已开票 ' + num(invoiced) + ' 占发票金额 ' + num(invAmt) + ' 的 ' +
-        pct(invAmt ? invoiced / invAmt : 0, 1);
-    }
+    // 9. 发票台账自洽：单张票的税额不应超过票面的 13%（增值税最高档）
+    // v67：原来的「开票总额 ≤ 发票金额合计」随开票回写引擎一起作废（不再有「已开票金额」字段）。
+    // 换成税率量级校验 —— 票面或税额填错，这里最快暴露。
+    var overTax = 0, overTaxRow = null;
+    monthly('invoice', month).forEach(function (r) {
+      if (r.status === '已作废') return;
+      var cap = Math.abs(+r.amount || 0) * 0.13 + 0.01;
+      var tv = Math.abs(+r.taxAmt || 0);
+      if (tv > cap && r2(tv - cap) > overTax) { overTax = r2(tv - cap); overTaxRow = r; }
+    });
+    var it9 = add('9', '发票台账：单张票税额 ≤ 票面 × 13%', 0, overTax, 0.01,
+      '增值税最高档 13%，税额超过票面 13% 基本就是「票面金额」或「税额」其中一项填错了' +
+      (overTaxRow ? '；本月最突出的一张：' + (overTaxRow.title || overTaxRow.id) : ''));
+    if (it9.ok) it9.note = '本月 ' + monthly('invoice', month).length + ' 张票，税额与票面匹配';
 
     // 10. 可抵扣进项 ≤ 当月税额合计（口径提示：进项是增值税口径，不属于税金及附加）
     var deductible = sum(monthly('verify', month), function (r) { return r.deductible || 0; });
@@ -9964,50 +9986,10 @@ window.FB = (function () {
     r.settledBy = [];
   }
 
-  /* ---------- 模块联动二：开票回写收入 ----------
-     开一张票，对应的收入记录「已开票金额」跟着涨，
-     免得「收入=1,255,000、已开票=346,000」两个数各写各的。 */
-  function billableIncome(month, party) {
-    var pool = (db.records.income || []).filter(function (r) {
-      return r.status !== '已作废' && (+r.invoiced || 0) < (+r.amount || 0) - 0.005;
-    });
-    if (month) {
-      var cur = pool.filter(function (r) { return String(r.date || '').slice(0, 7) === month; });
-      var rest = pool.filter(function (r) { return String(r.date || '').slice(0, 7) !== month; });
-      pool = cur.concat(rest);
-    }
-    if (party) pool = pool.filter(function (r) { return r.party === party; }).concat(
-      pool.filter(function (r) { return r.party !== party; }));
-    return pool;
-  }
-  function billIncome(amount, month, party, dryRun) {
-    var left = Math.max(0, round2(+amount || 0));
-    var applied = [];
-    billableIncome(month, party).forEach(function (r) {
-      if (left <= 0.005) return;
-      if (party && r.party !== party) return;      // 有客户时只冲同客户，不串户
-      var room = round2((+r.amount || 0) - (+r.invoiced || 0));
-      var take = round2(Math.min(room, left));
-      if (take <= 0) return;
-      applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.party });
-      left = round2(left - take);
-      if (!dryRun) {
-        r.invoiced = round2((+r.invoiced || 0) + take);
-        r.billedBy = (r.billedBy || []).concat([{ invoice: currentInvoiceId, amt: take }]);
-      }
-    });
-    return { applied: applied, total: round2((+amount || 0) - left), leftover: round2(left) };
-  }
-  function revertBill(rec) {
-    (rec.applied || []).forEach(function (a) {
-      var r = (db.records.income || []).filter(function (x) { return x.id === a.id; })[0];
-      if (!r) return;
-      r.invoiced = round2(Math.max(0, (+r.invoiced || 0) - a.amt));
-      if (r.billedBy) r.billedBy = r.billedBy.filter(function (b) { return b.invoice !== currentInvoiceId; });
-    });
-    rec.applied = [];
-  }
-  var currentInvoiceId = null;
+  /* ---------- v67 拆耦说明 ----------
+     原「模块联动二：开票回写收入」整段已删除（billableIncome / billIncome / revertBill）。
+     应收与收入一律以对账单录入为准；开票只是另一套并行的台账（票面、税额、进销项），
+     互不冲销、互不回写。老数据里残留的 invoiced / billedBy / applied 字段只是历史痕迹，不再参与任何计算。 */
   var currentCollectId = null;   // 当前正在写入的收款单 id，供 settleInMonth 回填 settledBy
   var currentPayId = null;       // 付款侧同理
 
@@ -11658,7 +11640,7 @@ window.FB = (function () {
   var WIZ_DEF = [
     { id: 'docs', name: '补齐本月单据', desc: '收入、应付、报销三类业务都已录入本月', mod: 'income' },
     { id: 'bank', name: '银行对账清零', desc: '对账单与账面差额逐笔查清，没有未达账项', mod: 'bankrec' },
-    { id: 'invoice', name: '发票核对', desc: '开票额不超过发票金额，未开票部分有交代', mod: 'invoice' },
+    { id: 'invoice', name: '发票核对', desc: '票面与税额相符，发票号齐全，进销项已分方向', mod: 'invoice' },
     { id: 'cost', name: '成本分摊', desc: '本月成本已归集并分摊到部门', mod: 'cost' },
     { id: 'payroll', name: '工资录入', desc: '本月工资已计提，人工成本进利润表', mod: 'payroll' },
     { id: 'reports', name: '三大报表平衡', desc: '资产 = 负债 + 权益，利润表算术自洽', mod: null, act: 'reports' },
@@ -11698,15 +11680,21 @@ window.FB = (function () {
       !bankRows.length ? '本月没有对账记录，如无银行账户变动可忽略'
         : (bankTodo.length ? bankTodo.length + ' 笔未达账项，合计差额 ' + money(bankDiff, 2) : '全部 ' + bankRows.length + ' 笔账实一致'));
 
+    // v67：开票进度（已开票 / 待开票）已作废，这里改成「票面金额、税额、进销项」的台账体检。
     var invRows = liveRows('invoice', month);
+    var invOut = invRows.filter(function (r) { return invoiceDir(r) === 'out'; });
+    var invIn = invRows.filter(function (r) { return invoiceDir(r) === 'in'; });
     var invAmt = sum(invRows, function (r) { return r.amount; });
-    var invDone = sum(invRows, function (r) { return r.invoiced != null ? r.invoiced : r.amount; });
-    var invGap = r2(invAmt - invDone);
-    push('invoice', !invRows.length ? 'warn' : (invDone > invAmt + 0.005 ? 'bad' : (invGap > 0.005 ? 'warn' : 'ok')),
+    var taxBad = invRows.filter(function (r) {
+      return Math.abs(+r.taxAmt || 0) > Math.abs(+r.amount || 0) * 0.13 + 0.01;
+    });
+    var noNo = invRows.filter(function (r) { return !r.invoiceNo; });
+    push('invoice',
+      !invRows.length ? 'warn' : (taxBad.length ? 'bad' : (noNo.length ? 'warn' : 'ok')),
       !invRows.length ? '本月没有发票记录'
-        : (invDone > invAmt + 0.005 ? '开票额超出票面 ' + money(r2(invDone - invAmt), 2)
-          : (invGap > 0.005 ? '已开票 ' + money(invDone, 0) + '，还有 ' + money(invGap, 0) + ' 未开票'
-            : '已开票 ' + money(invDone, 0) + '，全部开完')));
+        : (taxBad.length ? taxBad.length + ' 张票的税额超过票面 13%，先核对票面与税额'
+          : (noNo.length ? '票面合计 ' + money(invAmt, 0) + '，有 ' + noNo.length + ' 张没填发票号'
+            : '票面合计 ' + money(invAmt, 0) + '（销项 ' + invOut.length + ' 张 / 进项 ' + invIn.length + ' 张），税额相符')));
 
     var costRows = liveRows('cost', month);
     var costAmt = sum(costRows, function (r) { return r.amount; });
@@ -12825,14 +12813,10 @@ window.FB = (function () {
       var t = (db.records.receivable || []).filter(function (o) { return o.id === a.id; })[0]
         || (db.records.income || []).filter(function (o) { return o.id === a.id; })[0];
       push(rec.date, 'apply',
-        (kind === 'invoice' ? '开票回写收入：' : '冲销应收：') + (a.title || a.id),
+        (kind === 'invoice' ? '开票关联：' : '冲销应收：') + (a.title || a.id),
         a.amt, t ? { k: (db.records.receivable || []).some(function (o) { return o.id === a.id; }) ? 'receivable' : 'income', id: a.id } : null);
     });
-    // 收入单被开票
-    (rec.billedBy || []).forEach(function (x) {
-      var v = (db.records.invoice || []).filter(function (o) { return o.id === x.invoice; })[0];
-      push(v ? v.date : rec.date, 'bill', v ? '开票：' + (v.title || v.id) : '发票已删除（回写记录残留）', x.amt, v ? { k: 'invoice', id: v.id } : null);
-    });
+    // v67：收入单被开票（billedBy）不再产生事件 —— 开票与收入已拆成两套独立台账
     // 由本单派生的收款单
     (db.records.collect || []).forEach(function (c) {
       if (c.linkId === id) push(c.date, 'link', '生成收款单：' + (c.title || c.id), c.recovered != null ? c.recovered : c.amount, { k: 'collect', id: c.id });
@@ -14147,6 +14131,7 @@ window.FB = (function () {
     partyKey: partyKey, aliasOf: aliasOf, aliases: aliases,
     aliasCountOf: function (name) { var t = normParty(name), n = 0; var al = aliases(); Object.keys(al).forEach(function (k) { if (al[k] === t) n++; }); return n; },
     basis: basis, basisLabel: basisLabel, setBasis: setBasis,
+    billVsRevenue: billVsRevenue,
     importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd, stmtCarryRows: stmtCarryRows,
     shareholderSheet: shareholderSheet,
     nextThreeThings: nextThreeThings,
@@ -14176,7 +14161,6 @@ window.FB = (function () {
     openCustomers: openCustomers,
     duplicateRecord: duplicateRecord,
     dataQuality: dataQuality,
-    billIncome: billIncome, revertBill: revertBill, billableIncome: billableIncome,
     payExpense: payExpense, budgetAlert: budgetAlert, bankMatch: bankMatch,
     budgetActual: budgetActual, budgetActualOf: budgetActualOf, budgetAutoActual: budgetAutoActual,
     forecastAccuracy: forecastAccuracy,
@@ -16108,6 +16092,9 @@ window.SHAREHOLDER = (function () {
       if (ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="pay"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 5.5h11v6h-11zM2.5 5.5l5.5-2 5.5 2M5.5 9h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>付款冲销</button>';
       }
+      if (ST.mod === 'invoice') {
+        h += '<button class="btn ghost" data-act="billcmp"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h5v9h-5zM8.5 3.5h5v9h-5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9.8 6.5h2.4M9.8 8.6h2.4M9.8 10.7h1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>收入 × 开票对照</button>';
+      }
       if (ST.mod === 'bankrec') {
         h += '<button class="btn ghost" data-act="bankMatch"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>自动勾对</button>';
       }
@@ -17192,6 +17179,7 @@ window.SHAREHOLDER = (function () {
         render();
         break;
       case 'dup': duplicateSaved(id); break;
+      case 'billcmp': openBillCompare(); break;
       case 'stmt': openStatement(ST.mod, btn.getAttribute('data-party')); break;
       case 'payExp': doPayExpense(id); break;
       case 'bankMatch': doBankMatch(); break;
@@ -18326,7 +18314,7 @@ window.SHAREHOLDER = (function () {
     {
       t: '数字对不上怎么办',
       b: '<p class="gd-p">最怕的是「账不对但不知道哪不对」。「数据勾稽校验」一屏列 22 项，分三组逐项告诉你对不对：</p>' +
-        '<ul class="gd-list"><li><b>跨模块核对 11 项</b>：应收余额 ↔ 明细未收合计、资金余额 ↔ 上月余额 + 本月净流量、开票额 ≤ 发票金额、收入回款 ↔ 收款单分摊、收款冲销两头是否一致、税种能否归类、自动生成的资金流水是否还有对应单据…</li>' +
+        '<ul class="gd-list"><li><b>跨模块核对 11 项</b>：应收余额 ↔ 明细未收合计、资金余额 ↔ 上月余额 + 本月净流量、发票票面与税额是否相符、收入回款 ↔ 收款单分摊、收款冲销两头是否一致、税种能否归类、自动生成的资金流水是否还有对应单据…</li>' +
         '<li><b>提示项 2 项</b>：权益可推导性（差额来自「损益没和往来/资金联动」，属管理口径）、间接法核对（经营现金净额 ↔ 净利润 + 折旧 − 应收增加 + 应付增加）</li>' +
         '<li><b>定义性恒等 9 项</b>：资产 = 负债 + 权益、现金三段净额 = 净增加这类表内算术，永远成立，列出来只是让你确认口径</li></ul>' +
         '<div class="gd-tip">红的点进去看那行右侧的说明，通常一句话就指出该去哪个模块改；「处理：」那行给的是具体操作。跨模块核对全绿说明这套账内部自洽。</div>' +
@@ -18723,6 +18711,40 @@ window.SHAREHOLDER = (function () {
   // ===== v54：该付名单 =====
   // 应收那边追着别人要（该催名单）；应付这边反过来 —— 欠着的钱拖久了会被断供、涨价、扣信用。
   // 按供应商聚合，先说「先付谁」：逾期最久 → 快到期 → 金额大的。
+  /* v67：收入 × 开票对照 —— 只对照，不回写。应收/收入以对账单为准，开票另做台账。 */
+  function openBillCompare() {
+    var m = ST.month;
+    var b;
+    try { b = FB.billVsRevenue(m); } catch (e) { toast('取对照失败：' + e.message, 'err'); return; }
+    var rows = b.rows.map(function (o) {
+      var cls = Math.abs(o.diff) < 0.005 ? 'ok' : (o.diff > 0 ? 'warn' : 'warn');
+      var why = Math.abs(o.diff) < 0.005 ? '开票与收入一致'
+        : (o.diff > 0 ? '开票比确认收入多 ' + moneyFmt(o.diff) + '（预开票 / 上期收入本期开票）'
+          : '还有 ' + moneyFmt(-o.diff) + ' 收入没开票');
+      return '<tr>' +
+        '<td>' + esc(o.party) + '</td>' +
+        '<td class="num">' + moneyFmt(o.rev) + '</td>' +
+        '<td class="num">' + moneyFmt(o.billOut) + '</td>' +
+        '<td class="num ' + (Math.abs(o.diff) < 0.005 ? '' : 'neg') + '">' + (o.diff > 0 ? '+' : '') + moneyFmt(o.diff) + '</td>' +
+        '<td class="cc-td-note">' + why + '</td>' +
+      '</tr>';
+    }).join('');
+    var body = '<div class="rpt-cash rpt-cash-3">' +
+      '<div class="rc-cell"><div class="rc-k">对账单确认收入</div><div class="rc-v">' + moneyFmt(b.revAll) + '</div><div class="rc-s">' + (b.hasStmt ? '按月对账单「本期新增」' : '本月还没导对账单') + '</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">销项票面合计</div><div class="rc-v">' + moneyFmt(b.outAll) + '</div><div class="rc-s">' + b.outCnt + ' 张销项票</div></div>' +
+      '<div class="rc-cell"><div class="rc-k">其中没开票的收入</div><div class="rc-v">' + moneyFmt(b.uninvoiced) + '</div><div class="rc-s">不开票也照样确认收入</div></div>' +
+    '</div>' +
+    '<div class="rpt-note-s">两边是<b>两套独立台账</b>：应收与收入一律按对账单录入（开不开票都算收入），开票只做票面 / 税额 / 进销项管理，两者<b>互不回写、互不冲销</b>。所以这里的差额不是错误，是「哪些收入开了票、哪些没开」的对照。</div>' +
+    (b.rows.length ? ('<div class="preview-table pp-table"><table class="rpt"><thead><tr><th>客户</th><th class="num">对账单新增</th><th class="num">销项票面</th><th class="num">差额</th><th>说明</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
+      '<div class="adv-note">本月既没有对账单新增、也没有发票记录。先在「月度对账单」里导一行（期初 / 新增 / 已收 / 期末），或在发票页录几张票，这里就有对照了。</div>');
+    var mk = modal({
+      eyebrow: '发票', title: '收入 × 开票对照 · ' + U.mLabel(m),
+      sub: '开票是独立台账，不回写收入；这里只把两边摆在一起看', size: 'wide',
+      body: body, footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    return mk;
+  }
+
   function openPayWait(month) {
     var m = ST.month;
     var pw, mk;
@@ -19093,7 +19115,7 @@ window.SHAREHOLDER = (function () {
     '',
     '【四张表】',
     '1. 货币资金：一行一个账户（基本户 / 一般户 / 现金 / 微信 / 支付宝），金额是那天账上的余额。',
-    '2. 应收期初：一行一个客户，金额是「已开票/已交货但还没收到」的钱；约定回款日可空。',
+    '2. 应收期初：一行一个客户，金额是「已交付但还没收到」的钱（按对账单口径，与开票无关）；约定回款日可空。',
     '3. 应付期初：一行一个供应商，金额是「已收货但还没付」的钱；约定付款日可空。',
     '4. 固定资产：一行一台设备/车/装修，原值是买入价，累计折旧是不清楚就填 0。',
     '',
@@ -19218,7 +19240,8 @@ window.SHAREHOLDER = (function () {
     '· 同一张表导两遍不会重复入账（按 日期+收/支+金额+对方+摘要 判重）。',
     '',
     '【注意】这里是「实收实付」口径：钱到了才记。给股东/税务看的报表如果是权责发生制，',
-    '        收入应当按「已开票/已交付」确认，而不是按到账确认 —— 两者差额就是应收/应付。',
+    '        收入应当按对账单上的「本期新增」确认，而不是按到账确认 —— 两者差额就是应收/应付；' +
+    '        开票是另一套并行台账（票面 / 税额 / 进销项），不影响收入与应收。',
     '',
     '【报表怎么看】记完这批之后，利润表里「收入/支出」就是本月实际收付；',
     '        资产负债表的应收应付仍然来自对账单导入（谁还欠我、我还欠谁）。'
@@ -20161,9 +20184,6 @@ window.SHAREHOLDER = (function () {
       }
       if (k === 'collect' && saved && saved.applied && saved.applied.length) {
         toast('已自动冲销应收 ' + saved.applied.length + ' 笔，共 ' + moneyFmt(saved.settled || 0), 'ok');
-      }
-      if (k === 'invoice' && saved && saved.applied && saved.applied.length) {
-        toast('已回写收入「已开票金额」' + saved.applied.length + ' 笔，共 ' + moneyFmt(saved.billed || 0), 'ok');
       }
       // E1（v23）：保存并继续——表单留着，接着录下一条
       if (keepOpen && !id) {
@@ -22450,7 +22470,7 @@ window.SHAREHOLDER = (function () {
      不进 new 模块、不复制表单逻辑 —— 选完直接 go(k) + openRecord(null)。 */
   function openQuickAdd() {
     var picks = [
-      { k: 'income', t: '收', name: '收入', sub: '卖出去、开票、确认收入' },
+      { k: 'income', t: '收', name: '收入', sub: '卖出去、按对账单确认收入' },
       { k: 'expense', t: '费', name: '费用', sub: '报销、日常开销' },
       { k: 'collect', t: '催', name: '收款', sub: '客户回款、冲应收' },
       { k: 'payable', t: '付', name: '应付', sub: '进货、外包、该付的钱' }
@@ -26172,6 +26192,7 @@ window.SHAREHOLDER = (function () {
       case 'batchCollect': openBatchCollect(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
+      case 'billcmp': openBillCompare(); break;
       case 'paywait': openPayWait(); break;
       case 'cashfc': openForecast(); break;
       case 'batchPay': openBatchPay(); break;
