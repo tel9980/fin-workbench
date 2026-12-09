@@ -3220,7 +3220,7 @@ function loadPlaywright() {
   ok('v58 对账单弹窗打开', v58b.open === true);
   ok('v58 有账期选择', v58b.month === true);
   ok('v58 有粘贴区', v58b.ta === true);
-  ok('v58 弹窗说明一行一家', v58b.txt.indexOf('一行一家') >= 0);
+  ok('v58 弹窗说明一行一笔', v58b.txt.indexOf('一行一笔') >= 0);
 
   await page.evaluate(() => {
     const ta = document.querySelector('#stText');
@@ -4117,6 +4117,183 @@ function loadPlaywright() {
     return { nb: b.noBillAmt, un: b.uninvoiced };
   });
   ok('v70 单据级不开票单独汇总', Math.abs(v70i.nb - 50000) < 0.01, String(v70i.nb));
+
+  console.log('\n— 19af. v71 增值税入账 / 待认证 / 对账明细 / 台账 / 红冲 / 在途 / 票账差异');
+  await page.evaluate(() => {
+    FB.resetAll(); FB.init();
+    FB.initBook({ name: 'v71', mode: 'blank', start: '2026-08' });
+    FB.setMode('basic');
+    // 只开了票、还没导对账单 —— 这就是「票算出来的税没入账」那个场景
+    FB.addRecord('invoice', { date: '2026-08-10', party: '华东商贸', title: '销项票', ivDir: '销项', invoiceNo: 'FP-1', amount: 100000, taxRate: '13%' });
+    FB.addRecord('invoice', { date: '2026-08-11', party: '乙公司', title: '进项票', ivDir: '进项', invoiceNo: 'FP-2', amount: 50000, taxRate: '13%', verified: '待认证' });
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('tax');
+  });
+  await page.waitForTimeout(700);
+  const v71a = await page.evaluate(() => {
+    const bs = FB.balanceSheet('2026-08');
+    return { booked: bs.taxPayable || 0, unbooked: bs.taxUnbooked || 0, pay: FB.vatSummary('2026-08').payable };
+  });
+  ok('v71 应交增值税算出来了（销项 13,000 − 可抵 0）', Math.abs(v71a.pay - 13000) < 0.01, String(v71a.pay));
+  ok('v71 未入账前不进负债', Math.abs(v71a.booked) < 0.01, String(v71a.booked));
+  ok('v71 未入账金额 = 13,000', Math.abs(v71a.unbooked - 13000) < 0.01, String(v71a.unbooked));
+
+  // 一键入账
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="genvat"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+  });
+  await page.waitForTimeout(500);
+  const v71b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ') : '', go: !!(mk && mk.querySelector('#gvGo')) };
+  });
+  ok('v71 增值税入账弹窗打开', v71b.open === true && /这次要入账/.test(v71b.txt), v71b.txt.slice(0, 120));
+  ok('v71 弹窗里有入账按钮', v71b.go === true);
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (mk) mk.querySelector('#gvGo').click();
+  });
+  await page.waitForTimeout(800);
+  const v71c = await page.evaluate(() => {
+    const bs = FB.balanceSheet('2026-08');
+    return { booked: bs.taxPayable || 0, unbooked: bs.taxUnbooked || 0, balanced: bs.balanced, taxRows: FB.records('tax').length };
+  });
+  ok('v71 入账后欠税 13,000', Math.abs(v71c.booked - 13000) < 0.01, String(v71c.booked));
+  ok('v71 入账后不再重复计提', Math.abs(v71c.unbooked) < 0.01, String(v71c.unbooked));
+  ok('v71 落了一张税单', v71c.taxRows >= 1, String(v71c.taxRows));
+  ok('v71 入账后仍然平', v71c.balanced === true);
+
+  // 待认证进项
+  await page.evaluate(() => { window.FBApp.go('invoice'); });
+  await page.waitForTimeout(600);
+  const v71d = await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="certify"]')].filter(x => x.offsetParent)[0];
+    if (!b) return { found: false };
+    b.click();
+    return { found: true };
+  });
+  await page.waitForTimeout(600);
+  const v71e = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ') : '' };
+  });
+  ok('v71 有待认证进项入口', v71d.found === true);
+  ok('v71 待认证弹窗列出 6,500', v71e.open === true && /6,500/.test(v71e.txt), v71e.txt.slice(0, 160));
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return;
+    mk.querySelectorAll('.cz-ck').forEach(el => { el.checked = true; });
+    const go = mk.querySelector('#czGo');
+    if (go) go.click();
+  });
+  await page.waitForTimeout(800);
+  const v71f = await page.evaluate(() => FB.vatSummary('2026-08'));
+  ok('v71 认证后可抵进项 6,500', Math.abs(v71f.inTax - 6500) < 0.01, String(v71f.inTax));
+  ok('v71 认证后应交降到 6,500', Math.abs(v71f.payable - 6500) < 0.01, String(v71f.payable));
+
+  // 对账单明细（同一家多笔）
+  await page.evaluate(() => {
+    FB.importStatement([
+      { party: '北方电子', open: '', added: '60000', cleared: '50000', close: '', term: '30', rate: '13%', date: '2026-08-05', note2: '8/5 发货' },
+      { party: '北方电子', open: '', added: '65000', cleared: '30000+15000', close: '', term: '30', rate: '13%', date: '2026-08-20', note2: '8/20 补货' }
+    ], { month: '2026-08', kind: 'receivable' });
+    window.FBApp.go('receivable');
+  });
+  await page.waitForTimeout(700);
+  const v71g = await page.evaluate(() => {
+    const led = FB.stmtLedger('receivable');
+    const ar = FB.records('receivable').filter(r => String(r.party).indexOf('北方') >= 0);
+    return {
+      batches: led.length, detail: led[0] ? !!led[0].detail : false, lines: led[0] ? led[0].rows : 0, parties: led[0] ? led[0].parties : 0,
+      added: led[0] ? led[0].added : 0, ar: ar.map(r => r.amount),
+      dates: ar.map(r => r.date).sort(), cols: FB.stmtLedgerRows ? 1 : 0
+    };
+  });
+  ok('v71 对账明细并成一家', v71g.detail === true && v71g.lines === 2 && v71g.parties === 1, JSON.stringify(v71g));
+  ok('v71 明细新增合计 125,000', Math.abs(v71g.added - 125000) < 0.01, String(v71g.added));
+  ok('v71 两笔按各自业务日期落单', v71g.dates.length === 2 && v71g.dates[0] === '2026-08-05', JSON.stringify(v71g.dates));
+
+  // 台账
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="stmtledger"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+  });
+  await page.waitForTimeout(600);
+  const v71h = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, items: mk ? mk.querySelectorAll('.sl-item').length : 0, reimport: !!(mk && mk.querySelector('[data-reimport]')) };
+  });
+  ok('v71 台账弹窗打开', v71h.open === true && v71h.items >= 1, JSON.stringify(v71h));
+  ok('v71 台账批次可「取回重导」', v71h.reimport === true);
+  await page.evaluate(() => window.FBApp.closeAllModals());
+  await page.waitForTimeout(300);
+
+  // 红冲
+  await page.evaluate(() => { window.FBApp.go('invoice'); });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="redinv"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+  });
+  await page.waitForTimeout(600);
+  const v71i = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ') : '', go: !!(mk && mk.querySelector('#riGo')) };
+  });
+  ok('v71 红冲弹窗打开', v71i.open === true && /红冲/.test(v71i.txt), v71i.txt.slice(0, 120));
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return;
+    const sel = mk.querySelector('#riSel');
+    const opt = [...sel.options].filter(o => /FP-1/.test(o.textContent))[0];
+    if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    mk.querySelector('#riGo').click();
+  });
+  await page.waitForTimeout(800);
+  const v71j = await page.evaluate(() => {
+    const v = FB.vatSummary('2026-08');
+    const inv = FB.records('invoice').filter(r => r.redOf);
+    return { out: v.outTax, red: inv.length, redAmt: inv[0] ? inv[0].amount : 0 };
+  });
+  ok('v71 红冲后销项税额归零', Math.abs(v71j.out) < 0.01, String(v71j.out));
+  ok('v71 落了一张负数票', v71j.red === 1 && v71j.redAmt < 0, JSON.stringify(v71j));
+
+  // 在途
+  await page.evaluate(() => {
+    FB.addRecord('receivable', { date: '2026-06-01', party: '鼎盛机械', amount: 60000, dueDate: '2026-06-30' });
+    window.FBApp.go('receivable');
+  });
+  await page.waitForTimeout(600);
+  const v71k = await page.evaluate(() => {
+    const r = FB.records('receivable').filter(x => String(x.party).indexOf('鼎盛') >= 0)[0];
+    const set = FB.setTransit(r.id, 60000);
+    const dl = FB.dunningList('2026-08');
+    const hit = dl.list.filter(x => String(x.party).indexOf('鼎盛') >= 0)[0];
+    return { setOk: !!set && set.ok !== false, inList: !!hit, why: hit ? hit.why : '', aging: FB.agingBuckets('receivable', '2026-08').total };
+  });
+  ok('v71 在途标记成功', v71k.setOk === true, JSON.stringify(v71k));
+  ok('v71 全额在途不再算逾期', v71k.inList === false, v71k.why);
+
+  // 票账差异 tab
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="reports"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    const t = document.querySelector('#rptTabs .tab[data-tab="ticket"]');
+    if (t) t.click();
+  });
+  await page.waitForTimeout(700);
+  const v71l = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, cards: mk ? mk.querySelectorAll('.tk-card').length : 0, txt: mk ? mk.textContent.replace(/\s+/g, ' ') : '' };
+  });
+  ok('v71 报表有「票账差异」页', v71l.open === true && /票账差异/.test(v71l.txt), v71l.txt.slice(0, 100));
+  ok('v71 票账差异三张卡', v71l.cards === 3, String(v71l.cards));
+  await page.evaluate(() => window.FBApp.closeAllModals());
+  await page.waitForTimeout(300);
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

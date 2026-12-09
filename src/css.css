@@ -2456,3 +2456,79 @@ html.night .vs-ytd { background: #22262e; color: #9aa3af; }
 html.night .ln-box { background: #1b1e24; border-color: #2b3038; }
 html.night .ln-title, html.night .ln-sum b { color: #e5e7eb; }
 @media (max-width: 560px) { .ln-row { grid-template-columns: 1fr 88px 68px 24px; } }
+
+/* ---------- v71：增值税入账 / 待认证进项 ---------- */
+/* 口径条里的行内小按钮（去认证 / 入账） */
+.vs-btn { margin-left: 6px; padding: 1px 8px; font-size: 11px; line-height: 18px; border-radius: 10px;
+  border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; opacity: .85; }
+.vs-btn:hover { opacity: 1; background: rgba(0,0,0,.04); }
+.vs-unbooked { color: #8a5a12; font-weight: 600; }
+.vs-unbooked b { color: #8a5a12; }
+.vs-booked { color: var(--ink-4); }
+html[data-theme="night"] .vs-unbooked, html[data-theme="night"] .vs-unbooked b { color: #e0c48c; }
+
+/* 待认证进项弹窗 */
+.cz-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+.cz-sum > div { padding: 10px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 8px; background: var(--surface-2, #fafafa); }
+.cz-sum span { display: block; font-size: 11.5px; color: var(--ink-4, #9ca3af); margin-bottom: 4px; }
+.cz-sum b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.cz-sum b.ok { color: var(--green-700, #17704a); }
+.cz-pick { display: inline-flex; align-items: center; cursor: pointer; }
+.cz-pick input { width: 15px; height: 15px; cursor: pointer; }
+.cz-no { display: block; font-style: normal; font-size: 11px; color: var(--ink-4, #9ca3af); }
+@media (max-width: 560px) { .cz-sum { grid-template-columns: 1fr; } }
+html.night .cz-sum > div { background: #1b1e24; border-color: #2b3038; }
+html.night .cz-sum b.ok { color: #8fd0ae; }
+
+/* ---------- v71：对账单台账 + 红冲 ---------- */
+.sl-box { display: flex; flex-direction: column; gap: 10px; }
+.sl-sum { font-size: 12.5px; color: var(--ink-3); padding: 2px 0 4px; }
+.sl-sum b { color: var(--ink-1); font-variant-numeric: tabular-nums; }
+.sl-item { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
+.sl-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.sl-toggle { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: none; border: 0; padding: 0; cursor: pointer; text-align: left; color: inherit; font: inherit; }
+.sl-month { font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sl-meta { font-size: 12px; color: var(--ink-3); }
+.sl-when { font-size: 11.5px; color: var(--ink-4, #9ca3af); flex: 0 0 auto; }
+.sl-body { border-top: 1px solid var(--line); padding: 6px 10px 10px; }
+.sl-tbl { width: 100%; font-size: 12.5px; }
+.sl-tbl th { font-weight: 500; color: var(--ink-3); font-size: 11.5px; padding: 5px 6px; white-space: nowrap; }
+.sl-tbl td { padding: 5px 6px; border-top: 1px solid var(--line-2, #f1f4f2); }
+.sl-hist { font-size: 11.5px; color: var(--ink-4, #9ca3af); padding-top: 8px; }
+.ri-field { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+.ri-l { flex: 0 0 84px; font-size: 12.5px; color: var(--ink-3); }
+.ri-v { flex: 1 1 auto; min-width: 0; }
+.ri-v select { width: 100%; }
+.ri-prev { margin-top: 6px; }
+.ri-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--bg-2, #f7f9f8); }
+.ri-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; padding: 3px 0; }
+.ri-row span { color: var(--ink-3); }
+.ri-row b { font-variant-numeric: tabular-nums; }
+.ri-row.ri-sum { border-top: 1px dashed var(--line); margin-top: 5px; padding-top: 7px; }
+.ri-row.ri-sum b { color: #b45309; }
+html.night .sl-item, html.night .ri-card { background: #1b1e24; border-color: #2b3038; }
+html.night .ri-row.ri-sum b { color: #f0b37e; }
+@media (max-width: 560px) {
+  .ri-field { flex-direction: column; align-items: stretch; gap: 4px; }
+  .ri-l { flex: none; }
+  .sl-head { flex-wrap: wrap; }
+  .sl-when { order: 3; }
+}
+
+/* ---------- v71：票账差异 / 在途 / 红冲细节 ---------- */
+.tk-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 4px 0 12px; }
+.tk-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--card); }
+.tk-l { font-size: 11.5px; color: var(--ink-3); }
+.tk-v { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 3px 0 2px; }
+.tk-v.warn { color: #b45309; }
+.tk-v.ok { color: #15803d; }
+.tk-s { font-size: 11.5px; color: var(--ink-4, #9ca3af); }
+.tr-strip { border-color: #cfe3f5; background: #f4f9fd; }
+html.night .tr-strip { background: #16202b; border-color: #24405a; }
+.ri-hint { font-size: 11.5px; color: var(--ink-3); padding-top: 4px; line-height: 1.5; }
+.icon-btn.on { color: #15803d; }
+@media (max-width: 760px) { .tk-cards { grid-template-columns: 1fr; } }
+html.night .tk-card { background: #1b1e24; border-color: #2b3038; }
+html.night .tk-v.warn { color: #f0b37e; }
+html.night .tk-v.ok { color: #8fd0ae; }
