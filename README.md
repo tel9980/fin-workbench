@@ -10,10 +10,12 @@
 | 照着把乱账录进去（六种常见情形） | [小会计操作卡.md](小会计操作卡.md) |
 | 看每一版改了什么、为什么改 | [优化方案.md](优化方案.md) |
 | 查某一轮的详细方案 | [docs/ 索引](docs/README.md) |
-| 改代码 / 跑测试 | `npm test`（9 项体检一次跑完，约 4 秒）；产物 `node build.js` → `财务系统.html` |
+| 改代码 / 跑测试 | `npm test`（10 项体检一次跑完，约 4 秒）；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
 | 看同类开源项目怎么做的 | [开源调研.md](开源调研.md) |
 
-**直接跑**：双击 `财务系统.html`，或 `node tools/demo-scene.js` 看六种乱账怎么记。
+**直接用**：[cw.1211.cc.cd](https://cw.1211.cc.cd/)（镜像 [fin-workbench-7pj.pages.dev](https://fin-workbench-7pj.pages.dev/)）—— 数据存在本机浏览器，不需要账号。
+
+**想在本地离线跑**：`npm run build` 生成单文件 `财务系统.html`，双击即可。产物**不入库**（仓库只放源码，免得每版都塞 2.4MB）；`node tools/demo-scene.js` 可看六种乱账怎么记。
 
 ## 完整功能清单
 

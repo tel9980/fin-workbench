@@ -4,3 +4,6 @@ node_modules/
 .wrangler/
 # 构建产物：由 CI 的「准备发布目录」步骤每次重新生成，不要提交
 deploy/public/
+
+# 单文件产物：由 `npm run build` 生成，不入库（仓库体积）；发布时由 CI 构建后上传 Pages
+/财务系统.html

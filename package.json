@@ -11,7 +11,8 @@
     "unit": "node tools/unit.js",
     "smoke": "node tools/smoke-dom.js",
     "demo": "node tools/demo-scene.js && node tools/demo-recon.js",
-    "e2e": "node build.js && node tools/e2e.js"
+    "e2e": "node build.js && node tools/e2e.js",
+    "deploy": "bash tools/deploy-pages.sh"
   },
   "engines": {
     "node": ">=18"
