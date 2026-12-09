@@ -2671,7 +2671,7 @@ function loadPlaywright() {
     return { ver: FB.version, count: c.count, fail: c.fail, warn: c.warn, verdict: c.verdict, keys: c.items.map(i => i.key).join(',') };
   });
   ok('v50 版本号（随主版本走）', v50a.ver >= 50, String(v50a.ver));
-  ok('v50 体检跑 11 项', v50a.count === 11, String(v50a.count));
+  ok('v50 体检跑 12 项', v50a.count === 12, String(v50a.count));
   ok('v50 体检含勾稽/现金/挂单/上月', ['reconcile', 'cash', 'claims', 'prev'].every(k => v50a.keys.indexOf(k) >= 0), v50a.keys);
   ok('v50 体检给结论', (v50a.verdict || '').length > 0, v50a.verdict);
 
@@ -2697,8 +2697,8 @@ function loadPlaywright() {
       disabled: (mk.querySelector('#ccClose') || {}).disabled
     };
   });
-  ok('v50 体检弹窗列了 11 行', v50c.row === 11, String(v50c.row));
-  ok('v50 每行都有结果标签', v50c.tags === 11, String(v50c.tags));
+  ok('v50 体检弹窗列了 12 行', v50c.row === 12, String(v50c.row));
+  ok('v50 每行都有结果标签', v50c.tags === 12, String(v50c.tags));
   ok('v50 弹窗有结论', (v50c.verdict || '').length > 0, v50c.verdict);
   ok('v50 有「去处理」按钮', v50c.hasGo === true);
   ok('v50 关账按钮文案跟结论一致', (v50c.closeTxt || '').indexOf('关账') >= 0, v50c.closeTxt);
@@ -3690,9 +3690,9 @@ function loadPlaywright() {
       mask: document.querySelectorAll('.mask').length };
   });
   ok('v67 对照弹窗打开', v67b.open === true);
-  ok('v67 弹窗三个汇总数', /对账单确认收入/.test(v67b.txt) && /销项票面合计/.test(v67b.txt) && /没开票的收入/.test(v67b.txt), v67b.txt.slice(0, 120));
+  ok('v67 弹窗三个汇总数', /对账单确认收入/.test(v67b.txt) && /销项票面合计/.test(v67b.txt) && /应开票还没开/.test(v67b.txt), v67b.txt.slice(0, 120));
   ok('v67 弹窗写明两套台账', /互不回写|两套/.test(v67b.txt), v67b.txt.slice(0, 200));
-  ok('v67 表头 4 列无进项列', v67b.ths.length === 5 && v67b.ths.indexOf('进项票面') < 0, JSON.stringify(v67b.ths));
+  ok('v67 表头 5 列（多一个不开票标记）且无进项列', v67b.ths.length === 6 && v67b.ths.indexOf('进项票面') < 0, JSON.stringify(v67b.ths));
   ok('v67 未开票客户在表里', /新锐科技/.test(v67b.txt), v67b.txt.slice(0, 200));
 
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
@@ -3816,6 +3816,166 @@ function loadPlaywright() {
   });
   ok('v68 基本模式工具含现金预测', v68h.has === true, v68h.keys);
   ok('v68 侧栏能看到现金预测', v68h.nav === true);
+
+  console.log('\n— 19af. v69 红字票 / 重复录入 / 不开票 / 进项认证 / 应付侧');
+  await page.evaluate(() => {
+    FB.resetAll();
+    FB.initBook({ mode: 'blank', start: '2026-08', name: 'v69 e2e' });
+    FB.setMode('basic');
+    FB.setCustTerm('华东商贸', 45);
+    FB.setPayTerm('优采供应链', 30);
+    FB.importStatement([{ party: '华东商贸', open: 0, added: 100000, cleared: 0, close: 100000 },
+      { party: '新锐科技', open: 0, added: 60000, cleared: 0, close: 60000 }], { month: '2026-08', kind: 'receivable' });
+    FB.importStatement([{ party: '优采供应链', open: 0, added: 80000, cleared: 0, close: 80000 }], { month: '2026-08', kind: 'payable' });
+    FB.addRecord('invoice', { date: '2026-08-05', title: '销项', party: '华东商贸', amount: 100000, taxRate: '13%', ivDir: '销项', invoiceNo: 'FP-701' });
+    FB.addRecord('invoice', { date: '2026-08-20', title: '红字冲回', party: '华东商贸', amount: -10000, taxAmt: -1300, taxRate: '13%', ivDir: '销项', invoiceNo: 'FP-702' });
+    FB.addRecord('invoice', { date: '2026-08-12', title: '进项', party: '优采供应链', amount: 60000, taxRate: '13%', ivDir: '进项', verified: '待认证', invoiceNo: 'FP-703' });
+    FB.addRecord('fund', { date: '2026-08-06', title: '收款', party: '华东商贸', amount: 40000, direction: '流入', account: '基本户' });
+    FB.addRecord('fund', { date: '2026-08-07', title: '付款', party: '优采供应链', amount: 15000, direction: '流出', account: '一般户' });
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('invoice');
+  });
+  await page.waitForTimeout(600);
+
+  const v69a = await page.evaluate(() => {
+    const v = FB.vatSummary('2026-08');
+    const txt = (document.querySelector('.vat-strip') || {}).textContent || '';
+    return { outTax: v.outTax, outRed: v.outRed, inTax: v.inTax, pending: v.inPending,
+      pay: v.payable, txt: txt.replace(/\s+/g, ' ').slice(0, 240),
+      ytd: !!document.querySelector('.vs-ytd'), vatSheet: !!document.querySelector('[data-act="vatsheet"]') };
+  });
+  ok('v69 红字票冲减销项税', v69a.outTax === 11700, String(v69a.outTax));
+  ok('v69 红冲张数计到 1', v69a.outRed === 1, String(v69a.outRed));
+  ok('v69 待认证进项不抵扣', v69a.inTax === 0, String(v69a.inTax));
+  ok('v69 待认证金额显示在口径条', /待认证/.test(v69a.txt), v69a.txt);
+  ok('v69 口径条有本年累计', v69a.ytd === true);
+  ok('v69 发票页有「申报底稿」按钮', v69a.vatSheet === true);
+
+  // 申报底稿弹窗
+  await page.click('[data-act="vatsheet"]');
+  await page.waitForTimeout(700);
+  const v69b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
+    return { open: !!mk, txt: txt.slice(0, 400), dl: !!(mk && mk.querySelector('[data-dl]')) };
+  });
+  ok('v69 申报底稿弹窗打开', v69b.open === true);
+  ok('v69 写明三个 sheet', /销项明细/.test(v69b.txt) && /进项明细/.test(v69b.txt) && /申报汇总/.test(v69b.txt), v69b.txt.slice(0, 200));
+  ok('v69 有下载按钮', v69b.dl === true);
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(400);
+
+  // 重复录入：手工录一张同额收入 → 收入页出提示条
+  await page.evaluate(() => {
+    FB.addRecord('income', { date: '2026-08-21', title: '手工补录', party: '华东商贸', amount: 100000 });
+    window.FBApp.go('income');
+  });
+  await page.waitForTimeout(600);
+  const v69c = await page.evaluate(() => {
+    const hint = document.querySelector('.dup-hint');
+    return { dup: FB.dupPairs('2026-08').length, hint: !!hint, txt: hint ? hint.textContent.replace(/\s+/g, ' ') : '',
+      chk: (FB.closeCheck('2026-08').items.filter(x => x.key === 'dupin')[0] || {}).sev };
+  });
+  ok('v69 列出重复录入 1 组', v69c.dup === 1, String(v69c.dup));
+  ok('v69 收入页有重复提示条', v69c.hint === true, v69c.txt.slice(0, 80));
+  ok('v69 体检判重复录入 warn', v69c.chk === 'warn', String(v69c.chk));
+  await page.click('.dup-hint [data-act="dupcheck"]');
+  await page.waitForTimeout(700);
+  const v69d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
+    return { open: !!mk, del: !!(mk && mk.querySelector('[data-dupdel]')), txt: txt.slice(0, 200) };
+  });
+  ok('v69 重复核对弹窗打开', v69d.open === true);
+  ok('v69 弹窗能删掉手工那张', v69d.del === true);
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(400);
+
+  // 不开票标记：对照弹窗里勾上
+  await page.evaluate(() => { window.FBApp.go('invoice'); });
+  await page.waitForTimeout(500);
+  await page.click('[data-act="billcmp"]');
+  await page.waitForTimeout(700);
+  const v69e = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const cbs = mk ? [...mk.querySelectorAll('[data-nobill]')] : [];
+    return { n: cbs.length, first: cbs[0] ? cbs[0].getAttribute('data-nobill') : '' };
+  });
+  ok('v69 对照表有不开票勾选框', v69e.n >= 2, String(v69e.n));
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const cb = mk.querySelector('[data-nobill="新锐科技"]');
+    if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); }
+  });
+  await page.waitForTimeout(800);
+  const v69f = await page.evaluate(() => {
+    const b = FB.billVsRevenue('2026-08');
+    return { noBill: FB.isNoBill('新锐科技'), un: b.uninvoiced, nbAmt: b.noBillAmt };
+  });
+  ok('v69 勾上后记为不开票', v69f.noBill === true);
+  ok('v69 不开票后只剩红字冲回那 1 万应开票', v69f.un === 10000, String(v69f.un));
+  ok('v69 单独汇总不开票金额', Math.abs(v69f.nbAmt - 60000) < 0.01, String(v69f.nbAmt));
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(400);
+
+  // 应付侧：账龄 / 账期 / 采购对照 / 账户余额 / 所得税
+  await page.evaluate(() => { window.FBApp.go('payable'); });
+  await page.waitForTimeout(600);
+  const v69g = await page.evaluate(() => ({
+    aging: !!document.querySelector('[data-act="agingpay"]'),
+    term: !!document.querySelector('[data-act="payterms"]'),
+    cmp: !!document.querySelector('[data-act="paycmp"]'),
+    txt: (document.querySelector('.kpis') || {}).textContent || ''
+  }));
+  ok('v69 应付页有「应付账龄」', v69g.aging === true);
+  ok('v69 应付页有「供应商账期」', v69g.term === true);
+  ok('v69 应付页有「采购 × 进项对照」', v69g.cmp === true);
+  await page.click('[data-act="agingpay"]');
+  await page.waitForTimeout(700);
+  const v69h = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
+    return { open: !!mk, txt: txt.slice(0, 300), rows: mk ? mk.querySelectorAll('.ag-row').length : 0 };
+  });
+  ok('v69 应付账龄弹窗打开', v69h.open === true);
+  ok('v69 应付账龄五档', v69h.rows === 5, String(v69h.rows));
+  ok('v69 账龄弹窗写明口径', /到期日/.test(v69h.txt), v69h.txt.slice(0, 160));
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(400);
+
+  await page.click('[data-act="paycmp"]');
+  await page.waitForTimeout(700);
+  const v69i = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
+    return { open: !!mk, txt: txt.slice(0, 300), ths: mk ? [...mk.querySelectorAll('th')].map(t => t.textContent.replace(/\s+/g, '')) : [] };
+  });
+  ok('v69 采购对照弹窗打开', v69i.open === true);
+  ok('v69 采购对照有对账单/进项票面/待认证', /对账单采购/.test(v69i.txt) && /进项票面/.test(v69i.txt) && /待认证/.test(v69i.txt), v69i.txt.slice(0, 160));
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(400);
+
+  await page.evaluate(() => { window.FBApp.go('fund'); });
+  await page.waitForTimeout(600);
+  const v69j = await page.evaluate(() => {
+    const card = document.querySelector('.acc-card');
+    const ab = FB.accountBalance('2026-08');
+    return { card: !!card, n: ab.count, total: ab.total, txt: card ? card.textContent.replace(/\s+/g, ' ').slice(0, 200) : '' };
+  });
+  ok('v69 资金页有账户余额表', v69j.card === true);
+  ok('v69 两个账户都列出来', v69j.n === 2, String(v69j.n));
+  ok('v69 账户合计 = 净流入', Math.abs(v69j.total - 25000) < 0.01, String(v69j.total));
+
+  await page.evaluate(() => { window.FBApp.go('tax'); });
+  await page.waitForTimeout(600);
+  const v69k = await page.evaluate(() => {
+    const c = FB.citHint('2026-08');
+    const txt = (document.querySelector('.kpis') || {}).textContent || '';
+    return { btn: !!document.querySelector('[data-act="gencit"]'), card: /本季所得税参考/.test(txt), tax: c.tax, rate: c.rate };
+  });
+  ok('v69 税务页有「生成所得税税单」', v69k.btn === true);
+  ok('v69 税务页显示本季所得税参考', v69k.card === true);
+  ok('v69 所得税按小微 5%', Math.abs(v69k.rate - 0.05) < 1e-9, String(v69k.rate));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

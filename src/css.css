@@ -2412,3 +2412,33 @@ html[data-theme="night"] .vs-warn{background:#2a2214;color:#e0c48c}
 /* v68：表头里的小字口径说明（如「不含税」） */
 .th-sub{display:block;font-size:10px;font-style:normal;font-weight:400;color:var(--ink-4);letter-spacing:0}
 html[data-theme="night"] .th-sub{color:#7d8a84}
+
+/* v69：重复录入提示条（同一笔钱录两遍） */
+.dup-hint { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; padding: 10px 14px;
+  border: 1px solid #f0c07a; border-left: 3px solid #d98324; border-radius: 10px;
+  background: #fdf6e9; color: #6b4a12; font-size: 12.5px; line-height: 1.6; }
+.dup-hint .dh-ico { flex: 0 0 18px; width: 18px; height: 18px; border-radius: 50%; background: #d98324;
+  color: #fff; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+.dup-hint span:nth-child(2) { flex: 1 1 auto; }
+.dup-hint .btn { flex: 0 0 auto; }
+html.night .dup-hint { background: #2a2418; border-color: #5a4a2a; border-left-color: #d9a24a; color: #e8d5b0; }
+
+/* v69：不开票标记（收入 × 开票对照 / 客户档案） */
+.nb-cell { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted, #6b7280); cursor: pointer; white-space: nowrap; }
+.nb-cell input { margin: 0; cursor: pointer; }
+tr.nb-row td { color: #8a8f98; }
+.pf-nb { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted, #6b7280); padding: 6px 2px 0; cursor: pointer; }
+.pf-nb input { margin: 0; cursor: pointer; }
+
+/* v69：资金页各账户余额 + 发票页本年累计 */
+.acc-card { margin: 12px 0 0; border: 1px solid var(--line, #e5e7eb); border-radius: 12px; background: var(--card, #fff); padding: 12px 14px; }
+.acc-h { font-size: 13px; font-weight: 600; color: var(--ink, #111827); margin-bottom: 8px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.acc-h-s { font-weight: 400; font-size: 11.5px; color: var(--muted, #6b7280); }
+.acc-tbl td, .acc-tbl th { font-size: 12.5px; }
+.acc-tbl tr.acc-sum td { background: var(--soft, #f9fafb); }
+.vs-ytd { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted, #6b7280);
+  padding: 2px 8px; border-radius: 999px; background: var(--soft, #f3f4f6); white-space: nowrap; }
+.vs-ytd b { color: var(--ink, #111827); font-weight: 600; }
+html.night .acc-card { background: #1b1e24; border-color: #2b3038; }
+html.night .acc-tbl tr.acc-sum td { background: #22262e; }
+html.night .vs-ytd { background: #22262e; color: #9aa3af; }
