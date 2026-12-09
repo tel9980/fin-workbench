@@ -597,6 +597,7 @@
       h += '<button class="btn ghost" data-act="backup"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.2l5 2.4v6.8L8 13.8 3 11.4V4.6z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 6v3.2M8 11h.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>数据备份</button>';
       h += '<button class="btn ghost" data-act="wizard"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5l3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>月结向导</button>';
       h += '<button class="btn ghost" data-act="monthEnd"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>月末处理</button>';
+      h += '<button class="btn ghost" data-act="dayBook"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M2.5 6.5h11M2.5 9.5h11M5.2 3.5v9" stroke="currentColor" stroke-width="1.2"/></svg>收支一本账</button>';
       h += '<button class="btn ghost" data-act="bossSheet"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 13.5h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M4 11V7.2M7.4 11V4.4M10.8 11V8.6M13.6 11V6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>真实经营</button>';
       h += '<button class="btn ghost" data-act="shareholder"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v7h-11zM6 13.5h4M8 10.5v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 6.5h2.2M5 8.4h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>经营总结 PPT</button>';
     } else {
@@ -2021,6 +2022,7 @@
       case 'flowBatch': openFlowBatch(); break;
       case 'smartMatch': openSmartMatch(); break;
       case 'bossSheet': openBossSheet(); break;
+      case 'dayBook': openDayBook(); break;
       case 'contra': openContra(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
@@ -2203,6 +2205,76 @@
           res.errors.slice(0, 12).map(function (e) { return '<li>第 ' + e.line + ' 行：' + esc(e.msg) + '</li>'; }).join('') +
           '</ul></div>';
       } else { closeModal(mask); render(); }
+    });
+  }
+
+  /* ---------------- v83：收支一本账 —— 一天一行，钱怎么走的看得见 ---------------- */
+  /* 不看科目、不看余额表，就看每天的进出和当天结余。
+     这是现金日记账口径：钱真的动了才记；应收应付挂在末尾，不混进来。 */
+  function openDayBook() {
+    var d = FB.dayBook(ST.month);
+    function r2n(x) { return Math.round((+x || 0) * 100) / 100; }
+    var KIND = { salesIn: '销售回款', otherIn: '其他收入', purchaseOut: '采购付款',
+      wageOut: '工资', taxOut: '税费', otherOut: '其他支出' };
+    var card = function (label, val, sub, cls) {
+      return '<div class="bs-card ' + (cls || '') + '"><div class="bs-lb">' + label + '</div>' +
+        '<div class="bs-v">' + moneyFmt(val) + '</div><div class="bs-sub">' + (sub || '') + '</div></div>';
+    };
+    var bodyRows = d.rows.map(function (row) {
+      var items = row.items.map(function (it) {
+        return '<div class="db-it ' + (it.dir === 'in' ? 'in' : 'out') + '">' +
+          '<span class="db-it-dir">' + (it.dir === 'in' ? '进' : '出') + '</span>' +
+          '<span class="db-it-amt">' + moneyFmt(it.amt) + '</span>' +
+          '<span class="db-it-party">' + esc(it.party || '—') + '</span>' +
+          '<span class="db-it-kind">' + esc(KIND[it.kind] || '') + '</span>' +
+          '<span class="db-it-acc">' + esc(it.account) + '</span>' +
+          '<span class="db-it-note">' + esc(it.title || '') + '</span>' +
+          (it.claims ? '<span class="db-it-ck">冲 ' + it.claims + ' 张单</span>' : '') +
+          '</div>';
+      }).join('');
+      return '<tr>' +
+        '<td class="db-date"><details><summary>' + esc(row.date.slice(5)) + ' <i>' + row.count + ' 笔</i></summary>' +
+        '<div class="db-items">' + items + '</div></details></td>' +
+        '<td class="ta-r">' + (row.inAmt ? moneyFmt(row.inAmt) : '—') + '</td>' +
+        '<td class="ta-r">' + (row.outAmt ? moneyFmt(row.outAmt) : '—') + '</td>' +
+        '<td class="ta-r">' + moneyFmt(row.net) + '</td>' +
+        '<td class="ta-r db-bal">' + moneyFmt(row.bal) + '</td>' +
+        '</tr>';
+    }).join('');
+    var body = '<div class="fb-wrap">' +
+      '<p class="bc-tip">按天摊开的现金日记账：钱真的动了才记一行。点日期展开看那天每一笔是谁、走哪个账户、冲了哪几张单。</p>' +
+      '<div class="bs-grid">' +
+      card('月初余额', d.start, '上月末结转') +
+      card('本月进', d.inAmt, d.days + ' 天有发生', 'ok') +
+      card('本月出', d.outAmt, '', 'bad') +
+      card('月末余额', d.end, '进 − 出 = ' + moneyFmt(d.net)) +
+      '</div>' +
+      (d.rows.length ? '<table class="bs-tb db-tb"><thead><tr><th>日期（点开看明细）</th><th class="ta-r">进</th>' +
+        '<th class="ta-r">出</th><th class="ta-r">当日净</th><th class="ta-r">结余</th></tr></thead><tbody>' +
+        bodyRows + '</tbody></table>'
+        : '<div class="fb-empty">这个月资金台账还没有记录。到「资金台账」里记第一笔，或从银行流水粘进来。</div>') +
+      '<div class="bs-note">这本账只记现金：<b>本月还有应收未收 ' + moneyFmt(d.recvOpen) +
+      '、应付未付 ' + moneyFmt(d.payOpen) + '</b>，钱没动所以不在这本账里。' +
+      '想看「赚了多少」用「真实经营」那张纸；想看「钱怎么走的」看这本。</div>' +
+      '</div>';
+    var mask = modal({
+      eyebrow: '收支一本账',
+      title: '这个月的钱怎么走的',
+      sub: d.label + ' · 一天一行，进出和结余都在同一行上',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        '<button class="btn primary" id="dbExport">导出这本账</button>'
+    });
+    mask.querySelector('#dbExport').addEventListener('click', function () {
+      try {
+        var rows = [['日期', '进', '出', '当日净', '结余', '笔数']];
+        d.rows.forEach(function (row) { rows.push([row.date, row.inAmt, row.outAmt, row.net, row.bal, row.count]); });
+        rows.push(['合计', d.inAmt, d.outAmt, d.net, d.end, '']);
+        var csv = rows.map(function (r) { return r.join(','); }).join('\r\n');
+        download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), '收支一本账_' + ST.month + '.csv');
+        toast('已导出');
+      } catch (e) { toast('导出失败：' + e.message, 'err'); }
     });
   }
 
@@ -12727,6 +12799,7 @@
       case 'flowBatch': openFlowBatch(); break;
       case 'smartMatch': openSmartMatch(); break;
       case 'bossSheet': openBossSheet(); break;
+      case 'dayBook': openDayBook(); break;
       case 'contra': openContra(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;

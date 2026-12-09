@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 82;  // v82：无票经营真实反映（无票事实/汇算调增/老板一页纸）
+  var VERSION = 83;  // v83：收支一本账（按日摊开现金日记账）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -10371,6 +10371,69 @@ window.FB = (function () {
     return true;
   }
 
+  /* ================= v83：收支一本账 =================
+     老板问的从来不是「应收账款余额多少」，而是「这个月钱怎么走的、还剩多少」。
+     这一节把资金台账按天摊开：每天进了多少、出了多少、当天结余多少、
+     每笔钱冲的是哪张单。口径就是现金日记账（收付实现），不掺权责。
+     另有「本月发生了但还没收付」的应收应付，单独列在末尾，不混进这本来。 */
+  function dayBook(month) {
+    month = month || DATA_END;
+    /* 月初余额＝期初货币资金 + 本月之前所有流水的净额。
+       不能借用 balanceOf(上个月) —— 台账序列只从建账月开始生成，
+       建账当月查「上个月」会往前找不到、被 balanceOf 就近取到本月末，凭空多出一个月。 */
+    var start = r2(+((db.opening || {}).cash) || 0);
+    var mkStart = month + '-01';
+    records('fund').forEach(function (r) {
+      if (r.status === '已作废') return;
+      var d = String(r.date || '').slice(0, 10);
+      if (d && d < mkStart) start = r2(start + (flowDirOf(r) === 'out' ? -Math.abs(+r.amount || 0) : Math.abs(+r.amount || 0)));
+    });
+    var map = {}, dates = [];
+    records('fund').forEach(function (r) {
+      var d = String(r.date || '').slice(0, 10);
+      if (!d || d.slice(0, 7) !== month) return;
+      if (r.status === '已作废') return;
+      var isOut = flowDirOf(r) === 'out';
+      var a = r2(Math.abs(+r.amount || 0));
+      if (!(a > 0)) return;
+      var row = map[d];
+      if (!row) { row = map[d] = { date: d, inAmt: 0, outAmt: 0, items: [] }; dates.push(d); }
+      if (isOut) row.outAmt = r2(row.outAmt + a); else row.inAmt = r2(row.inAmt + a);
+      row.items.push({
+        dir: isOut ? 'out' : 'in', amt: a,
+        party: String(r.party || '').trim(),
+        account: String(r.account || '').trim() || '未填账户',
+        title: String(r.title || '').trim(),
+        kind: cashClass(r),
+        sourceId: String(r.sourceId || ''),
+        claims: Array.isArray(r.claims) ? r.claims.length : 0
+      });
+    });
+    dates.sort();
+    var bal = start, rows = [], tin = 0, tout = 0;
+    dates.forEach(function (d) {
+      var row = map[d];
+      row.net = r2(row.inAmt - row.outAmt);
+      bal = r2(bal + row.net);
+      row.bal = bal;
+      row.count = row.items.length;
+      row.items.sort(function (a, b) {
+        if (a.dir !== b.dir) return a.dir === 'in' ? -1 : 1;
+        return b.amt - a.amt;
+      });
+      tin = r2(tin + row.inAmt); tout = r2(tout + row.outAmt);
+      rows.push(row);
+    });
+    return {
+      month: month, label: mLabel(month),
+      start: start, end: bal, inAmt: tin, outAmt: tout, net: r2(tin - tout),
+      rows: rows, days: rows.length,
+      // 现金口径之外的「发生了、还没收付」
+      recvOpen: r2(balanceOf('receivable', month)),
+      payOpen: r2(balanceOf('payable', month))
+    };
+  }
+
   /* ================= v82：无票经营 · 真实反映 =================
      小工厂大多数业务没有发票：采购是收据、白条，销售是微信转账、现金。
      发票是税务凭证，不是业务事实 —— 收入有没有发生，看钱和货；
@@ -13889,7 +13952,7 @@ window.FB = (function () {
     budgetLookup: budgetLookup, todayLine: todayLine,
     partyTagOf: partyTagOf, setPartyTag: setPartyTag, partyTagValues: partyTagValues,
     partyTagSummary: partyTagSummary, partyProfile: partyProfile, PARTY_TAG_DIMS: PARTY_TAG_DIMS,
-    onePager: onePager, bossSheet: bossSheet, noBillFact: noBillFact, citAddBack: citAddBack, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
+    onePager: onePager, bossSheet: bossSheet, dayBook: dayBook, noBillFact: noBillFact, citAddBack: citAddBack, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
     ownerHeads: ownerHeads, ownerHead: ownerHead, setOwnerHead: setOwnerHead,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,

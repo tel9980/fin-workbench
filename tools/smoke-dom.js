@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 82', /VERSION\s*=\s*82\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 83', /VERSION\s*=\s*83\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -710,6 +710,15 @@ ok('面板函数 openBossSheet', /function openBossSheet\(/.test(html));
 ok('两处 case 分发都接了', (html.match(/case 'bossSheet': openBossSheet\(\);/g) || []).length === 2);
 ok('样式 .bs-card', /\.bs-card\s*\{/.test(html) && /\.bs-tb\s*\{/.test(html));
 ok('导出这张表按钮', /id="bsExport"/.test(html));
+
+console.log('\n— v83 · 收支一本账');
+ok('核心有 dayBook', /function dayBook\(/.test(html) && /dayBook:\s*dayBook/.test(html));
+ok('总览有「收支一本账」入口', /data-act="dayBook"/.test(html));
+ok('面板函数 openDayBook', /function openDayBook\(/.test(html));
+ok('两处 case 分发都接了', (html.match(/case 'dayBook': openDayBook\(\);/g) || []).length === 2);
+ok('样式 .db-it', /\.db-it\s*\{/.test(html) && /\.db-tb\s+summary/.test(html));
+ok('明细用 details 展开（不靠脚本）', /<details><summary>/.test(html));
+ok('导出这本账按钮', /id="dbExport"/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

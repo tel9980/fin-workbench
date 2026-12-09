@@ -60,7 +60,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 82);
+eq('版本号', FB.version, 83);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -2720,7 +2720,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 82);
+eq('版本号', FB.version, 83);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -5902,6 +5902,38 @@ console.log('\n' + '='.repeat(46));
   eq('应收未收与余额一致', bs.recv, FB.balanceOf('receivable', '2026-11'));
   eq('应付未付与余额一致', bs.pay, FB.balanceOf('payable', '2026-11'));
   eq('无票占比带上了', bs.noBill.noRatio, 45.5);
+
+  group('v83 · 收支一本账：按日摊开现金日记账');
+
+  FB.newBook('v83 一本账');
+  FB.setOpening({ cash: 1000, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.addRecord('fund', { date: '2026-12-02', title: '收到 甲 货款', party: '甲', dim: '流入', amount: 2000, account: 'G银行', status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('fund', { date: '2026-12-02', title: '支付 乙 采购款', party: '乙', dim: '流出', amount: 500, account: 'G银行', status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('fund', { date: '2026-12-05', title: '支付 工资', party: '', dim: '流出', amount: 300, account: 'N银行', status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('fund', { date: '2026-12-06', title: '缴税费', party: '', dim: '流出', amount: 200, account: 'N银行', status: '已完成' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+
+  var dk = FB.dayBook('2026-12');
+  eq('月初余额取上月结转', dk.start, 1000);
+  eq('日子数 3 天', dk.days, 3);
+  eq('本月进 2000', dk.inAmt, 2000);
+  eq('本月出 1000', dk.outAmt, 1000);
+  eq('净 1000', dk.net, 1000);
+  eq('月末 2000', dk.end, 2000);
+  eq('12-02 当天两笔', dk.rows[0].count, 2);
+  eq('12-02 当天净 1500', dk.rows[0].net, 1500);
+  eq('12-02 结余 2500', dk.rows[0].bal, 2500);
+  eq('12-05 结余 2200', dk.rows[1].bal, 2200);
+  eq('12-06 结余 2000', dk.rows[2].bal, 2000);
+  /* 分类：工资、税费各自归口 */
+  var kinds = {};
+  dk.rows.forEach(function (r) { r.items.forEach(function (it) { kinds[it.kind] = 1; }); });
+  ok('工资归到 wageOut', !!kinds.wageOut);
+  ok('税费归到 taxOut', !!kinds.taxOut);
+  ok('采购归到 purchaseOut', !!kinds.purchaseOut);
+  /* 现金口径之外：应收应付不混进这本账 */
+  ok('应付未付进单独字段', typeof dk.payOpen === 'number');
+  ok('一日一行总笔数 = 各日笔数之和', dk.rows.reduce(function (a, r) { return a + r.count; }, 0) === 4);
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
