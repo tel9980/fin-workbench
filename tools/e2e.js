@@ -3308,7 +3308,7 @@ function loadPlaywright() {
   ok('v59 有「下载模板包」与选文件', v59b.tpl === true && v59b.file === true);
   ok('v59 有账期选择', v59b.month === true);
 
-  await page.setInputFiles('#pkFile', '/workspace/fw/templates/日常记账模板.xlsx');
+  await page.setInputFiles('#pkFile', require('path').join(__dirname, '..', 'templates', '日常记账模板.xlsx'));
   await page.waitForTimeout(1200);
   const v59c = await page.evaluate(() => {
     const box = document.querySelector('#pkPreview');
@@ -3341,7 +3341,7 @@ function loadPlaywright() {
   await page.waitForTimeout(500);
   await page.evaluate(() => { const b = document.querySelector('#bcPack'); if (b) b.click(); });
   await page.waitForTimeout(500);
-  await page.setInputFiles('#pkFile', '/workspace/fw/templates/日常记账模板.xlsx');
+  await page.setInputFiles('#pkFile', require('path').join(__dirname, '..', 'templates', '日常记账模板.xlsx'));
   await page.waitForTimeout(1200);
   await page.evaluate(() => { const b = document.querySelector('#pkRun'); if (b) b.click(); });
   await page.waitForTimeout(1200);
@@ -3377,7 +3377,7 @@ function loadPlaywright() {
   ok('v60 收支流水弹窗打开', v60b.open === true);
   ok('v60 有下载模板与选文件', v60b.tpl === true && v60b.file === true);
 
-  await page.setInputFiles('#cfFile', '/workspace/fw/templates/收支流水模板.xlsx');
+  await page.setInputFiles('#cfFile', require('path').join(__dirname, '..', 'templates', '收支流水模板.xlsx'));
   await page.waitForTimeout(1200);
   const v60c = await page.evaluate(() => {
     const box = document.querySelector('#cfPreview');
@@ -3409,7 +3409,7 @@ function loadPlaywright() {
   await page.waitForTimeout(400);
   await page.evaluate(() => { const b = document.querySelector('#bcCash'); if (b) b.click(); });
   await page.waitForTimeout(400);
-  await page.setInputFiles('#cfFile', '/workspace/fw/templates/收支流水模板.xlsx');
+  await page.setInputFiles('#cfFile', require('path').join(__dirname, '..', 'templates', '收支流水模板.xlsx'));
   await page.waitForTimeout(1200);
   await page.evaluate(() => { const b = document.querySelector('#cfRun'); if (b) b.click(); });
   await page.waitForTimeout(1200);
@@ -3437,7 +3437,7 @@ function loadPlaywright() {
   ok('v61 期初导入弹窗打开', v61b.open === true);
   ok('v61 有下载模板与选文件', v61b.tpl === true && v61b.file === true);
 
-  await page.setInputFiles('#opFile', '/workspace/fw/templates/期初余额模板.xlsx');
+  await page.setInputFiles('#opFile', require('path').join(__dirname, '..', 'templates', '期初余额模板.xlsx'));
   await page.waitForTimeout(1200);
   const v61c = await page.evaluate(() => {
     const box = document.querySelector('#opPreview');
@@ -3467,7 +3467,7 @@ function loadPlaywright() {
   // 再导一遍：应全部跳过，数字不变
   await page.evaluate(() => { window.FBApp.openOpeningImport({}); });
   await page.waitForTimeout(400);
-  await page.setInputFiles('#opFile', '/workspace/fw/templates/期初余额模板.xlsx');
+  await page.setInputFiles('#opFile', require('path').join(__dirname, '..', 'templates', '期初余额模板.xlsx'));
   await page.waitForTimeout(1000);
   await page.evaluate(() => { const b = document.querySelector('#opRun'); if (b) b.click(); });
   await page.waitForTimeout(1200);
