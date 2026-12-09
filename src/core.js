@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 72;  // v72：其他收支与费用归属（营业收入口径 / 费用归属可见 / 对账单归属列）
+  var VERSION = 73;  // v73：性能与高效便捷（列表分块 / 自动补全 / 对账两侧 / 批量改 / 搜索标亮）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -2009,6 +2009,11 @@ window.FB = (function () {
       // v71→v72：费用归属（budgetItem）从隐藏改成可见，并补齐口径；费用明细维度扩容。
       // 只改字段定义，不动任何金额与历史单据的分类结果。
       d.version = 72;
+    }
+    if (from < 73) {
+      // v72→v73：这一版全是界面与性能改动（列表分块、自动补全、批量改、搜索标亮），
+      // 数据结构没动，只把版本号推上来，让老账套也知道自己已经在新版本上。
+      d.version = 73;
     }
     // v72 幂等补字段：费用「费用归属」提成可见 + 维度池扩容（理由同 v70 那段，版本号可能已提前打上）
     (function () {
@@ -10102,6 +10107,55 @@ window.FB = (function () {
     { id: 'close', name: '关闭本月账目', desc: '标记该月已定稿，随时可以重新开启', mod: null, act: 'closing' }
   ];
 
+  /* v73：本机存储用量 —— localStorage 上限约 5MB，以前只能等「保存失败」才发现满了 */
+  function storageInfo() {
+    var total = 0, n = 0, big = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || k.indexOf('FIN_WORKBENCH') < 0) continue;
+        var v = localStorage.getItem(k) || '';
+        var sz = (k.length + v.length) * 2;
+        total += sz; n++;
+        big.push({ k: k, bytes: sz });
+      }
+    } catch (e) { }
+    big.sort(function (a, b) { return b.bytes - a.bytes; });
+    var limit = 5 * 1024 * 1024;
+    return { bytes: total, limit: limit, pct: total / limit, count: n, top: big.slice(0, 5), mb: round2(total / 1048576) };
+  }
+
+  /* v73：月结「自动补全」—— 把几件确定性的收尾活一次做完。
+     以前月结向导只会告诉你「这步没过」，补提折旧、分配回款、把余额清零的单据改状态
+     都要自己去别的模块点一遍。这些都是纯机械动作，不该占用户的时间。 */
+  function autoComplete(month) {
+    month = month || DATA_END;
+    var out = { month: month, acts: [], total: 0, blocked: '' };
+    if (isClosed(month)) { out.blocked = 'closed'; return out; }
+    var dep = null;
+    try { dep = runDepreciation(month); } catch (e) { dep = null; }
+    if (dep && dep.done && dep.done.length) {
+      out.acts.push({ k: 'dep', label: '补提折旧', n: dep.done.length, amount: round2(sum(dep.done, function (x) { return x.amount; })) });
+    }
+    try { syncCollected(month); } catch (e) { }
+    var fixed = 0;
+    ['receivable', 'payable'].forEach(function (k) {
+      liveRows(k, month).forEach(function (r) {
+        var open = r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0);
+        if (open > 0.005) return;
+        if (r.status === '已完成' || r.status === '已核销' || r.status === '已作废') return;
+        if (updateRecord(k, r.id, { openAmt: 0, status: '已完成' })) fixed++;
+      });
+    });
+    if (fixed) out.acts.push({ k: 'status', label: '余额已清零的单据改成「已完成」', n: fixed });
+    try { rebuildRecvPaySeries(); } catch (e) { }
+    out.total = out.acts.reduce(function (a, x) { return a + x.n; }, 0);
+    if (out.total) {
+      logAudit('autofix', '', null, { note: '月结自动补全：' + out.acts.map(function (a) { return a.label + ' ' + a.n + ' 条'; }).join('；') });
+    }
+    return out;
+  }
+
   function wizardState(month) {
     month = month || DATA_END;
     var tick = (db.wizard && db.wizard[month]) || {};
@@ -11861,6 +11915,9 @@ window.FB = (function () {
       db.meta.seeded = false;
       db.meta.dataEnd = '';
       db.meta.demo = false;
+      // v73：「开始用」四步卡片按 settings.demo 判定要不要出现。meta.demo 清了但 settings.demo
+      // 还留着 true，卡片就永远不出现 —— 建账向导建出来的真账套一次都看不到引导。
+      db.settings.demo = false;
     }
 
     var op = Object.assign({}, db.opening || {}, opt.opening || {});
@@ -12847,6 +12904,8 @@ window.FB = (function () {
     incomeCollected: incomeCollected,
     collectedOf: collectedOf,
     syncCollected: syncCollected,
+    autoComplete: autoComplete,
+    storageInfo: storageInfo,
     allocateCollected: allocateCollected,
     opening: opening, setOpening: setOpening, openingValue: openingValue,
     importPartyOpening: importPartyOpening,

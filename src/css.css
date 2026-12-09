@@ -2536,3 +2536,47 @@ html.night .tr-strip { background: #16202b; border-color: #24405a; }
 html.night .tk-card { background: #1b1e24; border-color: #2b3038; }
 html.night .tk-v.warn { color: #f0b37e; }
 html.night .tk-v.ok { color: #8fd0ae; }
+
+/* ---------- v73：列表分页提示 / 用量条 / 更多字段 / 开始用 / 影响清单 ---------- */
+.pg-cap { color: #b45309; font-weight: 600; }
+html.night .pg-cap { color: #f0b37e; }
+
+.st-mini { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); cursor: pointer; }
+.st-mini .st-mini-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.st-mini .st-mini-bar i { display: block; height: 100%; background: #177048; }
+.st-mini.warn .st-mini-bar i { background: #c99a27; }
+.st-mini.bad .st-mini-bar i { background: #c0392b; }
+.st-mini:hover { color: var(--ink); }
+
+.fld-more { grid-column: 1 / -1; margin-top: 2px; }
+.fld-more-btn { font-size: 12.5px; color: var(--ink-3); background: none; border: 0; border-top: 1px dashed var(--line); width: 100%; text-align: left; padding: 7px 0 2px; cursor: pointer; }
+.fld-more-btn:hover { color: var(--ink); }
+.fld-more-body { display: none; }
+.fld-more.on .fld-more-body { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-top: 10px; }
+@media (max-width: 760px) { .fld-more.on .fld-more-body { grid-template-columns: 1fr; } }
+
+.start-card { border: 1px solid #cfe3f5; background: #f6fafd; border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+html.night .start-card { background: #16202b; border-color: #24405a; }
+.start-card h3 { margin: 0 0 4px; font-size: 15px; }
+.start-card p.sc-sub { margin: 0 0 10px; font-size: 12.5px; color: var(--ink-3); }
+.start-steps { display: flex; flex-direction: column; gap: 8px; }
+.start-step { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.start-step .ss-no { width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 1px solid #cfe3f5; display: flex; align-items: center; justify-content: center; font-size: 11.5px; color: var(--ink-3); flex: 0 0 auto; }
+.start-step.done .ss-no { background: #177048; border-color: #177048; color: #fff; }
+.start-step .ss-txt { flex: 1; }
+.start-step.done .ss-txt { color: var(--ink-4, #9ca3af); text-decoration: line-through; }
+html.night .start-step .ss-no { background: #1b1e24; border-color: #2b3038; }
+
+.imp-list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 8px 0 4px; }
+.imp-row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 12px; font-size: 13px; border-top: 1px solid var(--line); }
+.imp-row:first-child { border-top: 0; }
+.imp-row .imp-n { color: var(--ink-3); }
+.imp-row .imp-v { font-variant-numeric: tabular-nums; font-weight: 600; }
+.imp-row.zero .imp-v { color: var(--ink-4, #9ca3af); font-weight: 400; }
+.seg-stmt { margin-bottom: 10px; }
+.gs-recent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.gs-rlabel { font-size: 12px; color: var(--ink-4, #9ca3af); }
+.gs-rchip { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2, #4b5563); cursor: pointer; }
+.gs-rchip:hover { border-color: #177048; color: #177048; }
+.gs-row mark, .gs-title mark, .gs-party mark { background: #fde68a; color: inherit; padding: 0 1px; border-radius: 2px; }
+html.night .gs-row mark { background: #6b5a1f; color: #f5e7b8; }

@@ -419,6 +419,13 @@
       }
       return navGroupHtml(gg, 'tool');
     }).join('');
+    // v73：侧栏底部一条「本机已用 / 5MB」，快满时变黄变红，点一下去备份
+    var si = FB.storageInfo ? FB.storageInfo() : null;
+    if (si) {
+      var lv = si.pct >= 0.85 ? 'bad' : (si.pct >= 0.6 ? 'warn' : '');
+      html += '<div class="st-mini ' + lv + '" data-act="backup" role="button" tabindex="0" title="本机存储 ' + si.mb + ' MB / 5 MB，点一下去备份">' +
+        '<span>本机 ' + si.mb + 'MB</span><span class="st-mini-bar"><i style="width:' + Math.min(100, Math.round(si.pct * 100)) + '%"></i></span></div>';
+    }
     $('#nav').innerHTML = html;
     $$('#nav [data-mod]').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mod') === ST.mod);
@@ -647,6 +654,40 @@
   }
 
   /* ---------------- 概览 ---------------- */
+  /* v73：「开始用」四步卡片 —— 新账套打开是空的，以前只能靠新手教程自己找下一步。
+     只在「自己的账 + 记录还很少」时出现，做完或数据多了自动消失。 */
+  function startCardHTML(month) {
+    var s = FB.settings();
+    if (s.demo !== false) return '';
+    var recs = FB.records('income').length + FB.records('expense').length + FB.records('payable').length;
+    if (recs > 24) return '';
+    var op = FB.opening() || {};
+    var hasOpen = ['cash', 'bank', 'receivable', 'payable'].some(function (k) { return Math.abs(+op[k] || 0) > 0.005; });
+    var stR = FB.stmtLedger ? FB.stmtLedger('receivable') : [];
+    var stP = FB.stmtLedger ? FB.stmtLedger('payable') : [];
+    var hasStmt = stR.length > 0 || stP.length > 0;
+    var hasExp = FB.records('expense').length > 0;
+    var bs = FB.backupStatus ? FB.backupStatus() : { never: true };
+    var steps = [
+      { t: '填一次期初余额', d: '现金、银行、应收、应付 —— 不清楚可以先填 0，以后再补', done: hasOpen, act: 'openingImport' },
+      { t: '导入本月对账单', d: '应收、应付各导一次，账就自己长出来了', done: hasStmt, act: 'stmtIn' },
+      { t: '录一笔费用或收入', d: '试试「快速记一笔」，四项必填就能存', done: hasExp, act: 'quickAdd' },
+      { t: '导出一份备份', d: '数据只在这台电脑上，备份是你的保险', done: !bs.never && !bs.stale, act: 'backup' }
+    ];
+    var doneN = steps.filter(function (x) { return x.done; }).length;
+    if (doneN >= steps.length) return '';
+    return '<section class="start-card">' +
+      '<h3>开始用：还剩 ' + (steps.length - doneN) + ' 步</h3>' +
+      '<p class="sc-sub">这四步做完，这个月的账就有模样了。已经会的步骤可以跳过。</p>' +
+      '<div class="start-steps">' + steps.map(function (x, i) {
+        return '<div class="start-step' + (x.done ? ' done' : '') + '">' +
+          '<span class="ss-no">' + (x.done ? '✓' : (i + 1)) + '</span>' +
+          '<span class="ss-txt"><b>' + esc(x.t) + '</b> · ' + esc(x.d) + '</span>' +
+          (x.done ? '<span class="ss-done">已完成</span>' : '<button class="btn sm ghost" data-act="' + x.act + '">去做</button>') +
+          '</div>';
+      }).join('') + '</div></section>';
+  }
+
   function overviewHTML() {
     var month = ST.month;
     var kpis = FB.kpi('overview', month);
@@ -663,6 +704,7 @@
         '<button class="icon-btn" data-act="guideOff" title="不再提示" aria-label="不再提示">×</button>' +
         '</div></div>';
     }
+    h += startCardHTML(month);
     h += backupBannerHTML();
     h += threeThingsHTML(month);
     h += todayBarHTML(month);
@@ -1126,7 +1168,10 @@
     var k = ST.mod;
     var fs = FB.visibleFields(k);
     var rows = filteredRows();
-    var per = ST.size > 0 ? ST.size : (rows.length || 1);   // 0 = 全部
+    // v73：选「全部」时封顶 1000 条——万级数据一次性铺进 DOM 会把主线程拖死
+    var ALL_CAP = 1000;
+    var capped = ST.size === 0 && rows.length > ALL_CAP;
+    var per = ST.size > 0 ? ST.size : (capped ? ALL_CAP : (rows.length || 1));
     var pages = Math.max(1, Math.ceil(rows.length / per));
     if (ST.page > pages) ST.page = pages;
     var start = (ST.page - 1) * per;
@@ -1177,7 +1222,7 @@
       var head = view.length > CHUNK ? view.slice(0, CHUNK) : view;
       head.forEach(function (r) { h += rowHTML(r, fs); });
       if (view.length > head.length) {
-        ST._chunk = { rows: view.slice(head.length), fs: fs, i: 0 };
+        ST._chunk = { rows: view.slice(head.length), fs: fs, i: 0, base: head.length, total: view.length };
         h += '<tr class="chunk-sentinel"><td colspan="' + (fs.length + 2) + '">正在显示 ' + head.length + ' / ' + view.length + ' 条…</td></tr>';
       } else {
         ST._chunk = null;
@@ -1205,6 +1250,7 @@
       return '<option value="' + n + '"' + (n === ST.size ? ' selected' : '') + '>' + (n ? n + ' 条/页' : '全部') + '</option>';
     }).join('');
     h += '<div class="pager"><div class="pager-info">第 ' + (rows.length ? start + 1 : 0) + '–' + (start + view.length) + ' 条，共 ' + rows.length + ' 条' +
+      (capped ? ' · <b class="pg-cap">「全部」按每页 ' + ALL_CAP + ' 条分页</b>（数据太多一次铺完会卡），全量请用「导出明细」' : '') +
       ' · <label class="pg-size-wrap">每页<select class="pg-size" id="pageSize" aria-label="每页显示条数">' + sizeOpts + '</select></label></div>' +
       '<div class="pager-btns">' +
       '<button class="pg" data-act="page-prev"' + (ST.page <= 1 ? ' disabled' : '') + '>上一页</button>';
@@ -1252,6 +1298,7 @@
   function mkChart(id, cfg) {
     var el = mountCanvas(id);
     if (!el) return null;
+
     // P-2：同 id 同类型时复用实例，只换数据（省掉每次切页重建图表）
     var prev = ST.chartMap[id];
     if (prev && prev.canvas && prev.canvas.isConnected && prev.canvas === el &&
@@ -1571,20 +1618,22 @@
     if (ST.mod !== 'overview') bindTable();
   }
 
-  // v23：行勾选绑定（分段追加的新行也要能勾）
+  // v73：行勾选改成 tbody 上的事件委托——原来每批追加都全表重扫一遍，2 万条时是 O(n²)
   function bindRowChecks(scope) {
-    $$('.row-check', scope).forEach(function (cb) {
-      if (cb._rcBound) return;
-      cb._rcBound = 1;
-      cb.addEventListener('change', function () {
-        ST.sel[cb.getAttribute('data-id')] = cb.checked;
-        var tr = cb.closest('tr');
-        if (tr) tr.classList.toggle('selected', cb.checked);
-      });
+    var tb = scope && scope.tagName === 'TBODY' ? scope : (scope ? scope.querySelector('tbody') : null);
+    if (!tb || tb._rcDeleg) return;
+    tb._rcDeleg = 1;
+    tb.addEventListener('change', function (e) {
+      var cb = e.target && e.target.closest ? e.target.closest('.row-check') : null;
+      if (!cb) return;
+      ST.sel[cb.getAttribute('data-id')] = cb.checked;
+      var tr = cb.closest('tr');
+      if (tr) tr.classList.toggle('selected', cb.checked);
     });
   }
 
-  // v23：表格分段追加——一次显示上百条时先出首屏，剩下的每帧补 120 条
+  // v23：表格分段追加——一次显示上百条时先出首屏，剩下的每帧补一批
+  // v73：每批 120 → 300，并且不再每批重扫全表（勾选走 tbody 事件委托）
   function drainChunks() {
     var job = ST._chunk;
     if (!job) return;
@@ -1592,25 +1641,54 @@
     if (!tbody) { ST._chunk = null; return; }
     if (job.i >= job.rows.length) {
       ST._chunk = null;
-      var sen = tbody.querySelector('.chunk-sentinel');
-      if (sen && sen.parentNode) sen.parentNode.removeChild(sen);
+      var sen0 = tbody.querySelector('.chunk-sentinel');
+      if (sen0 && sen0.parentNode) sen0.parentNode.removeChild(sen0);
       return;
     }
-    var batch = job.rows.slice(job.i, job.i + 120);
+    var batch = job.rows.slice(job.i, job.i + 300);
     var html = '';
     batch.forEach(function (r) { html += rowHTML(r, job.fs); });
     var sentinel = tbody.querySelector('.chunk-sentinel');
     if (sentinel) sentinel.insertAdjacentHTML('beforebegin', html);
     else tbody.insertAdjacentHTML('beforeend', html);
     job.i += batch.length;
-    bindRowChecks(tbody);
     if (job.i >= job.rows.length) {
       var sen2 = tbody.querySelector('.chunk-sentinel');
       if (sen2 && sen2.parentNode) sen2.parentNode.removeChild(sen2);
       ST._chunk = null;
       return;
     }
+    var sen3 = tbody.querySelector('.chunk-sentinel');
+    if (sen3 && sen3.firstChild) sen3.firstChild.textContent = '正在显示 ' + (job.base + job.i) + ' / ' + job.total + ' 条…';
     requestAnimationFrame(drainChunks);
+  }
+
+  /* v73：直接按 Ctrl+P 打印时，表里可能还只铺了前几百行（分块渲染没走完），
+     打出来会少数据。这里在打印前把剩下的行一次性灌进去（上限 5000 行，再多本来也不该打）。 */
+  function drainChunksSync(limit) {
+    var job = ST._chunk;
+    if (!job) return 0;
+    var tbody = $('#tableCard tbody');
+    if (!tbody) { ST._chunk = null; return 0; }
+    var cap = limit || 5000;
+    var added = 0, html = '';
+    while (job.i < job.rows.length && added < cap) {
+      var r = job.rows[job.i];
+      html += rowHTML(r, job.fs);
+      job.i++; added++;
+    }
+    var sentinel = tbody.querySelector('.chunk-sentinel');
+    if (html) {
+      if (sentinel) sentinel.insertAdjacentHTML('beforebegin', html);
+      else tbody.insertAdjacentHTML('beforeend', html);
+    }
+    if (job.i >= job.rows.length) {
+      ST._chunk = null;
+      if (sentinel && sentinel.parentNode) sentinel.parentNode.removeChild(sentinel);
+    } else if (sentinel && sentinel.firstChild) {
+      sentinel.firstChild.textContent = '正在显示 ' + (job.base + job.i) + ' / ' + job.total + ' 条…';
+    }
+    return added;
   }
 
   function bindTable() {
@@ -1770,6 +1848,7 @@
       case 'print': printCurrentPage(); break;
       case 'toggleSettle': toggleSettle(); break;
       case 'backup': openBackup(); break;
+      case 'openingImport': openOpeningImport({}); break;
       case 'reports': openReports(); break;
       case 'closing': openClosing(); break;
       case 'audit': openAudit(); break;
@@ -3924,6 +4003,7 @@
       body: '<div id="wzBody"></div>',
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn ghost" id="wzReset">重置打勾</button>' +
+        '<button class="btn ghost" id="wzAuto" title="补提折旧、分配回款、把余额清零的单据改成已完成">自动补全</button>' +
         '<button class="btn ghost" id="wzCheck">关账前体检</button>' +
         '<button class="btn primary" id="wzDone">全部完成，去关账</button>'
     });
@@ -3981,6 +4061,14 @@
       });
     }
 
+    mask.querySelector('#wzAuto').addEventListener('click', function () {
+      var r = FB.autoComplete(m);
+      if (r.blocked === 'closed') { toast('本月已关账，先解锁再自动补全', 'warn'); return; }
+      if (!r.total) { toast('没有能自动处理的项，剩下的要人工看一下', 'info'); return; }
+      toast('已自动处理 ' + r.total + ' 项：' + r.acts.map(function (a) { return a.label + ' ' + a.n + ' 条'; }).join('；'), 'ok');
+      draw();
+      if (typeof render === 'function') render();
+    });
     mask.querySelector('#wzCheck').addEventListener('click', function () { openCloseCheck(m); });
     mask.querySelector('#wzReset').addEventListener('click', function () {
       FB.wizardReset(m); draw(); toast('已重置本月打勾记录', 'warn');
@@ -4851,6 +4939,13 @@
     bindList();
   }
 
+  // v73：新增单据的默认日期——当前月份就填今天，看的是别的月份才填 1 号
+  function defDate() {
+    var t = new Date();
+    var ym = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0');
+    if (ym === ST.month) return ym + '-' + String(t.getDate()).padStart(2, '0');
+    return ST.month + '-01';
+  }
   function openRecord(id, prefill) {
     var k = ST.mod, M = MOD[k];
     var rec = id ? FB.records(k).filter(function (r) { return r.id === id; })[0] : null;
@@ -4880,6 +4975,11 @@
         }).join('') + '</div>' : '') +
       '</div>';
     var body = tplBar + '<div class="form-grid">';
+    /* v73：不常填的字段（show:0，比如合同号、现金流项目）收进「更多字段」，
+       常用表单从十几项降到七八项；展开状态记在 ST 上，同一会话里保持。 */
+    var extraBody = '', extraN = 0;
+    ST._fldMore = ST._fldMore || {};
+    var showMore = !!ST._fldMore[k];
     fs.forEach(function (f) {
       if (f.k === 'id') return;
       // Q-1：收入单的「回款金额」是收款单的分摊结果，不允许手填
@@ -4890,11 +4990,18 @@
       if (f.k === 'linkedPnl') return;
       var v = (prefill && prefill[f.k] != null && prefill[f.k] !== '')
         ? prefill[f.k]
-        : (rec ? (rec[f.k] == null ? '' : rec[f.k]) : (f.type === 'date' ? ST.month + '-01' : ''));
+        : (rec ? (rec[f.k] == null ? '' : rec[f.k]) : (f.type === 'date' ? defDate() : ''));
       if (!rec && f.k === 'status') v = '已完成';
-      body += '<div class="field' + (f.type === 'text' && f.k === 'title' ? ' span2' : '') + '">' +
+      var cell = '<div class="field' + (f.type === 'text' && f.k === 'title' ? ' span2' : '') + '">' +
         '<label for="fld_' + esc(f.k) + '">' + esc(f.label) + (f.req ? '<em>*</em>' : '') + '</label>' + fieldInput(f, v, k) + '</div>';
+      if (f.show === 0 && !f.req && f.k !== 'title' && f.k !== 'date' && f.k !== 'amount') { extraBody += cell; extraN++; }
+      else body += cell;
     });
+    if (extraN) {
+      body += '<div class="fld-more' + (showMore ? ' on' : '') + '"><button type="button" class="fld-more-btn" id="fldMoreBtn">' +
+        (showMore ? '收起不常用字段' : '更多字段（' + extraN + ' 项：合同号 / 现金流项目等）') + '</button>' +
+        '<div class="fld-more-body">' + extraBody + '</div></div>';
+    }
     body += '</div>';
     var pl = FB.partyOptions(k, 60);
     if (pl.length) body += '<datalist id="dl_party">' + pl.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
@@ -4940,9 +5047,20 @@
       size: 'wide',
       body: body,
       footer: '<button class="btn ghost" data-close>取消</button>' +
-        (id ? '' : '<button class="btn ghost" id="saveNext" title="保存后表单不关，接着录下一条（Alt+Enter）">保存并继续</button>') +
+        '<button class="btn ghost" id="saveNext" title="保存后接着录下一条（Alt+Enter）">' + (id ? '保存并下一条' : '保存并继续') + '</button>' +
         '<button class="btn primary" id="saveRec">' + (id ? '保存修改' : '保存') + '</button>'
     });
+
+    (function bindMore() {
+      var mb = mask.querySelector('#fldMoreBtn');
+      if (!mb) return;
+      mb.addEventListener('click', function () {
+        var box = mb.parentNode;
+        var on = box.classList.toggle('on');
+        ST._fldMore[k] = on;
+        mb.textContent = on ? '收起不常用字段' : ('更多字段（' + box.querySelectorAll('.field').length + ' 项：合同号 / 现金流项目等）');
+      });
+    })();
 
     if (id) bindAttach(mask, k, id);
     // v66：日期框旁边的「今天」按钮
@@ -5139,6 +5257,18 @@
       if (k === 'collect' && saved && saved.applied && saved.applied.length) {
         toast('已自动冲销应收 ' + saved.applied.length + ' 笔，共 ' + moneyFmt(saved.settled || 0), 'ok');
       }
+      // v73：编辑时点「保存并下一条」——改完这条，直接开一张新单，沿用日期/对象/维度
+      if (keepOpen && id) {
+        var pfNext = {};
+        ['date', 'party', 'customer', 'supplier', 'dim', 'budgetItem', 'account', 'cashFlow', 'category', 'type'].forEach(function (kk) {
+          if (saved && saved[kk] != null && saved[kk] !== '') pfNext[kk] = saved[kk];
+        });
+        closeModal(mask);
+        render();
+        openRecord(null, pfNext);
+        toast('已保存，接着录下一条', 'ok');
+        return;
+      }
       // E1（v23）：保存并继续——表单留着，接着录下一条
       if (keepOpen && !id) {
         added++;
@@ -5325,6 +5455,9 @@
     var ids = Object.keys(ST.sel).filter(function (i) { return ST.sel[i]; });
     if (!ids.length) { toast('请先勾选要操作的行', 'err'); return; }
     var k = ST.mod;
+    var fldSet = {};
+    (FB.fields(k) || []).forEach(function (f) { fldSet[f.k] = 1; });
+    function hasFld(x) { return !!fldSet[x]; }
     var body = '<p class="modal-text">已选中 <b>' + ids.length + '</b> 条记录，选择要执行的操作：</p>' +
       '<div class="batch-list">' +
       '<label class="batch-row"><input type="radio" name="batchAct" value="status" checked><span>批量修改状态</span>' +
@@ -5339,6 +5472,13 @@
         '<input class="inp sm" id="batchDue" type="date" value="' + esc(ST.month) + '-28"></label>' : '') +
       (k === 'receivable' || k === 'payable' ? '<label class="batch-row"><input type="radio" name="batchAct" value="settle"><span>按比例冲销（' + (k === 'payable' ? '付款' : '收款') + '冲减未' + (k === 'payable' ? '付' : '收') + '余额）</span>' +
         '<input class="inp sm num" id="batchPct" type="text" inputmode="decimal" placeholder="如 30%" style="max-width:96px"></label>' : '') +
+      /* v73：批量改日期 / 改费用归属 —— 补单时日期错了、费用归错科目，以前只能一条条点开改 */
+      (hasFld('date') ? '<label class="batch-row"><input type="radio" name="batchAct" value="date"><span>批量修改业务日期</span>' +
+        '<input class="inp sm" id="batchDate" type="date" value="' + esc(ST.month) + '-01"></label>' : '') +
+      (hasFld('budgetItem') ? '<label class="batch-row"><input type="radio" name="batchAct" value="budgetItem"><span>批量修改费用归属</span>' +
+        '<select class="inp sm" id="batchItem">' + FB.dims(k).concat(['销售费用', '管理费用', '研发费用']).filter(function (x, i, a) { return a.indexOf(x) === i; }).map(function (d) {
+          return '<option value="' + esc(d) + '">' + esc(d) + '</option>';
+        }).join('') + '</select></label>' : '') +
       '<label class="batch-row"><input type="radio" name="batchAct" value="del"><span class="danger-text">批量删除所选记录（不可撤销）</span></label>' +
       '</div>';
     var mask = modal({
@@ -5373,6 +5513,20 @@
           if (r) okN++;
         });
         toast('已把 ' + okN + ' 条记录的' + (k === 'payable' ? '到期日' : '约定回款日') + '改为 ' + dv);
+      } else if (act === 'date') {
+        var dd = mask.querySelector('#batchDate').value;
+        if (!dd) { toast('请先选一个日期', 'err'); return; }
+        var dn = 0;
+        ids.forEach(function (i) { if (FB.updateRecord(k, i, { date: dd })) dn++; });
+        toast('已把 ' + dn + ' 条记录的业务日期改为 ' + dd);
+        closeModal(mask); render(); return;
+      } else if (act === 'budgetItem') {
+        var bi = mask.querySelector('#batchItem').value;
+        if (!bi) { toast('请先选一个归属', 'err'); return; }
+        var bn = 0;
+        ids.forEach(function (i) { if (FB.updateRecord(k, i, { budgetItem: bi })) bn++; });
+        toast('已把 ' + bn + ' 条记录的费用归属改为「' + bi + '」');
+        closeModal(mask); render(); return;
       } else if (act === 'settle') {
         var pv = numInput(mask.querySelector('#batchPct').value);
         var pctNum = /%/.test(mask.querySelector('#batchPct').value) ? pv : pv;
@@ -7280,6 +7434,27 @@
   }
 
   /* ---------------- 全局搜索（v7） ---------------- */
+  /* v73：搜索结果里把关键词标出来；空态给「最近搜过」，不用每次从头想词 */
+  var RECENT_KEY = 'FIN_WB_RECENT_Q';
+  function recentQ() {
+    try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]').slice(0, 8); } catch (e) { return []; }
+  }
+  function pushRecentQ(q) {
+    var t = String(q || '').trim();
+    if (!t) return;
+    var a = recentQ().filter(function (x) { return x !== t; });
+    a.unshift(t);
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(a.slice(0, 8))); } catch (e) { }
+  }
+  function hlText(txt, q) {
+    var out = esc(txt == null ? '' : String(txt));
+    var terms = String(q || '').replace(/[@>]/g, ' ').split(/\s+/).filter(function (x) { return x && x.length > 0; });
+    terms.forEach(function (t) {
+      var re = new RegExp('(' + esc(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+      out = out.replace(re, '<mark>$1</mark>');
+    });
+    return out;
+  }
   function openSearch(q0) {
     var q = q0 || '';
     function renderRes() {
@@ -7287,9 +7462,21 @@
       var box = $('#gsRes');
       if (!box) return;
       if (!q.trim()) {
+        var rq = recentQ();
         box.innerHTML = '<div class="gs-tip">输入关键词搜全库：事项、客户、部门、金额都能搜。' +
           '<div class="gs-eg"><code>@收入 华东</code> 只看收入模块<span class="gs-sep">·</span>' +
-          '<code>&gt;10万</code> 金额大于十万<span class="gs-sep">·</span><code>未收</code> 多个词同时包含</div></div>';
+          '<code>&gt;10万</code> 金额大于十万<span class="gs-sep">·</span><code>未收</code> 多个词同时包含</div>' +
+          (rq.length ? '<div class="gs-recent"><span class="gs-rlabel">最近搜过</span>' + rq.map(function (t) {
+            return '<button class="gs-rchip" data-rq="' + esc(t) + '">' + esc(t) + '</button>';
+          }).join('') + '</div>' : '') + '</div>';
+        $$('[data-rq]', box).forEach(function (b) {
+          b.addEventListener('click', function () {
+            var v = b.getAttribute('data-rq');
+            q = v;
+            var qi0 = $('#gsQ'); if (qi0) qi0.value = v;
+            renderRes();
+          });
+        });
         return;
       }
       var hiddenTip = r.hiddenMods
@@ -7307,8 +7494,8 @@
             groups[k].map(function (x) {
               return '<button class="gs-row" data-gs="' + esc(x.k) + '|' + esc(x.rec.id) + '">' +
                 '<span class="gs-date">' + esc(String(x.rec.date || '').slice(0, 10)) + '</span>' +
-                '<span class="gs-title">' + esc(x.rec.title || '（无事项）') + '</span>' +
-                '<span class="gs-party">' + esc(x.rec.party || x.rec.supplier || '') + '</span>' +
+                '<span class="gs-title">' + hlText(x.rec.title || '（无事项）', q) + '</span>' +
+                '<span class="gs-party">' + hlText(x.rec.party || x.rec.supplier || '', q) + '</span>' +
                 '<span class="gs-amt">' + moneyFmt(x.rec.amount) + '</span></button>';
             }).join('') + '</div>';
         }).join('');
@@ -7347,11 +7534,15 @@
     });
     var qi = $('#gsQ');
     var timer = null;
+    var rtimer = null;
     qi.addEventListener('input', function (e) {
       q = e.target.value;
       clearTimeout(timer);
       timer = setTimeout(renderRes, 160);
+      clearTimeout(rtimer);
+      rtimer = setTimeout(function () { if (q.trim().length >= 2) pushRecentQ(q); }, 900);
     });
+    qi.addEventListener('keydown', function (e) { if (e.key === 'Enter') pushRecentQ(q); });
     qi.focus();
     renderRes();
   }
@@ -8931,7 +9122,7 @@
     var head = fs.map(function (f) { return f.label; });
     var keyRow = fs.map(function (f) { return '#' + f.k; });
     var sample = fs.map(function (f) {
-      if (f.type === 'date') return ST.month + '-01';
+      if (f.type === 'date') return defDate();
       if (f.type === 'money') return 10000;
       if (f.type === 'number') return 1;
       if (f.type === 'percent') return 10;
@@ -9637,6 +9828,34 @@
       ['鼎盛机械', '38000', '', '', '', '45', '', '', '', '', '', '不填日期 = 整月汇总一笔（老用法）']
     ];
   }
+  /* v73：导入影响清单（对账单 / 批量流水共用） */
+  function showImportImpact(r, isPay) {
+    var c = r.created || {};
+    var rows = [
+      { n: (isPay ? '应付单' : '应收单'), v: (c.docs || 0) + ' 张', d: '新增 ' + moneyFmt(c.added || 0) },
+      { n: (isPay ? '付款冲销' : '收款冲销'), v: (c.cleared || 0) ? moneyFmt(c.cleared) : '—', d: (c.cleared ? '按「本期已' + (isPay ? '付' : '收') + '」落账' : '本期没填已' + (isPay ? '付' : '收')) },
+      { n: '期初调整', v: (c.openAdj || 0) ? moneyFmt(c.openAdj) : '—', d: (c.openAdj ? '与账面期初的差额' : '期初对得上') },
+      { n: (isPay ? '费用单' : '收入单'), v: (c.report || 0) + ' 笔', d: (c.report ? '权责制下按净额确认' : '本口径不另记') },
+      { n: '增值税', v: (c.tax || 0) ? moneyFmt(c.tax) : '—', d: (c.tax ? '按行上的税率拆出，进税务台账' : '行上没填税率') },
+      { n: '资金流水', v: (c.fund || 0) + ' 条', d: (c.fund ? '已同步到「资金账户」' : '没勾「同时生成资金流水」') }
+    ];
+    var skip = (c.skipClosed || 0) + (r.dup || 0) + (r.conflicts ? r.conflicts.length : 0);
+    modal({
+      eyebrow: '导入结果',
+      title: '这次导进去了什么',
+      sub: U.mLabel(r.month) + ' · ' + (isPay ? '应付（供应商）' : '应收（客户）') + (skip ? ' · ' + skip + ' 行没导' : ''),
+      size: 'narrow',
+      body: '<div class="imp-list">' + rows.map(function (x) {
+        return '<div class="imp-row' + (x.v === '—' || /^0 (张|条|笔)$/.test(x.v) ? ' zero' : '') + '">' +
+          '<span class="imp-n">' + esc(x.n) + ' <i>' + esc(x.d) + '</i></span>' +
+          '<span class="imp-v">' + esc(x.v) + '</span></div>';
+      }).join('') + '</div>' +
+        '<p class="adv-note">导入可以撤销：按 Ctrl/⌘+Z，或到「审计日志」看这一批的明细。' +
+        (c.skipClosed ? ' 有 ' + c.skipClosed + ' 行因本月已关账被拦。' : '') + '</p>',
+      footer: '<button class="btn ghost" data-close>知道了</button>'
+    });
+  }
+
   function openStmtImport(kind0, pre) {
     var kind = kind0 === 'payable' ? 'payable' : 'receivable';
     pre = pre || {};
@@ -9649,6 +9868,11 @@
       sub: '一行一笔：期初 / 本期新增 / 本期已' + (isPay ? '付' : '收') + ' / 期末。同一家一个月可以写多行，填上「业务日期」就逐笔出单、各算各的账期；不填日期仍是一张月末汇总单。期初留空自动取上月末账面。',
       size: 'xwide',
       body: '<div class="bc2">' +
+        /* v73：一张弹窗里两侧都能导 —— 以前应收、应付要切模块开两次，一个月至少两趟 */
+        '<div class="seg seg-stmt" role="group" aria-label="导入哪一侧">' +
+        '<button class="seg-btn' + (isPay ? '' : ' on') + '" data-kd="receivable">应收（客户）</button>' +
+        '<button class="seg-btn' + (isPay ? ' on' : '') + '" data-kd="payable">应付（供应商）</button>' +
+        '</div>' +
         '<div class="bc2-tools">' +
         '<input type="month" id="stMonth" class="inp sm" value="' + esc(pre.month || ST.month) + '" style="width:150px">' +
         '<button class="btn sm ghost" id="stTpl">下载模板</button>' +
@@ -9665,8 +9889,8 @@
         '城市服务\t\t45000\t\t\t30\t\t不开票\t\t\t\n' +
         '（期初/期末留空最省事；已收写 30000+15000 会拆成两笔；归属不填按默认）"></textarea>' +
         '<div class="bc2-opts">' +
-        '<label class="chk"><input type="checkbox" id="stFund"' + (cash ? ' checked' : '') + '> 同时生成资金流水（' + (isPay ? '流出' : '流入') + '）</label>' +
-        '<label class="chk"><input type="checkbox" id="stReport"' + (cash ? ' checked' : '') + '> ' +
+        '<label class="chk"><input type="checkbox" id="stFund"' + ((pre.fund != null ? pre.fund : cash) ? ' checked' : '') + '> 同时生成资金流水（' + (isPay ? '流出' : '流入') + '）</label>' +
+        '<label class="chk"><input type="checkbox" id="stReport"' + ((pre.report != null ? pre.report : cash) ? ' checked' : '') + '> ' +
         (cash ? '现金口径：' + (isPay ? '实付记支出' : '实收记收入') + '（口径 A）' : '权责发生：不另记收入支出（口径 B）') + '</label>' +
         '<label class="chk"><input type="checkbox" id="stAccept"> 接受期初差异（默认拦下来确认，勾了才自动按期初调整）</label>' +
         '</div>' +
@@ -9842,7 +10066,24 @@
       toast(msg, allBlocked ? 'warn' : (r.created.skipClosed ? 'warn' : 'ok'));
       mask.remove();
       if (typeof render === 'function') render();
+      // v73：导入完给一张「这次动了哪些数」的清单 —— 以前只弹一句 toast，用户不知道
+      // 到底生成了几张单、有没有顺带记收入/支出/税，事后要一个个模块去翻。
+      if (!allBlocked) showImportImpact(r, isPay);
     });
+    /* v73：切换应收/应付时把已粘贴的内容原样带过去，不清空 */
+    $$('.seg-stmt .seg-btn', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var kd = b.getAttribute('data-kd');
+        if (kd === kind) return;
+        var txt = mask.querySelector('#stText').value;
+        var mo = mask.querySelector('#stMonth').value;
+        var fu = mask.querySelector('#stFund').checked;
+        var rp = mask.querySelector('#stReport').checked;
+        closeModal(mask);
+        openStmtImport(kd, { month: mo, text: txt, fund: fu, report: rp });
+      });
+    });
+    if (pre.text) mask.querySelector('#stText').value = pre.text;
     // 从台账「取回重导」进来：把上次的原始行原样铺回输入框
     if (pre.rows && pre.rows.length) {
       mask.querySelector('#stText').value = [STMT_HEAD.join('\t')].concat(pre.rows.map(function (r) {
@@ -11798,6 +12039,7 @@
       case 'copyMonth': openCopyMonth(); break;
       case 'undoHistory': openUndoHistory(); break;
       case 'editBrand': openBrand(); break;
+      case 'openingImport': openOpeningImport({}); break;
       case 'backup': openBackup(); break;
       case 'reports': openReports(); break;
       case 'closing': openClosing(); break;
@@ -11887,6 +12129,11 @@
         if (bar) bar.remove();
       })(); break;
     }
+  });
+
+  // v73：Ctrl+P 直接打印时把没渲染完的行补齐，免得纸上少数据
+  window.addEventListener('beforeprint', function () {
+    try { if (ST._chunk) drainChunksSync(5000); } catch (e) { }
   });
 
   /* ---------------- 启动 ---------------- */
@@ -12059,5 +12306,5 @@
   openPackImport: openPackImport, packTemplateSheets: packTemplateSheets, packNotes: PACK_NOTES, XL: XL,
   openCashImport: openCashImport, cashTemplateSheets: cashTemplateSheets, cashNotes: CASH_NOTES,
   openOpeningImport: openOpeningImport, openingTemplateSheets: openingTemplateSheets, openingNotes: OPENING_NOTES,
-  openTemplateCenter: openTemplateCenter };
+  openTemplateCenter: openTemplateCenter, openSearch: openSearch, openBillCompare: openBillCompare, openPayCompare: openPayCompare };
 })();

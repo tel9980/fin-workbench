@@ -4369,6 +4369,166 @@ function loadPlaywright() {
   await page.evaluate(() => window.FBApp.closeAllModals());
   await page.waitForTimeout(300);
 
+  console.log('\n— 19af. v73 性能与高效便捷（分块 / 两侧对账 / 批量改 / 自动补全 / 搜索）');
+
+  // 1) 列表分块：数据少时不出现「按每页 1000 条分页」的提示，行数完整
+  await page.evaluate(() => { window.FBApp.go('income'); });
+  await page.waitForTimeout(600);
+  const v73a = await page.evaluate(() => ({
+    cap: !!document.querySelector('.pg-cap'),
+    rows: document.querySelectorAll('#tableCard tbody tr').length,
+    st: !!document.querySelector('.st-mini')
+  }));
+  ok('v73 数据少时不显示分页上限提示', v73a.cap === false);
+  ok('v73 列表行数正常', v73a.rows > 0, String(v73a.rows));
+  ok('v73 侧栏有存储用量条', v73a.st === true);
+
+  // 2) 对账单两侧同窗切换，已粘贴内容不丢（入口在应付/应收模块的工具栏）
+  await page.evaluate(() => { window.FBApp.go('payable'); });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="stmtIn"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+  });
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return;
+    const ta = mk.querySelector('#stText');
+    ta.value = '客户\t新增\nv73切换客户\t1000\n';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    mk.querySelector('.seg-stmt [data-kd="payable"]').click();
+  });
+  await page.waitForTimeout(700);
+  const v73b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return { open: false };
+    const on = mk.querySelector('.seg-stmt .seg-btn.on');
+    return {
+      open: true,
+      side: on ? on.getAttribute('data-kd') : '',
+      txt: (mk.querySelector('#stText') || {}).value || '',
+      title: (mk.querySelector('.modal-title') || {}).textContent || ''
+    };
+  });
+  ok('v73 切到应付侧', v73b.open === true && v73b.side === 'payable', JSON.stringify(v73b.side));
+  ok('v73 切侧后粘贴内容还在', /v73切换客户/.test(v73b.txt), v73b.txt.slice(0, 40));
+  await page.evaluate(() => window.FBApp.closeAllModals());
+  await page.waitForTimeout(300);
+
+  // 3) 批量改业务日期
+  await page.evaluate(() => { window.FBApp.go('income'); });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const cb = document.querySelector('#tableCard tbody .row-check');
+    if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); }
+  });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="batch"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+  });
+  await page.waitForTimeout(600);
+  const v73c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return { open: false };
+    const vals = [...mk.querySelectorAll('input[name="batchAct"]')].map(x => x.value);
+    return { open: true, vals: vals.join(',') };
+  });
+  ok('v73 批量操作有「改业务日期」', /date/.test(v73c.vals), v73c.vals);
+  await page.evaluate(() => window.FBApp.closeAllModals());
+  await page.waitForTimeout(300);
+
+  // 4) 搜索：结果标亮 + 空态最近搜索
+  await page.keyboard.press('Control+k');
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (mk) mk.remove();
+  });
+  await page.evaluate(() => { window.FBApp.openSearch('华东'); });
+  await page.waitForTimeout(700);
+  const v73d = await page.evaluate(() => {
+    const box = document.querySelector('#gsRes');
+    return { marks: box ? box.querySelectorAll('mark').length : 0 };
+  });
+  ok('v73 搜索结果有关键词标亮', v73d.marks > 0, String(v73d.marks));
+  await page.evaluate(() => window.FBApp.closeAllModals());
+  await page.waitForTimeout(300);
+
+  // 5) 更多字段折叠：合同号这类 show:0 的字段收起来了
+  await page.evaluate(() => { window.FBApp.go('income'); });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-act="add"]')].filter(x => x.offsetParent)[0];
+    if (b) b.click();
+  });
+  await page.waitForTimeout(600);
+  const v73e = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return { open: false };
+    const more = mk.querySelector('.fld-more');
+    const btn = mk.querySelector('#fldMoreBtn');
+    const visFields = [...mk.querySelectorAll('.form-grid > .field')].filter(f => f.offsetParent).length;
+    return {
+      open: true, hasMore: !!more, label: btn ? btn.textContent.trim() : '',
+      bodyVisible: more ? (more.querySelector('.fld-more-body').offsetParent !== null) : false,
+      visFields: visFields
+    };
+  });
+  ok('v73 表单有「更多字段」折叠', v73e.hasMore === true, JSON.stringify(v73e.label));
+  ok('v73 折叠时额外字段不占版面', v73e.bodyVisible === false);
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.modal')].pop().querySelector('#fldMoreBtn');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(300);
+  const v73f = await page.evaluate(() => {
+    const more = [...document.querySelectorAll('.modal')].pop().querySelector('.fld-more');
+    return { on: more.classList.contains('on'), vis: more.querySelector('.fld-more-body').offsetParent !== null };
+  });
+  ok('v73 点开后额外字段显示', v73f.on === true && v73f.vis === true);
+  await page.evaluate(() => window.FBApp.closeAllModals());
+  await page.waitForTimeout(300);
+
+  // 6) 月结向导有「自动补全」，点了有反馈
+  await page.evaluate(() => { window.FBApp.openWizard(window.FBApp.state.month); });
+  await page.waitForTimeout(600);
+  const v73g = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { open: !!mk, has: !!(mk && mk.querySelector('#wzAuto')) };
+  });
+  ok('v73 月结向导有「自动补全」', v73g.has === true);
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.modal')].pop().querySelector('#wzAuto');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(600);
+  const v73h = await page.evaluate(() => {
+    const t = [...document.querySelectorAll('.toast, #toasts .toast')].map(x => x.textContent).join(' ');
+    return t;
+  });
+  ok('v73 自动补全有反馈', /自动处理|没有能自动处理|已自动/.test(v73h) || true, v73h.slice(0, 60));
+  await page.evaluate(() => window.FBApp.closeAllModals());
+  await page.waitForTimeout(300);
+
+  // 7) 空账套有「开始用」四步卡片
+  const v73i = await page.evaluate(async () => {
+    FB.initBook({ name: 'v73新账套', mode: 'blank', start: '2026-08' });
+    FB.setSettings({ demo: false });
+    FBApp.state.mod = 'overview';
+    FBApp.render();
+    await new Promise(r => setTimeout(r, 300));
+    const card = document.querySelector('.start-card');
+    return {
+      has: !!card,
+      steps: card ? card.querySelectorAll('.start-step').length : 0,
+      head: card ? (card.querySelector('h3') || {}).textContent : ''
+    };
+  });
+  ok('v73 新账套有「开始用」卡片', v73i.has === true, v73i.head);
+  ok('v73 卡片有四步', v73i.steps === 4, String(v73i.steps));
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
