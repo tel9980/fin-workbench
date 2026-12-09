@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 80', /VERSION\s*=\s*80\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 81', /VERSION\s*=\s*81\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -690,6 +690,16 @@ ok('工具栏有智能认款按钮', (html.match(/data-act="smartMatch"/g) || []
 ok('高分自动勾选', /id="smHigh" checked/.test(html));
 ok('认款余款汇总', /leftoverTotal/.test(html));
 
+console.log('\n— v81 · 税率自定义 + 账户三档');
+ok('税率档位可自定义（核心）', /function rateOptions\(/.test(html) && /function setRateOptions\(/.test(html));
+ok('税率档位已导出', /rateOptions:\s*rateOptions/.test(html));
+ok('有 3.5% 这类非标准档的输入口', /id="bs_rates"/.test(html));
+ok('默认税率可留空（不拆）', /placeholder="留空 = 不拆"/.test(html));
+ok('税率下拉读自定义档位', /FB\.rateOptions\(\)\.length \? FB\.rateOptions\(\)/.test(html));
+ok('账户三档都有', /opt\('bill', '有票（票据齐全）'/.test(html) && /opt\('mixed', '大部分有票/.test(html) && /opt\('cash', '现金（零钱箱）'/.test(html));
+ok('账户三档在核心接受', /kind === 'mixed' \? 'mixed' : 'bill'/.test(html));
+ok('两线汇总含大部分有票', /mixed: \{ inAmt: 0/.test(html));
+ok('逐笔按账户判开票', /accountKindOf\(rec\.account \|\| ''\)/.test(html));
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

@@ -58,7 +58,8 @@ function dump(title) {
 FB.init();
 FB.newBook('模拟账套 · 杂乱收付');
 FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
-FB.setAccount('G银行', 'bill', { silent: true });
+FB.setAccount('G银行', 'mixed', { silent: true });   // 大部分有票：工资/税费/手续费没票
+FB.setAccount('基本户', 'bill', { silent: true });    // 票据齐全的那本
 FB.setAccount('N银行', 'cash', { silent: true });
 FB.setAccount('微信', 'cash', { silent: true });
 FB.save(true);
@@ -162,10 +163,13 @@ console.log('─'.repeat(78));
 /* ⑦ 账户两条线 */
 const ab = FB.accountBalanceByKind(M);
 console.log('\n' + '─'.repeat(78));
-console.log('【有票 / 现金 两条线】');
+console.log('【账户三档：有票 / 大部分有票 / 现金】');
 console.log('─'.repeat(78));
-console.log('  有票账户（进）：' + m2(ab.bill.inAmt) + '  出：' + m2(ab.bill.outAmt) + '  净：' + m2(ab.bill.net));
-console.log('  现金零钱箱（进）：' + m2(ab.cash.inAmt) + '  出：' + m2(ab.cash.outAmt) + '  净：' + m2(ab.cash.net));
+console.log('  有票（票据齐全）  进：' + w(m2(ab.bill.inAmt), 12) + '出：' + w(m2(ab.bill.outAmt), 12) + '净：' + m2(ab.bill.net));
+console.log('  大部分有票（银行）进：' + w(m2(ab.mixed.inAmt), 12) + '出：' + w(m2(ab.mixed.outAmt), 12) + '净：' + m2(ab.mixed.net));
+console.log('  现金零钱箱        进：' + w(m2(ab.cash.inAmt), 12) + '出：' + w(m2(ab.cash.outAmt), 12) + '净：' + m2(ab.cash.net));
+console.log('  账户档案：' + FB.accountList().map(a => a.name + '=' + (a.kind === 'cash' ? '现金' : (a.kind === 'mixed' ? '大部分有票' : '有票'))).join(' · '));
+console.log('  常用税率档位：' + FB.rateOptions().join(' '));
 
 /* ⑧ 勾稽 */
 const rc = FB.reconcile(M);

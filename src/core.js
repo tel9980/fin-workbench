@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 80;  // v80：付款自动冲应付（一笔钱不再记两遍）+ 互抵计入勾稽 + 撤销抹干净痕迹
+  var VERSION = 81;  // v81：税率档位可自定义（不再写死 13%）+ 账户三档（有票/大部分有票/现金）+ 逐笔按账户判开票
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -3929,8 +3929,36 @@ window.FB = (function () {
   }
   function defaultTaxRate() {
     var r = db.settings && +db.settings.defaultTaxRate;
-    if (!isFinite(r) || r < 0 || r > 100) r = 13;
+    /* v80：默认税率不再是写死的 13%。没设就是 0 = 不拆税 ——
+       税率不是固定的，小规模 1%、劳务 6%、不动产 9%、免税的都有，
+       硬套一个 13% 会把收入直接改错。 */
+    if (!isFinite(r) || r <= 0 || r > 100) return 0;
     return r / 100;
+  }
+  /* v80：常用税率档位自定义。默认给常见的几档，用户可以自己加 3.5%、1.5% 这种。 */
+  var RATE_DEFAULTS = ['13%', '9%', '6%', '5%', '3%', '1%', '0%', '免税', '不征'];
+  function rateOptions() {
+    var arr = db.settings && db.settings.rateOptions;
+    if (!Array.isArray(arr) || !arr.length) return RATE_DEFAULTS.slice();
+    return arr.map(function (x) { return String(x == null ? '' : x).trim(); }).filter(Boolean);
+  }
+  function setRateOptions(list) {
+    db.settings = db.settings || {};
+    var arr = (Array.isArray(list) ? list : String(list || '').split(/[,，;；\s]+/))
+      .map(function (x) { return String(x == null ? '' : x).trim(); }).filter(Boolean);
+    // 去重：13%、13.0% 视为同一档
+    var seen = {}, out = [];
+    arr.forEach(function (x) {
+      var pr = parseRate(x);
+      var key = pr.kind + ':' + pr.rate;
+      if (seen[key]) return;
+      seen[key] = 1;
+      out.push(x);
+    });
+    if (out.length) db.settings.rateOptions = out;
+    logAudit('rate', '税率档位', '设置', out.join(' '));
+    save(true);
+    return rateOptions();
   }
   /* 只有明确知道税率时才拆税（行上有税率 / 客户档案填了税率）。
      不猜：全局默认 13% 只用于「发票税额自动算」，不用于对账单拆分 ——
@@ -4112,7 +4140,11 @@ window.FB = (function () {
       arr = ['基本户', '一般户', '税费户', '工资户'].map(function (n) { return { name: n, kind: 'bill' }; });
     }
     return arr.map(function (a) {
-      return { name: String(a.name || '').trim(), kind: a.kind === 'cash' ? 'cash' : 'bill' };
+      /* v80：三档 —— bill 有票 / mixed 大部分有票（个别笔无票）/ cash 现金零钱箱。
+         银行账户大多是「大部分有票」：工资、税费、手续费这类没票，
+         所以不能一刀切算成有票，也不能整个当现金。 */
+      var k = a.kind === 'cash' ? 'cash' : (a.kind === 'mixed' ? 'mixed' : 'bill');
+      return { name: String(a.name || '').trim(), kind: k };
     }).filter(function (a) { return a.name; });
   }
   function accountNames(kind) {
@@ -4130,12 +4162,12 @@ window.FB = (function () {
     if (!n) return false;
     db.settings = db.settings || {};
     var arr = accountList().slice();
-    var k = kind === 'cash' ? 'cash' : 'bill';
+    var k = kind === 'cash' ? 'cash' : (kind === 'mixed' ? 'mixed' : 'bill');
     var found = false;
     arr = arr.map(function (a) { if (a.name === n) { found = true; return { name: n, kind: k }; } return a; });
     if (!found) arr.push({ name: n, kind: k });
     db.settings.accounts = arr;
-    logAudit('account', '账户档案', n, k === 'cash' ? '现金' : '有票');
+    logAudit('account', '账户档案', n, k === 'cash' ? '现金' : (k === 'mixed' ? '大部分有票' : '有票'));
     if (!(opts && opts.silent)) save(true);
     return true;
   }
@@ -4150,14 +4182,16 @@ window.FB = (function () {
   /* 账户余额按「有票 / 现金」分组小计 —— 现金箱和银行户不再混成一个总数 */
   function accountBalanceByKind(month) {
     var ab = accountBalance(month);
-    var g = { bill: { inAmt: 0, outAmt: 0, net: 0, rows: [] }, cash: { inAmt: 0, outAmt: 0, net: 0, rows: [] } };
+    var g = { bill: { inAmt: 0, outAmt: 0, net: 0, rows: [] },
+      mixed: { inAmt: 0, outAmt: 0, net: 0, rows: [] },
+      cash: { inAmt: 0, outAmt: 0, net: 0, rows: [] } };
     ab.rows.forEach(function (r) {
       var k = accountKindOf(r.account);
-      var t = g[k];
+      var t = g[k] || g.bill;
       t.inAmt = r2(t.inAmt + r.inAmt); t.outAmt = r2(t.outAmt + r.outAmt); t.net = r2(t.net + r.net);
       t.rows.push(r);
     });
-    return { month: ab.month, bill: g.bill, cash: g.cash, total: ab.total, count: ab.count };
+    return { month: ab.month, bill: g.bill, mixed: g.mixed, cash: g.cash, total: ab.total, count: ab.count };
   }
 
   /* v68：发票税额自动算。金额按「不含税」填，选了税率、税额留空时自动补 taxAmt。
@@ -12068,6 +12102,17 @@ window.FB = (function () {
         status: '已完成', src: 'flowBatch'
       };
       if (raw.account) rec.account = String(raw.account).trim();
+      /* v80：开票与否。行上写了就听人的；没写就按账户档案推断 ——
+         现金账户默认不开票，有票账户默认开票，「大部分有票」的银行账户
+         不替人下结论（留空，等对账时再标）。 */
+      var nb80 = String(raw.noBill == null ? '' : raw.noBill).trim();
+      if (/^(1|yes|true|是|开票|有票)$/i.test(nb80)) rec.noBill = '开票';
+      else if (/^(0|no|false|否|不开票|无票)$/i.test(nb80)) rec.noBill = '不开票';
+      else {
+        var ak80 = accountKindOf(rec.account || '');
+        if (ak80 === 'cash') rec.noBill = '不开票';
+        else if (ak80 === 'bill') rec.noBill = '开票';
+      }
       /* 税率不固定：行上给了税率就按行拆，没给就按往来单位档案，再没有就不拆。
          「含税/不含税」这件事必须在钱的这一层就定，不能等到报表才猜。 */
       var rateIn79 = raw.rate != null ? raw.rate : raw.taxRate;
@@ -13836,7 +13881,8 @@ window.FB = (function () {
     settleInMonth: settleInMonth, payInMonth: payInMonth, applySettlement: applySettlement,
     settleFlat: settleFlat, settleDiff: settleDiff, diffBook: diffBook, diffSplit: diffSplit,
     diffSettings: diffSettings, setDiffSettings: setDiffSettings, undoDiff: undoDiff,
-    settleTargets: settleTargets, flowBatch: flowBatch, smartMatch: smartMatch, contraSettle: contraSettle, contraCandidates: contraCandidates,
+    settleTargets: settleTargets, flowBatch: flowBatch, smartMatch: smartMatch,
+    rateOptions: rateOptions, setRateOptions: setRateOptions, contraSettle: contraSettle, contraCandidates: contraCandidates,
     accountList: accountList, accountNames: accountNames, accountKindOf: accountKindOf,
     setAccount: setAccount, delAccount: delAccount, accountBalanceByKind: accountBalanceByKind,
     revertSettlement: revertSettlement, rebuildRecvPaySeries: rebuildRecvPaySeries,

@@ -60,7 +60,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 80);
+eq('版本号', FB.version, 81);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -2720,7 +2720,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 80);
+eq('版本号', FB.version, 81);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -5020,7 +5020,8 @@ group('v70 · 基本模式四轮优化（价税分离 / 税率自定义 / 不开
   FB.initBook({ name: 'v70-8', mode: 'blank', start: '2026-08' });
   var r0 = FB.rateSettings();
   eq('默认含税口径', r0.priceBasis, 'gross');
-  eq('默认税率 13', r0.defaultTaxRate, 13);
+  /* v80：默认税率不再是写死的 13%，没设就是 0（不拆税） */
+  eq('没设默认税率就是 0', r0.defaultTaxRate, 0);
   eq('默认附加税 12', r0.surtaxRate, 12);
   eq('默认所得税 5', r0.citRate, 5);
   var r1 = FB.setRateSettings({ priceBasis: 'net', defaultTaxRate: 9, surtaxRate: 6, citRate: 25 });
@@ -5808,6 +5809,60 @@ console.log('\n' + '='.repeat(46));
   near('丙仍挂 242', openOf('丙'), 242);
   /* 钱比单少时不是「余款」，是单上还剩 242 没付 */
   near('没钱剩（都冲完了）', run.leftoverTotal, 0);
+})();
+
+(function () {
+  group('v81 · 税率档位自定义 + 账户三档 + 按账户判开票');
+
+  FB.newBook('v81 税率与账户账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+
+  /* 税率档位：默认几档在，能自己加 3.5% 这种非标准档 */
+  var ro0 = FB.rateOptions();
+  ok('默认档位含 13%', ro0.indexOf('13%') >= 0);
+  ok('默认档位含免税', ro0.indexOf('免税') >= 0);
+  var ro1 = FB.setRateOptions('13% 9% 6% 3.5% 1% 免税');
+  eq('自定义后档位数 6', ro1.length, 6);
+  ok('3.5% 加进去了', ro1.indexOf('3.5%') >= 0);
+  var ro2 = FB.setRateOptions('13% 13.0% 9%');
+  eq('13% 与 13.0% 视为同一档', ro2.length, 2);
+
+  /* 默认税率不写死：没设就是 0，不替人猜 */
+  FB.setRateSettings({ defaultTaxRate: 0 });
+  eq('关掉默认税率后是 0', FB.rateSettings().defaultTaxRate, 0);
+  FB.setPartyInfo && FB.setPartyInfo('没填税率的户', {});
+  var nr = FB.addRecord('receivable', { date: '2026-11-01', title: '货款', party: '没填税率的户', amount: 11300, status: '已完成' }, { silent: true, batch: true });
+  var nc = FB.addRecord('collect', { date: '2026-11-02', title: '回款', party: '没填税率的户', amount: 11300, recovered: 11300, status: '已完成' }, { silent: true, batch: true });
+  ok('没设税率就不拆税', nc && nc.taxAmt == null && nc.netAmt == null);
+  FB.afterBatch({ noSave: true });
+
+  /* 账户三档 */
+  FB.setAccount('G银行', 'bill', { silent: true });
+  FB.setAccount('N银行', 'mixed', { silent: true });
+  FB.setAccount('微信', 'cash', { silent: true });
+  var kinds = {};
+  FB.accountList().forEach(function (a) { kinds[a.name] = a.kind; });
+  eq('G银行 有票', kinds['G银行'], 'bill');
+  eq('N银行 大部分有票', kinds['N银行'], 'mixed');
+  eq('微信 现金', kinds['微信'], 'cash');
+
+  /* 逐笔按账户判开票：现金 → 不开票；有票 → 开票；大部分有票 → 不替人下结论 */
+  var fb1 = FB.flowBatch([
+    { dir: 'in', date: '2026-11-05', amount: 100, party: '甲', account: '微信' },
+    { dir: 'in', date: '2026-11-05', amount: 200, party: '乙', account: 'G银行' },
+    { dir: 'in', date: '2026-11-05', amount: 300, party: '丙', account: 'N银行' }
+  ], { dedupe: false, fund: false });
+  eq('三笔都入账', fb1.ok, 3);
+  var byParty = {};
+  (FB.records('collect') || []).forEach(function (r) { byParty[r.party] = r; });
+  eq('现金账户 → 不开票', byParty['甲'].noBill, '不开票');
+  eq('有票账户 → 开票', byParty['乙'].noBill, '开票');
+  eq('大部分有票 → 不替人下结论', byParty['丙'].noBill, undefined);
+
+  /* 行上显式写了就听人的，账户推断让位 */
+  FB.flowBatch([{ dir: 'in', date: '2026-11-06', amount: 400, party: '丁', account: '微信', noBill: '开票' }], { dedupe: false, fund: false });
+  var dr = (FB.records('collect') || []).filter(function (r) { return r.party === '丁'; })[0] || {};
+  eq('行上写开票就开票', dr.noBill, '开票');
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

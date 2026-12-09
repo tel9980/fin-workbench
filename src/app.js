@@ -5848,7 +5848,8 @@
     }
     if (f.type === 'rate') {
       // v70：税率可输入。常用档做成候选，但允许手写 5 / 1.5 / 免税
-      var ropts = (f.options || ['13%', '9%', '6%', '5%', '3%', '1%', '0%']);
+      /* v80：税率档位可由用户在设置里自定义（3.5%、1.5% 都能加），读不到才用内置默认 */
+      var ropts = (FB.rateOptions && FB.rateOptions().length ? FB.rateOptions() : (f.options || ['13%', '9%', '6%', '5%', '3%', '1%', '0%']));
       var rid = 'dl_rate_' + esc(f.k);
       var rh = '<input class="inp" type="text" list="' + rid + '"' + id + ' value="' + esc(v == null ? '' : v) +
         '" placeholder="13%（可写 5 / 1.5 / 免税）" autocomplete="off"><datalist id="' + rid + '">';
@@ -11088,8 +11089,11 @@
       '<select class="inp" id="bs_basis">' + opt('gross', '含税（对账单上的金额包含税）', r.priceBasis) + opt('net', '不含税（对账单上的金额已经是净额）', r.priceBasis) + '</select>' +
       '<span class="fhint">含税时，导入对账单会按税率拆成「收入 + 应交增值税」，应收仍按含税全额记</span></div>' +
       '<div class="field"><label for="bs_defrate">默认税率</label>' +
-      '<input class="inp num" id="bs_defrate" type="number" step="0.01" value="' + esc(r.defaultTaxRate) + '"><span class="fhint">单子上没填税率时按这个拆（%），常用 13 / 9 / 6 / 5 / 3</span></div>' +
+      '<input class="inp num" id="bs_defrate" type="number" step="0.01" value="' + (r.defaultTaxRate > 0 ? esc(r.defaultTaxRate) : '') + '" placeholder="留空 = 不拆"><span class="fhint">留空 = 不替人猜税率（推荐）。只有想「没填就按这个拆」时才填，比如 1 / 3 / 6</span></div>' +
       '</div>' +
+      '<div class="field"><label for="bs_rates">常用税率档位</label>' +
+      '<input class="inp" id="bs_rates" type="text" value="' + esc((FB.rateOptions ? FB.rateOptions() : []).join(' ')) + '" placeholder="13% 9% 6% 3% 1% 免税">' +
+      '<span class="fhint">用空格或逗号分隔，可自己加 3.5%、1.5% 这种非标准档；这一行就是录入时税率下拉里的选项</span></div>' +
       '<div class="init-grid">' +
       '<div class="field"><label for="bs_surtax">附加税费率</label>' +
       '<input class="inp num" id="bs_surtax" type="number" step="0.01" value="' + esc(r.surtaxRate) + '"><span class="fhint">城建税 + 教育费附加 + 地方附加，合计一般是应交增值税的 12%（%），小微可减半</span></div>' +
@@ -11106,7 +11110,7 @@
     var accRows = accs.map(function (a) {
       return '<div class="acc-row" data-name="' + esc(a.name) + '">' +
         '<span class="acc-name">' + esc(a.name) + '</span>' +
-        '<select class="inp acc-kind">' + opt('bill', '有票（银行）', a.kind) + opt('cash', '现金（零钱箱）', a.kind) + '</select>' +
+        '<select class="inp acc-kind">' + opt('bill', '有票（票据齐全）', a.kind) + opt('mixed', '大部分有票（银行，个别笔无票）', a.kind) + opt('cash', '现金（零钱箱）', a.kind) + '</select>' +
         '<button class="btn ghost sm acc-del" type="button">删除</button></div>';
     }).join('');
     return '<div class="bs-sec"><div class="bs-h">差额口径（抹零 / 取整 / 现金折扣）</div>' +
@@ -11238,7 +11242,14 @@
         var v = pair[1].value === '' ? null : +pair[1].value;
         if (v != null && isFinite(v) && v >= 0 && v <= 100) patch[pair[0]] = v;
       });
-      FB.setRateSettings(patch);
+      /* v80：留空 = 不设默认税率（不拆税）。setRateSettings 里空值会被跳过，
+         所以这里显式写 0 表示「关掉猜税率」。 */
+      var dtEl = mask.querySelector('#bs_defrate');
+      if (dtEl && String(dtEl.value).trim() === '') {
+        FB.setRateSettings({ defaultTaxRate: 0 });
+      }
+      var rtEl = mask.querySelector('#bs_rates');
+      if (rtEl && FB.setRateOptions) FB.setRateOptions(rtEl.value);
       // v79：差额口径与账户档案一起存
       var dpol = mask.querySelector('#bs_diffpol'), dcap = mask.querySelector('#bs_diffcap');
       var crossEl = mask.querySelector('#bs_cross');
