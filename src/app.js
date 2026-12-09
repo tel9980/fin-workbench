@@ -621,6 +621,7 @@
         h += '<button class="btn ghost" data-act="parties"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="6" cy="6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11" cy="9.6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.6 13.4c0-1.8 1.5-2.9 3.4-2.9M8.6 13.4c0-1.4 1.1-2.2 2.4-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>名称归一</button>';
         h += '<button class="btn ghost" data-act="contra"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 5.5h7M8 3l2.5 2.5L8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 10.5H6M8 8l-2.5 2.5L8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>应收应付互抵</button>';
         h += '<button class="btn ghost" data-act="stmtIn"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5 9.2h6M5 11h3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>月度对账单</button>';
+        h += '<button class="btn ghost" data-act="stmtBatches"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5h10v9H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 6h5M5.5 8h5M5.5 10h2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>导入批次</button>';
         h += '<button class="btn ghost" data-act="stmtledger"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5h10v9H3z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 6.5h10M3 9.5h10M6.4 3.5v9" stroke="currentColor" stroke-width="1.2"/></svg>对账单台账</button>';
         h += '<button class="btn ghost" data-act="arap"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M6 6.5v6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>对账表</button>';
         h += '<button class="btn ghost" data-act="netpos"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 12.5h11M3 9.5l3-3 2.4 2.2L13 4.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>净头寸</button>';
@@ -1249,6 +1250,14 @@
           ((ST.mod === 'receivable' || ST.mod === 'payable')
             ? '<button class="icon-btn" data-act="stmt" data-party="' + esc(FB.partyOf(r)) + '" title="导出这家的对账单（截至本月）">' +
               '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 2.5h5.5L13 6v7.5H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 2.5V6h3.5M6 8.5h4M6 11h2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>' : '') +
+          ((ST.mod === 'receivable' || ST.mod === 'payable') && (+r.openAmt || 0) > 0.005
+            ? /* v89：收钱四件事 —— 收清 / 整户收款 / 结清抹零（核销在后面那个按纽） */
+              '<button class="icon-btn" data-act="settleFull" data-id="' + esc(r.id) + '" title="' + (ST.mod === 'payable' ? '付清：这笔欠款一次付完（生成付款单，不动别的单）' : '收清：客户把这张单欠的全付了（生成收款单，不动别的单）') + '">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 8.2l1.9 1.9 3.8-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
+              '<button class="icon-btn" data-act="settleParty" data-id="' + esc(r.id) + '" title="整户收款：一笔钱冲这家所有未结的单，多出来的记预收">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13"><rect x="2.5" y="2.5" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="5.5" y="5.5" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 9.5v3M6.8 11.3L8 12.5l1.2-1.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
+              '<button class="icon-btn" data-act="settleFlatDoc" data-id="' + esc(r.id) + '" title="结清抹零：客户少付一点（抹零/取整/现金折扣），差额自动冲平">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 5h10M3 5l2.5-2M3 5l2.5 2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".45"/><circle cx="5" cy="10.5" r="1.3" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="10.5" r="1.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 13l7-5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>' : '') +
           ((ST.mod === 'receivable' || ST.mod === 'payable') && (+r.openAmt || 0) > 0.005
             ? '<button class="icon-btn" data-act="writeoff" data-id="' + esc(r.id) + '" title="' + (ST.mod === 'payable' ? '这笔不打算付了：核销（不动现金，进营业外收入）' : '这笔收不回来了：核销（不动现金，进营业外支出）') + '">' +
               '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 4.5h7M3 8h7M3 11.5h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M10.5 8l3 3m0-3l-3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>' : '') +
@@ -2030,6 +2039,9 @@
       case 'netpos': openNetPosition(); break;
       case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
       case 'writeoff': openWriteOff(ST.mod, id); break;
+      case 'settleFull': doSettleFull(ST.mod, id); break;
+      case 'settleParty': openSettleParty(ST.mod, id); break;
+      case 'settleFlatDoc': openSettleFlatDoc(ST.mod, id); break;
       case 'advance': openAdvance(); break;
       case 'prepaid': openPrepaid(); break;
       case 'claims': openClaims(ST.mod === 'payable' ? 'out' : (ST.mod === 'receivable' ? 'in' : '')); break;
@@ -2042,6 +2054,7 @@
       case 'shareholder': openShareholder(); break;
       case 'batchCollect': openBatchCollect(); break;
       case 'flowBatch': openFlowBatch(); break;
+      case 'stmtBatches': openStmtBatches(); break;
       case 'smartMatch': openSmartMatch(); break;
       case 'bossSheet': openBossSheet(); break;
       case 'dayBook': openDayBook(); break;
@@ -2133,6 +2146,9 @@
           targets: String(tgt || '').split(/[,，;\s]+/).filter(Boolean),
           account: pick(cells, ['账户', '银行账户', 'account']),
           rate: pick(cells, ['税率', 'rate', 'taxRate']),
+          /* v89：整列接上「税点另收」——那点税不冲货款，单独进税费台账 */
+          taxExtra: pick(cells, ['税点另收', '税点', '另收', 'taxExtra']),
+          ticket: pick(cells, ['票据号', '票号', '票据', 'ticket']),
           note: pick(cells, ['摘要', '备注', '事项', 'note'])
         });
       }
@@ -2143,13 +2159,15 @@
       var rows = parse();
       var box = mask.querySelector('#fbPreview');
       if (!rows.length) { box.innerHTML = '<div class="fb-empty">还没有数据。</div>'; return; }
-      var head = '<tr><th>#</th><th>方向</th><th>日期</th><th>往来单位</th><th class="ta-r">金额</th><th>指定单据</th><th>账户</th><th>摘要</th></tr>';
+      var head = '<tr><th>#</th><th>方向</th><th>日期</th><th>往来单位</th><th class="ta-r">金额</th><th>指定单据</th><th>账户</th><th>票据号</th><th>税率</th><th class="ta-r">税点另收</th><th>摘要</th></tr>';
       var body = rows.slice(0, 8).map(function (r, i) {
         var bad = !r.dir || !FB.normDate(r.date) || !FB.parseAmt(r.amount);
         return '<tr class="' + (bad ? 'bad' : '') + '"><td>' + (i + 1) + '</td><td>' + (r.dir === 'in' ? '收' : r.dir === 'out' ? '付' : '—') +
           '</td><td>' + esc(FB.normDate(r.date) || r.date || '—') + '</td><td>' + esc(r.party || '—') + '</td><td class="ta-r">' +
           (FB.parseAmt(r.amount) ? moneyFmt(FB.parseAmt(r.amount)) : '—') + '</td><td>' + esc((r.targets || []).join(' / ') || '自动') +
-          '</td><td>' + esc(r.account || '—') + '</td><td>' + esc(r.rate || '不拆') + '</td><td>' + esc(r.note || '—') + '</td></tr>';
+          '</td><td>' + esc(r.account || '—') + '</td><td>' + esc(r.ticket || '—') + '</td><td>' + esc(r.rate || '不拆') +
+          '</td><td class="ta-r">' + (FB.parseAmt(r.taxExtra) ? moneyFmt(FB.parseAmt(r.taxExtra)) : '—') +
+          '</td><td>' + esc(r.note || '—') + '</td></tr>';
       }).join('');
       box.innerHTML = '<div class="fb-count">读到 <b>' + rows.length + '</b> 行' + (rows.length > 8 ? '，只显示前 8 行' : '') +
         '；标红的方向/日期/金额有问题，入账时会跳过</div>' +
@@ -2158,11 +2176,11 @@
     mask.querySelector('#fbText').addEventListener('input', preview);
     mask.querySelector('#fbDemo').addEventListener('click', function () {
       mask.querySelector('#fbText').value = [
-        ['方向', '日期', '金额', '往来单位', '指定单据', '账户', '税率', '摘要'].join('\t'),
-        ['收', ST.month + '-05', '12000', '华东商贸', '', 'G银行', '13%', '8 月货款，抹零 258'].join('\t'),
-        ['收', ST.month + '-08', '6800', '恒信实业', '', 'N银行', '免税', '微信收款转存'].join('\t'),
-        ['付', ST.month + '-10', '8000', '宏远五金', '', 'G银行', '6%', '代付华东商贸的货款'].join('\t'),
-        ['付', ST.month + '-12', '1500', '鸿运五金', '', '微信', '', '零星采购'].join('\t')
+        ['方向', '日期', '金额', '往来单位', '指定单据', '账户', '税率', '税点另收', '票据号', '摘要'].join('\t'),
+        ['收', ST.month + '-05', '12000', '华东商贸', '', 'G银行', '13%', '1300', '票-0812', '货款 10700 + 税点另收 1300'].join('\t'),
+        ['收', ST.month + '-08', '6800', '恒信实业', '', 'N银行', '免税', '', '', '微信收款转存'].join('\t'),
+        ['付', ST.month + '-10', '8000', '宏远五金', '', 'G银行', '6%', '', '票-0815', '代付华东商贸的货款'].join('\t'),
+        ['付', ST.month + '-12', '1500', '鸿运五金', '', '微信', '', '', '', '零星采购'].join('\t')
       ].join('\n');
       preview();
     });
@@ -2970,6 +2988,217 @@
       closeModal(mask);
       render();
       toast('已核销 ' + moneyFmt(r.amount) + '，这张单还剩 ' + moneyFmt(r.left), 'ok');
+    });
+  }
+
+  /* ================= v89 收钱四件事 =================
+     小会计站在单据行上，心里想的其实就四件事：
+       ① 全收了 —— 这张单欠多少就收多少
+       ② 这家一共收了多少 —— 一笔钱冲这家所有未结单，多的记预收
+       ③ 少给一点 —— 抹零/取整/现金折扣，差额抹平
+       ④ 收不回来 —— 核销（这条本来就有按纽）
+     以前 ①② 要跳「逐笔收付」再手打单据号，③ 要另开「整户结清抹零」再填一次金额 ——
+     现在四件事都在行上，点了就办完。
+
+     四件事走的是同一条路：生成一张收款/付款单 + 一条资金流水（flowBatch 的 fund 选项），
+     所以资金台账、应收应付、勾稽全部自动跟上，不存在「行上点了但账里没记」的情况。
+     记错了 Ctrl+Z 撤销（batchCreate 撤销项）。 */
+  function _settleDoc(mod, id) {
+    var kind = mod === 'payable' ? 'payable' : 'receivable';
+    var rec = (FB.records(kind) || []).filter(function (r) { return r.id === id; })[0];
+    if (!rec) return null;
+    return {
+      kind: kind, rec: rec,
+      open: Math.round((+rec.openAmt || 0) * 100) / 100,
+      who: FB.partyOf(rec) || rec.party || '',
+      isPay: kind === 'payable'
+    };
+  }
+  function _postSettle(d, amt, opt) {
+    opt = opt || {};
+    var row = {
+      dir: d.isPay ? 'out' : 'in',
+      date: opt.date || new Date().toISOString().slice(0, 10),
+      amount: amt, party: d.who,
+      note: opt.note || ''
+    };
+    if (opt.targets) row.targets = opt.targets;
+    if (opt.diff) row.diff = true;
+    if (opt.account) row.account = opt.account;
+    var res = FB.flowBatch([row], { fund: true, dedupe: false });
+    if (!res || !res.ok) {
+      var m = res && res.errors && res.errors[0] ? res.errors[0].msg : '没记上，再试一次';
+      return { ok: false, msg: m };
+    }
+    return { ok: true, res: res };
+  }
+  /* ================= v89 导入批次：整批撤回 =================
+     对账单是「一批一批」导进来的，但以前撤回只能一条一条删。
+     批次号其实一直存在每条记录上（stmtBatch），这里只是给它开了个门。 */
+  function openStmtBatches() {
+    var list = FB.statementBatches(60);
+    var body;
+    if (!list.length) {
+      body = '<div class="fb-empty">还没有导入过对账单。<br>去过一次「对账单」导入，这里就会出现那一批。</div>';
+    } else {
+      body = '<div class="fb-count">最近 <b>' + list.length + '</b> 批。撤回会连同「冲销关系」一起退回——' +
+        '收款单不再冲这张单、单据回到未结状态；关账的批次会被拦住。</div>' +
+        '<div class="fb-preview"><table><thead><tr><th>月份</th><th>类型</th><th class="ta-r">单据数</th>' +
+        '<th class="ta-r">金额合计</th><th class="ta-r">客户/供应商</th><th>批次号</th><th></th></tr></thead><tbody>' +
+        list.map(function (b) {
+          return '<tr><td>' + esc(b.month || '—') + '</td>' +
+            '<td>' + (b.kind === 'payable' ? '应付' : '应收') + (b.mods.length > 1 ? '（含税费/流水）' : '') + '</td>' +
+            '<td class="ta-r">' + b.n + '</td>' +
+            '<td class="ta-r">' + moneyFmt(b.amount) + '</td>' +
+            '<td class="ta-r">' + b.partyCount + '</td>' +
+            '<td class="mono">' + esc(b.batchId) + '</td>' +
+            '<td><button class="btn ghost btn-xs" data-undo-batch="' + esc(b.batchId) + '">撤回这批</button></td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    var mask = modal({
+      eyebrow: '导入批次',
+      title: '这批导错了？整批撤回',
+      sub: '按批次号一次退回，不用一条一条删',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    mask.querySelectorAll('[data-undo-batch]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var bid = btn.getAttribute('data-undo-batch');
+        if (!window.confirm('撤回批次 ' + bid + ' ？\n\n这一批的单据、收款单、税费记录都会退回，\n已经冲掉的应收/应付会重新变成未结。\n\n确定吗？')) return;
+        var r = FB.undoStatementBatch(bid);
+        if (!r.ok) { toast(r.msg, 'err'); return; }
+        closeModal(mask);
+        render();
+        toast('已撤回 ' + r.removed + ' 条' + (r.blocked ? '，还有 ' + r.blocked + ' 条卡在关账月份' : ''), r.blocked ? 'warn' : 'ok');
+      });
+    });
+  }
+
+  /* ① 收清 / 付清 */
+  function doSettleFull(mod, id) {
+    var d = _settleDoc(mod, id);
+    if (!d) { toast('这张单找不到了，刷新一下', 'err'); return; }
+    if (!(d.open > 0.005)) { toast('这张单已经结清了', 'ok'); return; }
+    var ok = window.confirm((d.isPay ? '确认付清 ' : '确认收清 ') + moneyFmt(d.open) + ' ？\n\n'
+      + (d.who || '未指定往来单位') + ' · ' + (d.rec.title || d.rec.id)
+      + '\n\n会生成一张' + (d.isPay ? '付款单' : '收款单') + '和一条资金流水，只冲这一张单。');
+    if (!ok) return;
+    var r = _postSettle(d, d.open, { targets: [id], note: (d.isPay ? '付清：' : '收清：') + (d.rec.title || d.rec.id) });
+    if (!r.ok) { toast(r.msg, 'err'); return; }
+    render();
+    var left = 0;
+    (r.res.rows || []).forEach(function (x) { left += (+x.leftover || 0); });
+    toast((d.isPay ? '已付清 ' : '已收清 ') + moneyFmt(d.open) + (left > 0.005 ? '，多出的 ' + moneyFmt(left) + ' 记预收' : ''), 'ok');
+  }
+  /* ② 整户收款：一笔钱冲这家所有未结单 */
+  function openSettleParty(mod, id) {
+    var d = _settleDoc(mod, id);
+    if (!d) { toast('这张单找不到了，刷新一下', 'err'); return; }
+    var docs = (FB.records(d.kind) || []).filter(function (r) {
+      return (FB.partyOf(r) || r.party) === d.who && (+r.openAmt || 0) > 0.005 && r.status !== '已作废';
+    }).sort(function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); });
+    if (!docs.length) { toast('这家没有未结的单', 'ok'); return; }
+    var total = 0;
+    docs.forEach(function (r) { total = Math.round((total + (+r.openAmt || 0)) * 100) / 100; });
+    var today = new Date().toISOString().slice(0, 10);
+    var mask = modal({
+      eyebrow: d.isPay ? '应付账款 · 整户付款' : '应收账款 · 整户收款',
+      title: d.isPay ? '这家一共该付多少' : '这家一共该收多少',
+      sub: d.who + ' · ' + docs.length + ' 张未结单，合计 ' + moneyFmt(total),
+      body:
+        '<div class="wo-top">' +
+        '<span>未结单据 <b>' + docs.length + '</b> 张</span>' +
+        '<span>合计 <b>' + moneyFmt(total) + '</b></span>' +
+        '</div>' +
+        '<div class="adv-row">' +
+        '<label class="adv-lb">' + (d.isPay ? '实际付出' : '实际收到') + '</label>' +
+        '<input class="inp" id="spAmt" type="number" step="0.01" min="0" value="' + total + '">' +
+        '<span class="adv-hint">默认按合计。少于合计就只按顺序冲前面几张，多的记预收/预付。</span>' +
+        '</div>' +
+        '<div class="adv-row">' +
+        '<label class="adv-lb">' + (d.isPay ? '付款' : '收款') + '日期</label>' +
+        '<input class="inp" id="spDate" type="date" value="' + today + '">' +
+        '</div>' +
+        '<div class="fb-preview" style="margin-top:10px"><table><thead><tr><th>日期</th><th>事项</th><th class="ta-r">未结</th></tr></thead><tbody>' +
+        docs.slice(0, 12).map(function (r) {
+          return '<tr><td>' + esc(r.date) + '</td><td>' + esc(r.title || r.id) + '</td><td class="ta-r">' + moneyFmt(r.openAmt) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<p class="adv-note">按日期从早到晚冲：老账先清。多出来的钱不是白扔了 —— 它会作为预收（预付）挂在下一张单上。</p>',
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="spOk">确认入账</button>'
+    });
+    mask.querySelector('#spOk').addEventListener('click', function () {
+      var amt = +mask.querySelector('#spAmt').value || 0;
+      var dt = mask.querySelector('#spDate').value;
+      if (!(amt > 0.005)) { toast('金额要大于 0', 'warn'); return; }
+      var r = _postSettle(d, amt, { date: dt, note: '整户' + (d.isPay ? '付款' : '收款') + '：' + d.who });
+      if (!r.ok) { toast(r.msg, 'err'); return; }
+      closeModal(mask);
+      render();
+      var row = (r.res.rows || [])[0] || {};
+      toast('已冲 ' + moneyFmt(+row.settled || 0) + '（' + ((row.applied || []).length) + ' 张单）'
+        + (row.leftover > 0.005 ? '，余 ' + moneyFmt(row.leftover) + ' 记预' + (d.isPay ? '付' : '收') : ''), 'ok');
+    });
+  }
+  /* ③ 结清抹零：少给一点，差额抹平 */
+  function openSettleFlatDoc(mod, id) {
+    var d = _settleDoc(mod, id);
+    if (!d) { toast('这张单找不到了，刷新一下', 'err'); return; }
+    if (!(d.open > 0.005)) { toast('这张单已经结清了', 'ok'); return; }
+    var today = new Date().toISOString().slice(0, 10);
+    var mask = modal({
+      eyebrow: (d.isPay ? '应付账款' : '应收账款') + ' · 结清抹零',
+      title: '客户少给一点，就这样了',
+      sub: d.who + ' · ' + (d.rec.title || d.rec.id) + ' · 欠 ' + moneyFmt(d.open),
+      body:
+        '<div class="wo-top">' +
+        '<span>这张单未结 <b>' + moneyFmt(d.open) + '</b></span>' +
+        '</div>' +
+        '<div class="adv-row">' +
+        '<label class="adv-lb">' + (d.isPay ? '实际付出' : '实际收到') + '</label>' +
+        '<input class="inp" id="sfAmt" type="number" step="0.01" min="0" value="' + d.open + '">' +
+        '<span class="adv-hint">填客户真正打过来的钱。差多少，下面实时算。</span>' +
+        '</div>' +
+        '<div class="adv-row">' +
+        '<label class="adv-lb">' + (d.isPay ? '付款' : '收款') + '日期</label>' +
+        '<input class="inp" id="sfDate" type="date" value="' + today + '">' +
+        '</div>' +
+        '<div class="adv-note" id="sfCalc">差额会作为「抹零/取整/现金折扣」冲平。</div>' +
+        '<p class="adv-note">抹零是允许的：≤ 500 元一律照抹；超过 500 且超过单据金额的 ' +
+        Math.round((FB.diffSettings ? FB.diffSettings().cap : 0.02) * 100) + '% 才拦下来（防着把大额差异洗掉）。</p>',
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="sfOk">确认入账并抹平</button>'
+    });
+    var inp = mask.querySelector('#sfAmt');
+    var calc = mask.querySelector('#sfCalc');
+    function refresh() {
+      var amt = +inp.value || 0;
+      var diff = Math.round((d.open - amt) * 100) / 100;
+      if (Math.abs(diff) < 0.005) calc.innerHTML = '钱刚好给齐，不用抹。';
+      else if (diff > 0) calc.innerHTML = '实收少 <b>' + moneyFmt(diff) + '</b>，这部分进「营业外支出（抹零）」。';
+      else calc.innerHTML = '实收多 <b>' + moneyFmt(-diff) + '</b>，多出的记预收。';
+    }
+    inp.addEventListener('input', refresh);
+    refresh();
+    mask.querySelector('#sfOk').addEventListener('click', function () {
+      var amt = +inp.value || 0;
+      var dt = mask.querySelector('#sfDate').value;
+      if (!(amt > 0.005)) { toast('金额要大于 0', 'warn'); return; }
+      if (amt > d.open + 0.005) {
+        var r2 = _postSettle(d, amt, { date: dt, note: '结清（多收）：' + (d.rec.title || d.rec.id), targets: [id] });
+        if (!r2.ok) { toast(r2.msg, 'err'); return; }
+      } else {
+        var r = _postSettle(d, amt, { date: dt, note: '结清抹零：' + (d.rec.title || d.rec.id), targets: [id], diff: true });
+        if (!r.ok) { toast(r.msg, 'err'); return; }
+        var row = (r.res.rows || [])[0] || {};
+        if (!row.flat && Math.round((d.open - amt) * 100) / 100 > 0.005) {
+          toast('差额太大，没敢抹（超过上限）。可以去「核销」或分次收。', 'warn');
+          closeModal(mask); render(); return;
+        }
+      }
+      closeModal(mask);
+      render();
+      toast('已结清，差额已抹平', 'ok');
     });
   }
 
@@ -12901,6 +13130,7 @@
       case 'print': printCurrentPage(); break;
       case 'batchCollect': openBatchCollect(); break;
       case 'flowBatch': openFlowBatch(); break;
+      case 'stmtBatches': openStmtBatches(); break;
       case 'smartMatch': openSmartMatch(); break;
       case 'bossSheet': openBossSheet(); break;
       case 'dayBook': openDayBook(); break;
@@ -12930,6 +13160,9 @@
       case 'netpos': openNetPosition(); break;
       case 'wobook': openWriteOffBook(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
       case 'writeoff': openWriteOff(ST.mod, t.getAttribute('data-id')); break;
+      case 'settleFull': doSettleFull(ST.mod, t.getAttribute('data-id')); break;
+      case 'settleParty': openSettleParty(ST.mod, t.getAttribute('data-id')); break;
+      case 'settleFlatDoc': openSettleFlatDoc(ST.mod, t.getAttribute('data-id')); break;
       case 'advance': openAdvance(); break;
       case 'prepaid': openPrepaid(); break;
       case 'claims': openClaims(ST.mod === 'payable' ? 'out' : (ST.mod === 'receivable' ? 'in' : '')); break;

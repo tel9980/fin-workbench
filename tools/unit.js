@@ -6001,5 +6001,82 @@ console.log('\n' + '='.repeat(46));
   eq('全有票 → 不出现 nobill', cc85b.items.filter(function (x) { return x.key === 'nobill'; }).length, 0);
 })();
 
+
+/* ================= v89：收钱四件事 · 批次撤回 · 粘贴表税点另收 ================= */
+(function () {
+  console.log('\n— v89 · 收钱四件事 / 批次撤回 / 税点另收整列');
+
+  /* --- 1. 粘贴表税点另收：钱照收，冲货款只冲净额 --- */
+  FB.newBook('v89 税点另收');
+  FB.addRecord('receivable', { date: '2026-08-02', title: '货款', party: '华东商贸', dim: '销售', amount: 12000, openAmt: 12000, status: '处理中' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var fb89a = FB.flowBatch([{ dir: 'in', date: '2026-08-20', amount: 13300, party: '华东商贸', taxExtra: 1300, note: '货款+税点' }], { fund: true, dedupe: false });
+  eq('粘贴表收 13300（含税点 1300）', fb89a.ok, 1);
+  var col89a = (FB.records('collect') || []).filter(function (r) { return r.party === '华东商贸'; })[0];
+  ok('收款金额是全额 13300', col89a && Math.abs(+col89a.amount - 13300) < 0.005, col89a && col89a.amount);
+  eq('税点另收 1300 落库', +col89a.taxExtra, 1300);
+  ok('只冲货款 12000（税点没拿去冲单）', Math.abs((+col89a.settled || 0) - 12000) < 0.005, col89a.settled);
+  var ar89a = (FB.records('receivable') || []).filter(function (r) { return r.party === '华东商贸'; })[0];
+  ok('应收 12000 全部收清', Math.abs(+(ar89a.openAmt || 0)) < 0.005, ar89a.openAmt);
+  var led89a = FB.taxLedger('2026-08');
+  ok('税费台账里压着 1300', Math.abs((+led89a.holding || 0) - 1300) < 0.005, led89a.holding);
+  var fund89a = (FB.records('fund') || []).filter(function (r) { return r.sourceId === col89a.id; })[0];
+  ok('现金按全额 13300 进了资金台账', fund89a && Math.abs(+fund89a.amount - 13300) < 0.005, fund89a && fund89a.amount);
+
+  /* --- 2. 收清：只冲这一张单，不动同户别的单 --- */
+  FB.newBook('v89 收清');
+  FB.addRecord('receivable', { date: '2026-08-02', title: '老单', party: '甲客户', dim: '销售', amount: 5000, openAmt: 5000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('receivable', { date: '2026-08-09', title: '新单', party: '甲客户', dim: '销售', amount: 8000, openAmt: 8000, status: '处理中' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var newId89 = (FB.records('receivable').filter(function (r) { return r.title === '新单'; })[0] || {}).id;
+  FB.flowBatch([{ dir: 'in', date: '2026-08-25', amount: 8000, party: '甲客户', targets: [newId89], note: '收清：新单' }], { fund: true, dedupe: false });
+  var rs89b = FB.records('receivable');
+  var old89b = rs89b.filter(function (r) { return r.title === '老单'; })[0];
+  var new89b = rs89b.filter(function (r) { return r.title === '新单'; })[0];
+  ok('收清指定新单 → 新单清了', Math.abs(+new89b.openAmt) < 0.005, new89b.openAmt);
+  ok('老单没被顺手冲掉', Math.abs(+old89b.openAmt - 5000) < 0.005, old89b.openAmt);
+
+  /* --- 3. 整户收款：一笔钱冲这家所有单，多的记预收 --- */
+  FB.newBook('v89 整户收款');
+  FB.addRecord('receivable', { date: '2026-08-02', title: '第一单', party: '乙客户', dim: '销售', amount: 5000, openAmt: 5000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('receivable', { date: '2026-08-09', title: '第二单', party: '乙客户', dim: '销售', amount: 8000, openAmt: 8000, status: '处理中' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var fb89c = FB.flowBatch([{ dir: 'in', date: '2026-08-26', amount: 15000, party: '乙客户', note: '整户收款' }], { fund: true, dedupe: false });
+  var open89c = 0;
+  FB.records('receivable').forEach(function (r) { if (r.party === '乙客户') open89c += (+r.openAmt || 0); });
+  ok('整户 15000 冲平 13000', Math.abs(open89c) < 0.005, open89c);
+  ok('多出的 2000 记预收', Math.abs((+fb89c.leftoverTotal || 0) - 2000) < 0.005, fb89c.leftoverTotal);
+
+  /* --- 4. 结清抹零：少收 300 自动冲平 --- */
+  FB.newBook('v89 结清抹零');
+  FB.addRecord('receivable', { date: '2026-08-02', title: '货款', party: '丙客户', dim: '销售', amount: 20000, openAmt: 20000, status: '处理中' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var doc89d = (FB.records('receivable') || [])[0];
+  var fb89d = FB.flowBatch([{ dir: 'in', date: '2026-08-27', amount: 19700, party: '丙客户', targets: [doc89d.id], diff: true, note: '结清抹零' }], { fund: true, dedupe: false });
+  var ar89d = FB.records('receivable').filter(function (r) { return r.id === doc89d.id; })[0];
+  ok('少收 300 → 这张单结清', Math.abs(+(ar89d.openAmt || 0)) < 0.005, ar89d.openAmt);
+  ok('差额 300 走了抹零', Math.abs((+fb89d.flat || 0) - 300) < 0.005, fb89d.flat);
+
+  /* --- 5. 导入批次：列得出来，也撤得回 --- */
+  FB.newBook('v89 批次撤回');
+  var bid89 = 'st202608rZZ001';
+  FB.addRecord('receivable', { date: '2026-08-31', title: '对账单 · 新增', party: '丁客户', dim: '销售', amount: 6000, openAmt: 6000, status: '处理中', src: 'statement', stmtMonth: '2026-08', stmtBatch: bid89 }, { silent: true, batch: true });
+  FB.addRecord('receivable', { date: '2026-08-31', title: '对账单 · 新增', party: '戊客户', dim: '销售', amount: 4000, openAmt: 4000, status: '处理中', src: 'statement', stmtMonth: '2026-08', stmtBatch: bid89 }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var bs89 = FB.statementBatches();
+  eq('批次列表里有这一批', bs89.filter(function (b) { return b.batchId === bid89; }).length, 1);
+  var one89 = bs89.filter(function (b) { return b.batchId === bid89; })[0];
+  eq('批里有 2 张单', one89.n, 2);
+  eq('批里有 2 个客户', one89.partyCount, 2);
+  ok('批金额合计 10000', Math.abs(+one89.amount - 10000) < 0.005, one89.amount);
+  var un89 = FB.undoStatementBatch(bid89, { force: true });
+  eq('撤回成功', un89.ok, true);
+  eq('撤回 2 条', un89.removed, 2);
+  eq('撤完这批就没了', FB.statementBatches().filter(function (b) { return b.batchId === bid89; }).length, 0);
+  eq('单据也退干净了', (FB.records('receivable') || []).length, 0);
+  var un89b = FB.undoStatementBatch(bid89, { force: true });
+  eq('再撤一次 → 明确报错', un89b.ok, false);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

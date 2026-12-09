@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 88;  // v88：税点另收/另付不冲货款 + 税费台账（另外收−另外付−上缴=手上压着）+ 收钱别记成新开单护栏
+  var VERSION = 89;  // v89：收钱四件事落到行上（收清/整户/结清抹零/核销）+ 导入批次整批撤回 + 粘贴表接税点另收
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -4357,6 +4357,9 @@ window.FB = (function () {
         rec.settled = st.total;
         if (st.flat) { rec.diffAmt = st.flat; rec.diffDocs = st.flatDocs || 0; }
         if (st.flatRefused) { rec.diffRefused = st.flatRefused; }
+        /* v89：收多了的钱要留痕。以前只有「付款单」会记 leftover，
+           收款单多收的部分查不到，界面上「余款记预收」永远是 0。 */
+        if (st.leftover > 0.005) rec.leftover = st.leftover;
         // v24：批量导入时逐条整表重算是 O(N²)（实测 400 行 10.4s），交给调用方末尾统一重建
         if (!opt.batch) rebuildRecvPaySeries();
       }
@@ -4512,6 +4515,66 @@ window.FB = (function () {
     return true;
   }
 
+  /* ================= v89 导入批次：看得见，也撤得回 =================
+     对账单导入早就把批次号写进每条记录了（stmtBatch），但一直没入口 ——
+     导错了只能一条条删，删三十条要三十次确认。
+     这两个函数把「哪些批次」列出来，再按批次一次性撤回。
+     撤回走 deleteMany：冲销关系会跟着还回去（收款单回滚、单据 unlink），
+     已关账的批次会被拦住而不是硬删 —— 账不能因为「导错了」就不平。 */
+  function statementBatches(limit) {
+    var map = {};
+    Object.keys(db.records).forEach(function (k) {
+      (db.records[k] || []).forEach(function (r) {
+        var b = r.stmtBatch;
+        if (!b) return;
+        var it = map[b] || (map[b] = {
+          batchId: b, month: r.stmtMonth || String(r.date || '').slice(0, 7),
+          kind: /p$/.test(b) ? 'payable' : 'receivable',
+          n: 0, amount: 0, parties: {}, mods: {}, first: r.date || '', last: r.date || ''
+        });
+        it.n++;
+        it.amount = round2(it.amount + Math.abs(+r.amount || 0));
+        var p = r.party || r.supplier || '';
+        if (p) it.parties[p] = 1;
+        it.mods[k] = 1;
+        if (r.date && (!it.first || r.date < it.first)) it.first = r.date;
+        if (r.date && (!it.last || r.date > it.last)) it.last = r.date;
+      });
+    });
+    var list = Object.keys(map).map(function (b) { return map[b]; });
+    /* 新批次在前：batchId 里带 Date.now() 的后 5 位，按 id 倒序即可近似按时间倒序 */
+    list.sort(function (a, b) { return a.batchId < b.batchId ? 1 : (a.batchId > b.batchId ? -1 : 0); });
+    list.forEach(function (it) {
+      it.partyCount = Object.keys(it.parties).length;
+      it.mods = Object.keys(it.mods);
+    });
+    return limit ? list.slice(0, limit) : list;
+  }
+  function undoStatementBatch(batchId, opt) {
+    dropIndex();
+    var grouped = {}, blocked = [], total = 0;
+    Object.keys(db.records).forEach(function (k) {
+      (db.records[k] || []).forEach(function (r) {
+        if (r.stmtBatch !== batchId) return;
+        (grouped[k] = grouped[k] || []).push(r.id);
+        total++;
+      });
+    });
+    if (!total) return { ok: false, msg: '这一批已经撤回过了，或者找不到这批记录' };
+    var done = 0;
+    Object.keys(grouped).forEach(function (k) {
+      if (deleteMany(k, grouped[k], opt)) done += grouped[k].length;
+      else blocked = blocked.concat(grouped[k]);
+    });
+    if (!done) {
+      return { ok: false, msg: '这批里有关账月份的记录，先到「月结与期初」开账再撤', blocked: blocked.length };
+    }
+    rebuildRecvPaySeries();
+    rebaseCashSeries();
+    syncCollectedEveryMonth();
+    var left = statementBatches().filter(function (x) { return x.batchId === batchId; })[0];
+    return { ok: true, removed: done, left: left ? left.n : 0, blocked: blocked.length };
+  }
   /* ---------- 字段 ---------- */
   function fields(k) { return db.fields[k] || []; }
   function visibleFields(k) { return fields(k).filter(function (f) { return f.show; }); }
@@ -12442,6 +12505,15 @@ window.FB = (function () {
         status: '已完成', src: 'flowBatch'
       };
       if (raw.account) rec.account = String(raw.account).trim();
+      /* v89：税点另收 / 另付（粘贴表里整列填）。钱照收照付，
+         冲货款只冲净额 —— 那点税是「替国家先收着」，不是货款。 */
+      var tex89 = round2(parseAmt(raw.taxExtra));
+      if (tex89 > 0.005 && tex89 <= amt) {
+        rec.taxExtra = tex89;
+        rec.taxExtraNotOffset = '不冲货款（单独记）';
+      }
+      var tkt89 = String(raw.ticket == null ? '' : raw.ticket).trim();
+      if (tkt89) rec.ticket = tkt89;
       /* v80：开票与否。行上写了就听人的；没写就按账户档案推断 ——
          现金账户默认不开票，有票账户默认开票，「大部分有票」的银行账户
          不替人下结论（留空，等对账时再标）。 */
@@ -12480,7 +12552,9 @@ window.FB = (function () {
         if (dir === 'in') { revertSettlement(saved); } else { revertPay(saved.applied || []); }
         currentCollectId = dir === 'in' ? saved.id : null;
         currentPayId = dir === 'out' ? saved.id : null;
-        var st = settleTargets(kind === 'collect' ? 'receivable' : 'payable', amt, raw.targets.map(function (t) {
+        /* v89：能拿去冲单的是净额（税点另收的部分不冲货款） */
+        var base89 = settleBaseOf(saved, dir === 'in' ? 'recovered' : 'paid');
+        var st = settleTargets(kind === 'collect' ? 'receivable' : 'payable', base89, raw.targets.map(function (t) {
           return typeof t === 'string' ? { id: t } : t;
         }), date.slice(0, 7), { party: party, cross: !!raw.cross, tail: raw.tail !== false, noRebuild: true });
         currentCollectId = null; currentPayId = null;
@@ -14268,6 +14342,7 @@ window.FB = (function () {
     taxLedger: taxLedger, newReceiptGuard: newReceiptGuard, settleBaseOf: settleBaseOf,
     diffSettings: diffSettings, setDiffSettings: setDiffSettings, undoDiff: undoDiff,
     settleTargets: settleTargets, flowBatch: flowBatch, smartMatch: smartMatch,
+    statementBatches: statementBatches, undoStatementBatch: undoStatementBatch,
     rateOptions: rateOptions, setRateOptions: setRateOptions, contraSettle: contraSettle, contraCandidates: contraCandidates,
     accountList: accountList, accountNames: accountNames, accountKindOf: accountKindOf,
     setAccount: setAccount, delAccount: delAccount, accountBalanceByKind: accountBalanceByKind,

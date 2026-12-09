@@ -736,6 +736,22 @@ ok('体检里有 nobill 项', /add\('nobill'/.test(html));
 ok('无票项能一键去真实经营看', /bsheet:\s*function/.test(html));
 ok('提示写明「不是让你去补票」', /不是让你去补票/.test(html));
 
+console.log('\n— v89 · 收钱四件事 / 批次撤回');
+ok('行上四个按纽齐了', /data-act="settleFull"/.test(html) && /data-act="settleParty"/.test(html) && /data-act="settleFlatDoc"/.test(html) && /data-act="writeoff"/.test(html));
+ok('收清有确认（不会误点就记一笔）', /确认收清 /.test(html));
+ok('三个处理函数都在', /function doSettleFull\(/.test(html) && /function openSettleParty\(/.test(html) && /function openSettleFlatDoc\(/.test(html));
+ok('两处 case 分发都接了三个动作', (html.match(/case 'settleFull':/g) || []).length === 2 && (html.match(/case 'settleParty':/g) || []).length === 2 && (html.match(/case 'settleFlatDoc':/g) || []).length === 2);
+ok('整户收款会报「余款记预收」', /记预/.test(html) && /整户收款/.test(html));
+ok('抹零弹窗实时算差额', /id="sfCalc"/.test(html) && /实收少 <b>/.test(html));
+ok('导入批次按纽 + 面板', /data-act="stmtBatches"/.test(html) && /function openStmtBatches\(/.test(html) && (html.match(/case 'stmtBatches':/g) || []).length === 2);
+ok('批次撤回按钮带批次号', /data-undo-batch=/.test(html));
+ok('核心有 statementBatches / undoStatementBatch', /function statementBatches\(/.test(html) && /function undoStatementBatch\(/.test(html) && /statementBatches:\s*statementBatches/.test(html));
+ok('撤回走 deleteMany（冲销会还回去）', /function undoStatementBatch\(batchId, opt\)[\s\S]{0,900}deleteMany\(k, grouped\[k\], opt\)/.test(html));
+ok('粘贴表认「税点另收」列', /pick\(cells, \['税点另收'/.test(html) && /taxExtra: pick\(cells/.test(html));
+ok('粘贴表认「票据号」列', /ticket: pick\(cells/.test(html));
+ok('预览表头有税点另收和税率', /<th>税率<\/th><th class="ta-r">税点另收<\/th>/.test(html));
+ok('小按钮样式有', /\.btn-xs\s*\{/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

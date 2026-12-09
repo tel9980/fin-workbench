@@ -4618,6 +4618,149 @@ function loadPlaywright() {
   await page.evaluate(() => { document.querySelectorAll('.mask').forEach(x => x.remove()); });
   await page.waitForTimeout(300);
 
+
+  console.log('\n— 19e. v89 收钱四件事：行上点三下就办完');
+  const v89a = await page.evaluate(() => {
+    const RealDate = Date;
+    const FIXED = RealDate.UTC(2026, 7, 26, 10);
+    const FakeDate = class extends RealDate {
+      constructor(...a) { if (a.length) super(...a); else super(FIXED); }
+      static now() { return FIXED; }
+    };
+    window.Date = FakeDate;
+    const out = {};
+    try {
+      document.querySelectorAll('.mask').forEach(x => x.remove());
+      FB.initBook({ mode: 'blank', start: '2026-01', name: 'E2E v89',
+        opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+      FB.addRecord('receivable', { date: '2026-08-02', title: '老单', party: 'E2E89客户', amount: 5000, status: '处理中' });
+      FB.addRecord('receivable', { date: '2026-08-09', title: '新单', party: 'E2E89客户', amount: 8000, status: '处理中' });
+      out.hasBtns = 0;
+      FBApp.go('receivable');
+      const recs = FB.records('receivable');
+      const newId = recs.filter(r => r.title === '新单')[0].id;
+      const oldId = recs.filter(r => r.title === '老单')[0].id;
+      out.hasBtns = document.querySelectorAll('[data-act="settleFull"]').length;
+      const realConfirm = window.confirm;
+      window.confirm = () => true;
+      // ① 收清：冲「新单」这一张
+      const bFull = document.querySelector('[data-act="settleFull"][data-id="' + newId + '"]');
+      if (bFull) bFull.click();
+      window.confirm = realConfirm;
+      const afterFull = FB.records('receivable');
+      out.newOpen = +afterFull.filter(r => r.id === newId)[0].openAmt;
+      out.oldOpenAfterFull = +afterFull.filter(r => r.id === oldId)[0].openAmt;
+      out.collects = (FB.records('collect') || []).length;
+      out.funds = (FB.records('fund') || []).length;
+      // ② 整户收款：默认按该户合计
+      const bParty = document.querySelector('[data-act="settleParty"][data-id="' + oldId + '"]');
+      if (bParty) bParty.click();
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      out.spOpen = !!mk;
+      const amtIn = mk && mk.querySelector('#spAmt');
+      out.spDefault = amtIn ? +amtIn.value : 0;
+      if (amtIn) { amtIn.value = '6500'; mk.querySelector('#spOk').click(); }
+      out.partyOldOpen = +FB.records('receivable').filter(r => r.id === oldId)[0].openAmt;
+      out.partyLeftover = +(FB.records('collect').filter(c => +c.leftover > 0)[0] || {}).leftover;
+      // ③ 结清抹零：欠 2000 收 1700
+      FB.addRecord('receivable', { date: '2026-08-11', title: '抹零单', party: 'E2E89甲', amount: 2000, status: '处理中' });
+      FBApp.go('receivable');
+      const flatId = FB.records('receivable').filter(r => r.title === '抹零单')[0].id;
+      const bFlat = document.querySelector('[data-act="settleFlatDoc"][data-id="' + flatId + '"]');
+      if (bFlat) bFlat.click();
+      const mk2 = [...document.querySelectorAll('.modal')].pop();
+      const sfIn = mk2 && mk2.querySelector('#sfAmt');
+      if (sfIn) {
+        sfIn.value = '1700';
+        sfIn.dispatchEvent(new window.Event('input', { bubbles: true }));
+        out.sfCalc = mk2.querySelector('#sfCalc').textContent.replace(/\s+/g, ' ').trim();
+        mk2.querySelector('#sfOk').click();
+      }
+      const flatRec = FB.records('receivable').filter(r => r.id === flatId)[0];
+      out.flatOpen = +flatRec.openAmt;
+      const flatLog = (FB.records('receivable').filter(r => r.id === flatId)[0].diffLog || []);
+      out.flatDiff = flatLog.length ? +flatLog[0].amount : 0;
+      document.querySelectorAll('.mask').forEach(x => x.remove());
+    } finally { window.Date = RealDate; }
+    return out;
+  });
+  ok('v89 行上有「收清」按纽', v89a.hasBtns >= 2, String(v89a.hasBtns));
+  ok('v89 收清：目标单清零', Math.abs(v89a.newOpen) < 0.01, String(v89a.newOpen));
+  ok('v89 收清：同户别的单不动', Math.abs(v89a.oldOpenAfterFull - 5000) < 0.01, String(v89a.oldOpenAfterFull));
+  ok('v89 收清生成收款单 1 张', v89a.collects === 1, String(v89a.collects));
+  ok('v89 收清生成资金流水 1 条', v89a.funds === 1, String(v89a.funds));
+  ok('v89 整户收款弹窗打开', v89a.spOpen === true);
+  ok('v89 整户收款默认填该户合计 5000', Math.abs(v89a.spDefault - 5000) < 0.01, String(v89a.spDefault));
+  ok('v89 整户 6500 冲平 5000', Math.abs(v89a.partyOldOpen) < 0.01, String(v89a.partyOldOpen));
+  ok('v89 多出的 1500 记预收', Math.abs(v89a.partyLeftover - 1500) < 0.01, String(v89a.partyLeftover));
+  ok('v89 抹零弹窗实时算差额', (v89a.sfCalc || '').indexOf('300') >= 0, v89a.sfCalc);
+  ok('v89 抹零后这张单结清', Math.abs(v89a.flatOpen) < 0.01, String(v89a.flatOpen));
+  ok('v89 差额 300 记成抹零', Math.abs(v89a.flatDiff - 300) < 0.01, String(v89a.flatDiff));
+
+  console.log('\n— 19e2. v89 导入批次：整批撤回');
+  const v89b = await page.evaluate(() => {
+    const out = {};
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    FB.addRecord('receivable', { date: '2026-08-31', title: '对账单 · 新增', party: 'E2E89丁', amount: 6000, status: '处理中', src: 'statement', stmtMonth: '2026-08', stmtBatch: 'st202608rE2E1' });
+    FB.addRecord('receivable', { date: '2026-08-31', title: '对账单 · 新增', party: 'E2E89戊', amount: 4000, status: '处理中', src: 'statement', stmtMonth: '2026-08', stmtBatch: 'st202608rE2E1' });
+    const before = FB.records('receivable').length;
+    FBApp.go('receivable');
+    const b = document.querySelector('[data-act="stmtBatches"]');
+    out.btn = !!b;
+    if (b) b.click();
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    out.modal = !!mk;
+    out.batchListed = !!(mk && [...mk.querySelectorAll('[data-undo-batch]')].filter(x => x.getAttribute('data-undo-batch') === 'st202608rE2E1').length);
+    const realConfirm = window.confirm;
+    window.confirm = () => true;
+    const ub = mk && mk.querySelector('[data-undo-batch="st202608rE2E1"]');
+    if (ub) ub.click();
+    window.confirm = realConfirm;
+    out.after = FB.records('receivable').length;
+    out.before = before;
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    return out;
+  });
+  ok('v89 应收页有「导入批次」按纽', v89b.btn === true);
+  ok('v89 批次面板打开', v89b.modal === true);
+  ok('v89 这一批列在里面', v89b.batchListed === true);
+  ok('v89 撤回后少 2 条', v89b.after === v89b.before - 2, v89b.before + ' → ' + v89b.after);
+
+  console.log('\n— 19e3. v89 批量粘贴表：税点另收整列接上');
+  const v89c = await page.evaluate(() => {
+    const out = {};
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    FBApp.go('collect');
+    const b = document.querySelector('[data-act="flowBatch"]');
+    if (b) b.click();
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    out.modal = !!mk;
+    const demo = mk && mk.querySelector('#fbDemo');
+    if (demo) demo.click();
+    const pre = mk && mk.querySelector('#fbPreview');
+    out.head = pre ? pre.querySelector('thead').textContent.replace(/\s+/g, ' ').trim() : '';
+    out.rows = pre ? pre.querySelectorAll('tbody tr').length : 0;
+    out.taxCell = pre ? (pre.textContent.indexOf('1,300') >= 0) : false;
+    const run = mk && mk.querySelector('#fbRun');
+    if (run) run.click();
+    out.taxRec = (FB.records('collect') || []).filter(r => +r.taxExtra > 0).length;
+    const tx = (FB.records('collect') || []).filter(r => +r.taxExtra > 0)[0] || null;
+    out.taxAmt = tx ? +tx.taxExtra : 0;
+    out.taxFull = tx ? +tx.amount : 0;
+    /* 冲单基数 = 收款额 − 税点另收（税点不冲货款），这条规则本身就是要验的东西 */
+    out.base = tx ? FB.settleBaseOf(tx, 'recovered') : 0;
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    return out;
+  });
+  ok('v89 粘贴表面板打开', v89c.modal === true);
+  ok('v89 演示数据读进 4 行', v89c.rows === 4, String(v89c.rows));
+  ok('v89 预览表头有「税点另收」', v89c.head.indexOf('税点另收') >= 0, v89c.head);
+  ok('v89 预览能看见 1,300', v89c.taxCell === true);
+  ok('v89 入账后收款单带税点另收', v89c.taxRec >= 1, String(v89c.taxRec));
+  ok('v89 税点 1300 落库', Math.abs(v89c.taxAmt - 1300) < 0.01, String(v89c.taxAmt));
+  ok('v89 现金按全额 12000 收进来', Math.abs(v89c.taxFull - 12000) < 0.01, String(v89c.taxFull));
+  ok('v89 冲货款基数 10700（税点不冲单）', Math.abs(v89c.base - 10700) < 0.01, String(v89c.base));
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
