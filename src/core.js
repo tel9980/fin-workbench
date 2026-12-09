@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 65;                  // v65：本轮先做这三件事（先付 / 先催 / 现金够不够）
+  var VERSION = 66;                  // v66：基本模式优化（空账套清洗 / 对账反推 / 向导跳过 / 进销项联动）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -310,9 +310,12 @@ window.FB = (function () {
       k: 'invoice', name: '发票管理', badge: '票',
       sub: '销项开票、发票台账与开票进度跟踪',
       trendTitle: '发票管理月度趋势', trendSub: '近 6 个月开票金额',
-      structTitle: '当月结构分析', structSub: '按发票类型汇总', structField: 'type',
+      // v66：原来按「发票类型」汇总，可基本模式里没人填类型，图上永远只有一根「未分类」。
+      // 改按进销项拆，起码能一眼看出这个月开了多少、收了多少票。
+      structTitle: '当月结构分析', structSub: '按进销项汇总', structField: 'ivDir',
       trendMode: 'sum',
       fields: [
+        { k: 'ivDir', label: '进销项', type: 'select', show: 1, req: 1, options: ['销项', '进项'] },
         { k: 'type', label: '发票类型', type: 'select', show: 0, req: 0, options: ['增值税专用发票', '增值税普通发票', '电子发票'] },
         { k: 'invoiceNo', label: '发票号', type: 'text', show: 0, req: 0 },
         { k: 'taxAmt', label: '税额', type: 'money', show: 0, req: 0 },
@@ -798,6 +801,8 @@ window.FB = (function () {
           rec.taxAmt = rec.dim === '增值税专用发票' ? Math.round(rec.amount * 0.13) : Math.round(rec.amount * 0.06);
           rec.invoiced = rec.status === '已完成' ? rec.amount : 0;
           if (rec.status === '已作废') { rec.invoiced = 0; rec.taxAmt = -Math.abs(rec.taxAmt); }
+          // v66：发票分进项/销项。演示数据里绝大多数是自己开出去的 → 默认销项，少量进项
+          rec.ivDir = (i % 5 === 3) ? '进项' : '销项';
           break;
         }
         case 'verify': {
@@ -938,9 +943,27 @@ window.FB = (function () {
   }
 
   // 当月「回款到账」：读收款单，不读收入单上那个可被手工改坏的字段
+  // v66：回款口径统一。原来这里只认「收款单」的 recovered，而同一张卡片下面的小字
+  // 「实收登记 N 笔」读的是收入单的 actualIn —— 一个 ¥0、一个 ¥100,000，同框打脸。
+  // 现在：有收款单就按收款单算；一张收款单都没有时退回「按收入单的实收登记」算。
   function incomeCollected(month) {
     var rows = liveRows('collect', month);
-    return round2(sum(rows, function (r) { return (r.recovered != null ? r.recovered : r.amount); }));
+    var byCollect = round2(sum(rows, function (r) { return (r.recovered != null ? r.recovered : r.amount); }));
+    if (byCollect > 0.005) return byCollect;
+    var incRows = liveRows('income', month);
+    return round2(sum(incRows, function (r) { return +r.actualIn || 0; }));
+  }
+  // 回款数字的来源，供界面标注口径（避免用户拿两个不同口径的数互相比）
+  function collectedBasis(month) {
+    var rows = liveRows('collect', month);
+    var byCollect = round2(sum(rows, function (r) { return (r.recovered != null ? r.recovered : r.amount); }));
+    var incRows = liveRows('income', month);
+    var byActual = round2(sum(incRows, function (r) { return +r.actualIn || 0; }));
+    var nActual = incRows.filter(function (r) { return (+r.actualIn || 0) > 0.005; }).length;
+    return {
+      byCollect: byCollect, byActual: byActual, nActual: nActual,
+      basis: byCollect > 0.005 ? 'collect' : (byActual > 0.005 ? 'actualIn' : 'none')
+    };
   }
 
   // 收入单上显示的「回款金额」= 分配结果（供表格/表单只读展示）
@@ -1875,6 +1898,20 @@ window.FB = (function () {
     if (from < 63) { d.version = 63; }
     if (from < 64) { d.version = 64; }
     if (from < 65) { d.version = 65; }
+    if (from < 66) {
+      // v65→v66：发票加「进销项」标记。老数据全是「开出去的销项票」，一律认销项，
+      // 不动金额、不改已开票进度 —— 只补一个方向字段，报表口径完全不变。
+      (d.records.invoice || []).forEach(function (r) {
+        if (!r.ivDir) r.ivDir = '销项';
+      });
+      // 发票字段定义里补一个可视的「进销项」下拉（只补，不覆盖用户自定义过的）
+      d.fields = d.fields || {};
+      var ivf = d.fields.invoice = d.fields.invoice || [];
+      if (!ivf.some(function (f) { return f.k === 'ivDir'; })) {
+        ivf.unshift({ k: 'ivDir', label: '进销项', type: 'select', show: 1, req: 1, options: ['销项', '进项'] });
+      }
+      d.version = 66;
+    }
     if (!d.audit) d.audit = [];
     if (!Array.isArray(d.templates)) d.templates = [];
     if (!d.wizard || typeof d.wizard !== 'object') d.wizard = {};
@@ -2262,24 +2299,38 @@ window.FB = (function () {
         out.push(withMom('income', '本月确认收入', '收', 'green'));
         var rows = monthly(k, month);
         var collected = incomeCollected(month);
+        var cb = collectedBasis(month);
         var o2 = kv('回款到账', money(collected), '支', 'blue');
         o2.subs = [{ text: '回款率 ' + (total(k, month) ? pct(collected / total(k, month)) : '—'), tone: 'flat' },
           { text: '环比 ' + signed(change(collected, incomeCollected(prevMonth(month))).pct * 100, 1) + '%', tone: 'flat' }];
         var actIn = sum(rows, function (r) { return +r.actualIn || 0; });
         var actCnt = rows.filter(function (r) { return (+r.actualIn || 0) > 0.005; }).length;
         var shortCnt = rows.filter(function (r) { return (+r.actualIn || 0) > 0.005 && (+r.actualIn || 0) < (r.amount || 0) - 0.005; }).length;
-        if (actCnt) o2.subs.push({ text: '实收登记 ' + actCnt + ' 笔 · ' + money(actIn) + (shortCnt ? '（' + shortCnt + ' 笔部分到账）' : ''), tone: 'flat' });
+        // v66：说明这个数字是哪来的，并让两个口径（收款单 / 实收登记）不再互相打脸
+        if (cb.basis === 'collect') {
+          o2.subs.push({ text: '按收款单计' + (actCnt ? '；另有 ' + actCnt + ' 笔在收入单上登记了实收 ' + money(actIn) + '（已含在内）' : ''), tone: 'flat' });
+        } else if (cb.basis === 'actualIn') {
+          o2.subs.push({ text: '本月没有收款单，按收入单「实收登记」' + actCnt + ' 笔 · ' + money(actIn) + (shortCnt ? '（' + shortCnt + ' 笔部分到账）' : ''), tone: 'flat' });
+        } else {
+          o2.subs.push({ text: '本月还没有回款记录', tone: 'flat' });
+        }
         out.push(o2);
         var unbilled = sum(rows, function (r) { return (r.amount || 0) - (r.invoiced || 0); });
         var cntUnbilled = rows.filter(function (r) { return (r.invoiced || 0) < (r.amount || 0); }).length;
         var o3 = kv('待开票金额', money(unbilled), '利', 'amber');
         o3.subs = [{ text: cntUnbilled + ' 笔待处理', tone: 'flat' }];
         out.push(o3);
-        var target = db.targets.income[mYear(month)] / 12;
-        var rate = target ? total(k, month) / target : 0;
-        var o4 = kv('收入目标达成', pct(rate), '资', 'purple');
-        o4.subs = [{ text: (total(k, month) >= target ? '超目标 ' : '距目标 ') + money(Math.abs(total(k, month) - target)), tone: total(k, month) >= target ? 'up' : 'down' }];
-        out.push(o4);
+        // v66：没有设目标就不显示达成率（原来 target=0 时 rate 记 0，界面写「0.0%」，看着像有目标却没完成）
+        var targetRaw = (db.targets.income[mYear(month)] || 0) / 12;
+        if (targetRaw > 0.005) {
+          var o4 = kv('收入目标达成', pct(total(k, month) / targetRaw), '资', 'purple');
+          o4.subs = [{ text: (total(k, month) >= targetRaw ? '超目标 ' : '距目标 ') + money(Math.abs(total(k, month) - targetRaw)), tone: total(k, month) >= targetRaw ? 'up' : 'down' }];
+          out.push(o4);
+        } else {
+          var o4b = kv('收入目标达成', '未设目标', '资', 'flat');
+          o4b.subs = [{ text: '在「账套与设置 · 预算与目标」里填年度目标', tone: 'flat' }];
+          out.push(o4b);
+        }
         return out;
       }
 
@@ -2358,10 +2409,16 @@ window.FB = (function () {
         var outCnt = rows5.filter(function (r) { return (+r.actualOut || 0) > 0.005; }).length;
         if (outCnt) o2.subs.push({ text: '实付登记 ' + outCnt + ' 笔 · ' + money(actOut), tone: 'flat' });
         out.push(o2);
-        var bud = db.budgets.expenseMonthly;
-        var o3 = kv('预算占用', pct(total(k, month) / bud), '利', 'purple');
-        o3.subs = [{ text: '剩余 ' + money(bud - total(k, month)), tone: total(k, month) > bud ? 'down' : 'flat' }];
-        out.push(o3);
+        var bud = +db.budgets.expenseMonthly || 0;
+        if (bud > 0.005) {
+          var o3 = kv('预算占用', pct(total(k, month) / bud), '利', 'purple');
+          o3.subs = [{ text: '剩余 ' + money(bud - total(k, month)), tone: total(k, month) > bud ? 'down' : 'flat' }];
+          out.push(o3);
+        } else {
+          var o3b = kv('预算占用', '未设预算', '利', 'flat');
+          o3b.subs = [{ text: '在「账套与设置 · 预算与目标」里填月度费用预算', tone: 'flat' }];
+          out.push(o3b);
+        }
         var avg = rows5.length ? total(k, month) / rows5.length : 0;
         var o4 = kv('单笔均值', money(avg), '资', 'blue');
         o4.subs = [{ text: '共 ' + rows5.length + ' 笔', tone: 'flat' }];
@@ -2463,6 +2520,16 @@ window.FB = (function () {
       }
 
       case 'tax': {
+        // v66：先看发票算出来的增值税申报口径（销项 − 进项），再谈手工税单
+        var vs0 = vatSummary(month);
+        if (vs0.hasInvoice) {
+          var ov = kv('本月应交增值税', money(Math.max(0, vs0.payable)), '票', vs0.payable > 0 ? 'amber' : 'green');
+          ov.subs = [
+            { text: '销项 ' + money(vs0.outTax) + ' − 进项 ' + money(vs0.inTax), tone: 'flat' },
+            { text: vs0.payable <= 0.005 ? '进项够抵，本月不用交' : ('还要交 ' + money(vs0.unpaid)), tone: vs0.payable <= 0.005 ? 'up' : 'down' }
+          ];
+          out.push(ov);
+        }
         out.push(withMom('tax', '本月应纳税额', '税', 'green'));
         var rows10 = monthly(k, month);
         var paid = sum(rows10, function (r) { return r.paid; });
@@ -2488,17 +2555,22 @@ window.FB = (function () {
 
       case 'invoice': {
         var rows11 = monthly(k, month);
-        var invAmt = sum(rows11, function (r) { return r.invoiced || 0; });
+        // v66：进项票不能混进「开票」口径。原来不区分方向，一张进项票会被算成本月开票、
+        // 它的税额也会被算成销项税额 —— 销项/进项一抵消，税额卡就直接看错。
+        var outRows = rows11.filter(function (r) { return invoiceDir(r) === 'out'; });
+        var inRows = rows11.filter(function (r) { return invoiceDir(r) === 'in'; });
+        var invAmt = sum(outRows, function (r) { return r.invoiced || 0; });
         var o1 = kv('本月开票金额', money(invAmt), '票', 'green');
-        o1.subs = [{ text: rows11.length + ' 张发票', tone: 'flat' }];
+        o1.subs = [{ text: outRows.length + ' 张销项票' + (inRows.length ? ' · 进项 ' + inRows.length + ' 张' : ''), tone: 'flat' }];
         out.push(o1);
-        var unbilled2 = sum(rows11, function (r) { return Math.max(0, (r.amount || 0) - (r.invoiced || 0)); });
+        var unbilled2 = sum(outRows, function (r) { return Math.max(0, (r.amount || 0) - (r.invoiced || 0)); });
         var o2 = kv('待开票金额', money(unbilled2), '支', 'amber');
-        o2.subs = [{ text: rows11.filter(function (r) { return (r.invoiced || 0) < (r.amount || 0); }).length + ' 笔待开', tone: 'flat' }];
+        o2.subs = [{ text: outRows.filter(function (r) { return (r.invoiced || 0) < (r.amount || 0); }).length + ' 笔待开', tone: 'flat' }];
         out.push(o2);
-        var taxAmt = sum(rows11, function (r) { return r.taxAmt || 0; });
+        var taxAmt = sum(outRows, function (r) { return r.taxAmt || 0; });
         var o3 = kv('销项税额', money(taxAmt), '利', 'blue');
-        o3.subs = [{ text: '平均税率 ' + (invAmt ? pct(taxAmt / invAmt) : '—'), tone: 'flat' }];
+        var inTaxNow = sum(inRows, function (r) { return r.taxAmt || 0; });
+        o3.subs = [{ text: '平均税率 ' + (invAmt ? pct(taxAmt / invAmt) : '—') + (inTaxNow ? ' · 进项 ' + money(inTaxNow) : ''), tone: 'flat' }];
         out.push(o3);
         var voided = rows11.filter(function (r) { return r.status === '已作废'; });
         var o4 = kv('作废 / 红冲', voided.length + ' 张', '资', voided.length ? 'amber' : 'green');
@@ -3495,7 +3567,8 @@ window.FB = (function () {
         if (!opt.batch) rebuildRecvPaySeries();
       }
     }
-    if (k === 'invoice' && autoSettleOn()) {
+    // v66：只有销项票才回写收入的开票进度 —— 进项票是采购来的票，算进收入会让收入虚增
+    if (k === 'invoice' && autoSettleOn() && invoiceDir(rec) === 'out') {
       // 开票即回写收入「已开票金额」（同客户优先、本月优先，不串户）
       var bAmt = +(rec.invoiced != null ? rec.invoiced : rec.amount) || 0;
       if (bAmt > 0) {
@@ -3710,7 +3783,7 @@ window.FB = (function () {
       name: '基本模式',
       sub: '一个人做账：收、付、票、税、报表，够用就好',
       mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset'],
-      tools: ['todo', 'reports', 'reconcile', 'monthEnd', 'closing', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'theme', 'backup', 'guide'],
+      tools: ['todo', 'reports', 'reconcile', 'wizard', 'monthEnd', 'closing', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
       btns: ['netpos', 'shareholder']
     },
     full: {
@@ -3819,6 +3892,7 @@ window.FB = (function () {
     { k: 'books', label: '账套管理', badge: '套', group: 'set' },
     { k: 'initBook', label: '初始化账套', badge: '建', group: 'set' },
     { k: 'modules', label: '模块开关', badge: '开', group: 'set' },
+    { k: 'budgetSet', label: '预算与目标', badge: '标', group: 'set' },
     { k: 'theme', label: '外观配色', badge: '色', group: 'set' },
     { k: 'editBrand', label: '编辑导航与标题', badge: '文', group: 'set' },
     { k: 'backup', label: '数据备份与恢复', badge: '备', group: 'set' },
@@ -3968,7 +4042,13 @@ window.FB = (function () {
     out.push({ k: 'claims', mod: 'fund', name: month + ' 有收付没挂到单据', count: unc.length,
       amount: unc.reduce(function (a, f) { return a + (+f.left || 0); }, 0),
       hint: unc.length ? ('最早一笔 ' + unc[0].date + '（' + (unc[0].title || '') + '）还没认到单上') : '' });
-    return out.filter(function (x) { return x.count > 0; });
+    // v66：待办只列「当前模式里真的打得开」的项。原来「待认证进项」固定出现，
+    // 但基本模式没有 verify 模块 → 点进去是空白页/回总览，用户以为坏了。
+    return out.filter(function (x) {
+      if (!(x.count > 0)) return false;
+      if (MODMAP[x.mod]) return moduleEnabled(x.mod);     // 模块类：按模块开关判
+      return toolEnabled(x.mod);                           // 工具类（如 reconcile）：按工具开关判
+    });
   }
 
     function navCounts(month, opt) {
@@ -4097,6 +4177,50 @@ window.FB = (function () {
       }
     });
     return { sur: r2(sur), cit: r2(cit), vat: r2(vat), iit: r2(iit), other: r2(other), unknown: unknown };
+  }
+
+  /* v66：增值税进销项汇总 —— 原来「开票」和「税额」是两套互不相干的数，
+     用户在发票模块录了销项票，税务模块照旧只显示手工录的税单，
+     于是永远算不出「销项 − 进项」到底该交多少。这里把发票模块的税额算成一张申报口径表。 */
+  // 进销项方向：兼容演示数据的 'in'/'out' 和界面上的「进项 / 销项」
+  function invoiceDir(r) {
+    var d = String((r && r.ivDir) || '');
+    if (d === 'in' || d.indexOf('进') >= 0) return 'in';
+    return 'out';
+  }
+  function vatSummary(month) {
+    var outTax = 0, outCnt = 0, inTax = 0, inCnt = 0, outBase = 0, inBase = 0;
+    monthly('invoice', month).forEach(function (r) {
+      if (!live(r)) return;
+      var dir = invoiceDir(r);
+      var amt = Math.abs(+r.amount || 0);
+      var tax = Math.abs(+r.taxAmt || 0);
+      // 作废票不计入申报口径
+      if (r.status === '已作废') return;
+      if (dir === 'in') { inTax = r2(inTax + tax); inBase = r2(inBase + amt); inCnt++; }
+      else { outTax = r2(outTax + tax); outBase = r2(outBase + amt); outCnt++; }
+    });
+    monthly('verify', month).forEach(function (r) {
+      if (!live(r) || r.status === '已作废') return;
+      // 认证模块记的是「可抵扣进项」，没认证的不能抵，只算已认证部分
+      var v = Math.abs(+(r.verified != null ? r.verified : r.deductible) || 0);
+      if (v > 0.005) { inTax = r2(inTax + v); inCnt++; }
+    });
+    var pay = r2(outTax - inTax);
+    // 已缴的增值税（税务模块里手工录的），用来算「还差多少要交」
+    var paid = 0;
+    monthly('tax', month).forEach(function (r) {
+      if (!live(r) || r.status === '已作废') return;
+      if (taxKind(String(r.taxType || r.dim || '')) !== 'vat') return;
+      if (r.paid == null) return;
+      paid = r2(paid + Math.abs(+r.paid || 0));
+    });
+    return {
+      outTax: outTax, outBase: outBase, outCnt: outCnt,
+      inTax: inTax, inBase: inBase, inCnt: inCnt,
+      payable: pay, paid: r2(paid), unpaid: r2(pay - paid),
+      hasInvoice: (outCnt + inCnt) > 0
+    };
   }
 
   // 费用按功能分类（准则第八十一条：营业成本 / 销售费用 / 管理费用 / 研发费用 / 财务费用）
@@ -4836,7 +4960,18 @@ window.FB = (function () {
       cards.push({ key: 'cash', tone: 'ok', tag: '现金够不够', title: '30 天内现金够用',
         big: money(cash), sub: '31 天最低点 ' + money(cf.minCash), btn: '看现金预测', act: 'cashfc' });
     }
-    return { month: m, cards: cards, cash: cash, payList: { amount: pl.amount, overdue: pl.overdue, overdueAmt: pl.overdueAmt, soon: pl.soon, soonAmt: pl.soonAmt }, arOverdue: arOverdue, shortfall: cf.shortfall };
+    // v66：把三张卡压成一句人话，手机第一屏就能看完
+    var _p = cards[0], _c = cards[1], _m = cards[2];
+    var segs = [];
+    if (_p.tone !== 'ok') segs.push('付 ' + _p.big + '（' + _p.title.replace(/^有 /, '') + '）');
+    if (_c.tone !== 'ok') segs.push('催 ' + _c.big + '（' + _c.title + '）');
+    if (_m.tone !== 'ok') segs.push('现金' + (_m.tone === 'bad' ? '有缺口 ' + _m.big : '偏紧'));
+    var line = segs.length ? ('今天：' + segs.join('；') + '。') : ('今天没什么急事：应付没逾期、应收都在账期内、30 天现金够用（' + money(cash) + '）。');
+    return {
+      month: m, cards: cards, cash: cash, line: line,
+      payList: { amount: pl.amount, overdue: pl.overdue, overdueAmt: pl.overdueAmt, soon: pl.soon, soonAmt: pl.soonAmt },
+      arOverdue: arOverdue, shortfall: cf.shortfall
+    };
   }
 
   function incomeStatement(month) {
@@ -5351,6 +5486,10 @@ window.FB = (function () {
     var out = [];
     monthly('fund', month).forEach(function (f) {
       if (String(f.status || '') === '已作废') return;
+      // v66：由收入/费用单「实收/实付登记」自动生成的流水自带 source+sourceId，
+      // 它天生就不该再挂一次应收应付单 —— 原来也走进来报「没挂单」，每录一笔实收
+      // 就多一条假警报，待办里永远清不干净。这类流水直接排除。
+      if (f.source && f.sourceId) return;
       var d = flowDirOf(f);
       if (dir && d !== dir) return;
       var c = flowClaims(f);
@@ -6447,7 +6586,11 @@ window.FB = (function () {
 
     // 历史遗留的平衡差额不该拦人关账：只有「本月新增的差额」才算硬伤
     var gap = m ? pnlGap(m) : 0;
-    var gapPrev = (m && prevMonth(m) && mIdx(prevMonth(m)) >= 0) ? pnlGap(prevMonth(m)) : 0;
+    // v66：这里原来用 prevMonth()，但 MONTHS 从建账月开始 → 首月「上月」返回自己，
+    // 于是本月新增的差额被算成 gapNew=0，被当成「以前月份留下的」放过去，canClose 还判 true。
+    // 用纯算术的 mPrevRaw()，且它不在账期内（首月）时历史差额就是 0。
+    var _pm = m ? mPrevRaw(m) : '';
+    var gapPrev = (_pm && mIdx(_pm) >= 0) ? pnlGap(_pm) : 0;
     var gapNew = r2(gap - gapPrev);
     add('pnl', '损益联动', Math.abs(gap) <= 1 ? 'ok' : (Math.abs(gapNew) <= 1 ? 'warn' : 'fail'),
       money(gap) + (Math.abs(gapNew) > 1 ? '（本月新增 ' + money(gapNew) + '）' : ''),
@@ -6474,28 +6617,38 @@ window.FB = (function () {
       pb2.amt > 0.005 ? money(pb2.amt) + ' · ' + pb2.n + ' 笔' : '没有逾期',
       pb2.amt > 0.005 ? '该付没付会影响供应商关系，也可能是漏记了付款' : '', 'payable');
 
-    var ba = m ? budgetAlert(m) : { list: [] };
-    var over = (ba.list || []).filter(function (x) { return x.over; });
-    add('budget', '预算执行', over.length ? 'warn' : 'ok',
-      over.length ? over.length + ' 项超支' : '没超',
-      over.length ? '超支项：' + over.slice(0, 3).map(function (x) { return x.title || x.dim; }).join('、') : '', 'budget');
+    // v66：预算/成本两项只在该模块启用时才判 —— 基本模式没有预算和成本模块，
+    // 这两项原来会报 warn / 给出「打开超支清单」按钮，点了进不去。
+    if (moduleEnabled('budget')) {
+      var ba = m ? budgetAlert(m) : { list: [] };
+      var over = (ba.list || []).filter(function (x) { return x.over; });
+      add('budget', '预算执行', over.length ? 'warn' : 'ok',
+        over.length ? over.length + ' 项超支' : '没超',
+        over.length ? '超支项：' + over.slice(0, 3).map(function (x) { return x.title || x.dim; }).join('、') : '', 'budget');
+    }
 
-    var cs2 = m ? costStdCompare(m) : { rate: null };
-    var cRate = cs2.rate;
-    add('cost', '成本对标准', (cRate == null || Math.abs(cRate) < 5) ? 'ok' : 'warn',
-      cRate == null ? '没有标准' : (cRate > 0 ? '+' : '') + cRate + '%',
-      cRate == null ? '没填标准单价/用量，也没有标准成本预算，只能看总额' :
-        (cRate > 0 ? '实际比标准高：去「报表 → 成本差异」点一行看是买贵了还是用多了' : '实际比标准低：确认一下别是把成本漏记了'),
-      'cost');
+    if (moduleEnabled('cost')) {
+      var cs2 = m ? costStdCompare(m) : { rate: null };
+      var cRate = cs2.rate;
+      add('cost', '成本对标准', (cRate == null || Math.abs(cRate) < 5) ? 'ok' : 'warn',
+        cRate == null ? '没有标准' : (cRate > 0 ? '+' : '') + cRate + '%',
+        cRate == null ? '没填标准单价/用量，也没有标准成本预算，只能看总额' :
+          (cRate > 0 ? '实际比标准高：去「报表 → 成本差异」点一行看是买贵了还是用多了' : '实际比标准低：确认一下别是把成本漏记了'),
+        'cost');
+    }
 
-    var prev = m ? prevMonth(m) : '';
+    // v66：首月不该有「上月未结」—— MONTHS 从建账月开始，prevMonth() 在首月返回自己，
+    // 于是新建账套的第一个月永远挂着一条「上月还没结账」，看着像有历史包袱。
+    var prev = m ? mPrevRaw(m) : '';
     var bs0 = (db.meta && db.meta.bookStart) || (MONTHS[0] || '');
-    var prevOk = true, prevNote = '';
     if (prev && bs0 && prev >= bs0) {
-      prevOk = isClosed(prev);
-      prevNote = prevOk ? '' : '上月还没结账，先结上月再结本月（否则本月数字以后还可能变）';
-    } else { prevNote = '这本账的第一个月，不用管上月'; }
-    add('prev', '上月结账', prevOk ? 'ok' : 'warn', prevOk ? '已结' : mLabel(prev) + ' 未结', prevNote, 'wizard');
+      var prevOk = isClosed(prev);
+      add('prev', '上月结账', prevOk ? 'ok' : 'warn', prevOk ? '已结' : mLabel(prev) + ' 未结',
+        prevOk ? '' : '上月还没结账，先结上月再结本月（否则本月数字以后还可能变）', 'wizard');
+    } else {
+      // 这本账的第一个月：没有「上月」，直接算通过并说明，不再挂一条假的「上月未结」
+      add('prev', '上月结账', 'ok', '首月', '这本账的第一个月，不用管上月', 'wizard');
+    }
 
     var fail = items.filter(function (x) { return x.sev === 'fail'; }).length;
     var warn = items.filter(function (x) { return x.sev === 'warn'; }).length;
@@ -8909,6 +9062,12 @@ window.FB = (function () {
     var steps = [];
     function push(id, status, detail) {
       var def = WIZ_DEF.filter(function (x) { return x.id === id; })[0];
+      // v66：这一步属于当前模式里没有的模块（基本模式没有 bankrec/cost/payroll）→ 标 skip 不参与判定。
+      // 原来这些步会报 bad，导致基本模式永远 ready=false、永远关不了账，用户还不知道为什么。
+      if (def.mod && !moduleEnabled(def.mod)) {
+        status = 'skip';
+        detail = '当前模式不含「' + moduleName(def.mod) + '」，这步不需要做';
+      }
       steps.push({
         id: id, name: def.name, desc: def.desc, mod: def.mod, act: def.act || null,
         status: status, detail: detail, ticked: !!tick[id]
@@ -8968,11 +9127,13 @@ window.FB = (function () {
     push('close', isClosed(month) ? 'ok' : 'warn',
       isClosed(month) ? '已关账 ' + (db.closings[month] && db.closings[month].at ? new Date(db.closings[month].at).toLocaleDateString('zh-CN') : '') : '尚未关账，确认无误后点这里');
 
-    var done = steps.filter(function (s) { return s.status === 'ok' || s.ticked; }).length;
+    var counted = steps.filter(function (s) { return s.status !== 'skip'; });
+    var done = counted.filter(function (s) { return s.status === 'ok' || s.ticked; }).length;
     return {
-      month: month, steps: steps, done: done, total: steps.length,
-      pct: steps.length ? done / steps.length : 0,
-      ready: steps.every(function (s) { return s.status === 'ok' || s.ticked; })
+      month: month, steps: steps, done: done, total: counted.length,
+      skipped: steps.length - counted.length,
+      pct: counted.length ? done / counted.length : 1,
+      ready: counted.every(function (s) { return s.status === 'ok' || s.ticked; })
     };
   }
 
@@ -9213,15 +9374,37 @@ window.FB = (function () {
       if (clearedIn != null && isNaN(clearedIn)) { res.errors.push({ line: line, msg: party + '：本期已' + (isPay ? '付' : '收') + '不是数字' }); return; }
       if (closeIn != null && isNaN(closeIn)) { res.errors.push({ line: line, msg: party + '：期末余额不是数字' }); return; }
       var bookOpen = stmtOpenBook(party, month, kind);
+      var openFromBook = openIn == null;
       var openVal = openIn == null ? bookOpen : round2(openIn);
       var dOpen = round2(openVal - bookOpen);
       var added = round2(addedIn || 0), cleared = round2(clearedIn || 0);
+      // v66：只填了期末、没填「已收」时，用期末反推已收。
+      // 对账单本来就是「期末 = 期初 + 新增 − 已收」，用户照抄三个数是最常见的用法；
+      // 原来期末只拿去做提示、不反解，导致 4 万回款凭空消失、催收模块整月空转。
+      var derivedCleared = false;
+      if (clearedIn == null && closeIn != null) {
+        var derived = round2(openVal + added - closeIn);
+        if (derived < -0.005) {
+          // 期末比「期初 + 新增」还大 → 三个数自相矛盾，拦住让人核对，别猜
+          res.conflicts.push({ line: line, party: party, bookOpen: bookOpen, stmtOpen: openVal, diff: derived, why: 'closeGtSum' });
+          res.rows.push({
+            line: line, party: party, bookOpen: bookOpen, stmtOpen: openVal, added: added,
+            cleared: 0, close: round2(closeIn), calcClose: round2(openVal + added), diffOpen: dOpen,
+            diffClose: round2(round2(closeIn) - round2(openVal + added)), status: 'conflict',
+            msg: '期末 ' + round2(closeIn) + ' 比「期初+新增」' + round2(openVal + added) + ' 还大，三个数对不上，请核对', ids: []
+          });
+          return;
+        }
+        cleared = derived;
+        derivedCleared = true;
+      }
       var calcClose = round2(openVal + added - cleared);
       var closeVal = closeIn == null ? calcClose : round2(closeIn);
       var dClose = round2(closeVal - calcClose);
       var row = {
         line: line, party: party, bookOpen: bookOpen, stmtOpen: openVal, added: added,
         cleared: cleared, close: closeVal, calcClose: calcClose, diffOpen: dOpen, diffClose: dClose,
+        derivedCleared: derivedCleared, openFromBook: openFromBook,
         status: 'ok', msg: '', ids: []
       };
       if (Math.abs(dOpen) > 0.005 && !accept) {
@@ -10347,6 +10530,12 @@ window.FB = (function () {
       db.series = {};
       // v48：认领习惯是「这个账套里这些客户」的知识，清空演示数据时一并忘掉
       db.claimHabits = {};
+      // v66：预算与收入目标也是演示数据，不清掉就会让新账套一开张就显示
+      // 「预算占用 8.3%」「收入目标达成 0.0%」这类基于 860 万假预算的离谱数字
+      db.budgets = { annual: {}, expenseMonthly: 0 };
+      db.targets = { income: {} };
+      // 期初同理：不显式清零，Object.assign 会把演示的 27 万现金 / 76 万应收原样留下
+      db.opening = { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 };
       db.meta.seeded = false;
       db.meta.dataEnd = '';
       db.meta.demo = false;
@@ -11141,6 +11330,12 @@ window.FB = (function () {
 
   /* ---------- 导出 JSON / 导入 ---------- */
   function exportData(opt) {
+    // v66：记下「上次备份时间」，供总览提醒用（一个人做账，丢了没人帮你恢复）
+    try {
+      db.meta = db.meta || {};
+      db.meta.lastBackupAt = new Date().toISOString();
+      save(true);
+    } catch (e) { }
     var out = { app: '财务工作台', version: VERSION, exportedAt: new Date().toISOString(), data: db };
     if (opt && opt.files && opt.files.length) {
       // P2-1：附件（IndexedDB 里的 blob）原来不在备份里，换台电脑恢复就全丢
@@ -11148,6 +11343,17 @@ window.FB = (function () {
     }
     return out;
   }
+  /* v66：备份提醒 —— 超过 30 天没导出就提示（按自然日算，不看时分秒） */
+  function backupStatus() {
+    var at = (db.meta && db.meta.lastBackupAt) || '';
+    var t = at ? Date.parse(at) : NaN;
+    if (!at || isNaN(t)) {
+      return { at: '', days: null, stale: true, never: true };
+    }
+    var days = Math.floor((Date.now() - t) / 864e5);
+    return { at: at, days: days, stale: days >= 30, never: false };
+  }
+
   function importData(obj) {
     dropIndex();
     reconCacheClear();
@@ -11163,6 +11369,39 @@ window.FB = (function () {
   // 最近一次恢复带进来的附件（app 侧取走回写 IndexedDB 并改 id 前缀）
   var lastImportFiles = [];
   function takeImportFiles() { var f = lastImportFiles; lastImportFiles = []; return f; }
+  /* ---------- v66：预算与收入目标可编辑（原来全库只有读，用户既改不掉演示预算也设不了自己的） ---------- */
+  function setBudget(patch) {
+    patch = patch || {};
+    db.budgets = db.budgets || { annual: {}, expenseMonthly: 0 };
+    db.budgets.annual = db.budgets.annual || {};
+    if (patch.expenseMonthly != null) {
+      db.budgets.expenseMonthly = Math.max(0, round2(+patch.expenseMonthly || 0));
+    }
+    if (patch.annual && typeof patch.annual === 'object') {
+      Object.keys(patch.annual).forEach(function (y) {
+        var v = Math.max(0, round2(+patch.annual[y] || 0));
+        if (v > 0.005) db.budgets.annual[y] = v; else delete db.budgets.annual[y];
+      });
+    }
+    logAudit('budget', null, null, { note: '更新预算', annual: db.budgets.annual, monthly: db.budgets.expenseMonthly });
+    save(true);
+    return db.budgets;
+  }
+  function setTarget(patch) {
+    patch = patch || {};
+    db.targets = db.targets || { income: {} };
+    db.targets.income = db.targets.income || {};
+    if (patch.income && typeof patch.income === 'object') {
+      Object.keys(patch.income).forEach(function (y) {
+        var v = Math.max(0, round2(+patch.income[y] || 0));
+        if (v > 0.005) db.targets.income[y] = v; else delete db.targets.income[y];
+      });
+    }
+    logAudit('target', null, null, { note: '更新收入目标', income: db.targets.income });
+    save(true);
+    return db.targets;
+  }
+
   function resetAll() {
     dropIndex();
     try { localStorage.removeItem(STORE_KEY); } catch (e) { }
@@ -11228,7 +11467,8 @@ window.FB = (function () {
     depreciationSchedule: depreciationSchedule, disposeAsset: disposeAsset, undispose: undispose, disposalOf: disposalOf, assetAccum: assetAccum, disposalSplit: disposalSplit, assetLabel: assetLabel,
     mode: mode, setMode: setMode, modeInfo: modeInfo, toolEnabled: toolEnabled, btnEnabled: btnEnabled, modulePresets: function () { return MODULE_PRESETS.map(function (p) { return { k: p.k, name: p.name, sub: p.sub }; }); }, applyModulePreset: applyModulePreset,
     exportData: exportData, importData: importData, resetAll: resetAll, resetModule: resetModule,
-    budgets: function () { return db.budgets; },
+    budgets: function () { return db.budgets; }, setBudget: setBudget, setTarget: setTarget,
+    targets: function () { return db.targets; },
     // v3 新增
     reload: reload, rebuildMonths: rebuildMonths, round2: round2,
     version: VERSION, migratedFromNewer: function () { return migratedFromNewer; },
@@ -11236,7 +11476,8 @@ window.FB = (function () {
     undoHistory: undoHistory, clearUndo: function () { undoStack.length = 0; },
     incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
     incomeStatementRange: incomeStatementRange,
-    taxSplit: taxSplit, expenseBreak: expenseBreak, depreciationBreak: depreciationBreak, cashClass: cashClass, cashSection: cashSection,
+    taxSplit: taxSplit, vatSummary: vatSummary, taxKind: taxKind, invoiceDir: invoiceDir, collectedBasis: collectedBasis,
+    backupStatus: backupStatus, expenseBreak: expenseBreak, depreciationBreak: depreciationBreak, cashClass: cashClass, cashSection: cashSection,
     fundFlowOf: fundFlowOf, incomeSplit: incomeSplit,
     // v29 标准成本与实际对比
     costStdCompare: costStdCompare, costStdCompareRange: costStdCompareRange, costStdDetail: costStdDetail, costStdDetailRange: costStdDetailRange,

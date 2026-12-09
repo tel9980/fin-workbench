@@ -3604,8 +3604,10 @@ function loadPlaywright() {
   }));
   ok('v64 有打印按钮', v64c.print === true);
   ok('v64 打印样式已注入', v64c.css === true);
-  await page.evaluate(() => { const m = [...document.querySelectorAll('.modal-mask')].pop(); if (m) { const c = m.querySelector('[data-close]'); if (c) c.click(); } });
-  await page.waitForTimeout(300);
+  // 股东版一页纸是嵌套打开的（报表弹窗 → 一页纸），要一次全关干净，
+  // 否则遮罩把后面的点击全吃掉（v66 修）
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await page.waitForTimeout(600);
 
   console.log('\n— 19ac. v65 本轮先做这三件事');
   await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('overview'); });
@@ -3622,15 +3624,26 @@ function loadPlaywright() {
   ok('v65 标题与顺序', v65a.txt.indexOf('本轮先做这三件事') >= 0 && v65a.txt.indexOf('先付钱') < v65a.txt.indexOf('先催账'), v65a.txt.slice(0, 80));
   ok('v65 三张卡各有入口', v65a.btns.length === 3 && v65a.btns.every(Boolean), JSON.stringify(v65a.btns));
   ok('v65 卡片带轻重色', v65a.tones.every(t => /tt-(bad|warn|ok)/.test(t)), JSON.stringify(v65a.tones));
-  // 点「看该付名单」应打开该付名单弹窗
-  await page.evaluate(() => { const b = document.querySelector('.tt-card .tt-btn[data-act="paywait"]'); if (b) b.click(); });
-  await page.waitForTimeout(700);
+  // 点「先付钱」那张卡的入口：有逾期就开该付名单弹窗，没逾期就跳应付模块 —— 两种都算通
+  const v65hit = await page.evaluate(() => {
+    const card = document.querySelectorAll('.tt-card')[0];
+    const btn = card && card.querySelector('.tt-btn');
+    const act = btn && btn.getAttribute('data-act');
+    if (btn) btn.click();
+    return { act: act };
+  });
+  await page.waitForTimeout(800);
   const v65b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
-    return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ').slice(0, 80) : '' };
+    return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ').slice(0, 80) : '',
+      masks: document.querySelectorAll('.mask').length, all: [...document.querySelectorAll('.modal')].length };
   });
-  ok('v65 点卡片能进该付名单', v65b.open === true && v65b.txt.indexOf('该付') >= 0, v65b.txt);
-  await page.evaluate(() => { const m = [...document.querySelectorAll('.modal-mask')].pop(); if (m) { const c = m.querySelector('[data-close]'); if (c) c.click(); } });
+  const v65mod = await page.evaluate(() => window.FBApp.state.mod);
+  ok('v65 点卡片能进该付名单', /^paywait$/.test(v65hit.act)
+    ? (v65b.open === true && v65b.txt.indexOf('该付') >= 0)
+    : v65mod === 'payable',
+    'act=' + v65hit.act + ' mod=' + v65mod + ' txt=' + v65b.txt);
+  await page.evaluate(() => { const m = [...document.querySelectorAll('.mask')].pop(); if (m) { const c = m.querySelector('[data-close]'); if (c) c.click(); } });
   await page.waitForTimeout(300);
 
   console.log('\n— 20. 运行期无 JS 报错');

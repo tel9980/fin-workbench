@@ -491,6 +491,13 @@
   }
 
   function renderUnsafe() {
+    // v66 兜底：任何路径（待办、体检按钮、向导、代码里的 ST.mod=）把状态指到当前模式没有的模块，
+    // 一律回总览。以前只有侧栏判了 moduleEnabled，弹窗/待办/向导都能把用户送进「打不开的页面」。
+    if (ST.mod !== 'overview' && !FB.moduleEnabled(ST.mod)) {
+      var _blockedName = FB.moduleName(ST.mod);
+      ST.mod = 'overview';
+      if (typeof toast === 'function') toast('「' + _blockedName + '」不在当前模式，已回到总览', 'info');
+    }
     var M = MOD[ST.mod];
     var isOverview = M.kind === 'overview';
     $('#pageTitle').textContent = isOverview ? '财务总览' : FB.moduleName(M.k);
@@ -636,6 +643,7 @@
         '<button class="icon-btn" data-act="guideOff" title="不再提示" aria-label="不再提示">×</button>' +
         '</div></div>';
     }
+    h += backupBannerHTML();
     h += threeThingsHTML(month);
     h += todayBarHTML(month);
     h += '<div class="kpis">' + kpis.map(kpiHTML).join('') + '</div>';
@@ -662,6 +670,21 @@
     return h;
   }
 
+  /* ---------- v66：备份提醒 ---------- */
+  // 一个人做账，浏览器一清缓存数据就没了，没人帮他恢复。超过 30 天没导出就提醒。
+  function backupBannerHTML() {
+    var b;
+    try { b = FB.backupStatus(); } catch (e) { return ''; }
+    if (!b.stale) return '';
+    var txt = b.never
+      ? '还没有导出过备份。浏览器清缓存 / 换电脑，账本就没了 —— 建议现在导一份存到网盘。'
+      : '上次备份是 ' + Math.floor(b.days) + ' 天前（' + String(b.at).slice(0, 10) + '），已经超过 30 天，建议再导一份。';
+    return '<div class="bk-remind">' +
+      '<span class="bkr-ico">备</span>' +
+      '<span class="bkr-txt">' + esc(txt) + '</span>' +
+      '<button class="btn sm primary" data-act="backup">去备份</button></div>';
+  }
+
   /* ---------- v65 本轮先做这三件事 ---------- */
   // 股东/老板打开首页只想知道：先付哪笔、先催哪笔、现金够不够。三张卡横排，
   // 每张一个按钮直接跳去能动手的地方；没风险的那张变绿并写清「这项没事」。
@@ -677,10 +700,13 @@
         '<button class="btn sm tt-btn' + (c.tone === 'ok' ? ' ghost' : ' primary') + '" data-act="' + esc(c.act) + '">' + esc(c.btn) + '</button>' +
         '</article>';
     }).join('');
+    // v66：一句话汇总放最上面 —— 手机上第一屏往往只看得到这一行
+    var line = d.line ? '<p class="tt-line">' + esc(d.line) + '</p>' : '';
     return '<section class="tt-wrap"><div class="tt-head">' +
       '<div><h2 class="tt-h">本轮先做这三件事</h2>' +
       '<p class="tt-p">按紧急程度排：先付逾期的钱、再催逾期的账、最后看现金够不够。数据截至 ' + esc(d.month) + '。</p></div>' +
       '<span class="tag">' + esc(d.month) + '</span></div>' +
+      line +
       '<div class="tt-grid">' + cards + '</div></section>';
   }
 
@@ -747,6 +773,26 @@
 
   /* ---------------- 模块页 ---------------- */
   // v11：应收 / 应付的管理指标横条（DSO·DPO / 坏账准备 / 集中度 / 到期分布）
+  /* v66：发票 / 税务两页共用的一条「进销项 → 应交增值税」口径条。
+     原来发票模块只管开票、税务模块只管手工税单，两边数字对不上也看不出该交多少。 */
+  function vatStripHTML(k) {
+    if (k !== 'invoice' && k !== 'tax') return '';
+    var v;
+    try { v = FB.vatSummary(ST.month); } catch (e) { return ''; }
+    if (!v.hasInvoice) return '';
+    var payCls = v.payable > 0.005 ? 'warn' : 'ok';
+    return '<div class="vat-strip">' +
+      '<span class="vs-h">增值税申报口径（按发票）</span>' +
+      '<span class="vs-item">销项 <b>' + moneyFmt(v.outTax) + '</b><i>' + v.outCnt + ' 张</i></span>' +
+      '<span class="vs-op">−</span>' +
+      '<span class="vs-item">进项 <b>' + moneyFmt(v.inTax) + '</b><i>' + v.inCnt + ' 张（含已认证）</i></span>' +
+      '<span class="vs-op">=</span>' +
+      '<span class="vs-res vs-' + payCls + '">应交 <b>' + moneyFmt(Math.max(0, v.payable)) + '</b>' +
+      (v.payable <= 0.005 ? '<i>进项够抵，本月不用交</i>' : '') + '</span>' +
+      (k === 'invoice' ? '<span class="vs-note">把进项票的「进销项」选成「进项」，税额才算得进来</span>' : '') +
+      '</div>';
+  }
+
   function miniStatsHTML(k) {
     if (k !== 'receivable' && k !== 'payable') return '';
     var m = ST.month;
@@ -784,6 +830,7 @@
     var k = ST.mod, M = MOD[k];
     var kpis = FB.kpi(k, ST.month);
     var h = '<div class="kpis">' + kpis.map(kpiHTML).join('') + '</div>';
+    h += vatStripHTML(k);
     h += miniStatsHTML(k);
     h += '<div class="panels">' +
       '<section class="card chart-card"><div class="card-head"><div><h2 class="card-title">' + esc(M.trendTitle) + '</h2>' +
@@ -1567,6 +1614,9 @@
     if (btn.hasAttribute('data-mod')) { go(btn.getAttribute('data-mod')); return; }
     var act = btn.getAttribute('data-act');
     var id = btn.getAttribute('data-id');
+    // v66：'n:模块' 是「跳到某个模块」的通用写法（三件事卡片的入口用的就是它）。
+    // 以前没人接这个前缀，点「看应付明细」什么都不发生 —— 用户以为是按钮坏了。
+    if (act && act.indexOf('n:') === 0) { go(act.slice(2)); return; }
     switch (act) {
       case 'add': openRecord(null); break;
       case 'edit': openRecord(id); break;
@@ -1617,6 +1667,7 @@
       case 'guide': openGuide(0); break;
       case 'guideOff': FB.setSettings({ guideSeen: true }); render(); break;
       case 'initBook': openInit(); break;
+      case 'budgetSet': openBudgetSet(); break;
       case 'batchImport': openBatchImport(); break;
       case 'stmtIn': openStmtImport(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
       case 'basis': openBasis(); break;
@@ -2861,11 +2912,14 @@
 
   /* ---------------- 初始化账套 ---------------- */
   function openInit() {
-    var info = FB.bookInfo(), op = FB.opening(), s = FB.settings();
+    var info = FB.bookInfo(), op0 = FB.opening(), s = FB.settings();
     // 演示账套默认「本月」开始（别把 2025-01 当成用户的建账月）；自建账套沿用已设定的启用月
     var _now = new Date();
     var nowM = _now.getFullYear() + '-' + ('0' + (_now.getMonth() + 1)).slice(-2);
     var startDef = info.demo ? nowM : (/^\d{4}-\d{2}$/.test(info.start) ? info.start : nowM);
+    // v66：演示账套的期初是编的（27 万现金 / 76 万应收 / 520 万设备），
+    // 建新账套时绝不能拿来当默认值——否则用户不填就默默背上一套假期初。
+    var op = info.demo ? { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 } : op0;
 
     function numRow(id, label, v, hint) {
       return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' +
@@ -2891,6 +2945,7 @@
       '<div class="init-pane" data-ip="1">' +
         '<p class="gd-p">建账那天账上有什么？<b>不清楚就先都填 0</b>，以后在「月结与期初余额」随时能改，改完所有月份自动重算。</p>' +
         '<div class="init-grid">' +
+          (info.demo ? '<div class="gd-warn">当前是演示账套，下面的期初已按 0 预填（演示数据不会带进你的新账套）。</div>' : '') +
           numRow('ibMoney', '货币资金（现金 + 银行卡）', op.cash, '建账那天账上实际有多少钱，两样加一起填') +
           numRow('ibRecv', '别人欠你的（应收）', op.receivable, '已经开了票 / 交了货，钱还没到') +
           numRow('ibPay', '你欠别人的（应付）', op.payable, '已经收到货 / 服务，钱还没付') +
@@ -3340,7 +3395,9 @@
       var act = actBy[x.key];
       var go = (x.sev !== 'ok' && act)
         ? '<button class="btn sm primary" data-ccdo="' + esc(act.kind) + '" data-cckey="' + esc(x.key) + '">' + esc(act.label) + (act.count ? '（' + act.count + '）' : '') + '</button>'
-        : (CC_GO[x.go] ? '<button class="btn sm ghost" data-ccgo="' + esc(x.go) + '">去处理</button>' : '');
+        // v66：入口模块在当前模式里没有 → 不给按钮，改写「本模式不可用」，避免点了没反应
+        : ((CC_GO[x.go] && (!x.goModule || FB.moduleEnabled(x.goModule))) ? '<button class="btn sm ghost" data-ccgo="' + esc(x.go) + '">去处理</button>'
+          : (CC_GO[x.go] ? '<span class="cc-na">本模式不可用</span>' : ''));
       return '<tr class="cc-row ' + x.sev + '">' +
         '<td class="cc-td-name">' + esc(x.name) + '</td>' +
         '<td><span class="cc-tag ' + x.sev + '">' + tag[x.sev] + '</span></td>' +
@@ -3398,7 +3455,7 @@
     var mask = modal({
       eyebrow: '月结',
       title: '月结向导 · ' + U.mLabel(m),
-      sub: '八步走完，本月账就结清了。每步都能直接跳过去处理，做完回来打勾。',
+      sub: '按步走完，本月账就结清了。每步都能直接跳过去处理，做完回来打勾。',
       size: 'wide',
       body: '<div id="wzBody"></div>',
       footer: '<button class="btn ghost" data-close>关闭</button>' +
@@ -3410,6 +3467,14 @@
     function draw() {
       var w = FB.wizardState(m);
       var rows = w.steps.map(function (s, i) {
+        // v66：skip = 当前模式没有这个模块，这步不参与进度，也不给「去处理」按钮
+        if (s.status === 'skip') {
+          return '<div class="wz-row skip">' +
+            '<span class="wz-tick wz-tick-off" title="当前模式不需要">—</span>' +
+            '<div class="wz-main"><div class="wz-name">' + esc(s.name) + '<span class="wz-tag">本模式跳过</span></div>' +
+            '<div class="wz-detail">' + esc(s.detail || '') + '</div></div>' +
+            '<span class="wz-skip-note">切完整模式可用</span></div>';
+        }
         var cls = s.ticked ? 'ok' : s.status;
         var tag = s.ticked ? '已手动打勾' : (s.status === 'ok' ? '已就绪' : (s.status === 'warn' ? '待确认' : '待处理'));
         return '<div class="wz-row ' + cls + '">' +
@@ -3421,7 +3486,7 @@
       }).join('');
       $('#wzBody', mask).innerHTML =
         '<div class="wz-head"><div class="wz-bar"><i style="width:' + Math.round(w.pct * 100) + '%"></i></div>' +
-        '<div class="wz-count"><b>' + w.done + '</b> / ' + w.total + ' 步完成' + (w.ready ? ' · 可以关账了' : '') + '</div></div>' +
+        '<div class="wz-count"><b>' + w.done + '</b> / ' + w.total + ' 步完成' + (w.skipped ? '（本模式跳过 ' + w.skipped + ' 步）' : '') + (w.ready ? ' · 可以关账了' : '') + '</div></div>' +
         '<div class="wz-list">' + rows + '</div>' +
         '<div class="wz-note">打勾只记在本机，用来提醒自己走到哪一步；「已就绪」是系统按本月数据实时判的，不靠手点。</div>';
       $$('[data-tick]', mask).forEach(function (b) {
@@ -3442,6 +3507,11 @@
           if (s.act === 'reconcile') { openReconcile(m); return; }
           if (s.act === 'reports') { openReports(); return; }
           if (s.act === 'closing') { openClosing(); return; }
+          // v66：目标模块在当前模式被隐藏时，不要硬跳进去（以前会进到侧栏里根本没有的页面）
+          if (s.mod && !FB.moduleEnabled(s.mod)) {
+            toast('「' + FB.moduleName(s.mod) + '」在基本模式下不显示，切完整模式再用', 'info');
+            return;
+          }
           ST.mod = s.mod; ST.month = m; ST.page = 1; ST.q = ''; render();
         });
       });
@@ -4406,6 +4476,17 @@
     });
 
     if (id) bindAttach(mask, k, id);
+    // v66：日期框旁边的「今天」按钮
+    $$('.date-today', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var key = b.getAttribute('data-today');
+        var inp = mask.querySelector('#fld_' + key);
+        if (!inp) return;
+        var d = new Date();
+        inp.value = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
     bindCalc(mask, fs);
     bindGuard(mask, k, fs);
     if (k === 'fund') bindTitleHabit(mask, rec);
@@ -4642,7 +4723,10 @@
       return html + '</select>';
     }
     if (f.type === 'date') {
-      return '<input class="inp" type="date"' + id + ' value="' + esc(String(v).slice(0, 10)) + '">';
+      // v66：默认值给的是月初（ST.month+'-01'），一个人做账时几乎总要改成今天 ——
+      // 加一个「今天」按钮，点一下就把日期变成今天，省掉手点日历。
+      return '<span class="date-wrap"><input class="inp" type="date"' + id + ' value="' + esc(String(v).slice(0, 10)) + '">' +
+        '<button type="button" class="date-today" data-today="' + esc(f.k) + '" title="设为今天">今天</button></span>';
     }
     if (f.type === 'money' || f.type === 'number') {
       // 用 text + inputmode：既能写「12.5万」「1,200」，又能保证千分位不被 number 类型吃掉
@@ -5483,6 +5567,9 @@
 
   function openReports() {
     var tab = 'summary', range = 'month';
+    // v66：成本差异 / 预算执行两个 tab 依赖成本、预算模块。基本模式里没有这两个模块，
+    // 但 tab 照样在、点开照样有数 —— 用户会以为自己在用，实际那两块数据没人维护。
+    var tabCost = FB.moduleEnabled('cost'), tabBudget = FB.moduleEnabled('budget');
     var body = '<div class="tabs" id="rptTabs">' +
       '<button class="tab on" data-tab="summary">经营摘要</button>' +
       '<button class="tab" data-tab="money">钱在哪</button>' +
@@ -5491,8 +5578,8 @@
       '<button class="tab" data-tab="cash">现金流量表</button>' +
       '<button class="tab" data-tab="dep">折旧表</button>' +
       '<button class="tab" data-tab="cmp">同比环比</button>' +
-      '<button class="tab" data-tab="cost">成本差异</button>' +
-      '<button class="tab" data-tab="budget">预算执行</button></div>' +
+      (tabCost ? '<button class="tab" data-tab="cost">成本差异</button>' : '') +
+      (tabBudget ? '<button class="tab" data-tab="budget">预算执行</button>' : '') + '</div>' +
       '<div class="rpt-range" id="rptRange">' +
       '<button class="seg-btn on" data-r="month">本月</button>' +
       '<button class="seg-btn" data-r="quarter">本季</button>' +
@@ -8938,7 +9025,7 @@
       var r;
       try { r = FB.importStatement(rows, opts(true)); } catch (e) { box.innerHTML = '<div class="bc2-empty">预览失败：' + esc(e.message) + '</div>'; return; }
       var tagOf = function (x) {
-        if (x.status === 'conflict') return '<span class="tag warn">期初不符，待确认</span>';
+        if (x.status === 'conflict') return '<span class="tag warn">' + esc(x.why === 'closeGtSum' ? '三个数对不上，待核对' : '期初不符，待确认') + '</span>';
         if (x.status === 'bad') return '<span class="tag bad">关账拦截</span>';
         if (x.status === 'noop') return '<span class="tag">无变动</span>';
         if (x.status === 'dup') return '<span class="tag">本月已导过</span>';
@@ -8947,9 +9034,10 @@
       };
       var body = r.rows.map(function (x) {
         return '<tr class="' + (x.status === 'conflict' || x.status === 'bad' ? 'bad' : '') + '">' +
-          '<td>' + x.line + '</td><td>' + esc(x.party) + '</td><td class="ta-r">' + moneyFmt(x.bookOpen) + '</td>' +
+          '<td>' + x.line + '</td><td>' + esc(x.party) + '</td>' +
+          '<td class="ta-r">' + moneyFmt(x.bookOpen) + (x.openFromBook ? '<i class="pst-note">已取用</i>' : '') + '</td>' +
           '<td class="ta-r">' + moneyFmt(x.stmtOpen) + '</td><td class="ta-r">' + moneyFmt(x.added) + '</td>' +
-          '<td class="ta-r">' + moneyFmt(x.cleared) + '</td><td class="ta-r">' + moneyFmt(x.close) + '</td>' +
+          '<td class="ta-r">' + moneyFmt(x.cleared) + (x.derivedCleared ? '<i class="pst-note">按期末反推</i>' : '') + '</td><td class="ta-r">' + moneyFmt(x.close) + '</td>' +
           '<td>' + tagOf(x) + '</td></tr>';
       }).join('');
       var head = '<tr><th>#</th><th>' + who + '</th><th class="ta-r">账面期初</th><th class="ta-r">对账单期初</th>' +
@@ -9299,13 +9387,19 @@
 
   function openModules() {
     var all = FB.modules();
+    var mi0 = FB.modeInfo();
+    var hiddenByMode = mi0.hiddenMods || [];
     var rows = all.map(function (m) {
       var n = (FB.db.records[m.k] || []).length;
       var on = FB.moduleEnabled(m.k);
-      return '<label class="me-row"><input type="checkbox" class="mod-chk" data-k="' + esc(m.k) + '"' + (on ? ' checked' : '') + '>' +
+      // v66：模块被当前模式挡掉时，勾选框置灰并说清原因 ——
+      // 原来勾了没有任何反应，用户以为按钮坏了。
+      var blocked = hiddenByMode.indexOf(m.k) >= 0;
+      return '<label class="me-row' + (blocked ? ' me-blocked' : '') + '"><input type="checkbox" class="mod-chk" data-k="' + esc(m.k) + '"' +
+        (on ? ' checked' : '') + (blocked ? ' disabled' : '') + '>' +
         '<span class="me-mod">' + esc(m.badge) + '</span>' +
         '<span class="me-title">' + esc(FB.moduleName(m.k)) + '</span>' +
-        '<span class="me-gap">' + n + ' 条</span></label>';
+        '<span class="me-gap">' + (blocked ? '基本模式不显示' : n + ' 条') + '</span></label>';
     }).join('');
     // v16：按业务形态一键配 —— 小公司不该一上来面对 15 个模块
     var presetBtns = FB.modulePresets().map(function (p) {
@@ -9319,7 +9413,8 @@
       '<p class="modal-text">关掉暂时不用的模块，侧栏和总览流程卡就不再显示它。<b>数据不会删除</b>，报表照常按已有数据计算；要用的时候勾回来即可。</p>' +
       '<div class="mod-presets"><span class="mod-presets-label">一键预设</span>' + presetBtns + '</div>' +
       '<div class="me-list mod-list">' + rows + '</div>' +
-      '<p class="me-hint">「财务总览」固定保留。关掉模块只影响入口与展示，不影响利润表、资产负债表、勾稽校验的口径；搜索默认也只搜启用的模块（想翻历史单据搜「@全部 关键词」）。</p>';
+      '<p class="me-hint">「财务总览」固定保留。关掉模块只影响入口与展示，不影响利润表、资产负债表、勾稽校验的口径；搜索默认也只搜启用的模块（想翻历史单据搜「@全部 关键词」）。' +
+      (hiddenByMode.length ? '灰掉的 ' + hiddenByMode.length + ' 个模块是基本模式下不显示的，切「完整模式」才能勾。' : '') + '</p>';
     var mask = modal({
       eyebrow: '模块开关', title: '模块开关',
       sub: 'v15 新增：15 个模块可单独启用 / 停用',
@@ -9348,6 +9443,67 @@
         else render();
         toast(c.checked ? '已启用「' + FB.moduleName(k) + '」' : '已停用「' + FB.moduleName(k) + '」，数据保留');
       });
+    });
+  }
+
+  /* v66：预算与目标可编辑。原来这两组数全库只有读（kpi 的「预算占用」「收入目标达成」、
+     报表的「预算执行」都读它们），却没有任何入口能改，新账套还继承了演示的 860 万 / 1440 万。 */
+  function openBudgetSet() {
+    var b = FB.budgets() || {}, t = FB.targets() || {};
+    var years = [];
+    var yNow = new Date().getFullYear();
+    for (var i = -1; i <= 2; i++) years.push(String(yNow + i));
+    Object.keys(b.annual || {}).concat(Object.keys((t.income) || {})).forEach(function (y) {
+      if (years.indexOf(y) < 0) years.push(y);
+    });
+    years.sort();
+
+    function yRow(label, hint, obj, y, unit) {
+      var v = obj && obj[y] != null ? obj[y] : '';
+      return '<div class="field"><label for="bs_' + unit + '_' + y + '">' + esc(label) + ' · ' + y + '</label>' +
+        '<input class="inp num" id="bs_' + unit + '_' + y + '" data-y="' + y + '" data-k="' + unit + '" type="number" step="0.01" value="' + esc(v) + '" placeholder="不填 = 不设">' +
+        (hint ? '<span class="fhint">' + esc(hint) + '</span>' : '') + '</div>';
+    }
+
+    var body =
+      '<p class="modal-text">这两个数只影响「收入目标达成」「预算占用」「预算执行」三处显示。<b>不填就不显示达成率</b>，不会凭空给你造一个目标。' +
+      '换了公司、换了年份，随时回来改。</p>' +
+      '<div class="bs-sec"><div class="bs-h">收入目标（按年）</div>' +
+      '<div class="init-grid">' + years.map(function (y) { return yRow('年度收入目标', '整年想做到多少收入', t.income, y, 'inc'); }).join('') + '</div></div>' +
+      '<div class="bs-sec"><div class="bs-h">费用预算</div>' +
+      '<div class="init-grid">' +
+      '<div class="field"><label for="bs_month">每月费用预算</label>' +
+      '<input class="inp num" id="bs_month" type="number" step="0.01" value="' + esc(b.expenseMonthly || '') + '" placeholder="不填 = 不设">' +
+      '<span class="fhint">算「预算占用」的分母；填 0 或留空就不显示这个指标</span></div>' +
+      '</div>' +
+      '<div class="init-grid">' + years.map(function (y) { return yRow('年度费用预算', '可选，用于年度视角', b.annual, y, 'bud'); }).join('') + '</div></div>' +
+      '<div class="gd-tip">当前生效：收入目标 ' + (years.map(function (y) { return t.income && t.income[y] ? y + ' 年 ' + moneyFmt(t.income[y]) : ''; }).filter(Boolean).join('、') || '未设') +
+      '；月度费用预算 ' + (b.expenseMonthly ? moneyFmt(b.expenseMonthly) : '未设') + '。</div>';
+
+    var mask = modal({
+      eyebrow: '账套与设置', title: '预算与目标',
+      sub: '不填就不显示达成率；填了以后 KPI 与报表立刻按这个算',
+      body: body,
+      footer: '<button class="btn ghost" data-close>取消</button>' +
+        '<button class="btn primary" id="bsSave">保存</button>'
+    });
+
+    mask.querySelector('#bsSave').addEventListener('click', function () {
+      var inc = {}, bud = {};
+      $$('input[data-k]', mask).forEach(function (el) {
+        var k = el.getAttribute('data-k'), y = el.getAttribute('data-y');
+        var v = el.value === '' ? 0 : +el.value;
+        if (!isFinite(v) || v < 0) v = 0;
+        if (k === 'inc') inc[y] = v; else bud[y] = v;
+      });
+      var mEl = mask.querySelector('#bs_month');
+      var mv = mEl.value === '' ? 0 : +mEl.value;
+      if (!isFinite(mv) || mv < 0) mv = 0;
+      FB.setBudget({ annual: bud, expenseMonthly: mv });
+      FB.setTarget({ income: inc });
+      closeModal(mask);
+      toast('预算与目标已保存');
+      render();
     });
   }
 
@@ -10443,6 +10599,7 @@
     if ($('#content') && $('#content').contains(t)) return; // 内容区已单独处理
     var act = t.getAttribute('data-act');
     var id = t.getAttribute('data-id');
+    if (act && act.indexOf('n:') === 0) { go(act.slice(2)); return; }
     switch (act) {
       case 'month-prev': {
         var i = U.mIdx(ST.month);
@@ -10489,6 +10646,7 @@
       case 'guide': openGuide(0); break;
       case 'guideOff': FB.setSettings({ guideSeen: true }); render(); break;
       case 'initBook': openInit(); break;
+      case 'budgetSet': openBudgetSet(); break;
       case 'batchImport': openBatchImport(); break;
       case 'stmtIn': openStmtImport(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
       case 'basis': openBasis(); break;
@@ -10706,6 +10864,7 @@
 
   window.FBApp = {
   openPromise, openChase, openPayWait, openPayCal, openMode, renderNav, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openDunning: openDunning,
+  closeAllModals: function () { while (modalStack.length) closeModal(modalStack[modalStack.length - 1]); },
   openPackImport: openPackImport, packTemplateSheets: packTemplateSheets, packNotes: PACK_NOTES, XL: XL,
   openCashImport: openCashImport, cashTemplateSheets: cashTemplateSheets, cashNotes: CASH_NOTES,
   openOpeningImport: openOpeningImport, openingTemplateSheets: openingTemplateSheets, openingNotes: OPENING_NOTES,
