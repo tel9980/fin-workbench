@@ -597,6 +597,7 @@
       h += '<button class="btn ghost" data-act="backup"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.2l5 2.4v6.8L8 13.8 3 11.4V4.6z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 6v3.2M8 11h.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>数据备份</button>';
       h += '<button class="btn ghost" data-act="wizard"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5l3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>月结向导</button>';
       h += '<button class="btn ghost" data-act="monthEnd"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>月末处理</button>';
+      h += '<button class="btn ghost" data-act="bossSheet"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 13.5h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M4 11V7.2M7.4 11V4.4M10.8 11V8.6M13.6 11V6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>真实经营</button>';
       h += '<button class="btn ghost" data-act="shareholder"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v7h-11zM6 13.5h4M8 10.5v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 6.5h2.2M5 8.4h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>经营总结 PPT</button>';
     } else {
       h += '<button class="btn ghost" data-act="fields"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>字段配置</button>';
@@ -2019,6 +2020,7 @@
       case 'batchCollect': openBatchCollect(); break;
       case 'flowBatch': openFlowBatch(); break;
       case 'smartMatch': openSmartMatch(); break;
+      case 'bossSheet': openBossSheet(); break;
       case 'contra': openContra(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
@@ -2201,6 +2203,75 @@
           res.errors.slice(0, 12).map(function (e) { return '<li>第 ' + e.line + ' 行：' + esc(e.msg) + '</li>'; }).join('') +
           '</ul></div>';
       } else { closeModal(mask); render(); }
+    });
+  }
+
+  /* ---------------- v82：真实经营一页纸 —— 大多没票也能看清赚没赚 ---------------- */
+  /* 小工厂没票是常态。这张表不评价「票够不够」，只回答老板关心的四件事：
+     这个月真实赚了多少、钱在哪、还欠谁 / 谁还欠我、税上还要补多少。
+     无票的收支照样算进利润 —— 记的是业务，不是发票。 */
+  function openBossSheet() {
+    var b = FB.bossSheet(ST.month);
+    var nb = b.noBill || {}, ab = b.addBack || {};
+    function pct(x) { return (Math.round(x * 10) / 10) + '%'; }
+    function r2n(x) { return Math.round((+x || 0) * 100) / 100; }
+    var card = function (label, val, sub, cls) {
+      return '<div class="bs-card ' + (cls || '') + '"><div class="bs-lb">' + label + '</div>' +
+        '<div class="bs-v">' + val + '</div><div class="bs-sub">' + (sub || '') + '</div></div>';
+    };
+    var body = '<div class="fb-wrap">' +
+      '<p class="bc-tip">看的不是发票齐不齐，是生意本身：无票的收支一样进利润。数字与利润表、资金台账同一口径。</p>' +
+      '<div class="bs-grid">' +
+      card('本月真实净利', moneyFmt(b.profit), '利润总额 ' + moneyFmt(b.profitTotal) + '（已含无票成本）', b.profit >= 0 ? 'ok' : 'bad') +
+      card('本月现金净流', moneyFmt(b.cashNet), '收 ' + moneyFmt(b.cashIn) + ' / 付 ' + moneyFmt(b.cashOut), b.cashNet >= 0 ? 'ok' : 'bad') +
+      card('现有现金', moneyFmt(b.cashBal), '银行 ' + moneyFmt(b.billNet + b.mixedNet) + ' · 现金 ' + moneyFmt(b.cashNetCash)) +
+      card('无票占比', pct(nb.noRatio || 0), '无票 ' + moneyFmt(r2n((nb.revNoBill || 0) + (nb.costNoBill || 0))) + ' / 全部 ' + moneyFmt(nb.allAmt || 0), (nb.noRatio || 0) >= 50 ? 'warn' : '') +
+      '</div>' +
+      '<table class="bs-tb"><thead><tr><th>往来</th><th class="ta-r">有票</th><th class="ta-r">无票（收据/白条）</th><th class="ta-r">合计</th></tr></thead><tbody>' +
+      '<tr><td>收入</td><td class="ta-r">' + moneyFmt(nb.revBill || 0) + '</td><td class="ta-r">' + moneyFmt(nb.revNoBill || 0) + '</td><td class="ta-r">' + moneyFmt(r2n((nb.revBill || 0) + (nb.revNoBill || 0))) + '</td></tr>' +
+      '<tr><td>采购 / 费用</td><td class="ta-r">' + moneyFmt(nb.costBill || 0) + '</td><td class="ta-r">' + moneyFmt(nb.costNoBill || 0) + '</td><td class="ta-r">' + moneyFmt(r2n((nb.costBill || 0) + (nb.costNoBill || 0))) + '</td></tr>' +
+      '<tr class="sum"><td>合计</td><td class="ta-r">' + moneyFmt(r2n((nb.revBill || 0) + (nb.costBill || 0))) + '</td><td class="ta-r">' + moneyFmt(r2n((nb.revNoBill || 0) + (nb.costNoBill || 0))) + '</td><td class="ta-r">' + moneyFmt(nb.allAmt || 0) + '</td></tr>' +
+      '</tbody></table>' +
+      '<table class="bs-tb"><thead><tr><th>还欠谁 / 谁欠我</th><th class="ta-r">金额</th><th>说明</th></tr></thead><tbody>' +
+      '<tr><td>应收未收</td><td class="ta-r">' + moneyFmt(b.recv) + '</td><td>客户欠我们的，含无票的那部分</td></tr>' +
+      '<tr><td>应付未付</td><td class="ta-r">' + moneyFmt(b.pay) + '</td><td>我们欠供应商的</td></tr>' +
+      '<tr class="sum"><td>净头寸</td><td class="ta-r">' + moneyFmt(r2n(b.recv - b.pay)) + '</td><td>正数 = 别人欠我们的多</td></tr>' +
+      '</tbody></table>' +
+      '<table class="bs-tb"><thead><tr><th>税这块</th><th class="ta-r">本月</th><th>口径</th></tr></thead><tbody>' +
+      '<tr><td>增值税</td><td class="ta-r">' + moneyFmt(b.tax.vat) + '</td><td>按发票台账算，无票业务不产生</td></tr>' +
+      '<tr><td>附加税费</td><td class="ta-r">' + moneyFmt(b.tax.surcharge) + '</td><td>城建税 + 教育费附加等</td></tr>' +
+      '<tr><td>企业所得税</td><td class="ta-r">' + moneyFmt(b.tax.cit) + '</td><td>已计提数</td></tr>' +
+      '<tr class="sum"><td>合计</td><td class="ta-r">' + moneyFmt(b.tax.total) + '</td><td></td></tr>' +
+      '</tbody></table>' +
+      '<div class="bs-note">' +
+      '<b>' + (ab.year || '') + ' 年无票成本累计 ' + moneyFmt(ab.costNoBill || 0) + '</b>' +
+      '（' + (ab.nNo || 0) + ' 笔）。按所得税法，没有合法凭证的成本不能税前扣除 —— ' +
+      '汇算清缴要调增 ' + moneyFmt(ab.costNoBill || 0) + '，按 ' + pct((ab.citRate || 0.05) * 100) +
+      ' 估算影响所得税 <b>' + moneyFmt(ab.citImpact || 0) + '</b>。' +
+      '<br>这不是让你补票，是让你提前知道这笔钱要留出来。' +
+      '</div>' +
+      '</div>';
+    var mask = modal({
+      eyebrow: '真实经营',
+      title: '这个月到底赚了多少',
+      sub: '按实际发生的业务算，不按发票算。无票的收支一样进利润，税上缺口单独列出来。',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        '<button class="btn primary" id="bsExport">导出这张表</button>'
+    });
+    mask.querySelector('#bsExport').addEventListener('click', function () {
+      try {
+        var rows = [['项目', '金额'], ['本月真实净利', b.profit], ['本月现金净流', b.cashNet],
+          ['现有现金', b.cashBal], ['应收未收', b.recv], ['应付未付', b.pay],
+          ['收入-有票', nb.revBill || 0], ['收入-无票', nb.revNoBill || 0],
+          ['成本-有票', nb.costBill || 0], ['成本-无票', nb.costNoBill || 0],
+          ['增值税', b.tax.vat], ['附加税费', b.tax.surcharge], ['企业所得税', b.tax.cit],
+          ['本年无票成本累计', ab.costNoBill || 0], ['汇算调增所得税影响', ab.citImpact || 0]];
+        var csv = rows.map(function (r) { return r.join(','); }).join('\r\n');
+        download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), '真实经营_' + ST.month + '.csv');
+        toast('已导出');
+      } catch (e) { toast('导出失败：' + e.message, 'err'); }
     });
   }
 
@@ -12655,6 +12726,7 @@
       case 'batchCollect': openBatchCollect(); break;
       case 'flowBatch': openFlowBatch(); break;
       case 'smartMatch': openSmartMatch(); break;
+      case 'bossSheet': openBossSheet(); break;
       case 'contra': openContra(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;

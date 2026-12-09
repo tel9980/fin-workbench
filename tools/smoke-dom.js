@@ -79,7 +79,7 @@ ok('对账表有「下载月度对账模板」', html.indexOf('arapMtpl') > 0 &&
 ok('对账表有「导入月度对账」', html.indexOf('arapMimport') > 0);
 ok('月度对账提示两列口径', html.indexOf('按对账金额建单') > 0);
 ok('月度对账撤销分支', html.indexOf("'monthlyRecon'") > 0);
-ok('版本号 = 81', /VERSION\s*=\s*81\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
+ok('版本号 = 82', /VERSION\s*=\s*82\b/.test(html), (html.match(/VERSION\s*=\s*(\d+)/) || [])[1]);
 
 console.log('\n— 关键样式');
 ['.me-list', '.mod-list', '.me-row', '.me-chk', '.nav-toggle', '.toast-act', '.mod-preset', 'table.mini'].forEach((cls) => {
@@ -700,6 +700,17 @@ ok('账户三档都有', /opt\('bill', '有票（票据齐全）'/.test(html) &&
 ok('账户三档在核心接受', /kind === 'mixed' \? 'mixed' : 'bill'/.test(html));
 ok('两线汇总含大部分有票', /mixed: \{ inAmt: 0/.test(html));
 ok('逐笔按账户判开票', /accountKindOf\(rec\.account \|\| ''\)/.test(html));
+console.log('\n— v82 · 无票经营真实反映');
+ok('核心有 noBillFact（无票事实）', /function noBillFact\(/.test(html));
+ok('核心有 citAddBack（汇算调增）', /function citAddBack\(/.test(html));
+ok('核心有 bossSheet（老板一页纸）', /function bossSheet\(/.test(html));
+ok('三个函数已导出', /bossSheet:\s*bossSheet/.test(html) && /citAddBack:\s*citAddBack/.test(html));
+ok('总览工具栏有「真实经营」入口', /data-act="bossSheet"/.test(html));
+ok('面板函数 openBossSheet', /function openBossSheet\(/.test(html));
+ok('两处 case 分发都接了', (html.match(/case 'bossSheet': openBossSheet\(\);/g) || []).length === 2);
+ok('样式 .bs-card', /\.bs-card\s*\{/.test(html) && /\.bs-tb\s*\{/.test(html));
+ok('导出这张表按钮', /id="bsExport"/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

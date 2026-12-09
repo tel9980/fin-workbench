@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 81;  // v81：税率档位可自定义（不再写死 13%）+ 账户三档（有票/大部分有票/现金）+ 逐笔按账户判开票
+  var VERSION = 82;  // v82：无票经营真实反映（无票事实/汇算调增/老板一页纸）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -10371,6 +10371,88 @@ window.FB = (function () {
     return true;
   }
 
+  /* ================= v82：无票经营 · 真实反映 =================
+     小工厂大多数业务没有发票：采购是收据、白条，销售是微信转账、现金。
+     发票是税务凭证，不是业务事实 —— 收入有没有发生，看钱和货；
+     成本有没有发生，看收据和欠条。这一节只做一件事：
+     把「无票那部分」单独量出来，让老板知道真实赚了多少、税上还要补多少。
+     系统不会因为「没票」就把这笔业务当作没发生。 */
+  function noBillFact(month) {
+    month = month || DATA_END;
+    var o = { month: month, revBill: 0, revNoBill: 0, costBill: 0, costNoBill: 0,
+      nRev: 0, nCost: 0, nNo: 0, allAmt: 0, noRatio: 0 };
+    function isNo(r) {
+      var nb = String(r.noBill || '');
+      if (nb === '不开票') return true;
+      if (nb === '开票') return false;
+      var p = r.customer || r.supplier || r.party || r.name || '';
+      return isNoBill(p);
+    }
+    records('income').forEach(function (r) {
+      if (String(r.date || '').slice(0, 7) !== month) return;
+      var a = amountOf(r); if (!a) return;
+      o.nRev++;
+      if (isNo(r)) { o.revNoBill = r2(o.revNoBill + a); o.nNo++; }
+      else o.revBill = r2(o.revBill + a);
+    });
+    ['payable', 'expense', 'cost'].forEach(function (k) {
+      records(k).forEach(function (r) {
+        if (String(r.date || '').slice(0, 7) !== month) return;
+        var a = amountOf(r); if (!a) return;
+        o.nCost++;
+        if (isNo(r)) { o.costNoBill = r2(o.costNoBill + a); o.nNo++; }
+        else o.costBill = r2(o.costBill + a);
+      });
+    });
+    var all = r2(o.revBill + o.revNoBill + o.costBill + o.costNoBill);
+    o.allAmt = all;
+    o.noRatio = all > 0 ? Math.round((o.revNoBill + o.costNoBill) / all * 1000) / 10 : 0;
+    return o;
+  }
+
+  /* 本年累计无票成本 → 汇算清缴要调增多少。
+     所得税法上「没有合法凭证的成本不得税前扣除」，所以无票成本照样入账
+     （真实反映经营），但汇算时要调增、按所得税率补一笔。
+     税率取设置里的 citRate（小规模/小微企业常见 5%），没设按 5% 估算。 */
+  function citAddBack(month) {
+    month = month || DATA_END;
+    var y = String(month).slice(0, 4);
+    var add = 0, revNo = 0, nNo = 0;
+    MONTHS.forEach(function (m) {
+      if (m.slice(0, 4) !== y || m > month) return;
+      var nb = noBillFact(m);
+      add = r2(add + nb.costNoBill);
+      revNo = r2(revNo + nb.revNoBill);
+      nNo += nb.nNo;
+    });
+    var rate = 0.05;
+    if (db.settings && isFinite(+db.settings.citRate) && +db.settings.citRate > 0 && +db.settings.citRate <= 1) rate = +db.settings.citRate;
+    return { year: y, upto: month, costNoBill: add, revNoBill: revNo, nNo: nNo,
+      citRate: rate, citImpact: r2(add * rate) };
+  }
+
+  /* 老板一页纸：真实赚了多少 / 钱在哪 / 欠人与被欠 / 税上还差多少。
+     数字全部来自已有函数（monthFigures / fundFlowOf / accountBalanceByKind / balanceOf），
+     不新造口径 —— 这样老板看到的和会计报的一致。 */
+  function bossSheet(month) {
+    month = month || DATA_END;
+    var f = monthFigures(month);
+    var ff = fundFlowOf(month);
+    var nb = noBillFact(month);
+    var ab = accountBalanceByKind(month);
+    return {
+      month: month, label: mLabel(month),
+      rev: f.rev, cost: f.cost, profitTotal: f.profitTotal, profit: f.netProfit,
+      cashIn: ff.inSum, cashOut: ff.outSum, cashNet: r2(ff.inSum - ff.outSum),
+      cashBal: ab.total, billNet: ab.bill.net, mixedNet: ab.mixed.net, cashNetCash: ab.cash.net,
+      recv: r2(balanceOf('receivable', month)), pay: r2(balanceOf('payable', month)),
+      tax: { vat: f.vat, surcharge: f.taxSurcharge, cit: f.incomeTax,
+        total: r2(f.vat + f.taxSurcharge + f.incomeTax) },
+      noBill: nb, addBack: citAddBack(month),
+      hasInvoiceData: (nb.revBill + nb.costBill) > 0.005
+    };
+  }
+
   /* C1：客户标签（渠道 / 行业 / 区域）。
      存在 db.partyTags 里、按客户名索引 —— 不动历史记录，删标签也不影响任何金额。 */
   var PARTY_TAG_DIMS = [
@@ -13807,7 +13889,7 @@ window.FB = (function () {
     budgetLookup: budgetLookup, todayLine: todayLine,
     partyTagOf: partyTagOf, setPartyTag: setPartyTag, partyTagValues: partyTagValues,
     partyTagSummary: partyTagSummary, partyProfile: partyProfile, PARTY_TAG_DIMS: PARTY_TAG_DIMS,
-    onePager: onePager, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
+    onePager: onePager, bossSheet: bossSheet, noBillFact: noBillFact, citAddBack: citAddBack, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
     ownerHeads: ownerHeads, ownerHead: ownerHead, setOwnerHead: setOwnerHead,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,

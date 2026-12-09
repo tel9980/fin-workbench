@@ -81,6 +81,13 @@ const PY = [
 RC.forEach(([p, d, a]) => FB.addRecord('receivable', { date: d, title: p + ' 货款', party: p, amount: a, status: '已完成' }, { silent: true }));
 PY.forEach(([p, d, a]) => FB.addRecord('payable', { date: d, title: p + ' 采购款', party: p, amount: a, status: '已完成' }, { silent: true }));
 
+/* v82：小工厂的常态 —— 一半生意没票。这两笔就是「收据 / 白条」那种。
+   记的是业务，不是发票：无票收入照样确认，无票成本照样入账，
+   汇算时再单独提示调增多少（见下面「真实经营一页纸」）。 */
+FB.addRecord('income', { date: M + '-06', title: '现金销售-有票', customer: '华东商贸', amount: 12000, noBill: '开票', status: '已完成' }, { silent: true });
+FB.addRecord('income', { date: M + '-07', title: '微信零售-无票', customer: '零散客户', amount: 6800, noBill: '不开票', status: '已完成' }, { silent: true });
+FB.addRecord('cost', { date: M + '-08', title: '钢材-白条进货', supplier: '宏远五金', amount: 4200, noBill: '不开票', status: '已完成' }, { silent: true });
+
 dump('【入账前】账面挂着的（这就是你打开软件看到的）');
 
 /* ⑨ 智能认款：给一批「银行流水」让系统自己猜 */
@@ -170,6 +177,19 @@ console.log('  大部分有票（银行）进：' + w(m2(ab.mixed.inAmt), 12) + 
 console.log('  现金零钱箱        进：' + w(m2(ab.cash.inAmt), 12) + '出：' + w(m2(ab.cash.outAmt), 12) + '净：' + m2(ab.cash.net));
 console.log('  账户档案：' + FB.accountList().map(a => a.name + '=' + (a.kind === 'cash' ? '现金' : (a.kind === 'mixed' ? '大部分有票' : '有票'))).join(' · '));
 console.log('  常用税率档位：' + FB.rateOptions().join(' '));
+
+/* ⑦b v82 真实经营一页纸：没票照样看清楚赚没赚 */
+const bs = FB.bossSheet(M);
+const nb2 = bs.noBill, abo = bs.addBack;
+console.log('\n' + '─'.repeat(78));
+console.log('【真实经营一页纸】' + bs.label);
+console.log('─'.repeat(78));
+console.log('  本月真实净利      ' + m2(bs.profit) + '（利润总额 ' + m2(bs.profitTotal) + '，已含无票成本）');
+console.log('  本月现金净流      ' + m2(bs.cashNet) + '（收 ' + m2(bs.cashIn) + ' / 付 ' + m2(bs.cashOut) + '）');
+console.log('  现有现金          ' + m2(bs.cashBal) + '（银行 ' + m2(bs.billNet + bs.mixedNet) + ' · 现金 ' + m2(bs.cashNetCash) + '）');
+console.log('  应收未收 / 应付未付 ' + m2(bs.recv) + ' / ' + m2(bs.pay));
+console.log('  无票占比          ' + nb2.noRatio + '%（收入无票 ' + m2(nb2.revNoBill) + '，成本无票 ' + m2(nb2.costNoBill) + '）');
+console.log('  本年无票成本累计  ' + m2(abo.costNoBill) + ' → 汇算调增后所得税影响 ' + m2(abo.citImpact) + '（按 ' + (abo.citRate * 100) + '%）');
 
 /* ⑧ 勾稽 */
 const rc = FB.reconcile(M);

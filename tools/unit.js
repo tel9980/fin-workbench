@@ -60,7 +60,7 @@ const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 
 group('初始化与结构');
-eq('版本号', FB.version, 81);
+eq('版本号', FB.version, 82);
 ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
@@ -2720,7 +2720,7 @@ eq('只写月份记到该月 28 日', rm43.created[0].rec.date, '2026-05-28');
 eq('对账金额 12000', rm43.created[0].rec.amount, 12000);
 
 // ---------- ⑤ 迁移 ----------
-eq('版本号', FB.version, 81);
+eq('版本号', FB.version, 82);
 var raw42 = JSON.parse(JSON.stringify(FB.exportData().data));
 raw42.version = 42;
 raw42.records.expense = (raw42.records.expense || []).map(function (r) {
@@ -5863,6 +5863,45 @@ console.log('\n' + '='.repeat(46));
   FB.flowBatch([{ dir: 'in', date: '2026-11-06', amount: 400, party: '丁', account: '微信', noBill: '开票' }], { dedupe: false, fund: false });
   var dr = (FB.records('collect') || []).filter(function (r) { return r.party === '丁'; })[0] || {};
   eq('行上写开票就开票', dr.noBill, '开票');
+
+  group('v82 · 无票经营：事实、汇算调增、老板一页纸');
+
+  FB.newBook('v82 无票账套');
+  FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+  FB.setRateSettings({ defaultTaxRate: 0, citRate: 5 });
+
+  FB.addRecord('income', { date: '2026-11-03', title: '货款-有票', customer: '甲客户', amount: 10000, noBill: '开票', status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('income', { date: '2026-11-04', title: '货款-无票', customer: '乙客户', amount: 6000, noBill: '不开票', status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('payable', { date: '2026-11-05', title: '钢材-白条', supplier: '丙供应商', amount: 4000, noBill: '不开票', status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('payable', { date: '2026-11-06', title: '铝材-有票', supplier: '丁供应商', amount: 2000, noBill: '开票', status: '已完成' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+
+  var nb = FB.noBillFact('2026-11');
+  eq('有票收入 10000', nb.revBill, 10000);
+  eq('无票收入 6000', nb.revNoBill, 6000);
+  eq('有票采购 2000', nb.costBill, 2000);
+  eq('无票采购 4000', nb.costNoBill, 4000);
+  eq('无票占比 45.5%', nb.noRatio, 45.5);
+
+  /* 按户标「不开票」也能认出来（老数据只有户级标记） */
+  FB.setNoBill('乙客户', true);
+  var nb2 = FB.noBillFact('2026-11');
+  eq('按户标记也归到无票', nb2.revNoBill, 6000);
+
+  /* 汇算调增：无票成本 × 所得税率 */
+  var ab = FB.citAddBack('2026-11');
+  eq('本年无票成本累计 4000', ab.costNoBill, 4000);
+  eq('所得税影响 200', ab.citImpact, 200);
+  eq('用设置的 citRate', ab.citRate, 0.05);
+
+  /* 老板一页纸：口径必须和利润表、资金台账一致，不另造数 */
+  var bs = FB.bossSheet('2026-11');
+  eq('净利与利润表一致', bs.profit, FB.incomeStatement('2026-11').netProfit);
+  var cf = FB.cashFlow('2026-11');
+  eq('现金净流与现金流量表一致', bs.cashNet, cf.net);
+  eq('应收未收与余额一致', bs.recv, FB.balanceOf('receivable', '2026-11'));
+  eq('应付未付与余额一致', bs.pay, FB.balanceOf('payable', '2026-11'));
+  eq('无票占比带上了', bs.noBill.noRatio, 45.5);
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
