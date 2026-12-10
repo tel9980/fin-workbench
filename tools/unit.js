@@ -6133,5 +6133,90 @@ group('v90 · 股东版三条前瞻 + 月结体检去认款 + 代收代付明细
   eq('同户不记代收（明细还是 1 条）', FB.agentDetails('2026-08').count, 1);
 })();
 
+group('v91 · 跨户对冲：两张单互相抵掉，钱不动、两边一起回退');
+(function () {
+  FB.newBook('v91 跨户对冲');
+  var rc = FB.addRecord('receivable', { date: '2026-03-05', title: 'C 的尾款', party: 'C客户', amount: 3000, status: '处理中' }, { silent: true });
+  var py = FB.addRecord('payable', { date: '2026-03-08', title: 'Z 的货款', party: 'Z供应商', amount: 2000, status: '处理中' }, { silent: true });
+  var cash0 = FB.cashBalance ? FB.cashBalance() : null;
+  var fund0 = (FB.records('fund') || []).length;
+
+  var pv = FB.nettingPreview(rc.id, py.id);
+  eq('两边都能抵', pv.ok, true);
+  near('最多能抵 min(3000,2000)=2000', pv.maxAmt, 2000);
+  eq('两家不是同一个户', pv.sameParty, false);
+  ok('不同户会提醒写清「与谁对冲」', /与谁对冲/.test(pv.warn || ''), pv.warn);
+  near('抵完应收剩 1000', pv.recvAfter, 1000);
+  near('抵完应付剩 0', pv.payAfter, 0);
+  eq('预演不动账（应收未结还是 3000）', FB.records('receivable').filter(function (r) { return r.id === rc.id; })[0].openAmt, 3000);
+
+  var over = FB.netting(rc.id, py.id, 5000);
+  eq('超上限被拦住', over.ok, false);
+  ok('说清最多能抵多少', /最多只能抵/.test(over.why || '') && /2,?000/.test(over.why || ''), over.why);
+
+  var r1 = FB.netting(rc.id, py.id, 2000, '2026-03-31', '与 Z 谈好，C 的尾款直接抵');
+  eq('对冲成功', r1.ok, true);
+  near('应收剩 1000', r1.recvAfter, 1000);
+  near('应付剩 0', r1.payAfter, 0);
+  var rcA = FB.records('receivable').filter(function (r) { return r.id === rc.id; })[0];
+  var pyA = FB.records('payable').filter(function (r) { return r.id === py.id; })[0];
+  near('应收单未结 1000', rcA.openAmt, 1000);
+  eq('应收单还挂着（没结清）', rcA.status, '处理中');
+  near('应付单未结 0', pyA.openAmt, 0);
+  eq('应付单已结清', pyA.status, '已完成');
+  eq('应收侧推了一条 netting 痕迹', (rcA.settledBy || []).filter(function (x) { return x.netting; }).length, 1);
+  eq('应付侧也推了一条', (pyA.settledBy || []).filter(function (x) { return x.netting; }).length, 1);
+  /* 关键约束：对冲不动现金、不写流水 */
+  eq('没有多出资金流水', (FB.records('fund') || []).length, fund0);
+  var lg = FB.nettingLog('2026-03');
+  eq('台账 1 行', lg.length, 1);
+  eq('台账记应收方 C', lg[0].partyR, 'C客户');
+  eq('台账记应付方 Z', lg[0].partyP, 'Z供应商');
+  near('台账金额 2000', lg[0].amount, 2000);
+  eq('台账备注留着', lg[0].note, '与 Z 谈好，C 的尾款直接抵');
+  eq('四月看不到三月这笔', FB.nettingLog('2026-04').length, 0);
+
+
+  /* 勾稽第 15 项：对冲在应收侧被记成"已冲销"，合计才不差 */
+  var rc15 = FB.reconcile('2026-03').items.filter(function (x) { return x.no === '15'; })[0];
+  ok('勾稽 15 项存在', !!rc15);
+  near('勾稽 15 项两边相等', rc15.actual, rc15.expect, 0.02);
+  ok('勾稽 15 项通过', Math.abs(rc15.diff) <= 0.02, String(rc15.diff));
+
+  /* 撤销：两边一起回退，台账留痕 */
+  var un = FB.unNetting(lg[0].id);
+  eq('撤销成功', un.ok, true);
+  near('撤销金额 2000', un.amount, 2000);
+  var rcB = FB.records('receivable').filter(function (r) { return r.id === rc.id; })[0];
+  var pyB = FB.records('payable').filter(function (r) { return r.id === py.id; })[0];
+  near('应收未结回到 3000', rcB.openAmt, 3000);
+  near('应付未结回到 2000', pyB.openAmt, 2000);
+  eq('应付单回到处理中', pyB.status, '处理中');
+  eq('应收侧痕迹清掉了', (rcB.settledBy || []).filter(function (x) { return x.netting; }).length, 0);
+  eq('台账那行标记已撤销', FB.nettingLog('2026-03')[0].voided, true);
+  eq('再撤一次被拒', FB.unNetting(lg[0].id).ok, false);
+  var rc15b = FB.reconcile('2026-03').items.filter(function (x) { return x.no === '15'; })[0];
+  ok('撤完勾稽 15 项仍然平', Math.abs(rc15b.diff) <= 0.02, String(rc15b.diff));
+
+  /* 连点防抖：同一对单据、同一金额、3 秒内第二笔必须被拦（不同金额不算连点） */
+  var r2 = FB.netting(rc.id, py.id, 1000, '2026-03-31', '再抵一次');
+  eq('不同金额的第二笔能过', r2.ok, true);
+  var again = FB.netting(rc.id, py.id, 1000, '2026-03-31', '再抵一次');
+  eq('同一对单据同金额连点被拦', again.ok, false);
+  ok('提示别连点', /别连点/.test(again.why || ''), again.why);
+  near('被拦的那笔没动账（应付剩 1000）', FB.records('payable').filter(function (r) { return r.id === py.id; })[0].openAmt, 1000);
+  near('应收剩 2000', FB.records('receivable').filter(function (r) { return r.id === rc.id; })[0].openAmt, 2000);
+  FB.undo();
+  near('Ctrl+Z 后应收回到 3000', FB.records('receivable').filter(function (r) { return r.id === rc.id; })[0].openAmt, 3000);
+  near('Ctrl+Z 后应付回到 2000', FB.records('payable').filter(function (r) { return r.id === py.id; })[0].openAmt, 2000);
+
+  /* 选单池：结清的单不该再出现在池子里 */
+  var pool = FB.nettingPool('payable', '2026-03').map(function (x) { return x.id; });
+  eq('池子里还有那张没付完的 Z', pool.indexOf(py.id) >= 0, true);
+  FB.netting(rc.id, py.id, 2000, '2026-03-31', '清掉 Z');
+  var pool2 = FB.nettingPool('payable', '2026-03').map(function (x) { return x.id; });
+  eq('Z 结清后从池子里消失', pool2.indexOf(py.id), -1);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

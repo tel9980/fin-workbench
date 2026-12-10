@@ -620,6 +620,7 @@
       if (ST.mod === 'receivable' || ST.mod === 'payable') {
         h += '<button class="btn ghost" data-act="parties"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="6" cy="6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11" cy="9.6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.6 13.4c0-1.8 1.5-2.9 3.4-2.9M8.6 13.4c0-1.4 1.1-2.2 2.4-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>名称归一</button>';
         h += '<button class="btn ghost" data-act="agentbook"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="5.4" cy="5.6" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11" cy="10.4" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.4 7.6v2.2c0 1 .8 1.6 1.8 1.6h1.4M9 4.2h1.6c1 0 1.6.6 1.6 1.6v2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>代收代付</button>';
+        h += '<button class="btn ghost" data-act="netting" title="两家不相干的户之间对抵"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="5" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11" cy="11" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.6 6.4l2.8 3.2M9.6 6.4L6.8 9.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>对冲</button>';
         h += '<button class="btn ghost" data-act="contra"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 5.5h7M8 3l2.5 2.5L8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 10.5H6M8 8l-2.5 2.5L8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>应收应付互抵</button>';
         h += '<button class="btn ghost" data-act="stmtIn"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5 9.2h6M5 11h3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>月度对账单</button>';
         h += '<button class="btn ghost" data-act="stmtBatches"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 3.5h10v9H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 6h5M5.5 8h5M5.5 10h2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>导入批次</button>';
@@ -2068,6 +2069,7 @@
       case 'dayBook': openDayBook(); break;
       case 'contra': openContra(); break;
       case 'agentbook': openAgentBook(); break;
+      case 'netting': openNetting(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
       case 'paywait': openPayWait(); break;
@@ -2722,6 +2724,149 @@
       toast('已生成 ' + made + ' 条回款记录', 'ok');
       if (settledN) toast('自动冲销应收 ' + settledN + ' 笔，共 ' + moneyFmt(settledAmt), 'ok');
     });
+  }
+
+  /* v91：跨户对冲（客商相抵）——C 欠我 3,000、我欠 Z 2,000，两家说好抵掉，钱一动不动。
+     以前只有「应收应付互抵」，要求同一个往来单位既是客户又是供应商；
+     真实业务里经常是**两家不相干的户**之间抵（老板谈好了一起结），所以单独开一个面板。 */
+  function openNetting() {
+    var m = ST.month;
+    var state = { rid: '', pid: '', same: true, amt: '' };
+    var body =
+      '<p class="bc-tip">选一张<b>没收完的应收</b>和一张<b>没付完的应付</b>，填抵扣金额（默认取两边未结里小的那个）。' +
+      '对冲<b>不动任何现金</b>：不写流水、不改账户余额，只把两张单的未结额各减一笔。' +
+      '撤销时两边一起回退。</p>' +
+      '<div class="nt-pick">' +
+        '<label class="nt-lb">应收单<select id="ntRc"></select></label>' +
+        '<label class="nt-lb">应付单<select id="ntPy"></select></label>' +
+      '</div>' +
+      '<label class="nt-chk"><input type="checkbox" id="ntSame" checked> 只看同一家（应收的客户 = 应付的供应商）</label>' +
+      '<div class="nt-pick">' +
+        '<label class="nt-lb">抵扣金额<input type="text" id="ntAmt" inputmode="decimal" placeholder="可写 3,000"></label>' +
+        '<label class="nt-lb">日期<input type="date" id="ntDate"></label>' +
+      '</div>' +
+      '<label class="nt-lb nt-wide">备注（记进台账，方便以后解释）<input type="text" id="ntNote" placeholder="如：与 Z 供应商谈好，C 的尾款直接抵掉"></label>' +
+      '<div class="nt-pv" id="ntPv">选好两张单，这里会显示「最多能抵多少、抵完各剩多少」。</div>' +
+      '<div class="nt-log"><h4>本月对冲台账</h4><div id="ntLog"></div></div>';
+    var mask = modal({
+      eyebrow: '抵账（钱不动）',
+      title: '跨户对冲 · ' + U.mLabel(m),
+      sub: '两张单互相抵掉，不发生实际收付',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        '<button class="btn primary" id="ntGo">确认对冲</button>'
+    });
+
+    var selRc = mask.querySelector('#ntRc'), selPy = mask.querySelector('#ntPy');
+    var chkSame = mask.querySelector('#ntSame'), inpAmt = mask.querySelector('#ntAmt');
+    var inpDate = mask.querySelector('#ntDate'), inpNote = mask.querySelector('#ntNote');
+    var pv = mask.querySelector('#ntPv');
+
+    function opt(g, label) {
+      return '<option value="' + esc(g.id) + '">' + esc(label) + '</option>';
+    }
+    function fillRc() {
+      var pool = FB.nettingPool('receivable', m);
+      selRc.innerHTML = '<option value="">— 选一张应收 —</option>' + pool.map(function (r) {
+        return opt(r, r.party + ' · ' + r.date + ' · ' + r.title + ' · 未收 ¥' + moneyFmt(r.open));
+      }).join('');
+      if (state.rid) selRc.value = state.rid;
+    }
+    function fillPy() {
+      var pool = FB.nettingPool('payable', m);
+      /* 「只看同一家」：选了应收就按那张单的客户筛；还没选，就只留「应收侧也有同名往来」的应付
+         —— 不然默认下拉里全是永远抵不上的户，勾了这个开关等于没勾。 */
+      if (chkSame.checked) {
+        var rp = FB.nettingPool('receivable', m);
+        var who = '';
+        if (selRc.value) {
+          var hit = rp.filter(function (x) { return String(x.id) === String(selRc.value); })[0];
+          who = hit ? hit.party : '';
+        }
+        if (who) pool = pool.filter(function (p) { return norm(who) === norm(p.party); });
+        else {
+          var names = {};
+          rp.forEach(function (x) { names[norm(x.party)] = 1; });
+          pool = pool.filter(function (p) { return names[norm(p.party)]; });
+        }
+      }
+      selPy.innerHTML = '<option value="">— 选一张应付 —</option>' + pool.map(function (r) {
+        return opt(r, r.party + ' · ' + r.date + ' · ' + r.title + ' · 未付 ¥' + moneyFmt(r.open));
+      }).join('');
+      if (state.pid) selPy.value = state.pid;
+    }
+    function norm(x) { return String(x || '').replace(/[\s（）()·．.、,，]/g, '').toLowerCase(); }
+
+    function draw() {
+      var rid = selRc.value, pid = selPy.value;
+      if (!rid || !pid) {
+        pv.className = 'nt-pv';
+        pv.innerHTML = rid ? '再选一张应付单。' : '先选一张应收单。';
+        return;
+      }
+      var p = FB.nettingPreview(rid, pid);
+      if (!p.ok) { pv.className = 'nt-pv bad'; pv.textContent = p.why || '这两张单不能对冲'; return; }
+      if (!inpAmt.value) inpAmt.value = String(p.maxAmt);
+      var amt = (function (v) { var n = Number(String(v == null ? '' : v).replace(/[^\d.-]/g, '')); return isFinite(n) ? n : 0; })(inpAmt.value);
+      if (!(amt > 0.005)) amt = p.maxAmt;
+      var ra = Math.round((p.recv.open - amt) * 100) / 100, pa = Math.round((p.pay.open - amt) * 100) / 100;
+      pv.className = 'nt-pv' + (amt > p.maxAmt + 0.005 ? ' bad' : (p.sameParty ? '' : ' warn'));
+      pv.innerHTML = '<div class="nt-pv-row"><b>最多能抵 ' + moneyFmt(p.maxAmt) + '</b>' +
+        '<span>应收「' + esc(p.recv.party) + '」未收 ' + moneyFmt(p.recv.open) + ' → <b>' + moneyFmt(Math.max(0, ra)) + '</b></span>' +
+        '<span>应付「' + esc(p.pay.party) + '」未付 ' + moneyFmt(p.pay.open) + ' → <b>' + moneyFmt(Math.max(0, pa)) + '</b></span></div>' +
+        (amt > p.maxAmt + 0.005 ? '<div class="nt-hint">填的金额超过了上限，最多只能抵 ' + moneyFmt(p.maxAmt) + '。</div>' : '') +
+        (p.warn ? '<div class="nt-hint">' + esc(p.warn) + '</div>' : '');
+    }
+    function drawLog() {
+      var rows = FB.nettingLog(m), hint = '';
+      /* 月份选在三月、却把抵扣日期填在今天，这笔就落到"今天"那个月了。
+         本月查空时回退到最近 20 笔，并说明一句 —— 比只显示"本月没有"让人一头雾水好。 */
+      if (!rows.length) {
+        rows = FB.nettingLog('').slice(0, 20);
+        if (rows.length) hint = '<div class="nt-hint">本月还没有对冲。下面是最近的记录（抵扣日期决定了它算哪个月）。</div>';
+      }
+      var box = mask.querySelector('#ntLog');
+      if (!rows.length) { box.innerHTML = '<div class="ab-empty">还没有任何对冲记录。</div>'; return; }
+      box.innerHTML = hint + '<table class="ab-tbl nt-tbl"><thead><tr><th>日期</th><th>应收方</th><th>应付方</th><th class="num">金额</th><th>备注</th><th></th></tr></thead><tbody>' +
+        rows.map(function (r) {
+          return '<tr class="' + (r.voided ? 'voided' : '') + '"><td>' + esc(r.date) + '</td><td>' + esc(r.partyR) + '</td><td>' + esc(r.partyP) + '</td>' +
+            '<td class="num">' + moneyFmt(r.amount) + '</td><td>' + esc(r.note || '—') + '</td>' +
+            '<td class="num">' + (r.voided ? '<span class="ab-chip">已撤销</span>' : '<button class="btn ghost sm" data-undo-nt="' + esc(r.id) + '">撤销这笔</button>') + '</td></tr>';
+        }).join('') + '</tbody></table>';
+      box.querySelectorAll('[data-undo-nt]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.getAttribute('data-undo-nt');
+          var r = FB.unNetting(id);
+          if (!r.ok) { toast(r.why || '撤销失败', 'warn'); return; }
+          toast('已撤销这笔对冲 ¥' + moneyFmt(r.amount), 'ok');
+          drawLog();
+          draw();
+          paintListRow('receivable'); paintListRow('payable');
+        });
+      });
+    }
+    function paintListRow() { try { go(ST.mod); } catch (e) { } }
+
+    selRc.addEventListener('change', function () { state.rid = selRc.value; state.pid = ''; inpAmt.value = ''; fillPy(); draw(); });
+    selPy.addEventListener('change', function () { state.pid = selPy.value; inpAmt.value = ''; draw(); });
+    chkSame.addEventListener('change', function () { fillPy(); draw(); });
+    inpAmt.addEventListener('input', draw);
+
+    inpDate.value = (function () {
+      var d = new Date();
+      return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    })();
+
+    mask.querySelector('#ntGo').addEventListener('click', function () {
+      var r = FB.netting(selRc.value, selPy.value, inpAmt.value, inpDate.value, inpNote.value);
+      if (!r.ok) { toast(r.why || '对冲失败', 'warn'); return; }
+      toast('对冲 ¥' + moneyFmt(r.amount) + '：应收剩 ' + moneyFmt(r.recvAfter) + '、应付剩 ' + moneyFmt(r.payAfter), 'ok');
+      state.rid = ''; state.pid = ''; inpAmt.value = ''; inpNote.value = '';
+      fillRc(); fillPy(); draw(); drawLog();
+      paintListRow();
+    });
+
+    fillRc(); fillPy(); draw(); drawLog();
   }
 
   /* 批量付款（v24）：应付侧的「批量回款」，一次填多个供应商的付款金额 */
@@ -13217,6 +13362,7 @@
       case 'dayBook': openDayBook(); break;
       case 'contra': openContra(); break;
       case 'agentbook': openAgentBook(); break;
+      case 'netting': openNetting(); break;
       case 'promise': openPromise(); break;
       case 'chase': openChase(); break;
       case 'billcmp': openBillCompare(); break;

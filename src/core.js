@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 90;  // v90：股东版三条前瞻 + 月结体检一键去认款 + 代收代付按结算方出明细
+  var VERSION = 91;  // v91：跨户对冲（客商相抵）——两张单互相抵掉，钱不动、两边一起回退
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -3007,6 +3007,9 @@ window.FB = (function () {
     } else if (e.type === 'create') {
       db.records[e.mod] = (db.records[e.mod] || []).filter(function (r) { return r.id !== e.rec.id; });
       if (e.mod === 'income' || e.mod === 'expense') removeActualFlow(e.mod, e.rec.id);
+    } else if (e.type === 'netting') {
+      /* v91：跨户对冲的撤销 —— 两边一起回退（unNetting 里做），这里只负责入口 */
+      unNetting(e.id);
     } else if (e.type === 'contra') {
       /* 互抵回退：openAmt 加回去，settledBy 里那条互抵痕迹一并抹掉 ——
          只做一半会让 openAtMonth 再减一遍，余额看不出来。 */
@@ -8452,7 +8455,11 @@ window.FB = (function () {
         sumSettledBy += (+x.amt || 0);
         /* v80：互抵也是「钱没动、单子冲掉了」的一种冲销，左边不认它就永远差一笔。
            互抵在应收、应付两边各推一条 settledBy，这里只认应收侧。 */
-        if (x.contra) sumApplied += (+x.amt || 0);
+        /* v91：跨户对冲同理 —— 也是"钱没动、单子冲掉了"，左边不认就差一笔。
+           一条 netting 在两边各推一条 settledBy，这里只认应收侧，和 contra 同处理。 */
+        /* v91：跨户对冲同理 —— 也是"钱没动、单子冲掉了"，左边不认就差一笔。
+           一条 netting 在两边各推一条 settledBy，这里只认应收侧，和 contra 同处理。 */
+        if (x.contra || x.netting) sumApplied += (+x.amt || 0);
       });
     });
     add('15', '收款单冲销 + 流水认领 ↔ 应收单已冲销额（全库合计）', round2(sumApplied + sumFundClaim), round2(sumSettledBy), 0.01,
@@ -12512,6 +12519,133 @@ window.FB = (function () {
     return out;
   }
 
+  /* v91：跨户对冲（客商相抵）—— C 欠我 3,000，我欠 Z 2,000，两家说好抵掉。
+     和 v79 的「同户互抵」不是一回事：那个要求往来单位同名（既是客户又是供应商），
+     这个允许「我欠 Z 的」和「C 欠我的」直接对抵 —— 小公司实际经常这么干，而且往往是两个不相干的户。
+     硬约束（都是为了"抵完还能对回账"）：
+       ① 抵的金额 ≤ min(两张单各自的未结额)，超了直接报「最多只能抵 ¥Z」；
+       ② 只写一条 netting 记录 + 两边单据各减未结额：不写资金流水、不动账户余额、不进现金流量表；
+       ③ 两边各推一条 settledBy（键 netting），勾稽第 15 项认得它，全库合计才不会差；
+       ④ 撤销必须两边一起回退，所以快照把两边 id 一起存，并逐条留痕（台账能逐行撤）。 */
+  function findById(kind, id) {
+    var a = db.records[kind] || [];
+    for (var i = 0; i < a.length; i++) if (String(a[i].id) === String(id)) return a[i];
+    return null;
+  }
+  /* 能拿来对冲的单：未结 > 0、没作废、月份不晚于当前月 */
+  function nettingPool(kind, month) {
+    var mk = String(month || '').slice(0, 7);
+    return (db.records[kind] || []).filter(function (r) {
+      if (!live(r)) return false;
+      if ((+r.openAmt || 0) <= 0.005) return false;
+      if (mk && String(r.date || '').slice(0, 7) > mk) return false;
+      return true;
+    }).map(function (r) {
+      return {
+        id: r.id, date: String(r.date || '').slice(0, 10), title: String(r.title || ''),
+        party: partyOf(r), open: round2(+r.openAmt || 0)
+      };
+    }).sort(function (a, b) { return String(a.date).localeCompare(String(b.date)) || (b.open - a.open); });
+  }
+  /* 预演：不动账，先把「最多能抵多少、抵完各剩多少」算出来给人看 */
+  function nettingPreview(recvId, payId) {
+    var rc = findById('receivable', recvId), py = payId ? findById('payable', payId) : null;
+    if (!rc) return { ok: false, why: '先选一张应收单', maxAmt: 0 };
+    if (!py) return { ok: false, why: '再选一张应付单', maxAmt: 0 };
+    if (!live(rc) || !live(py)) return { ok: false, why: '作废的单不能对冲', maxAmt: 0 };
+    var ro = round2(+rc.openAmt || 0), po = round2(+py.openAmt || 0);
+    if (ro <= 0.005 || po <= 0.005) {
+      return { ok: false, why: (ro <= 0.005 ? '这张应收已经收完了' : '这张应付已经付完了'), maxAmt: 0 };
+    }
+    var maxAmt = round2(Math.min(ro, po));
+    var same = normParty(partyOf(rc)) === normParty(partyOf(py));
+    return {
+      ok: true, maxAmt: maxAmt, sameParty: same,
+      recv: { id: rc.id, party: partyOf(rc), title: String(rc.title || ''), date: String(rc.date || '').slice(0, 10), open: ro },
+      pay: { id: py.id, party: partyOf(py), title: String(py.title || ''), date: String(py.date || '').slice(0, 10), open: po },
+      recvAfter: round2(ro - maxAmt), payAfter: round2(po - maxAmt),
+      warn: same ? '' : '两家不是同一个往来单位（' + partyOf(rc) + ' / ' + partyOf(py) + '），'
+        + '对抵等于替其中一家认了账。对账单上请写清「与谁对冲」，别只写"抵账"。'
+    };
+  }
+  /* 真抵：一笔只动两张单的未结额，钱一分没动 */
+  function netting(recvId, payId, amount, date, note) {
+    var amt = round2(+amount || 0);
+    if (!(amt > 0.005)) return { ok: false, why: '金额要大于 0' };
+    /* 连点防抖：必须在预演之前判 —— 一笔抵完单据就变 0，预演会先报"已经付完了"，
+       人看到的是"已付完"而不是"别连点"，就不知道该刷新还是该住手。
+       只拦「同一对单据 + 同一个金额 + 3 秒内」：连点产生的重复本来就是同金额，
+       故意分两次抵不同金额是正常业务，不能被误伤。 */
+    var now = Date.now();
+    var dup = (db.nettings || []).filter(function (n) {
+      if (n.voidAt) return false;
+      if (String(n.recvId) !== String(recvId) || String(n.payId) !== String(payId)) return false;
+      if (Math.abs((+n.amount || 0) - amt) > 0.005) return false;
+      var t = Date.parse(n.createdAt || '');
+      return isFinite(t) && now - t < 3000;
+    })[0];
+    if (dup) return { ok: false, why: '刚提交过同样金额的一笔，别连点（3 秒内同一对单据同金额只认一次）' };
+    var pv = nettingPreview(recvId, payId);
+    if (!pv.ok) return { ok: false, why: pv.why };
+    if (amt > pv.maxAmt + 0.005) return { ok: false, why: '最多只能抵 ' + money(pv.maxAmt, 0) + '（两边未结里小的那个）' };
+    var key = 'n|' + recvId + '|' + payId;
+    var rc = findById('receivable', recvId), py = findById('payable', payId);
+    var id = 'nt-' + now.toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    var mk = String(date || '').slice(0, 7) || String(rc.date || '').slice(0, 7);
+    rc.openAmt = round2((+rc.openAmt || 0) - amt);
+    if (rc.openAmt <= 0.005) { rc.openAmt = 0; if (rc.status !== '已作废') rc.status = '已完成'; }
+    rc.settledBy = (rc.settledBy || []).concat([{ netting: id, at: mk, amt: amt }]);
+    py.openAmt = round2((+py.openAmt || 0) - amt);
+    if (py.openAmt <= 0.005) { py.openAmt = 0; if (py.status !== '已作废') py.status = '已完成'; }
+    py.settledBy = (py.settledBy || []).concat([{ netting: id, at: mk, amt: amt }]);
+    if (!db.nettings) db.nettings = [];
+    db.nettings.push({
+      id: id, recvId: rc.id, payId: py.id, amount: amt, date: String(date || rc.date || ''),
+      month: mk, note: String(note || '').trim(),
+      partyR: partyOf(rc), partyP: partyOf(py),
+      sameParty: pv.sameParty, createdAt: new Date().toISOString(), voidAt: null
+    });
+    pushUndo({ type: 'netting', label: '对冲 ' + money(amt, 0) + '（' + partyOf(rc) + ' ↔ ' + partyOf(py) + '）', id: id });
+    rebuildRecvPaySeries();
+    logAudit('netting', 'receivable', partyOf(rc), { note: '与 ' + partyOf(py) + ' 对冲 ' + money(amt, 0) });
+    save(true);
+    return { ok: true, id: id, amount: amt, recvAfter: round2(+rc.openAmt || 0), payAfter: round2(+py.openAmt || 0) };
+  }
+  /* 撤销一笔对冲：两边一起回退。台账逐行撤，也走这里。 */
+  function unNetting(id) {
+    var list = db.nettings || [], nt = null;
+    for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) nt = list[i];
+    if (!nt) return { ok: false, why: '没找到这笔对冲' };
+    if (nt.voidAt) return { ok: false, why: '这笔已经撤过了' };
+    var rc = findById('receivable', nt.recvId), py = findById('payable', nt.payId);
+    [rc, py].forEach(function (r) {
+      if (!r) return;
+      r.openAmt = round2((+r.openAmt || 0) + (+nt.amount || 0));
+      if (String(r.status) === '已完成' && r.openAmt > 0.005) r.status = '处理中';
+      r.settledBy = (r.settledBy || []).filter(function (z) { return String(z.netting || '') !== String(id); });
+    });
+    nt.voidAt = new Date().toISOString();
+    rebuildRecvPaySeries();
+    logAudit('unnetting', 'receivable', nt.partyR || '', { note: '撤销对冲 ' + money(nt.amount, 0) + '（' + (nt.partyR || '') + ' ↔ ' + (nt.partyP || '') + '）' });
+    save(true);
+    return { ok: true, amount: round2(+nt.amount || 0) };
+  }
+  /* 对冲台账：默认只看当月，month 传 '' 看全部 */
+  function nettingLog(month) {
+    var mk = String(month || '').slice(0, 7);
+    return (db.nettings || []).filter(function (n) {
+      if (mk && String(n.month || '') !== mk) return false;
+      return true;
+    }).map(function (n) {
+      return {
+        id: n.id, month: String(n.month || ''), date: String(n.date || '').slice(0, 10),
+        amount: round2(+n.amount || 0), note: String(n.note || ''),
+        partyR: n.partyR || '—', partyP: n.partyP || '—',
+        sameParty: !!n.sameParty, voided: !!n.voidAt, recvId: n.recvId, payId: n.payId
+      };
+    }).sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+  }
+
   /* v80：智能认款 —— 给一批「钱」，让它自己猜该冲哪几张单。
      小公司实际收付常常对不上单据：A 客户替 B 付、一笔钱付掉三张单、
      抹零几十块、含税不含税来回换。让人逐笔去翻单子太慢，这里先算出一份
@@ -14491,6 +14625,7 @@ window.FB = (function () {
     settleTargets: settleTargets, flowBatch: flowBatch, smartMatch: smartMatch,
     statementBatches: statementBatches, undoStatementBatch: undoStatementBatch,
     rateOptions: rateOptions, setRateOptions: setRateOptions, contraSettle: contraSettle, contraCandidates: contraCandidates,
+    netting: netting, nettingPreview: nettingPreview, nettingPool: nettingPool, nettingLog: nettingLog, unNetting: unNetting,
     accountList: accountList, accountNames: accountNames, accountKindOf: accountKindOf,
     setAccount: setAccount, delAccount: delAccount, accountBalanceByKind: accountBalanceByKind,
     revertSettlement: revertSettlement, rebuildRecvPaySeries: rebuildRecvPaySeries,

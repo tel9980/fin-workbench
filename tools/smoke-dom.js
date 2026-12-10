@@ -767,6 +767,22 @@ ok('明细样式有', /\.ab-tbl\s*\{/.test(html) && /\.ab-chip\s*\{/.test(html))
 ok('体检说清「几笔没挂上 + 该收/该付」', /笔没挂到单上/.test(html) && /该收 ' \+ moneyShort/.test(html));
 ok('体检结果指向「去处理」', /点「去处理」直接进自动核销/.test(html) && /'claims'/.test(html));
 
+console.log('\n— v91 · 跨户对冲（客商相抵，钱不动）');
+ok('核心有 netting', /function netting\(recvId, payId, amount, date, note\)/.test(html) && /netting:\s*netting/.test(html));
+ok('核心有 nettingPreview / nettingPool / nettingLog / unNetting', /nettingPreview:\s*nettingPreview/.test(html) && /nettingPool:\s*nettingPool/.test(html) && /nettingLog:\s*nettingLog/.test(html) && /unNetting:\s*unNetting/.test(html));
+ok('对冲不动现金（不写 fund、不动账户）', /对冲\*\*不动任何现金\*\*|不动任何现金/.test(html));
+ok('超上限会拦并说清最多能抵多少', /最多只能抵 ' \+ money\(pv\.maxAmt/.test(html));
+ok('同一对单据同金额 3 秒内只认一次', /3 秒内同一对单据同金额只认一次/.test(html));
+ok('勾稽第 15 项认得 netting', /if \(x\.contra \|\| x\.netting\) sumApplied/.test(html));
+ok('撤销两边一起回退', /else if \(e\.type === 'netting'\)/.test(html) && /unNetting\(e\.id\)/.test(html));
+ok('工具栏有「对冲」入口', /data-act="netting"/.test(html));
+ok('两处 case 分发都接了', (html.match(/case 'netting': openNetting\(\);/g) || []).length === 2);
+ok('面板函数 openNetting', /function openNetting\(/.test(html));
+ok('面板能选应收/应付单 + 抵扣金额', /id="ntRc"/.test(html) && /id="ntPy"/.test(html) && /id="ntAmt"/.test(html));
+ok('有「只看同一家」开关（默认勾）', /id="ntSame" checked/.test(html));
+ok('账台能逐行撤', /id="ntLog"/.test(html) && /data-undo-nt/.test(html));
+ok('对冲样式有', /\.nt-pv\s*\{/.test(html) && /\.nt-tbl tr\.voided\s*\{/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

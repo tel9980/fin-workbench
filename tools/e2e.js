@@ -4835,6 +4835,71 @@ function loadPlaywright() {
   ok('v90 第三条讲逾期结构', /逾期结构|逾期/.test(v90b.texts[2] || ''), v90b.texts[2]);
   ok('v90 三条都带等级色', /^(ok|warn|bad|muted),(ok|warn|bad|muted),(ok|warn|bad|muted)$/.test(v90b.lv), v90b.lv);
 
+  console.log('\n— 19h. v91 跨户对冲：C 欠我 3,000、我欠 Z 2,000，两家抵掉，钱一动不动');
+  const v91a = await page.evaluate(() => {
+    const out = {};
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    FB.newBook('E2E91 跨户对冲');
+    const rc = FB.addRecord('receivable', { date: '2026-03-05', title: 'C 的尾款', party: 'E2E91C', amount: 3000, status: '处理中' }, { silent: true });
+    const py = FB.addRecord('payable', { date: '2026-03-08', title: 'Z 的货款', party: 'E2E91Z', amount: 2000, status: '处理中' }, { silent: true });
+    out.fund0 = (FB.records('fund') || []).length;
+    FBApp.go('receivable');
+    const btn = document.querySelector('[data-act="netting"]');
+    out.btn = !!btn;
+    if (btn) btn.click();
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    out.modal = !!mk;
+    const selRc = mk && mk.querySelector('#ntRc'), selPy = mk && mk.querySelector('#ntPy');
+    const amt = mk && mk.querySelector('#ntAmt');
+    out.rcOpts = selRc ? selRc.options.length - 1 : -1;
+    out.pyOptsBefore = selPy ? selPy.options.length - 1 : -1;
+    /* 默认「只看同一家」勾着，C 与 Z 不同户 → 应付扎里应当没有 Z */
+    out.pyHasZBefore = selPy ? [...selPy.options].some(o => o.textContent.indexOf('E2E91Z') >= 0) : null;
+    if (selRc) { selRc.value = rc.id; selRc.dispatchEvent(new Event('change', { bubbles: true })); }
+    const same = mk && mk.querySelector('#ntSame');
+    if (same) { same.checked = false; same.dispatchEvent(new Event('change', { bubbles: true })); }
+    out.pyHasZAfter = selPy ? [...selPy.options].some(o => o.textContent.indexOf('E2E91Z') >= 0) : null;
+    if (selPy) { selPy.value = py.id; selPy.dispatchEvent(new Event('change', { bubbles: true })); }
+    const pv = mk && mk.querySelector('#ntPv');
+    out.pvText = pv ? pv.textContent.replace(/\s+/g, ' ').trim() : '';
+    out.amtDefault = amt ? amt.value : '';
+    out.warnShown = pv ? /不是同一个往来单位/.test(pv.textContent) : false;
+    const go = mk && mk.querySelector('#ntGo');
+    if (go) go.click();
+    out.rcOpen = (FB.records('receivable').find(r => r.id === rc.id) || {}).openAmt;
+    out.pyOpen = (FB.records('payable').find(r => r.id === py.id) || {}).openAmt;
+    out.pyStatus = (FB.records('payable').find(r => r.id === py.id) || {}).status;
+    out.fund1 = (FB.records('fund') || []).length;
+    out.logRows = mk ? mk.querySelectorAll('#ntLog tbody tr').length : -1;
+    out.logText = mk && mk.querySelector('#ntLog tbody tr') ? mk.querySelector('#ntLog tbody tr').textContent.replace(/\s+/g, ' ').trim() : '';
+    const undo = mk && mk.querySelector('[data-undo-nt]');
+    out.hasUndo = !!undo;
+    if (undo) undo.click();
+    out.rcBack = (FB.records('receivable').find(r => r.id === rc.id) || {}).openAmt;
+    out.pyBack = (FB.records('payable').find(r => r.id === py.id) || {}).openAmt;
+    out.logVoided = mk && mk.querySelector('#ntLog tbody tr') ? /已撤销/.test(mk.querySelector('#ntLog tbody tr').textContent) : false;
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    return out;
+  });
+  ok('v91 工具栏有「对冲」按纽', v91a.btn === true);
+  ok('v91 面板打开', v91a.modal === true);
+  ok('v91 应收单能选（有 1 张）', v91a.rcOpts === 1, String(v91a.rcOpts));
+  ok('v91 默认「只看同一家」时看不见别家的应付', v91a.pyHasZBefore === false, String(v91a.pyHasZBefore));
+  ok('v91 取消「只看同一家」后能选到 Z', v91a.pyHasZAfter === true, String(v91a.pyHasZAfter));
+  ok('v91 预演写明最多能抵 2,000', /最多能抵\s*¥?2,?000/.test(v91a.pvText), v91a.pvText);
+  ok('v91 金额默认填上限', String(v91a.amtDefault).replace(/,/g, '') === '2000', v91a.amtDefault);
+  ok('v91 不同户会提醒写清「与谁对冲」', v91a.warnShown === true, v91a.pvText);
+  ok('v91 抵完应收剩 1,000', v91a.rcOpen === 1000, String(v91a.rcOpen));
+  ok('v91 抵完应付清 0', v91a.pyOpen === 0, String(v91a.pyOpen));
+  ok('v91 应付单自动变「已完成」', v91a.pyStatus === '已完成', String(v91a.pyStatus));
+  ok('v91 对冲不动现金（没多出资金流水）', v91a.fund1 === v91a.fund0, v91a.fund0 + '→' + v91a.fund1);
+  ok('v91 账台出现 1 行', v91a.logRows === 1, String(v91a.logRows));
+  ok('v91 账台写清双方', v91a.logText.indexOf('E2E91C') >= 0 && v91a.logText.indexOf('E2E91Z') >= 0, v91a.logText);
+  ok('v91 账台有「撤销这笔」', v91a.hasUndo === true);
+  ok('v91 撤销后应收回到 3,000', v91a.rcBack === 3000, String(v91a.rcBack));
+  ok('v91 撤销后应付回到 2,000', v91a.pyBack === 2000, String(v91a.pyBack));
+  ok('v91 撤销后账台标「已撤销」', v91a.logVoided === true);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
