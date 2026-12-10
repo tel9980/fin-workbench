@@ -29,7 +29,16 @@ RUN printf '%s\n' \
   '    gzip              on;' \
   '    gzip_min_length   1024;' \
   '    gzip_comp_level   6;' \
-  '    gzip_types        text/html text/css application/javascript application/json image/svg+xml;' \
+  '    # 注意：text/html 是 nginx 默认就压的，写进来会报 duplicate MIME type' \
+  '    gzip_types        text/css application/javascript application/json image/svg+xml;' \
+  '' \
+  '    # 健康检查专用：直接回一行纯文本，不去读 2.6MB 的首页' \
+  '    location = /healthz {' \
+  '        access_log off;' \
+  '        default_type text/plain;' \
+  '        add_header Cache-Control "no-store";' \
+  '        return 200 "ok\n";' \
+  '    }' \
   '' \
   '    # 首页永远取最新的那份，不要缓存 —— 否则换了镜像浏览器还在跑老版本' \
   '    location = /index.html {' \
@@ -48,7 +57,8 @@ COPY index.html /usr/share/nginx/html/index.html
 EXPOSE 80
 
 # 健康检查用 busybox wget（alpine 自带，不需要额外装 curl）
+# 打 /healthz 而不是 /index.html：不读 2.6MB 首页，容器闲着时也不白耗 CPU
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget -q -O /dev/null http://127.0.0.1/index.html || exit 1
+  CMD wget -q -O /dev/null http://127.0.0.1/healthz || exit 1
 
 # nginx 官方镜像的 ENTRYPOINT 保持不动：它会处理信号、日志转到 stdout
