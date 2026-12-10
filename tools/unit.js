@@ -6218,5 +6218,107 @@ group('v91 · 跨户对冲：两张单互相抵掉，钱不动、两边一起回
   eq('Z 结清后从池子里消失', pool2.indexOf(py.id), -1);
 })();
 
+group('v92 · 归档：指纹 / 台账 / 核对 / 缺口 / 多年合并');
+(function () {
+  FB.newBook('v92 归档');
+  FB.addRecord('income', { date: '2026-01-10', title: '一月收入', amount: 10000, status: '已完成' }, { silent: true });
+  FB.addRecord('income', { date: '2026-02-10', title: '二月收入', amount: 20000, status: '已完成' }, { silent: true });
+  FB.addRecord('expense', { date: '2026-02-11', title: '二月费用', amount: 5000, status: '已完成' }, { silent: true });
+
+  var f1 = FB.yearFacts('2026');
+  eq('2026 年 3 条', f1.count, 3);
+  eq('指纹是 8 位', String(f1.fp).length, 8);
+  eq('两个月有数据', Object.keys(f1.months).length, 2);
+  eq('一月 1 条', f1.months['2026-01'], 1);
+  eq('二月 2 条', f1.months['2026-02'], 2);
+  eq('别的年没有数据', FB.yearFacts('2025').count, 0);
+
+  /* 指纹要认得出「数变了」、认不出「标题变了」 */
+  var inc = FB.records('income').filter(function (r) { return r.title === '一月收入'; })[0];
+  var oldTitle = inc.title;
+  inc.title = '改了个标题';
+  eq('只改标题指纹不变', FB.yearFacts('2026').fp, f1.fp);
+  inc.title = oldTitle;
+  var oldAmt = inc.amount;
+  inc.amount = 10001;
+  ok('改金额指纹会变', FB.yearFacts('2026').fp !== f1.fp, FB.yearFacts('2026').fp + ' vs ' + f1.fp);
+  inc.amount = oldAmt;
+  eq('改回来指纹复原', FB.yearFacts('2026').fp, f1.fp);
+
+  /* 作废的记录不进指纹 */
+  var tmp = FB.addRecord('income', { date: '2026-03-01', title: '等下作废', amount: 777, status: '已完成' }, { silent: true });
+  var fpAfterAdd = FB.yearFacts('2026').fp;
+  ok('加一条指纹变', fpAfterAdd !== f1.fp);
+  var tmpR = FB.records('income').filter(function (r) { return r.id === tmp.id; })[0];
+  tmpR.status = '已作废';
+  eq('作废的不算进指纹', FB.yearFacts('2026').fp, f1.fp);
+  // 作废的仍在库里（切片会带上它），这里干脆把它摘掉，后面条数才好算
+  FB.db.records.income = FB.db.records.income.filter(function (r) { return r.id !== tmp.id; });
+  eq('摘掉后回到 3 条', FB.yearFacts('2026').count, 3);
+
+  /* 缺口清单 */
+  var g = FB.archiveGaps('2026');
+  eq('缺口 10 个月', g.gaps.length, 10);
+  eq('有数 2 个月', g.have.length, 2);
+  eq('缺口 + 有数 = 12', g.gaps.length + g.have.length, 12);
+  eq('缺口按月升序', g.gaps[0], '2026-03');
+  eq('缺口最后一个月', g.gaps[9], '2026-12');
+
+  /* 台账：同指纹不重复记 */
+  var n0 = FB.archiveList().length;
+  FB.archiveAdd({ year: '2026', at: '2026-03-01T00:00:00Z', kind: 'json', file: 'a.json', count: 3, fp: f1.fp, files: 0, months: 2 });
+  FB.archiveAdd({ year: '2026', at: '2026-03-02T00:00:00Z', kind: 'json', file: 'a.json', count: 3, fp: f1.fp, files: 0, months: 2 });
+  eq('同指纹只记一条', FB.archiveList().length, n0 + 1);
+  FB.archiveAdd({ year: '2026', at: '2026-03-03T00:00:00Z', kind: 'xlsx', file: 'a.xlsx', count: 3, fp: f1.fp, files: 0, months: 2 });
+  eq('不同类型的归档各记一条', FB.archiveOfYear('2026').length, 2);
+  eq('台账倒序（最新在前）', FB.archiveList()[0].kind, 'xlsx');
+
+  /* 核对：一致 → 改数据 → 已变 → 没归档过年 → none */
+  var v0 = FB.archiveVerify('2026');
+  eq('刚归档完核对一致', v0.status, 'ok');
+  eq('核对能拿到台账那条', v0.ledger.fp, f1.fp);
+  eq('差异 0 条', v0.delta.count, 0);
+  var inc2 = FB.records('income').filter(function (r) { return r.title === '二月收入'; })[0];
+  var a2 = inc2.amount;
+  inc2.amount = 25000;
+  eq('改完数核对变「已变」', FB.archiveVerify('2026').status, 'changed');
+  inc2.amount = a2;
+  eq('改回去又一致', FB.archiveVerify('2026').status, 'ok');
+  eq('没归档过的年 status=none', FB.archiveVerify('2025').status, 'none');
+
+  /* 按年切片带指纹、月份、附件清单 */
+  var sl = FB.yearSlice('2026');
+  eq('切片 3 条', sl.count, 3);
+  eq('切片指纹与 yearFacts 一致', sl.fp, FB.yearFacts('2026').fp);
+  eq('切片带月份覆盖', Object.keys(sl.months).length, 2);
+  eq('切片附件 0 个', sl.filesTotal, 0);
+  ok('切片仍是可回导格式', !!(sl.data && sl.data.records && sl.data.settings));
+
+  /* 多年合并 */
+  FB.addRecord('income', { date: '2027-05-01', title: '二七年收入', amount: 8000, status: '已完成' }, { silent: true });
+  FB.addRecord('income', { date: '2025-09-01', title: '二五年收入', amount: 3000, status: '已完成' }, { silent: true });
+  var my = FB.multiYearSlice(['2026', '2027', '2025', 'abc']);
+  eq('三年合起来', my.years.length, 3);
+  eq('年份升序', my.years.join(','), '2025,2026,2027');
+  eq('三年条数合计', my.count, 5);
+  eq('2026 年 3 条在分组里', my.byYear['2026'].count, 3);
+  eq('2027 年 1 条', my.byYear['2027'].count, 1);
+  ok('多年件也是可回导格式', !!(my.data && my.data.records));
+  ok('多年件带指纹', String(my.fp).length === 8);
+  eq('没数据的年不写进分组', my.byYear['2099'], undefined);
+  var one = FB.multiYearSlice(['2026']);
+  eq('只选一年也能用', one.years.length, 1);
+  eq('只选一年条数与年切片一致', one.count, sl.count);
+
+  /* 多年件回导：应能把三年一起装回来 */
+  var before = FB.yearCount('2027');
+  FB.newBook('v92 归档 回导前');
+  eq('新账套没有 2027 数据', FB.yearCount('2027'), 0);
+  FB.importData(JSON.parse(JSON.stringify(my)));
+  eq('多年件装回后 2027 年有 1 条', FB.yearCount('2027'), 1);
+  eq('多年件装回后 2026 年有 3 条', FB.yearCount('2026'), 3);
+  eq('多年件装回后 2025 年有 1 条', FB.yearCount('2025'), 1);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 91;  // v91：跨户对冲（客商相抵）——两张单互相抵掉，钱不动、两边一起回退
+  var VERSION = 92;  // v92：报表导出与归档 —— 封面/目录/冻结/筛选/数字格式，归档带指纹与缺口清单
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -911,6 +911,7 @@ window.FB = (function () {
       ownerHeads: {},                  // v39 部门负责人 { '产品中心': '张伟' }
       claimHabits: {},                 // v48 认领习惯 { '经营回款': { party:'华东商贸', kind:'in', count:3, at } }
       closings: {},                    // 已关账月份 { '2025-03': {at, by} }
+      archives: [],                    // v92 归档台账 [{year,kind,fp,count,files,bytes,at,by,note}]
       opening: {                       // 期初余额（年初/建账日）
         cash: 1180000, bank: 1180000, receivable: 760000, payable: 412000,
         assetOrig: 5200000, assetDep: 1450000
@@ -1375,6 +1376,132 @@ window.FB = (function () {
     var LIMIT = 5 * 1024 * 1024;
     return { bytes: bytes, kb: Math.round(bytes / 1024), keys: keys, limit: LIMIT, pct: Math.min(1, bytes / LIMIT), records: bookRecCount() };
   }
+  /* ---------------- v92：导出与归档 ---------------- */
+  // 内容指纹：把「这一年有哪些记录、每条的关键字段」压成一个短字符串。
+  // 用途只有一个 —— 归档文件导出去之后再拿回来时，能一眼看出来
+  // 「文件里的数」和「库里现在的数」是不是同一份，不用逐行对。
+  function fnv1a(str) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = (h + (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) >>> 0;
+    }
+    return ('0000000' + h.toString(16)).slice(-8);
+  }
+  // 只看「会进报表」的字段：金额/日期/状态/往来单位，改动标题或备注不算换了版本
+  var FP_KEYS = ['date', 'amount', 'party', 'status', 'kind', 'rate', 'taxAmt', 'paid', 'collected', 'recovered'];
+  function rowFp(r) {
+    var parts = [];
+    for (var i = 0; i < FP_KEYS.length; i++) {
+      var v = r[FP_KEYS[i]];
+      if (v == null || v === '') continue;
+      parts.push(FP_KEYS[i] + '=' + (typeof v === 'number' ? Math.round(v * 100) / 100 : v));
+    }
+    return parts.join('|');
+  }
+  function dataFingerprint(recs) {
+    var ks = Object.keys(recs || {}).sort(), buf = [];
+    ks.forEach(function (k) {
+      var rows = (recs[k] || []).slice().filter(function (r) { return r && r.status !== '已作废'; });
+      rows.sort(function (a, b) { return String(a.id || '').localeCompare(String(b.id || '')); });
+      rows.forEach(function (r) { buf.push(k + ':' + (r.id || '') + ':' + rowFp(r)); });
+    });
+    return fnv1a(buf.join('\n'));
+  }
+  // 某一年在库里的「事实」：条数、指纹、附件数、月份覆盖
+  function yearFacts(year) {
+    var y = String(year || '').slice(0, 4);
+    var recs = {}, months = {}, n = 0, files = 0, byMod = {};
+    Object.keys(db.records || {}).forEach(function (k) {
+      var rows = (db.records[k] || []).filter(function (r) { return String(r.date || '').slice(0, 4) === y; });
+      if (!rows.length) return;
+      recs[k] = rows; n += rows.length; byMod[k] = rows.length;
+      rows.forEach(function (r) {
+        var m = String(r.date || '').slice(0, 7);
+        if (m) months[m] = (months[m] || 0) + 1;
+        files += (r && r.files || []).length;
+      });
+    });
+    return {
+      year: y, count: n, byMod: byMod, months: months, files: files,
+      fp: dataFingerprint(recs), records: recs
+    };
+  }
+  // 归档台账：db.archives 里每一条 = 一份已经导出去的文件
+  function archiveList() { return (db.archives || []).slice().reverse(); }
+  function archiveOfYear(year) {
+    var y = String(year || '').slice(0, 4);
+    return (db.archives || []).filter(function (a) { return a.year === y; });
+  }
+  function archiveAdd(entry) {
+    if (!Array.isArray(db.archives)) db.archives = [];
+    // 同一年同一个指纹只留最新一条，避免反复导出把台账撑满
+    db.archives = db.archives.filter(function (a) {
+      return !(a.year === entry.year && a.fp === entry.fp && a.kind === entry.kind);
+    });
+    db.archives.push(entry);
+    if (db.archives.length > 200) db.archives = db.archives.slice(db.archives.length - 200);
+    save();
+    return entry;
+  }
+  function archiveLog(list) { db.archives = list || []; save(); }
+  // 缺口清单：一年 12 个月，哪个月一条记录都没有 —— 归档前先照亮一下，
+  // 免得把「漏录的月份」当成「这个月没生意」一起封存。
+  function archiveGaps(year) {
+    var y = String(year || '').slice(0, 4);
+    var f = yearFacts(y), gaps = [], have = [];
+    for (var m = 1; m <= 12; m++) {
+      var key = y + '-' + ('0' + m).slice(-2);
+      if (f.months[key]) have.push({ month: key, n: f.months[key] });
+      else gaps.push(key);
+    }
+    return { year: y, gaps: gaps, have: have, count: f.count, fp: f.fp, files: f.files };
+  }
+  // 核对：台账里最新那份归档，跟库里现在的数还对得上吗
+  // 返回 { status:'ok'|'changed'|'none', ledger, now, delta }
+  function archiveVerify(year) {
+    var y = String(year || '').slice(0, 4);
+    var now = yearFacts(y);
+    var list = archiveOfYear(y);
+    if (!list.length) return { status: 'none', year: y, now: now, ledger: null };
+    var last = list[list.length - 1];
+    var same = last.fp === now.fp && +last.count === +now.count;
+    return {
+      status: same ? 'ok' : 'changed', year: y, now: now, ledger: last,
+      delta: { count: now.count - (+last.count || 0), files: now.files - (+last.files || 0) }
+    };
+  }
+  // 多年一起归档：一个文件装几年，省得一年一个文件、十几份散在下载目录里
+  function multiYearSlice(years) {
+    var ys = (years || []).map(function (y) { return String(y || '').slice(0, 4); })
+      .filter(function (y) { return /^\d{4}$/.test(y); })
+      .sort();
+    var out = {}, n = 0, byYear = {};
+    ys.forEach(function (y) {
+      var f = yearFacts(y);
+      if (!f.count) return;
+      byYear[y] = { count: f.count, fp: f.fp, files: f.files, months: f.months };
+      Object.keys(f.records).forEach(function (k) {
+        (out[k] || (out[k] = [])).push.apply(out[k], f.records[k]);
+        n += f.records[k].length;
+      });
+    });
+    var bkName = (db.settings && db.settings.bookName) || '多年归档';
+    return {
+      kind: 'fin-workbench-years', v: VERSION, years: Object.keys(byYear).sort(),
+      at: new Date().toISOString(), book: bkName, count: n, byYear: byYear,
+      fp: dataFingerprint(out),
+      data: {
+        version: VERSION, exportedAt: new Date().toISOString(),
+        meta: { bookStart: db.meta && db.meta.bookStart || '', bookName: bkName, importedFor: 'years-archive' },
+        settings: Object.assign({}, db.settings || {}, { bookName: bkName }),
+        opening: JSON.parse(JSON.stringify(db.opening || {})),
+        records: out
+      }
+    };
+  }
+  // 年份列表（含库里有记录但没归档的年）
+  // 年份列表（含库里有记录但没归档的年）
   // 按年切片：只导出某一年，给「一年一归档」用
   function yearSlice(year) {
     var y = String(year || '').slice(0, 4);
@@ -1388,9 +1515,21 @@ window.FB = (function () {
     // 而 restore 认的是备份格式 {data:{records}}，直接拿去恢复必定报「格式不正确」。
     // 现在补一个 data 壳，导出的文件本身就能当备份恢复进另一个账套。
     var bkName = (db.settings && db.settings.bookName) || (y + ' 年归档');
+    // v92：归档文件自带「指纹 + 月份覆盖 + 附件清单」。
+    // 以后拿它对账时，不用逐行比，先看 fp 一致不一致就知道是不是同一份数。
+    var facts = yearFacts(y);
+    var files = [];
+    Object.keys(out).forEach(function (k) {
+      (out[k] || []).forEach(function (r) {
+        (r && r.files || []).forEach(function (f) {
+          files.push({ id: f.id, name: f.name, rec: r.id, mod: k, size: f.size || 0 });
+        });
+      });
+    });
     return {
       kind: 'fin-workbench-year', v: VERSION, year: y, at: new Date().toISOString(), book: bkName,
       count: n, records: out,
+      fp: facts.fp, months: facts.months, files: files, filesTotal: files.length,
       data: {
         version: VERSION,
         exportedAt: new Date().toISOString(),
@@ -2134,6 +2273,7 @@ window.FB = (function () {
     if (!Array.isArray(d.undoStack)) d.undoStack = [];
     if (!d.opening) d.opening = base.opening;
     if (!d.closings) d.closings = {};
+    if (!Array.isArray(d.archives)) d.archives = [];
     if (!d.reports) d.reports = base.reports;
     if (typeof d.reports.capitalReserve !== 'number') d.reports.capitalReserve = 0;
     if (typeof d.reports.surplusReserve !== 'number') d.reports.surplusReserve = 0;
@@ -14484,7 +14624,8 @@ window.FB = (function () {
     addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds,
     attachPrefix: attachPrefix, newAttachId: newAttachId, attachIdsOf: attachIdsOf, trashedAttachIds: trashedAttachIds,
     setFileHook: setFileHook, remapAttachIds: remapAttachIds, takeImportFiles: takeImportFiles,
-    storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, lastPurgeInfo: lastPurgeInfo, dropIndex: dropIndex,
+    storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount,
+    dataFingerprint: dataFingerprint, yearFacts: yearFacts, archiveList: archiveList, archiveOfYear: archiveOfYear, archiveAdd: archiveAdd, archiveLog: archiveLog, archiveGaps: archiveGaps, archiveVerify: archiveVerify, multiYearSlice: multiYearSlice, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, lastPurgeInfo: lastPurgeInfo, dropIndex: dropIndex,
     books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
     saveInterrupted: function () { return saveInterrupted; },
     cashForecast: cashForecast, applyForecast: applyForecast,

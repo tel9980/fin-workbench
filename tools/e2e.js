@@ -407,7 +407,9 @@ function loadPlaywright() {
       const wb = XL.read(fs.readFileSync(packPath), { type: 'buffer' });
       sheets = wb.SheetNames;
     } catch (e) { sheets = ['读取失败：' + e.message]; }
-    ok('月报包含经营摘要与钱在哪', sheets.length >= 10 && sheets[0] === '经营摘要' && sheets[1] === '钱在哪', sheets.join('|'));
+    // v92：工作簿前面多了封面和目录，数据表从第 3 个开始
+    ok('月报包含封面与目录', sheets[0] === '封面' && sheets[1] === '目录', sheets.join('|'));
+    ok('月报包含经营摘要与钱在哪', sheets.length >= 12 && sheets[2] === '经营摘要' && sheets[3] === '钱在哪', sheets.join('|'));
     ok('月报包含勾稽与折旧', sheets.indexOf('勾稽校验') >= 0 && sheets.indexOf('固定资产折旧') >= 0, sheets.join('|'));
     ok('月报包含超支预警', sheets.indexOf('超支预警') >= 0, sheets.join('|'));
     try { fs.unlinkSync(packPath); } catch (e) { }
@@ -4899,6 +4901,185 @@ function loadPlaywright() {
   ok('v91 撤销后应收回到 3,000', v91a.rcBack === 3000, String(v91a.rcBack));
   ok('v91 撤销后应付回到 2,000', v91a.pyBack === 2000, String(v91a.pyBack));
   ok('v91 撤销后账台标「已撤销」', v91a.logVoided === true);
+
+  console.log('\n— 19f. v92 归档：台账 / 指纹核对 / 缺口 / 多年合并 / Excel 账册');
+  await page.evaluate(() => { document.querySelectorAll('.mask').forEach(x => x.remove()); });
+  // 打开备份弹窗（左下角「数据」按钮 = data-act="backup"）
+  await page.evaluate(() => {
+    const b = document.querySelector('[data-act="backup"]') || document.querySelector('[data-act="backupBtn"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(400);
+  const v92ui = await page.evaluate(() => {
+    const m = [...document.querySelectorAll('.mask')].pop();
+    if (!m) return { modal: false };
+    return {
+      modal: true,
+      hasJson: !!m.querySelector('#yrExport'),
+      hasXlsx: !!m.querySelector('#yrXlsx'),
+      hasMulti: !!m.querySelector('#yrMulti'),
+      hasCheck: !!m.querySelector('#yrCheck'),
+      hasGap: !!m.querySelector('#yrGap'),
+      hasLog: !!m.querySelector('#yrLog')
+    };
+  });
+  ok('v92 备份弹窗能打开', v92ui.modal === true);
+  ok('v92 有「归档 · JSON」按钮', v92ui.hasJson === true);
+  ok('v92 有「归档 · Excel 账册」按钮', v92ui.hasXlsx === true);
+  ok('v92 有「多年合并归档」按钮', v92ui.hasMulti === true);
+  ok('v92 有「核对台账」「看缺口清单」「归档台账」', v92ui.hasCheck && v92ui.hasGap && v92ui.hasLog);
+
+  // 真实点一次「归档 · JSON」：文件要下来，台账要记一条
+  const y92 = await page.evaluate(() => String(FB.MONTHS[0] || '2026-01').slice(0, 4));
+  const ledBefore = await page.evaluate(() => FB.archiveList().length);
+  const [dl92] = await Promise.all([
+    page.waitForEvent('download', { timeout: 15000 }),
+    page.evaluate(() => {
+      const m = [...document.querySelectorAll('.mask')].pop();
+      const sel = m.querySelector('#yrSel');
+      if (sel) sel.value = String((FB.MONTHS[0] || '2026-01').slice(0, 4));
+      m.querySelector('#yrExport').click();
+    })
+  ]);
+  ok('v92 归档 JSON 能下载', /年_归档_.*\.json$/.test(dl92.suggestedFilename()), dl92.suggestedFilename());
+  const archPath = path.join(require('os').tmpdir(), 'fw-arch-' + Date.now() + '.json');
+  await dl92.saveAs(archPath);
+  const archJson = JSON.parse(fs.readFileSync(archPath, 'utf8'));
+  ok('v92 归档文件带指纹', typeof archJson.fp === 'string' && archJson.fp.length === 8, String(archJson.fp));
+  ok('v92 归档文件带月份覆盖', !!archJson.months && Object.keys(archJson.months).length > 0, String(Object.keys(archJson.months || {}).length));
+  ok('v92 归档文件带附件清单', Array.isArray(archJson.files), String(archJson.files && archJson.files.length));
+  ok('v92 归档文件仍可回导（data 壳）', !!(archJson.data && archJson.data.records));
+  try { fs.unlinkSync(archPath); } catch (e) { }
+
+  const v92led = await page.evaluate((y) => {
+    const out = { wrote: FB.archiveList().length };
+    const v = FB.archiveVerify(y);
+    out.status = v.status;
+    out.fpMatch = !!(v.ledger && v.now && v.ledger.fp === v.now.fp);
+    out.countMatch = !!(v.ledger && +v.ledger.count === +v.now.count);
+    out.ledgerFile = v.ledger ? String(v.ledger.file || '') : '';
+    const g = FB.archiveGaps(y);
+    out.gapN = g.gaps.length;
+    out.gapIsMonths = g.gaps.every(x => /^\d{4}-\d{2}$/.test(x));
+    out.haveN = g.have.length;
+    out.gapPlusHave = g.gaps.length + g.have.length;
+    return out;
+  }, y92);
+  ok('v92 导出后台账多了一条', v92led.wrote === ledBefore + 1, ledBefore + '→' + v92led.wrote);
+  ok('v92 刚归档完核对应「一致」', v92led.status === 'ok', v92led.status);
+  ok('v92 指纹对得上', v92led.fpMatch === true);
+  ok('v92 条数对得上', v92led.countMatch === true);
+  ok('v92 台账记了文件名', /\.json$/.test(v92led.ledgerFile), v92led.ledgerFile);
+  ok('v92 缺口清单覆盖满 12 个月', v92led.gapPlusHave === 12, String(v92led.gapPlusHave));
+  ok('v92 缺口是「年-月」格式', v92led.gapIsMonths === true);
+
+  // 改一条数据后，核对应变成「归档后又有改动」
+  const v92changed = await page.evaluate((y) => {
+    const k = Object.keys(FB.db.records).find(k2 => (FB.db.records[k2] || []).some(r => String(r.date || '').slice(0, 4) === y));
+    const r = FB.db.records[k].find(x => String(x.date || '').slice(0, 4) === y);
+    const old = r.amount;
+    r.amount = (+old || 0) + 12345;
+    FB.save && FB.save();
+    if (FB.recountCached) { /* noop */ }
+    const v = FB.archiveVerify(y);
+    r.amount = old;
+    return { status: v.status, delta: v.delta };
+  }, y92);
+  ok('v92 归档后改数据 → 核对提示「已变」', v92changed.status === 'changed', v92changed.status);
+
+  // 多年合并
+  const v92multi = await page.evaluate(() => {
+    const ys = [];
+    FB.MONTHS.forEach(m => { const y = String(m).slice(0, 4); if (ys.indexOf(y) < 0) ys.push(y); });
+    const pick = ys.slice(0, 2);
+    const sl = FB.multiYearSlice(pick);
+    return {
+      n: pick.length, count: sl.count, years: sl.years, fp: sl.fp,
+      hasShell: !!(sl.data && sl.data.records),
+      byYearKeys: Object.keys(sl.byYear || {}).length
+    };
+  });
+  if (v92multi.n >= 2) {
+    ok('v92 多年合并件带年份清单', v92multi.years.length >= 1, v92multi.years.join('|'));
+    ok('v92 多年合并件条数 > 0', v92multi.count > 0, String(v92multi.count));
+    ok('v92 多年合并件也是可回导格式', v92multi.hasShell === true);
+    ok('v92 多年合并件按年分组', v92multi.byYearKeys === v92multi.years.length, String(v92multi.byYearKeys));
+  } else {
+    ok('v92 演示账套只有一年，跳过多年合并校验', true);
+  }
+
+  // Excel 账册：封面 / 目录 / 年度三表 / 月份覆盖
+  const [dl92x] = await Promise.all([
+    page.waitForEvent('download', { timeout: 20000 }),
+    page.evaluate(() => {
+      const m = [...document.querySelectorAll('.mask')].pop();
+      m.querySelector('#yrXlsx').click();
+    })
+  ]);
+  const xlsxPath = path.join(require('os').tmpdir(), 'fw-arch-' + Date.now() + '.xlsx');
+  await dl92x.saveAs(xlsxPath);
+  let xlSheets = [];
+  try {
+    const XL = require(path.join(ROOT, 'vendor', 'xlsx.full.min.js'));
+    const wb = XL.read(fs.readFileSync(xlsxPath), { type: 'buffer' });
+    xlSheets = wb.SheetNames;
+  } catch (e) { xlSheets = ['读取失败：' + e.message]; }
+  ok('v92 账册先封面后目录', xlSheets[0] === '封面' && xlSheets[1] === '目录', xlSheets.join('|'));
+  ok('v92 账册有年度利润表/资产负债表/现金流量表',
+    xlSheets.indexOf('年度利润表') >= 0 && xlSheets.indexOf('年度资产负债表') >= 0 && xlSheets.indexOf('年度现金流量表') >= 0, xlSheets.join('|'));
+  ok('v92 账册有月份覆盖表', xlSheets.indexOf('月份覆盖') >= 0, xlSheets.join('|'));
+  try { fs.unlinkSync(xlsxPath); } catch (e) { }
+
+  // 打开台账 / 缺口 / 核对三个弹窗，确认不报错
+  const v92dialogs = await page.evaluate(() => {
+    const out = {};
+    // 备份弹窗可能被上一次导出后的刷新重绘，这里按「哪个遮罩里真有归档按钮」找
+    const findMask = (sel) => [...document.querySelectorAll('.mask')].filter(m => m.querySelector(sel)).pop() || null;
+    // 万一弹窗被关了，重新开一次
+    if (!findMask('#yrLog')) {
+      const b = document.querySelector('[data-act="backup"]');
+      if (b) b.click();
+    }
+    const m0 = findMask('#yrLog');
+    out.hasBtn = !!m0;
+    if (m0) m0.querySelector('#yrLog').click();
+    out.logOpen = (document.body.innerText.indexOf('归档台账') >= 0);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    const m1 = findMask('#yrGap');
+    if (m1) m1.querySelector('#yrGap').click();
+    out.gapOpen = (document.body.innerText.indexOf('月份缺口清单') >= 0);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    const m2 = findMask('#yrCheck');
+    if (m2) m2.querySelector('#yrCheck').click();
+    out.checkOpen = (document.body.innerText.indexOf('归档核对') >= 0);
+    document.querySelectorAll('.mask').forEach(x => x.remove());
+    return out;
+  });
+  ok('v92 备份弹窗仍在（归档按钮可点）', v92dialogs.hasBtn === true);
+  ok('v92 归档台账弹窗能打开', v92dialogs.logOpen === true);
+  ok('v92 缺口清单弹窗能打开', v92dialogs.gapOpen === true);
+  ok('v92 归档核对弹窗能打开', v92dialogs.checkOpen === true);
+
+  // 报表封面：三大报表导出也带封面目录
+  await page.click('[data-act="reports"]');
+  await page.waitForSelector('.modal #rptExport', { timeout: 8000 });
+  const [dl92r] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.click('#rptExport')]);
+  const rptPath = path.join(require('os').tmpdir(), 'fw-rpt-' + Date.now() + '.xlsx');
+  await dl92r.saveAs(rptPath);
+  let rptSheets = [];
+  try {
+    const XL = require(path.join(ROOT, 'vendor', 'xlsx.full.min.js'));
+    // cellNF:true 才会解析数字格式（默认只给值不给 z，别误判成没写进去）
+    const wb = XL.read(fs.readFileSync(rptPath), { type: 'buffer', cellNF: true });
+    rptSheets = wb.SheetNames;
+    const ws = wb.Sheets['利润表'];
+    const cells = Object.keys(ws || {}).filter(a => /^B\d+$/.test(a) && ws[a] && ws[a].t === 'n');
+    const anyFmt = cells.some(a => ws[a].z && /#,##0/.test(ws[a].z));
+    ok('v92 利润表金额列带千分位格式', anyFmt === true, cells.slice(0, 3).map(a => a + ':' + ws[a].z).join(' '));
+  } catch (e) { rptSheets = ['读取失败：' + e.message]; }
+  ok('v92 三大报表带封面与目录', rptSheets[0] === '封面' && rptSheets[1] === '目录' && rptSheets.length === 5, rptSheets.join('|'));
+  try { fs.unlinkSync(rptPath); } catch (e) { }
+  await page.keyboard.press('Escape');
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

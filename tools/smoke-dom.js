@@ -218,7 +218,7 @@ ok('v25 · 打印分页页码', /第 ' \+ \(pi \+ 1\) \+ ' 页 \/ 共 /.test(htm
 ok('v25 · 备份带附件', /function collectAttachFiles\(/.test(html) && /FB\.exportData\(\{ files: withB64 \}\)/.test(html) && /function restoreAttachFiles\(/.test(html));
 ok('v25 · 恢复后改附件前缀', /function remapAttachIds\(map\)/.test(html) && /FB\.takeImportFiles\(\)/.test(html));
 ok('v25 · 附件用量单列', /function idbUsage\(/.test(html) && /id="idbUsage"/.test(html) && /不占上面 5 MB 配额/.test(html));
-ok('v25 · 导出当前筛选', /function rowsForSheet\(k, led\)/.test(html) && /buildWorkbook\('one', true\)/.test(html));
+ok('v25 · 导出当前筛选', /function rowsForSheet\(k, led\)/.test(html) && /buildWorkbook\('one', true, true\)/.test(html));
 ok('v25 · 迁移到 25', /if \(from < 25\)/.test(html));
 // —— v26：附件单独打包（zip）备份与恢复 / 报表长表分页 ——
 ok('v26 · zip 打包与解包', /function unzipStore\(u8\)/.test(html) && /PPTX\._zip\(entries\)/.test(html) && /function zipAvail\(/.test(html));
@@ -244,7 +244,7 @@ ok('v28 · 附件回收失败不再静默', /附件回收失败（/.test(html));
 ok('v28 · 清理后可一键撤销', /撤销清理/.test(html));
 ok('v28 · 迁移到 28', /if \(from < 28\)/.test(html));
 ok('v27 · 清理确认里报附件数', /这些记录上的 ' \+ files \+ ' 个附件会一起被回收/.test(html));
-ok('v27 · 归档导出提示可直接恢复', /这份文件可以直接从备份恢复/.test(html));
+ok('v27 · 归档导出提示可直接恢复', /拿上面「从备份文件恢复」直接选它即可装回/.test(html));
 ok('v27 · 迁移到 27', /if \(from < 27\)/.test(html));
 
 // —— v29：标准成本差异 / 设置项不再整表落盘 ——
@@ -463,7 +463,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v44 · 钱在哪页签', /data-tab="money">钱在哪</.test(html) && /tab === 'money'/.test(html));
   ok('v44 · 钱在哪不承诺配平', /不是加总关系/.test(html) && /没有「哪笔流水是哪张单的」这层对应关系/.test(html));
   ok('v44 · 月报包 11 表', /导出完整月报包（\d+ 表）/.test(html) && /11 个工作表/.test(html));
-  ok('v44 · 钱在哪进报表包', /aoa_to_sheet\(a\.money\), '钱在哪'/.test(html));
+  ok('v44 · 钱在哪进报表包', /name: '钱在哪', aoa: a\.money/.test(html));
   ok('v44 · 打印含钱在哪', /title: '钱在哪 · ' \+ crp\.label/.test(html));
   ok('v44 · 四条线索样式', /\.money-leads\{/.test(html) && /\.rpt-note-s\{/.test(html));
   ok('v44 · 迁移块存在', /if \(from < 44\)/.test(html));

@@ -7142,12 +7142,22 @@
   function exportReports(periodKey) {
     try {
       var a = reportAoa(periodKey);
-      var wb = XL().utils.book_new();
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.inc), '利润表');
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.bal), '资产负债表');
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.cas), '现金流量表');
+      // v92：三大报表也带封面和目录。会计一次性把这一个文件发出去，
+      // 收件人不用问「这是几月的、单位是元还是万元」。
+      var wb = stackBook({
+        book: (FB.db.settings && FB.db.settings.bookName) || '财务工作台',
+        title: '三大报表', period: a.p.label,
+        bookStart: (FB.db.meta && FB.db.meta.bookStart) || '',
+        count: null,
+        note: '三张表口径：利润表按权责发生制，资产负债表取期末数，现金流量表按区间实收实付。金额单位：元。',
+        sheets: [
+          { name: '利润表', aoa: a.inc, desc: '本期收入、成本、费用与净利润', cols: [{ wch: 26 }, { wch: 16 }] },
+          { name: '资产负债表', aoa: a.bal, desc: '期末资产、负债、所有者权益，含平衡校验', cols: [{ wch: 30 }, { wch: 16 }] },
+          { name: '现金流量表', aoa: a.cas, desc: '本期经营/投资/筹资现金进出与期末余额', cols: [{ wch: 30 }, { wch: 16 }] }
+        ]
+      });
       XL().writeFile(wb, '三大报表_' + rptFileTag(a.p) + '.xlsx');
-      toast('已导出三大报表（' + a.p.label + '，3 个工作表）');
+      toast('已导出三大报表（' + a.p.label + '，封面 + 目录 + 3 张表）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
   /* v22 C-1：完整月报包 —— 三张表 + 本月明细 + 勾稽 + 折旧，一个工作簿 6 个 sheet，
@@ -7156,14 +7166,15 @@
     try {
       var a = reportAoa(periodKey);
       var p = a.p, m = p.to;
-      var wb = XL().utils.book_new();
+      // v92：先攒成数组，最后统一过 stackBook（封面 + 目录 + 数字格式 + 筛选）
+      var S = [];
       // 1 经营摘要（v39：老板打开先看这一张）
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.summary), '经营摘要');
+      S.push({ name: '经营摘要', aoa: a.summary, desc: '本月结论、关键指标、需要你决定的事' });
       // 2 钱在哪（v44：赚的和多的差在哪）
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.money), '钱在哪');
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.inc), '利润表');
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.bal), '资产负债表');
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.cas), '现金流量表');
+      S.push({ name: '钱在哪', aoa: a.money, desc: '账面利润与现金增加的差异、钱分布在几个口袋' });
+      S.push({ name: '利润表', aoa: a.inc, desc: '本期收入、成本、费用与净利润' });
+      S.push({ name: '资产负债表', aoa: a.bal, desc: '期末资产、负债、所有者权益' });
+      S.push({ name: '现金流量表', aoa: a.cas, desc: '本期现金进出与期末余额' });
 
       // 本月明细：每个模块一节，横向排列，只放关键列
       var det = [['本月明细 · ' + p.label], []];
@@ -7182,7 +7193,7 @@
         });
         det.push([]);
       });
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(det), '本月明细');
+      S.push({ name: '本月明细', aoa: det, desc: '各模块本月全部业务记录（关键列）' });
 
       // 5 勾稽
       var rc = FB.reconcileCached(m);
@@ -7192,7 +7203,7 @@
           c.expect, c.actual, c.diff, String(c.hint || ''), String(c.fix || '')]);
       });
       rk.push([], ['汇总', '共 ' + (rc.total || 0) + ' 项，真核对 ' + ((rc.cross || []).length) + ' 项，不通过 ' + (rc.failedCross || 0) + ' 项，提示 ' + (rc.warnCount || 0) + ' 条']);
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(rk), '勾稽校验');
+      S.push({ name: '勾稽校验', aoa: rk, desc: '账内自动核对 ' + (rc.total || 0) + ' 项的结果与处理建议' });
 
       // 6 折旧表
       var sch = FB.depreciationSchedule(m);
@@ -7203,19 +7214,27 @@
         dp.push([x.name || '', x.category || '', x.original, x.life, x.monthly, x.plan, x.acc, x.net, x.remainMonths, x.state, x.disposedAt || '']);
       });
       if (sch && sch.length) dp.push([], ['合计', '', tot.o, '', '', tot.m, tot.a, tot.net]);
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(dp), '固定资产折旧');
+      S.push({ name: '固定资产折旧', aoa: dp, desc: '在册资产的原值、月折旧、累计折旧与净值' });
 
       // 7 成本差异（v33 新增：按性质 / 按物料 / 按部门）
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.cost), '成本差异');
+      S.push({ name: '成本差异', aoa: a.cost, desc: '实际成本与标准成本对比：按性质 / 按物料 / 按部门' });
 
       // 8 责任预算（v34 新增：部门预算 vs 部门实际）
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.budget), '责任预算');
+      S.push({ name: '责任预算', aoa: a.budget, desc: '各部门预算额度与实际发生对比' });
 
       // 9 超支预警（v38 新增：月报包第一眼看到哪里超了）
-      XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(a.alert), '超支预警');
+      S.push({ name: '超支预警', aoa: a.alert, desc: '超预算、逾期应收应付、库存告警等' });
 
+      var wb = stackBook({
+        book: (FB.db.settings && FB.db.settings.bookName) || '财务工作台',
+        title: '月度报表包', period: p.label,
+        bookStart: (FB.db.meta && FB.db.meta.bookStart) || '',
+        count: null,
+        note: '这套表是同一个月的账：经营摘要到超支预警口径一致，明细是原始记录。金额单位：元。',
+        sheets: S
+      });
       XL().writeFile(wb, '月度报表包_' + rptFileTag(p) + '.xlsx');
-      toast('已导出完整月报包（11 个工作表：经营摘要 + 钱在哪 + 三张表 + 明细 + 勾稽 + 折旧 + 成本差异 + 责任预算 + 超支预警）');
+      toast('已导出完整月报包（封面 + 目录 + 9 张数据表，共 11 个工作表）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
 
@@ -9871,10 +9890,16 @@
           (u.pct > 0.85 ? '<div class="bk-warn">快满了：建议按年导出归档，再清理早年数据。</div>' : '') +
           '<div class="yr-row"><span class="yr-lbl">按年归档</span>' +
           '<select class="inp sm" id="yrSel">' + years.map(function (y) { return '<option value="' + y + '">' + y + ' 年（' + FB.yearCount(y) + ' 条）</option>'; }).join('') + '</select>' +
-          '<button class="btn ghost sm" id="yrExport">导出该年</button>' +
+          '<button class="btn ghost sm" id="yrExport">归档 · JSON</button>' +
+          '<button class="btn ghost sm" id="yrXlsx">归档 · Excel 账册</button>' +
+          '<button class="btn ghost sm" id="yrMulti">多年合并归档</button>' +
           '<button class="btn danger sm" id="yrPurge">清理该年</button></div>' +
           '<div class="bk-meta">清理前会先自动导出该年备份；清理只删业务记录，不动期初与设置；该年的附件会一并回收（省空间）。</div>' +
-          '<div class="bk-meta">这两份归档文件都是<b>可恢复</b>的：拿上面「从备份文件恢复」直接选它，就能把这年数据装回一个账套。</div></div>';
+          '<div class="bk-meta">两份归档都<b>可恢复</b>：JSON 拿上面「从备份文件恢复」直接选它即可装回；Excel 账册是给人看的，带封面、目录和月份覆盖。</div>' +
+          '<div class="yr-row"><span class="yr-lbl">归档核对</span>' +
+          '<button class="btn ghost sm" id="yrCheck">核对台账</button>' +
+          '<button class="btn ghost sm" id="yrGap">看缺口清单</button>' +
+          '<button class="btn ghost sm" id="yrLog">归档台账</button></div></div>';
       })() +
       '<div class="bk-card danger-zone"><div class="bk-title">重置数据</div>' +
       '<p class="modal-text">重置为内置演示数据，你自己的录入将全部丢失。</p>' +
@@ -9892,12 +9917,17 @@
     (function bindYear() {
       var sel = mask.querySelector('#yrSel');
       if (!sel) return;
-      mask.querySelector('#yrExport').addEventListener('click', function () {
-        var y = sel.value;
-        var blob = new Blob([JSON.stringify(FB.yearSlice(y), null, 2)], { type: 'application/json' });
-        download(blob, '财务工作台_' + y + '年_归档_' + stamp() + '.json');
-        toast('已导出 ' + y + ' 年归档（' + FB.yearCount(y) + ' 条）；这份文件可以直接从备份恢复');
-      });
+      mask.querySelector('#yrExport').addEventListener('click', function () { archiveYearJson(sel.value); });
+      var xb = mask.querySelector('#yrXlsx');
+      if (xb) xb.addEventListener('click', function () { archiveYearXlsx(sel.value); });
+      var mb = mask.querySelector('#yrMulti');
+      if (mb) mb.addEventListener('click', function () { archiveMulti(); });
+      var ck = mask.querySelector('#yrCheck');
+      if (ck) ck.addEventListener('click', function () { archiveCheck(); });
+      var gp = mask.querySelector('#yrGap');
+      if (gp) gp.addEventListener('click', function () { archiveGapView(); });
+      var lg = mask.querySelector('#yrLog');
+      if (lg) lg.addEventListener('click', function () { archiveLedgerView(); });
       mask.querySelector('#yrPurge').addEventListener('click', function () {
         var y = sel.value, n = FB.yearCount(y);
         if (!n) { toast(y + ' 年没有数据', 'warn'); return; }
@@ -9985,6 +10015,194 @@
       FB.resetModule(ST.mod);
       closeModal(mask); render(); toast('模块已重置');
     });
+  }
+
+  /* ---------------- v92：归档（按年 / 多年 / 核对 / 缺口） ---------------- */
+  // 一份归档 = 文件本身 + 台账里一条记录（年、条数、指纹、文件名、去向）
+  function yearsInBook() {
+    var ys = [];
+    (FB.MONTHS || []).forEach(function (m) { var y = String(m).slice(0, 4); if (y && ys.indexOf(y) < 0) ys.push(y); });
+    (FB.archiveList() || []).forEach(function (a) { if (a && a.year && ys.indexOf(a.year) < 0) ys.push(a.year); });
+    Object.keys((FB.db && FB.db.records) || {}).forEach(function (k) {
+      (FB.db.records[k] || []).forEach(function (r) {
+        var y = String((r && r.date) || '').slice(0, 4);
+        if (y && ys.indexOf(y) < 0) ys.push(y);
+      });
+    });
+    return ys.sort();
+  }
+  function archiveStamp() {
+    var d = new Date();
+    return d.getFullYear() + U.num(d.getMonth() + 1).padStart(2, '0') + ('0' + d.getDate()).slice(-2) + '_' +
+      U.num(d.getHours()).padStart(2, '0') + U.num(d.getMinutes()).padStart(2, '0');
+  }
+  function bookNameNow() {
+    return (FB.db && FB.db.settings && FB.db.settings.bookName) || '财务工作台';
+  }
+  // 归档 JSON：带指纹、月份覆盖、附件清单；同时写一条台账
+  function archiveYearJson(y) {
+    var sl = FB.yearSlice(y);
+    if (!sl.count) { toast(y + ' 年没有数据，没什么可归档的', 'warn'); return; }
+    var fn = '财务工作台_' + y + '年_归档_' + archiveStamp() + '.json';
+    var blob = new Blob([JSON.stringify(sl, null, 2)], { type: 'application/json' });
+    download(blob, fn);
+    FB.archiveAdd({
+      year: y, at: new Date().toISOString(), kind: 'json', file: fn,
+      count: sl.count, fp: sl.fp, files: sl.filesTotal, months: Object.keys(sl.months || {}).length
+    });
+    var g = FB.archiveGaps(y);
+    toast('已归档 ' + y + ' 年（' + sl.count + ' 条 · 指纹 ' + sl.fp + '）' +
+      (g.gaps.length ? '；' + g.gaps.length + ' 个月没记录，点「看缺口清单」核对' : ''));
+  }
+  // 归档 Excel 账册：给人看的（老板/会计/税务），不能回导
+  function archiveYearXlsx(y) {
+    var sl = FB.yearSlice(y);
+    if (!sl.count) { toast(y + ' 年没有数据', 'warn'); return; }
+    var from = y + '-01', to = y + '-12';
+    var is = FB.incomeStatementRange(from, to);
+    var bs = FB.balanceSheetRange(from, to);
+    var cf = FB.cashFlowRange(from, to);
+    function rowsOf(rs) { return (rs || []).map(function (r) { return [r.label, typeof r.value === 'number' ? Math.round(r.value * 100) / 100 : (r.value || '')]; }); }
+    var S = [];
+    S.push({ name: '年度利润表', aoa: [['利润表 · ' + y + ' 年 1–12 月', '金额（元）'], []].concat(rowsOf(is.rows))
+      .concat([[], ['营业收入', is.rev], ['净利润', is.netProfit]]), desc: y + ' 年全年收入成本费用汇总',
+      cols: [{ wch: 30 }, { wch: 16 }] });
+    S.push({ name: '年度资产负债表', aoa: [['资产负债表 · ' + y + ' 年 12 月 31 日', '金额（元）'], []]
+      .concat([['资产', '']], rowsOf(bs.assets), [['负债及所有者权益', '']], rowsOf(bs.liabs), rowsOf(bs.equity))
+      .concat([[], ['平衡校验', bs.balanced ? '资产 = 负债 + 所有者权益' : '未平衡']]), desc: y + ' 年末资产、负债、权益',
+      cols: [{ wch: 30 }, { wch: 16 }] });
+    S.push({ name: '年度现金流量表', aoa: [['现金流量表 · ' + y + ' 年', '金额（元）'], []].concat(rowsOf(cf.rows))
+      .concat([[], ['期初现金', cf.begin], ['本期净增加', cf.net], ['期末现金', cf.end]]), desc: y + ' 年现金进出',
+      cols: [{ wch: 30 }, { wch: 16 }] });
+    // 月份覆盖：一眼看出哪个月是空的
+    var gaps = FB.archiveGaps(y);
+    var cov = [['月份', '记录数', '状态']];
+    for (var m = 1; m <= 12; m++) {
+      var key = y + '-' + ('0' + m).slice(-2);
+      var n = (sl.months || {})[key] || 0;
+      cov.push([U.mLabel(key), n, n ? '有记录' : '无记录']);
+    }
+    cov.push([], ['合计', sl.count, gaps.gaps.length ? gaps.gaps.length + ' 个月无记录' : '12 个月齐全']);
+    S.push({ name: '月份覆盖', aoa: cov, desc: '哪个月一条记录都没有 —— 归档前先确认不是漏录', cols: [{ wch: 14 }, { wch: 12 }, { wch: 20 }] });
+    // 各模块明细
+    Object.keys(sl.records || {}).sort().forEach(function (k) {
+      var recs = sl.records[k] || [];
+      if (!recs.length) return;
+      var fs2 = (FB.fields(k) || []).filter(function (x) { return x.show; });
+      if (!fs2.length) return;
+      var aoa = [['【' + FB.moduleName(k) + '】' + y + ' 年 ' + recs.length + ' 条'], ['日期', '事项'].concat(fs2.map(function (x) { return x.label; }))];
+      recs.slice().sort(function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); }).forEach(function (r) {
+        aoa.push([String(r.date || ''), r.title || ''].concat(fs2.map(function (x) { return r[x.k] == null ? '' : r[x.k]; })));
+      });
+      S.push({ name: FB.moduleName(k), aoa: aoa, desc: FB.moduleName(k) + ' ' + recs.length + ' 条', cols: [{ wch: 12 }, { wch: 26 }].concat(fs2.map(function () { return { wch: 14 }; })) });
+    });
+    var wb = stackBook({
+      book: bookNameNow(), title: '年度账册归档', period: y + ' 年 1–12 月',
+      bookStart: (FB.db.meta && FB.db.meta.bookStart) || '', count: sl.count,
+      note: '这是给人看的账册，不能回导。要能装回账套的那份，请用「归档 · JSON」。金额单位：元。',
+      sheets: S
+    });
+    var fn = '财务工作台_' + y + '年_账册_' + archiveStamp() + '.xlsx';
+    try {
+      XL().writeFile(wb, fn);
+      FB.archiveAdd({ year: y, at: new Date().toISOString(), kind: 'xlsx', file: fn, count: sl.count, fp: sl.fp, files: sl.filesTotal, months: Object.keys(sl.months || {}).length });
+      toast('已导出 ' + y + ' 年账册（封面 + 目录 + ' + S.length + ' 张表）');
+    } catch (e) { toast('导出失败：' + e.message, 'err'); }
+  }
+  function archiveMulti() {
+    var ys = yearsInBook();
+    if (ys.length < 2) { toast('只有一个年度，直接按年归档即可', 'warn'); return; }
+    var body = '<p class="modal-text">把多个年度打成一个 JSON（可回导）。适合「这账套记了三年、一次性封存」。</p>' +
+      '<div class="yr-row" style="flex-wrap:wrap;gap:10px">' +
+      ys.map(function (y) {
+        var n = FB.yearCount(y);
+        return '<label class="chip" style="display:inline-flex;gap:6px;align-items:center">' +
+          '<input type="checkbox" class="yrPick" value="' + y + '"' + (n ? '' : ' disabled') + '> ' + y +
+          ' 年（' + n + ' 条）</label>';
+      }).join('') + '</div>' +
+      '<div class="bk-meta" style="margin-top:10px">没勾任何一年 = 全部年度。合计条数会在下面对话里再确认一次。</div>';
+    var mask = modal({
+      eyebrow: '归档', title: '多年合并归档', size: 'mid', body: body,
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="yrMultiGo">打包并下载</button>'
+    });
+    mask.querySelector('#yrMultiGo').addEventListener('click', function () {
+      var pick = [].slice.call(mask.querySelectorAll('.yrPick')).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+      var use = pick.length ? pick : ys;
+      var sl = FB.multiYearSlice(use);
+      if (!sl.count) { toast('选中的年度都没有数据', 'warn'); return; }
+      var fn = '财务工作台_' + sl.years.join('-') + '_归档_' + archiveStamp() + '.json';
+      download(new Blob([JSON.stringify(sl, null, 2)], { type: 'application/json' }), fn);
+      sl.years.forEach(function (y) {
+        var by = sl.byYear[y];
+        FB.archiveAdd({ year: y, at: new Date().toISOString(), kind: 'json-multi', file: fn, count: by.count, fp: by.fp, files: by.files, months: Object.keys(by.months || {}).length, group: sl.years.join('-') });
+      });
+      closeModal(mask);
+      toast('已合并归档 ' + sl.years.join('、') + ' 年，共 ' + sl.count + ' 条');
+    });
+  }
+  // 核对：台账 vs 库里现状
+  function archiveCheck() {
+    var ys = yearsInBook();
+    var rows = [['年度', '台账条数', '库里条数', '差异', '结论']];
+    var bad = 0, none = 0;
+    ys.forEach(function (y) {
+      var v = FB.archiveVerify(y);
+      var verdict;
+      if (v.status === 'none') { verdict = '还没归档'; none++; }
+      else if (v.status === 'ok') verdict = '一致';
+      else { verdict = '归档后又有改动'; bad++; }
+      rows.push([y + ' 年', v.ledger ? v.ledger.count : '—', v.now.count,
+        v.ledger ? v.delta.count : '—', verdict]);
+    });
+    var table = rows.slice(1).map(function (r) {
+      return '<tr' + (r[4] === '归档后又有改动' ? ' class="yr-diff"' : '') + '>' +
+        '<td>' + esc(r[0]) + '</td><td class="pa-num">' + esc(String(r[1])) + '</td>' +
+        '<td class="pa-num">' + esc(String(r[2])) + '</td><td class="pa-num">' + esc(String(r[3])) + '</td>' +
+        '<td>' + esc(r[4]) + '</td></tr>';
+    }).join('');
+    var body = '<p class="modal-text">拿台账里最后一份归档的指纹，跟库里现在的数比。一致说明「封存之后没再动过」。</p>' +
+      '<table class="data" style="min-width:0"><thead><tr><th>年度</th><th>台账</th><th>库里</th><th>差异</th><th>结论</th></tr></thead><tbody>' + table + '</tbody></table>' +
+      (bad ? '<div class="bk-warn" style="margin-top:10px">有 ' + bad + ' 个年度归档后又被改过 —— 这份归档已经不是最新数了，建议重新归档一份，旧的别删（留痕）。</div>' : '') +
+      (none ? '<div class="bk-meta" style="margin-top:10px">有 ' + none + ' 个年度还没归档过。</div>' : '');
+    var mask = modal({ eyebrow: '归档', title: '归档核对', size: 'mid', body: body, footer: '<button class="btn ghost" data-close>关闭</button>' });
+    return mask;
+  }
+  function archiveGapView() {
+    var ys = yearsInBook();
+    var body = '';
+    ys.forEach(function (y) {
+      var g = FB.archiveGaps(y);
+      if (!g.count) return;
+      body += '<div class="gap-block"><div class="bk-title">' + y + ' 年 · ' + g.count + ' 条</div>' +
+        '<div class="gap-months">' + g.have.map(function (h) {
+          return '<span class="gap-mok">' + (+h.month.slice(5)) + ' 月 ' + h.n + '</span>';
+        }).join('') + g.gaps.map(function (m) {
+          return '<span class="gap-mno">' + (+m.slice(5)) + ' 月 空</span>';
+        }).join('') + '</div></div>';
+    });
+    if (!body) body = '<p class="modal-text">还没有可检查的年度。</p>';
+    body += '<div class="bk-meta" style="margin-top:10px">「空」= 这个月一条记录都没有。可能是真没生意，也可能是漏录 —— 归档前值得看一眼。</div>';
+    modal({ eyebrow: '归档', title: '月份缺口清单', size: 'mid', body: body, footer: '<button class="btn ghost" data-close>关闭</button>' });
+  }
+  // 台账弹窗：谁、什么时候、导了什么、多少条、对不对得上
+  function archiveLedgerView() {
+    var list = FB.archiveList();
+    if (!list.length) {
+      modal({ eyebrow: '归档', title: '归档台账', size: 'mid', body: '<p class="modal-text">还没有归档记录。按年归档一次，这里就会记账。</p>', footer: '<button class="btn ghost" data-close>关闭</button>' });
+      return;
+    }
+    var rows = list.map(function (a) {
+      var v = FB.archiveVerify(a.year);
+      var st = (a.fp === (v.now && v.now.fp)) ? '<span class="gap-mok">一致</span>' : '<span class="gap-mno">已变</span>';
+      var kindName = a.kind === 'xlsx' ? 'Excel 账册' : (a.kind === 'json-multi' ? '多年 JSON' : 'JSON');
+      return '<tr><td>' + esc(a.year) + '</td><td>' + esc(String(a.at || '').replace('T', ' ').slice(0, 16)) + '</td>' +
+        '<td>' + esc(kindName) + '</td><td>' + esc(String(a.count)) + '</td><td>' + st + '</td>' +
+        '<td class="arc-file">' + esc(String(a.file || '')) + '</td></tr>';
+    }).join('');
+    var body = '<p class="modal-text">每导出一份归档，这里就留一条。文件在您本机下载目录，台账只记「导过什么、多少条、指纹」。' +
+      '要确认某份归档是不是最新数，看「一致 / 已变」这一列。</p>' +
+      '<table class="data" style="min-width:0"><thead><tr><th>年</th><th>时间</th><th>类型</th><th>条数</th><th>对不上?</th><th>文件</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    modal({ eyebrow: '归档', title: '归档台账', size: 'wide', body: body, footer: '<button class="btn ghost" data-close>关闭</button>' });
   }
 
   /* ---------------- v25：备份带附件 ---------------- */
@@ -10221,27 +10439,61 @@
     var keyRow = fs.map(function (f) { return '#' + f.k; });
     return [keyRow, head].concat(data);
   }
-  function buildWorkbook(which, led) {
-    var wb = XL().utils.book_new();
+  // v92：全量/单模块导出也走同一套排版（列宽按字段类型、金额刷格式、表头行加筛选）。
+  // 第 0 行是 #字段键（回导用），筛选区从第 1 行中文表头开始，别让人筛到键名上。
+  function moduleSheet(m, led) {
+    var aoa = rowsForSheet(m.k, led);
+    var ws = XL().utils.aoa_to_sheet(aoa);
+    var fs = FB.fields(m.k);
+    ws['!cols'] = fs.map(function (f) {
+      var wide = f.type === 'money' ? 15 : f.type === 'date' ? 12 : Math.max(10, String(f.label).length * 2 + 4);
+      return { wch: wide };
+    });
+    var rg = XLSXRange(ws);
+    if (rg && rg.e.r > 1) {
+      ws['!autofilter'] = { ref: XL().utils.encode_range({ s: { r: 1, c: 0 }, e: { r: rg.e.r, c: rg.e.c } }) };
+    }
+    autoNumFmt(ws, aoa);
+    return ws;
+  }
+  function buildWorkbook(which, led, withCover) {
+    var X = XL();
+    var wb = X.utils.book_new();
     var used = [];
     var mods = which === 'all' ? FB.modules() : [MOD[ST.mod]];
-    mods.forEach(function (m) {
-      var aoa = rowsForSheet(m.k, led);
-      var ws = XL().utils.aoa_to_sheet(aoa);
-      ws['!cols'] = FB.fields(m.k).map(function (f) {
-        var wide = f.type === 'money' ? 15 : f.type === 'date' ? 12 : 16;
-        return { wch: wide };
-      });
-      XL().utils.book_append_sheet(wb, ws, sheetName(FB.moduleName(m.k), used));
+    var sheets = mods.map(function (m) {
+      return { m: m, ws: moduleSheet(m, led) };
+    });
+    if (withCover) {
+      var count = 0;
+      mods.forEach(function (m) { count += FB.records(m.k).length; });
+      var cv = X.utils.aoa_to_sheet(coverAoa({
+        book: (FB.db.settings && FB.db.settings.bookName) || '财务工作台',
+        title: which === 'all' ? '全量数据导出' : (FB.moduleName(ST.mod) + ' 明细导出'),
+        period: ST.month, bookStart: (FB.db.meta && FB.db.meta.bookStart) || '',
+        at: new Date().toISOString(), count: count, sheets: mods.length,
+        note: '每个工作表第 1 行是字段键（#开头），第 2 行是中文表头，第 3 行起是数据 —— 改完可以直接用「导入 Excel」回导。'
+      }));
+      cv['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }];
+      cv['!cols'] = [{ wch: 16 }, { wch: 40 }, { wch: 14 }, { wch: 14 }];
+      X.utils.book_append_sheet(wb, cv, '封面');
+      var tc = X.utils.aoa_to_sheet(tocAoa(mods.map(function (m) {
+        return { name: FB.moduleName(m.k), desc: '共 ' + FB.records(m.k).length + ' 条（含历史全部月份）', rows: FB.records(m.k).length };
+      })));
+      tc['!cols'] = [{ wch: 6 }, { wch: 22 }, { wch: 44 }, { wch: 10 }];
+      X.utils.book_append_sheet(wb, tc, '目录');
+    }
+    sheets.forEach(function (x) {
+      X.utils.book_append_sheet(wb, x.ws, sheetName(FB.moduleName(x.m.k), used));
     });
     return wb;
   }
   function exportModule() {
     try {
-      var wb = buildWorkbook('one', true);
+      var wb = buildWorkbook('one', true, true);
       var name = FB.moduleName(ST.mod);
       XL().writeFile(wb, name + '_' + ST.month + '.xlsx');
-      toast('已导出「' + name + '」' + U.mLabel(ST.month) + ' 数据');
+      toast('已导出「' + name + '」' + U.mLabel(ST.month) + ' 数据（带封面与字段说明）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
   function exportDetail() {
@@ -10259,7 +10511,11 @@
     });
     var wb = XL().utils.book_new();
     var ws = XL().utils.aoa_to_sheet(aoa);
-    ws['!cols'] = fs.map(function () { return { wch: 16 }; });
+    ws['!cols'] = fs.map(function (f) { return { wch: f.type === 'money' ? 15 : Math.max(10, String(f.label).length * 2 + 4) }; });
+    // v92：明细表也加筛选 + 金额格式，拿到手直接能筛「本月哪个客户最大」
+    var rgD = XLSXRange(ws);
+    if (rgD && rgD.e.r > 1) ws['!autofilter'] = { ref: XL().utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rgD.e.r, c: rgD.e.c } }) };
+    autoNumFmt(ws, aoa);
     XL().utils.book_append_sheet(wb, ws, sheetName(FB.moduleName(k) + '明细', []));
     try {
       XL().writeFile(wb, FB.moduleName(k) + '_明细_' + ST.month + '.xlsx');
@@ -10268,9 +10524,9 @@
   }
   function exportAll() {
     try {
-      var wb = buildWorkbook('all');
+      var wb = buildWorkbook('all', false, true);
       XL().writeFile(wb, '财务工作台_全量数据_' + ST.month + '.xlsx');
-      toast('已导出 15 个模块多工作表 Excel');
+      toast('已导出全部模块（封面 + 目录 + 15 张数据表）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
   function downloadTemplate() {
@@ -10876,12 +11132,119 @@
     });
   }
 
+  // v92：数字列自动套格式。以前导出的金额是一串 12345.6789，会计拿到还得自己刷格式。
+  // 规则很土但够用：某列数字单元格占多数 → 金额级（>=1000）用两位小数千分位，否则用自适应。
+  function autoNumFmt(ws, aoa) {
+    var rows = aoa || [];
+    if (rows.length < 2) return;
+    var maxC = 0;
+    rows.forEach(function (r) { if (r && r.length > maxC) maxC = r.length; });
+    var range = XLSXRange(ws);
+    if (!range) return;
+    for (var c = 0; c < maxC; c++) {
+      var num = 0, tot = 0, big = false;
+      for (var i = 1; i < rows.length; i++) {
+        var v = rows[i] && rows[i][c];
+        if (v === '' || v == null) continue;
+        tot++;
+        if (typeof v === 'number') { num++; if (Math.abs(v) >= 1000) big = true; }
+      }
+      // 至少一半是数字、且这个数字列不是「日期/编号」那种小整数列，才刷格式
+      if (tot < 3 || num < tot * 0.6 || num < 2) continue;
+      var fmt = big ? '#,##0.00' : '#,##0.##';
+      for (var r = 1; r <= range.e.r; r++) {
+        var addr = XLSXEncodeCol(c) + (r + 1);
+        var cell = ws[addr];
+        if (cell && typeof cell.v === 'number') cell.z = fmt;
+      }
+    }
+  }
+  function XLSXRange(ws) {
+    var ref = ws['!ref'];
+    if (!ref) return null;
+    try { return XL().utils.decode_range(ref); } catch (e) { return null; }
+  }
+  function XLSXEncodeCol(c) {
+    var s2 = '';
+    c = c + 1;
+    while (c > 0) { var m = (c - 1) % 26; s2 = String.fromCharCode(65 + m) + s2; c = Math.floor((c - 1) / 26); }
+    return s2;
+  }
+
+  /* v92：报表导出统一三件套 —— 封面 / 目录 / 数据表。
+     老板拿到一个几十页的工作簿，第一眼得看见「这是谁的账、哪个月、什么时候导的」。 */
+  function coverAoa(o) {
+    var rows = [
+      [String(o.book || '财务工作台')],
+      [],
+      ['报表名称', String(o.title || '')],
+      ['统计期间', String(o.period || '')],
+      ['账套起始', String(o.bookStart || '') || '（未设置）'],
+      ['导出时间', String(o.at || '').replace('T', ' ').slice(0, 19)],
+      ['记录条数', o.count == null ? '' : o.count],
+      ['工作表数', o.sheets == null ? '' : o.sheets],
+      ['文件版本', 'v' + FB.version],
+      [],
+      ['口径说明'],
+      [String(o.note || '金额单位：元；数据取自本机账套，未经云端。')]
+    ];
+    return rows;
+  }
+  function tocAoa(list) {
+    var rows = [['序号', '工作表', '内容', '行数']];
+    (list || []).forEach(function (x, i) {
+      rows.push([i + 1, x.name, String(x.desc || ''), x.rows == null ? '' : x.rows]);
+    });
+    rows.push([]);
+    rows.push(['', '提示', '不同工作表之间不要整行复制粘贴，口径不同、行结构也不同；要合到一起请用「导出全量数据」。', '']);
+    return rows;
+  }
+  // 把「封面 + 目录 + 若干数据表」装进一个工作簿。data 里每项 {name, aoa, desc, cols, pad}
+  function stackBook(o) {
+    var X = XL();
+    var wb = X.utils.book_new();
+    var list = o.sheets || [];
+    var cv = X.utils.aoa_to_sheet(coverAoa({
+      book: o.book, title: o.title, period: o.period, bookStart: o.bookStart,
+      at: new Date().toISOString(), count: o.count, sheets: list.length, note: o.note
+    }));
+    cv['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }];
+    cv['!rows'] = [{ hpx: 40 }, { hpx: 8 }, { hpx: 22 }, { hpx: 22 }, { hpx: 22 }, { hpx: 22 },
+      { hpx: 22 }, { hpx: 22 }, { hpx: 22 }, { hpx: 10 }, { hpx: 24 }, { hpx: 34 }];
+    cv['!cols'] = [{ wch: 16 }, { wch: 40 }, { wch: 14 }, { wch: 14 }];
+    cv['!margins'] = { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 };
+    X.utils.book_append_sheet(wb, cv, '封面');
+    var tc = X.utils.aoa_to_sheet(tocAoa(list.map(function (s) { return { name: s.name, desc: s.desc, rows: (s.aoa || []).length }; })));
+    tc['!cols'] = [{ wch: 6 }, { wch: 22 }, { wch: 62 }, { wch: 8 }];
+    tc['!margins'] = cv['!margins'];
+    X.utils.book_append_sheet(wb, tc, '目录');
+    list.forEach(function (sh) {
+      var ws = X.utils.aoa_to_sheet(sh.aoa);
+      if (sh.cols) ws['!cols'] = sh.cols;
+      if (sh.margins) ws['!margins'] = sh.margins;
+      if (sh.autofilter !== false) {
+        var rg = XLSXRange(ws);
+        if (rg && rg.e.r > 1) ws['!autofilter'] = { ref: XL().utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rg.e.r, c: rg.e.c } }) };
+      }
+      autoNumFmt(ws, sh.aoa);
+      X.utils.book_append_sheet(wb, ws, sheetName(sh.name, []));
+    });
+    return wb;
+  }
   function saveSheets(fileName, sheets) {
     var X = XL();
     var wb = X.utils.book_new();
     sheets.forEach(function (sh) {
       var ws = X.utils.aoa_to_sheet(sh.aoa);
       if (sh.cols) ws['!cols'] = sh.cols;
+      if (sh.merges) ws['!merges'] = sh.merges;
+      if (sh.rows) ws['!rows'] = sh.rows;
+      if (sh.margins) ws['!margins'] = sh.margins;
+      if (sh.autofilter) {
+        var rg2 = XLSXRange(ws);
+        if (rg2 && rg2.e.r > 1) ws['!autofilter'] = { ref: XL().utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rg2.e.r, c: rg2.e.c } }) };
+      }
+      if (sh.numFmt) autoNumFmt(ws, sh.aoa);
       X.utils.book_append_sheet(wb, ws, sh.name);
     });
     X.writeFile(wb, fileName);
