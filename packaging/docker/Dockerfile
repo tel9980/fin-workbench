@@ -37,7 +37,7 @@ RUN printf '%s\n' \
   '        access_log off;' \
   '        default_type text/plain;' \
   '        add_header Cache-Control "no-store";' \
-  '        return 200 "ok\n";' \
+  '        return 200 "ok";' \
   '    }' \
   '' \
   '    # 首页永远取最新的那份，不要缓存 —— 否则换了镜像浏览器还在跑老版本' \

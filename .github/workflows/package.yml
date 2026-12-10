@@ -58,13 +58,16 @@ jobs:
         run: |
           docker build -t fw-selftest packaging/docker
           docker run -d --name fw-selftest -p 18080:80 fw-selftest
+          # 注意：nginx 的 return 200 "ok" 不会解释 \n，body 就是字面的 ok，
+          # 所以这里拿整个 body 跟 "ok" 精确比，不要 grep "^ok "（带空格）—— 那样永远匹配不上。
           ok=0
           for i in $(seq 1 40); do
-            if curl -fsS http://127.0.0.1:18080/healthz | grep -q "^ok "; then ok=1; break; fi
+            body=$(curl -fsS --max-time 2 http://127.0.0.1:18080/healthz 2>/dev/null || true)
+            if [ "$body" = "ok" ]; then ok=1; break; fi
             sleep 0.5
           done
           if [ "$ok" != "1" ]; then
-            echo "::error::容器起来了但 /healthz 不通"
+            echo "::error::容器起来了但 /healthz 不通（最后一次响应：'$body'）"
             docker logs fw-selftest || true
             exit 1
           fi
