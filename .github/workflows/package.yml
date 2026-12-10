@@ -133,8 +133,8 @@ jobs:
         with:
           name: fin-workbench-v${{ needs.meta.outputs.version }}
           path: |
-            dist/*.exe
-            dist/*.html
+            dist/fin-workbench_v*.exe
+            dist/fin-workbench_v*.html
           if-no-files-found: error
 
       - name: 挂到 Release（只在打 tag 时）
@@ -142,18 +142,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.exe
-            dist/*.html
+            dist/fin-workbench_v*.exe
+            dist/fin-workbench_v*.html
           generate_release_notes: true
           body: |
             # 财务工作台 v${{ needs.meta.outputs.version }}
 
             两种用法，都不需要装 Node、不需要数据库：
 
-            - **Windows 免安装**：下载 `财务工作台_v${{ needs.meta.outputs.version }}_windows_x64.exe`，双击运行。
+            - **Windows 免安装**：下载 `fin-workbench_v${{ needs.meta.outputs.version }}_windows_x64.exe`（就是「财务工作台」免安装版），双击运行。
               会弹一个黑窗口 + 自动打开浏览器，账套存在浏览器里（跟网页版是同一份存储）。
               **别关黑窗口**（关了网页就连不上），用完先关网页、再关窗口。
-            - **单文件网页**：下载 `财务系统_v${{ needs.meta.outputs.version }}.html`，双击用浏览器打开。
+            - **单文件网页**：下载 `fin-workbench_v${{ needs.meta.outputs.version }}.html`，双击用浏览器打开。
               注意 `file://` 下各浏览器对本地存储的处理不一样，长期用建议走 exe 或线上站点。
 
             容器镜像：`docker run -d -p 8080:80 ghcr.io/tel9980/fin-workbench:v${{ needs.meta.outputs.version }}`

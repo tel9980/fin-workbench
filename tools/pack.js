@@ -94,6 +94,14 @@ function main() {
   });
   say('免安装  dist/' + path.basename(outExe) + '  ' + mb(outExe));
 
+  // ASCII 别名：GitHub Release 上传时会把非 ASCII 文件名吃掉（财务系统_v94.html → _v94.html），
+  // 所以对外发布一律用这套英文名，中文名只留本地看着舒服。
+  const asciiHtml = path.join(DIST, 'fin-workbench_v' + V + '.html');
+  const asciiExe = path.join(DIST, 'fin-workbench_v' + V + '_windows_x64.exe');
+  fs.copyFileSync(distHtml, asciiHtml);
+  fs.copyFileSync(outExe, asciiExe);
+  say('发布用  dist/' + path.basename(asciiExe) + ' + ' + path.basename(asciiHtml));
+
   // 顺手编一个本机平台的，方便本地验证（不发出去）
   const local = path.join(DIST, '.launcher-local');
   execFileSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', local, '.'], {
