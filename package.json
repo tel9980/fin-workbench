@@ -12,7 +12,10 @@
     "smoke": "node tools/smoke-dom.js",
     "demo": "node tools/demo-scene.js && node tools/demo-recon.js",
     "e2e": "node build.js && node tools/e2e.js",
-    "deploy": "bash tools/deploy-pages.sh"
+    "deploy": "bash tools/deploy-pages.sh",
+    "pack": "node tools/pack.js",
+    "docker:build": "node tools/pack.js --no-build --skip-exe && docker build -t fin-workbench packaging/docker",
+    "docker:run": "docker run --rm -p 8080:80 fin-workbench"
   },
   "engines": {
     "node": ">=18"

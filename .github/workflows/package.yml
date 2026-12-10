@@ -1,0 +1,160 @@
+name: package
+
+# 生成两种「不用装东西就能用」的分发物：
+#   1. 镜像：ghcr.io/tel9980/fin-workbench:vNN / :latest（一条 docker run 就能用）
+#   2. 免安装 exe：Windows x64 单文件，双击即用（内嵌整份页面，起本机 127.0.0.1 服务）
+# 打 tag（v94.0.0 之类）时会额外把 exe 和单文件 html 挂到 GitHub Release 上。
+#
+# 为什么和 deploy.yml 分开：发布站点要 Cloudflare token，打包分发不要 ——
+# 哪怕 token 没配、站点没发，镜像和 exe 也该照常产出。
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 打 tag 时建 Release
+  packages: write   # 推 ghcr
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: 读出 VERSION
+        run: |
+          V=$(node -p "require('fs').readFileSync('src/core.js','utf8').match(/var VERSION = (\d+)/)[1]")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "本次打包 v$V"
+
+  docker:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # 先构建单文件、再跑产物冒烟：页面坏了的镜像没有发布价值
+      - name: 构建单文件
+        run: node build.js
+
+      - name: 产物冒烟检查
+        run: node tools/smoke-dom.js
+
+      - name: 准备镜像上下文
+        run: node tools/pack.js --no-build --skip-exe
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: packaging/docker
+          file: packaging/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:v${{ needs.meta.outputs.version }}
+            ghcr.io/${{ github.repository }}:latest
+          labels: |
+            org.opencontainers.image.title=财务工作台
+            org.opencontainers.image.version=v${{ needs.meta.outputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 记一笔
+        run: |
+          echo "已推送 ghcr.io/${{ github.repository }}:v${{ needs.meta.outputs.version }} 和 :latest（amd64 + arm64）" >> "$GITHUB_STEP_SUMMARY"
+
+  exe:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: false
+
+      - name: 构建单文件
+        run: node build.js
+
+      - name: 产物冒烟检查
+        run: node tools/smoke-dom.js
+
+      # pack.js 会：拷 html 到镜像/exe 上下文、把 VERSION 写进 version.go、交叉编译 Windows exe
+      - name: 打 exe
+        run: node tools/pack.js --no-build
+
+      - name: 本机版自测（同一个程序，编成 linux 跑一次，确认真的能起服务）
+        run: |
+          ./dist/.launcher-local -noopen -port 17881 &
+          PID=$!
+          ok=0
+          for i in $(seq 1 30); do
+            if node -e "fetch('http://127.0.0.1:17881/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then ok=1; break; fi
+            sleep 0.3
+          done
+          kill $PID 2>/dev/null || true
+          if [ "$ok" != "1" ]; then echo "免安装版起服务失败"; exit 1; fi
+          echo "免安装版自测通过"
+
+      - name: 产物清单
+        run: |
+          ls -lh dist/
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "## 本次打包 v${{ needs.meta.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh dist/ | tail -n +2 | awk '{print "- " $9 " — " $5}' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fin-workbench-v${{ needs.meta.outputs.version }}
+          path: |
+            dist/*.exe
+            dist/*.html
+          if-no-files-found: error
+
+      - name: 挂到 Release（只在打 tag 时）
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.exe
+            dist/*.html
+          generate_release_notes: true
+          body: |
+            # 财务工作台 v${{ needs.meta.outputs.version }}
+
+            两种用法，都不需要装 Node、不需要数据库：
+
+            - **Windows 免安装**：下载 `财务工作台_v${{ needs.meta.outputs.version }}_windows_x64.exe`，双击运行。
+              会弹一个黑窗口 + 自动打开浏览器，账套存在浏览器里（跟网页版是同一份存储）。
+              **别关黑窗口**（关了网页就连不上），用完先关网页、再关窗口。
+            - **单文件网页**：下载 `财务系统_v${{ needs.meta.outputs.version }}.html`，双击用浏览器打开。
+              注意 `file://` 下各浏览器对本地存储的处理不一样，长期用建议走 exe 或线上站点。
+
+            容器镜像：`docker run -d -p 8080:80 ghcr.io/tel9980/fin-workbench:v${{ needs.meta.outputs.version }}`
+            线上站点：https://cw.1211.cc.cd/

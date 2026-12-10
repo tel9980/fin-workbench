@@ -7,3 +7,8 @@ deploy/public/
 
 # 单文件产物：由 `npm run build` 生成，不入库（仓库体积）；发布时由 CI 构建后上传 Pages
 /财务系统.html
+
+# 打包分发的中间物与产物（tools/pack.js 每次生成）
+/dist/
+/packaging/docker/index.html
+/packaging/exe/index.html

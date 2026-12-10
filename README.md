@@ -11,11 +11,18 @@
 | 看每一版改了什么、为什么改 | [优化方案.md](优化方案.md) |
 | 查某一轮的详细方案 | [docs/ 索引](docs/README.md) |
 | 改代码 / 跑测试 | `npm test`（11 项体检一次跑完；含浏览器端到端 983 项，机器上没有浏览器会自动跳过）；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
+| 装到别人电脑上（不装环境） | `npm run pack` → `dist/财务工作台_v94_windows_x64.exe`（免安装）＋ 镜像 `docker build -t fin-workbench packaging/docker`，详见 [docs/方案_分发打包.md](docs/方案_分发打包.md) |
 | 看同类开源项目怎么做的 | [开源调研.md](开源调研.md) |
 
 **直接用**：[cw.1211.cc.cd](https://cw.1211.cc.cd/)（镜像 [fin-workbench-7pj.pages.dev](https://fin-workbench-7pj.pages.dev/)）—— 数据存在本机浏览器，不需要账号。
 
-**想在本地离线跑**：`npm run build` 生成单文件 `财务系统.html`，双击即可。产物**不入库**（仓库只放源码，免得每版都塞 2.4MB）；`node tools/demo-scene.js` 可看六种乱账怎么记。
+**三种装法**（都不需要 Node、不需要数据库）：
+
+1. **在线**：[cw.1211.cc.cd](https://cw.1211.cc.cd/)，打开就用
+2. **Windows 免安装**：下载 `财务工作台_v94_windows_x64.exe`（[Releases](../../releases) 或 `npm run pack` 自己打），双击运行 —— 会起一个只监听本机的服务并自动开浏览器，**别关那个黑窗口**，账套在浏览器里
+3. **容器**：`docker run -d -p 8080:80 ghcr.io/tel9980/fin-workbench:v94` → 打开 http://127.0.0.1:8080/
+
+**想在本地离线跑**：`npm run build` 生成单文件 `财务系统.html`，双击即可（`file://` 下各浏览器本地存储行为不一，长期用建议走上面第 2/3 种）。产物**不入库**（仓库只放源码，免得每版都塞 2.4MB）；`node tools/demo-scene.js` 可看六种乱账怎么记。
 
 ## 完整功能清单
 
