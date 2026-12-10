@@ -12,3 +12,5 @@ deploy/public/
 /dist/
 /packaging/docker/index.html
 /packaging/exe/index.html
+/packaging/exe/version.go
+/packaging/exe/rsrc*.syso

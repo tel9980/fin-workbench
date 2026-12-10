@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-/* 验证已落地 monthFigures 缓存的真实收益：当前 src/core.js vs 反向去掉缓存的副本 */
+/* 验证已落地 monthFigures 缓存的真实收益：当前 src/core/ vs 反向去掉缓存的副本 */
 'use strict';
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const ROOT=path.resolve(__dirname,'..'),N=+(process.argv[2]||20000);
-const SRC=fs.readFileSync(path.join(ROOT,'src/core.js'),'utf8');
+const SRC=require('../../src-join').core();
 // 反向 patch：把缓存命中 early-return 去掉，且每次都全量算（去掉存/取）
 function uncache(s){
   s=s.replace(/    var _mfEnv =[\s\S]*?    if \(_mfC\.m\[month\]\) return _mfC\.m\[month\];\n/,'');

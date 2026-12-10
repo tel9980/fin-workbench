@@ -63,10 +63,13 @@ function loadPlaywright() {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e && e.message || e)));
+  // v95：配额场景要故意制造写盘失败，core 里那句 console.error('保存失败') 是预期输出
+  const muted = { quota: false };
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
     const t = m.text();
     if (/unsupported MIME type|does not have a MIME type/.test(t)) return;   // 本地测试服务器的噪音
+    if (muted.quota && /保存失败/.test(t)) return;                            // 配额场景的预期报错
     errors.push('console: ' + t);
   });
 
@@ -777,8 +780,13 @@ function loadPlaywright() {
       const rid = rec && rec.id;
       const aid = FB.newAttachId();
       await new Promise((res, rej) => {
-        const rq = indexedDB.open('finwb_files', 1);
-        rq.onupgradeneeded = () => { const d = rq.result; if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' }); };
+        // v95：库升到 v2（多一个 snaps 仓），这里不带版本号，跟随应用自己的版本
+        const rq = indexedDB.open('finwb_files');
+        rq.onupgradeneeded = () => {
+          const d = rq.result;
+          if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' });
+          if (!d.objectStoreNames.contains('snaps')) d.createObjectStore('snaps', { keyPath: 'id' });
+        };
         rq.onsuccess = () => { const d = rq.result; const tx = d.transaction('files', 'readwrite'); tx.objectStore('files').put({ id: aid, name: '证明.txt', type: 'text/plain', size: 11, blob: new Blob(['proof of v26']), at: '2026-08-12' }); tx.oncomplete = () => { d.close(); res(); }; tx.onerror = () => rej(tx.error); };
         rq.onerror = () => rej(rq.error);
       });
@@ -5460,6 +5468,299 @@ function loadPlaywright() {
   ok('v94 全套里有支出明细', pf.hasExpense === true);
   ok('v94 全套里有资金收付明细', pf.hasFund === true);
   ok('v94 全套内容不是空的', pf.len > 2000, String(pf.len));
+
+  console.log('\n— 19y. v95 存储配额：面板双口径 / 写失败横幅 / 备份出口 / 数据不丢');
+
+  // 先刷新一次，从干净外壳开始：上一节打印测试把页面换成了打印稿，
+  // 横幅要挂在 .main 里，外壳不在就测不出东西。
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#nav .nav-item', { timeout: 15000 });
+
+  // ① 面板必须同时报「整站」和「本账套」，并且不再说「各账套独立」
+  const panel = await page.evaluate(async () => {
+    window.openBackup ? window.openBackup() : document.querySelector('[data-act="backup"]').click();
+    await new Promise((r) => setTimeout(r, 120));
+    const m = document.querySelector('.mask');
+    const txt = m ? m.textContent : '';
+    const u = FB.storageUsage();
+    const out = {
+      open: !!m, txt: txt.slice(0, 4000),
+      siteKb: u.siteKb, kb: u.kb, sitePct: u.sitePct, left: u.siteLeftKb,
+      siteGeBook: (u.siteBytes || 0) >= (u.bytes || 0)
+    };
+    const close = document.querySelector('.mask [data-close]');
+    if (close) close.click();
+    await new Promise((r) => setTimeout(r, 120));
+    return out;
+  });
+  ok('v95 存储面板能打开', panel.open === true);
+  ok('v95 面板写「所有账套一起用」', /所有账套、所有数据一起用这一份/.test(panel.txt));
+  ok('v95 面板不再说「各账套独立计算」', !/各账套独立计算/.test(panel.txt));
+  ok('v95 面板显示整站已用', /整站已用\s*\d+\s*KB/.test(panel.txt));
+  ok('v95 面板显示当前账套', /当前账套\s*\d+\s*KB/.test(panel.txt));
+  ok('v95 storageUsage 给出整站数字', panel.siteKb > 0 && panel.sitePct > 0);
+  ok('v95 整站 ≥ 本账套（同源共享）', panel.siteGeBook === true, panel.siteKb + ' vs ' + panel.kb);
+  ok('v95 给出剩余可用 KB', typeof panel.left === 'number' && panel.left > 0, String(panel.left));
+
+  // ② 写盘失败 → 持久横幅 + 「先导一份备份」出口
+  const qBefore = await page.evaluate(() => FB.records('receivable').length);
+  muted.quota = true;
+  const failed = await page.evaluate(async () => {
+    const bak = localStorage.setItem;
+    let barTxt = '';
+    const bakErr = FB.onError;
+    try {
+      localStorage.setItem = function () { throw new Error('QuotaExceededError'); };
+      const mm = new Date();
+      const curM = mm.getFullYear() + '-' + ('0' + (mm.getMonth() + 1)).slice(-2);
+      FB.addRecord('receivable', {
+        date: curM + '-15', title: 'v95 配额测试单', party: '配额测试户',
+        amount: 1234, status: '已完成'
+      });
+      // save() 是 260ms 防抖的，等它真跑完
+      await new Promise((r) => setTimeout(r, 700));
+      const bar = document.querySelector('.health-bar.save-fail');
+      barTxt = bar ? bar.textContent : '';
+    } finally {
+      localStorage.setItem = bak;
+      FB.onError = bakErr;
+    }
+    return {
+      bar: !!barTxt, barTxt: barTxt.slice(0, 200),
+      dirtyPill: (document.querySelector('#savePill') || {}).className || '',
+      inMemory: FB.records('receivable').length
+    };
+  });
+  ok('v95 写盘失败挂出持久横幅', failed.bar === true, failed.barTxt || '(没挂出来)');
+  ok('v95 横幅点明「保存没写进去」', /保存没写进去/.test(failed.barTxt));
+  ok('v95 横幅给出「先导一份备份」出口', /先导一份备份/.test(failed.barTxt));
+  ok('v95 横幅给出下一步（清理旧月份/换浏览器）', /清理旧月份|换(个|台)浏览器/.test(failed.barTxt));
+  ok('v95 失败后数据仍在内存里', failed.inMemory === qBefore + 1, qBefore + ' → ' + failed.inMemory);
+
+  const bakOpen = await page.evaluate(async () => {
+    const b = document.querySelector('.health-bar.save-fail [data-act="backup"]');
+    if (!b) return { open: false };
+    b.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const m = document.querySelector('.mask');
+    const t = m ? m.textContent : '';
+    const close = document.querySelector('.mask [data-close]');
+    if (close) close.click();
+    await new Promise((r) => setTimeout(r, 120));
+    return { open: !!m, hasExport: /导出|备份/.test(t) };
+  });
+  ok('v95 横幅的「先导一份备份」能打开备份页', bakOpen.open === true);
+  ok('v95 备份页里有导出入口', bakOpen.hasExport === true);
+
+  // ③ 空间恢复后能补写进去，刷新页面数据不丢
+  await page.evaluate(() => FB.save(true));
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#nav .nav-item', { timeout: 15000 });
+  const qAfter = await page.evaluate(() => FB.records('receivable').length);
+  ok('v95 空间恢复后补写成功、刷新不丢', qAfter === qBefore + 1, qBefore + ' → ' + qAfter);
+  muted.quota = false;
+  await page.evaluate(() => {
+    const rows = FB.records('receivable').filter((r) => r.party === '配额测试户');
+    rows.forEach((r) => FB.delRecord && FB.delRecord('receivable', r.id));
+    FB.save(true);
+  });
+
+  console.log('\n— 19q. v95 GBK 编码的对账单 CSV：自动认出来，不是乱码');
+
+  await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const b = document.querySelector('[data-act="stmtIn"]');
+    if (b) b.click();
+  });
+  await page.waitForSelector('#stFile', { state: 'attached', timeout: 8000 });
+  // 这份 CSV 是「客户/供应商,期初余额,…」表头 + 一行「广发贸易」的 GB18030 字节
+  const GBK_HEX = 'bfcdbba72fb9a9d3a6c9cc2cc6dab3f5d3e0b6ee2cb1bec6dad0c2d4f62cb1bec6dad2d1cad528d2d1b8b6292cc6dac4a9d3e0b6ee2cd5cbc6dacceccafd2ccbb0c2ca2cb2bbbfaac6b12cb9e9caf42cd2b5cef1c8d5c6da2cd5aad2aa2cb1b8d7a20ab9e3b7a2c3b3d2d72c302c313030302c302c313030302c2c2cb7f12c2c323032362d31322d30352c47424bb2e2cade42c';
+  await page.setInputFiles('#stFile', {
+    name: 'gbk-statement.csv', mimeType: 'text/csv', buffer: Buffer.from(GBK_HEX, 'hex')
+  });
+  await page.waitForTimeout(600);
+  const gbk = await page.evaluate(() => {
+    const m = document.querySelector('.mask');
+    const ta = m && m.querySelector('#stText');
+    const txt = (ta ? ta.value : '') + ' ' + (m ? m.textContent : '');
+    const out = {
+      hasName: /广发贸易/.test(txt),
+      hasMojibake: /\ufffd|锟斤拷/.test(txt),
+      rows: /读到\s*1\s*行/.test(txt) || /读到 1 行/.test(txt)
+    };
+    const cancel = m && m.querySelector('[data-close]');
+    if (cancel) cancel.click();
+    return out;
+  });
+  ok('v95 GBK 文件里的客户名认得出来', gbk.hasName === true);
+  ok('v95 没有乱码（无替换字符/锟斤拷）', gbk.hasMojibake === false);
+  ok('v95 GBK 文件读到 1 行', gbk.rows === true);
+
+  console.log('\n— 19r. v95 对账单 A4 打印 + 催款函');
+
+  // 打印是 window.print()，测试里拦掉，只看喂给打印区的版面
+  await page.evaluate(() => {
+    window.__printed = 0;
+    window.print = function () { window.__printed++; };
+  });
+
+  // ① 对账单：应收表格行上的「对账单」→ 弹窗里「打印 A4（盖章用）」
+  //    先造一笔本月的应收单，免得当前月份刚好被前面的测试清空、表里没行可点
+  const stmtParty = await page.evaluate(async () => {
+    const t = (document.querySelector('[data-act="month-pick"]') || {}).textContent || '';
+    const m = t.match(/(\d{4})年(\d{1,2})月/);
+    const mm = m ? m[1] + '-' + ('0' + m[2]).slice(-2) : new Date().toISOString().slice(0, 7);
+    FB.addRecord('receivable', {
+      date: mm + '-10', title: 'v95 打印测试单', party: '打印测试客户', amount: 5000,
+      status: '未收款', due: mm + '-31'
+    });
+    FB.save(true);
+    return '打印测试客户';
+  });
+  await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
+  await page.waitForTimeout(400);
+  const stmtPrint = await page.evaluate(async (partyWant) => {
+    const rowBtn = Array.prototype.find.call(
+      document.querySelectorAll('[data-act="stmt"][data-party]'),
+      (b) => b.getAttribute('data-party') === partyWant
+    ) || document.querySelector('[data-act="stmt"][data-party]');
+    if (!rowBtn) return { hasRow: false };
+    const party = rowBtn.getAttribute('data-party');
+    rowBtn.click();
+    await new Promise((r) => setTimeout(r, 300));
+    const mask = document.querySelector('.mask');
+    const pbtn = mask && mask.querySelector('#stmtPrint');
+    if (!pbtn) return { hasRow: true, party: party, hasBtn: false, maskTxt: mask ? mask.textContent.slice(0, 120) : '' };
+    pbtn.click();
+    await new Promise((r) => setTimeout(r, 300));
+    const pa = document.getElementById('printArea');
+    const txt = pa ? pa.textContent : '';
+    const out = {
+      hasRow: true, party: party, hasBtn: true, printed: window.__printed, txt: txt.slice(0, 3000),
+      isA4: pa ? !!pa.querySelector('.pa-page[data-size="a4"]') : false
+    };
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    return out;
+  });
+  ok('v95 应收行上有对账单入口', stmtPrint.hasRow === true);
+  ok('v95 对账单弹窗里有「打印 A4」按钮', stmtPrint.hasBtn === true, stmtPrint.maskTxt || '');
+  ok('v95 对账单真的调了 print', stmtPrint.printed >= 1, String(stmtPrint.printed));
+  ok('v95 对账单是 A4 版面', stmtPrint.isA4 === true);
+  ok('v95 对账单标题正确', /应收对账单/.test(stmtPrint.txt || ''));
+  ok('v95 对账单写明往来单位', (stmtPrint.txt || '').indexOf(stmtPrint.party || '\u0000') >= 0);
+  ok('v95 对账单有余额汇总', /一、余额汇总/.test(stmtPrint.txt || ''));
+  ok('v95 对账单有账龄', /二、账龄/.test(stmtPrint.txt || ''));
+  ok('v95 对账单有单据明细', /三、单据明细/.test(stmtPrint.txt || ''));
+  ok('v95 对账单有签章栏', /我方（盖章）/.test(stmtPrint.txt || '') && /对方（盖章）/.test(stmtPrint.txt || ''));
+  ok('v95 对账单写明 7 日内回函', /7 日内回函/.test(stmtPrint.txt || ''));
+
+  await page.evaluate(() => {
+    (FB.records('receivable') || []).filter((r) => r.party === '打印测试客户')
+      .forEach((r) => FB.deleteRecord && FB.deleteRecord('receivable', r.id));
+    FB.save(true);
+  });
+
+  // ② 催款函：收款页「该催名单」→ 行上「催款函」
+  await page.evaluate(() => { document.querySelector('#nav [data-mod="collect"]').click(); });
+  await page.waitForTimeout(400);
+  const letter = await page.evaluate(async () => {
+    const btn = document.querySelector('[data-act="chase"]');
+    if (!btn) return { noEntry: true };
+    btn.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const mask = document.querySelector('.mask');
+    const lb = mask && mask.querySelector('[data-chletter]');
+    if (!lb) {
+      document.querySelectorAll('.mask').forEach((m) => m.remove());
+      return { noRow: true, maskTxt: mask ? mask.textContent.slice(0, 200) : '' };
+    }
+    const party = lb.getAttribute('data-chletter');
+    const before = window.__printed;
+    lb.click();
+    await new Promise((r) => setTimeout(r, 300));
+    const pa = document.getElementById('printArea');
+    const txt = pa ? pa.textContent : '';
+    const out = {
+      party: party, printed: window.__printed - before, txt: txt.slice(0, 3000),
+      isA4: pa ? !!pa.querySelector('.pa-page[data-size="a4"]') : false,
+      hasLetter: pa ? !!pa.querySelector('.pa-letter') : false
+    };
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    return out;
+  });
+  ok('v95 该催名单入口存在', letter.noEntry !== true);
+  ok('v95 该催名单里有可催的客户', letter.noRow !== true, letter.maskTxt || '');
+  ok('v95 该催名单里有「催款函」按钮', typeof letter.party === 'string' && letter.party.length > 0, String(letter.party));
+  ok('v95 催款函真的调了 print', letter.printed >= 1, String(letter.printed));
+  ok('v95 催款函是 A4 版面', letter.isA4 === true);
+  ok('v95 催款函带信函版式（pa-letter）', letter.hasLetter === true);
+  ok('v95 催款函标题正确', /催款函/.test(letter.txt || ''));
+  ok('v95 催款函有「致：客户」抬头', /致：/.test(letter.txt || ''));
+  ok('v95 催款函写明 7 日内付款', /7 日内/.test(letter.txt || ''));
+  ok('v95 催款函有明细表与合计', /合计/.test(letter.txt || '') && /未收金额/.test(letter.txt || ''));
+  ok('v95 催款函有盖章落款', /催款单位（盖章）/.test(letter.txt || ''));
+
+  console.log('\n— 19s. v95 自动快照：留最近 5 份，能恢复回去');
+
+  await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
+  await page.waitForTimeout(250);
+  await page.evaluate(() => {
+    const b = document.querySelector('[data-act="backup"]');
+    if (b) b.click();
+  });
+  await page.waitForTimeout(400);
+  const hasSnapCard = await page.evaluate(() => !!document.querySelector('#snapList'));
+  ok('v95 备份页有「自动快照」卡片', hasSnapCard === true);
+
+  // 连存 7 次，只应留下 5 份
+  const snapCount = await page.evaluate(async () => {
+    const btn = document.querySelector('#snapNow');
+    if (!btn) return -1;
+    for (let i = 0; i < 7; i++) {
+      btn.click();
+      await new Promise((r) => setTimeout(r, 260));
+    }
+    await new Promise((r) => setTimeout(r, 600));
+    return document.querySelectorAll('#snapList [data-snapback]').length;
+  });
+  ok('v95 连存 7 份只留最近 5 份', snapCount === 5, String(snapCount));
+
+  // 恢复：先改一笔数据，再从快照恢复，看能不能退回来
+  // 恢复按钮里有 window.confirm，无头浏览器默认是「取消」，这里统一点确定
+  page.on('dialog', (d) => { d.accept().catch(() => { }); });
+  const restore = await page.evaluate(async () => {
+    const t = (document.querySelector('[data-act="month-pick"]') || {}).textContent || '';
+    const m = t.match(/(\d{4})年(\d{1,2})月/);
+    const mm = m ? m[1] + '-' + ('0' + m[2]).slice(-2) : new Date().toISOString().slice(0, 7);
+    // 打一份「有 A 没 B」的快照
+    FB.addRecord('receivable', { date: mm + '-11', title: '快照甲', party: '快照客户', amount: 111, status: '未收款' });
+    FB.addRecord('receivable', { date: mm + '-12', title: '快照乙', party: '快照客户', amount: 222, status: '未收款' });
+    FB.save(true);
+    await new Promise((r) => setTimeout(r, 400));
+    const before = FB.records('receivable').filter((r) => r.party === '快照客户').length;
+    const btn = document.querySelector('#snapNow');
+    btn.click();
+    await new Promise((r) => setTimeout(r, 500));
+    // 快照后再删掉甲，恢复到快照应该把甲带回来
+    const a = FB.records('receivable').filter((r) => r.title === '快照甲')[0];
+    if (a) FB.deleteRecord('receivable', a.id);
+    FB.save(true);
+    await new Promise((r) => setTimeout(r, 300));
+    const mid = FB.records('receivable').filter((r) => r.title === '快照甲').length;
+    const rb = document.querySelector('#snapList [data-snapback]');
+    if (rb) rb.click();
+    await new Promise((r) => setTimeout(r, 800));
+    const after = FB.records('receivable').filter((r) => r.title === '快照甲').length;
+    // 清理测试数据
+    FB.records('receivable').filter((r) => r.party === '快照客户').forEach((r) => FB.deleteRecord('receivable', r.id));
+    FB.save(true);
+    document.querySelectorAll('.mask').forEach((m2) => m2.remove());
+    return { before: before, mid: mid, after: after };
+  });
+  ok('v95 快照前有 2 笔测试单', restore.before === 2, JSON.stringify(restore));
+  ok('v95 删掉的那笔确实没了', restore.mid === 0, String(restore.mid));
+  ok('v95 恢复快照把那笔带回来了', restore.after === 1, String(restore.after));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

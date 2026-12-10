@@ -39,7 +39,7 @@ ctx.document = {
   body: { appendChild() { } }, querySelector: () => null, querySelectorAll: () => []
 };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8'), ctx, { filename: 'core.js' });
+vm.runInContext(require('../../src-join').core(), ctx, { filename: 'core.js' });
 const FB = ctx.window.FB;
 
 const ms = (fn, times = 1) => {

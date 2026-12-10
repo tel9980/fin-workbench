@@ -30,9 +30,11 @@ jobs:
         with:
           node-version: '20'
 
+      # 发布关键路径上不跑浏览器端到端：e2e 是一个「一路点下去」的长脚本（约 4 分钟），
+      # 它的独立 job 在下面并行跑，红叉一样能看到，但不该让站点停更等它。
       - name: 回归测试（失败即阻断发布）
         if: env.CF_TOKEN != ''
-        run: node tools/test-all.js
+        run: node tools/test-all.js --no-e2e
 
       - name: 构建单文件
         if: env.CF_TOKEN != ''
@@ -92,3 +94,8 @@ jobs:
 
       - name: 端到端冒烟
         run: node tools/e2e.js
+
+      # v95 P2-4：布局快照。比截图稳定（只比位置分档 + 尺寸 + 溢出标记），
+      # 抓的是「谁把侧栏挤没了 / 表格列多了把页面撑歪」这类只有眼睛能发现的问题。
+      - name: 布局快照
+        run: node tools/layout-snapshot.js

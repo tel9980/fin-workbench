@@ -579,6 +579,13 @@ select.inp{cursor:pointer;appearance:none;background-image:url("data:image/svg+x
 .bk-card{border:1px solid var(--line);border-radius:11px;padding:14px;background:var(--surface-2);display:flex;flex-direction:column;gap:8px}
 .bk-title{font-size:12.5px;font-weight:600}
 .bk-card .modal-text{margin:0;font-size:12px}
+/* v95 P3-3：自动快照列表 */
+.snap-list{margin:2px 0}
+.snap-tbl{width:100%;font-size:12px}
+.snap-tbl th{font-weight:600;text-align:left;padding:3px 6px;border-bottom:1px solid var(--line)}
+.snap-tbl td{padding:3px 6px;border-bottom:1px dashed var(--line)}
+.snap-tbl .col-act{white-space:nowrap}
+.snap-tbl .col-act .btn{margin-right:4px}
 .bk-meta{font-size:11px;color:var(--ink-3);background:var(--surface-3);border-radius:6px;padding:6px 8px}
 /* v26：备份卡里两个按钮并排，空间不够就换行 */
 .bk-btn-row{display:flex;flex-wrap:wrap;gap:8px}
@@ -1433,6 +1440,19 @@ html[data-theme="night"] .tr-open{ color: #f0b26a; }
   #printArea .pa-two > div { flex: 1; }
   #printArea .pa-chk { margin-top: 6pt; font-size: 9.5pt; color: #333; }
   @page { margin: 14mm; }
+  /* v95 P3-2：对账单 / 催款函 A4 版式 */
+  #printArea .pa-tbl.pa-head td { border: 1px solid #999; padding: 4pt 6pt; }
+  #printArea .pa-tbl.pa-head .pa-k { background: #f2f2f2; width: 14%; white-space: nowrap; }
+  #printArea .pa-tbl th { text-align: left; font-weight: 600; border-bottom: 1px solid #666; padding: 3pt 6pt; font-size: 10pt; }
+  #printArea .pa-tbl th.pa-num { text-align: right; }
+  #printArea .pa-tbl tr.pa-total td { font-weight: 600; border-top: 1px solid #666; border-bottom: none; }
+  #printArea .pa-note { margin: 2pt 0; font-size: 9pt; color: #333; }
+  #printArea .pa-tbl.pa-sign { margin-top: 14pt; }
+  #printArea .pa-tbl.pa-sign td { border: 1px solid #999; padding: 8pt 8pt; width: 50%; vertical-align: top; font-size: 10pt; }
+  #printArea .pa-line { margin-top: 10pt; font-size: 9.5pt; }
+  #printArea .pa-to { margin: 10pt 0 6pt; font-size: 11pt; font-weight: 600; }
+  #printArea .pa-body { margin: 6pt 0; font-size: 10.5pt; line-height: 1.9; text-indent: 2em; }
+  #printArea .pa-letter .pa-tip { font-size: 8.5pt; color: #555; border: none; }
   #printArea .pa-page[data-size="a5"] { font-size: 9pt; }
   #printArea .pa-page[data-size="letter"] { font-size: 11pt; }
   #printArea .pa-page[data-size="a4"] { font-size: 10pt; }

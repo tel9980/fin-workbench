@@ -14,10 +14,12 @@
 // 参数（普通用户不需要）：
 //   -port 17777   指定端口；0 = 自动挑一个空闲端口
 //   -noopen       启动后不自动打开浏览器（服务器上跑、或想自己复制地址时用）
+//   -v            只打印版本号后退出
 package main
 
 import (
 	_ "embed"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -26,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"syscall"
 	"time"
 )
 
@@ -40,18 +43,22 @@ func main() {
 
 	port := flag.Int("port", 17777, "监听端口；0 = 自动挑一个空闲端口")
 	noOpen := flag.Bool("noopen", false, "启动后不自动打开浏览器")
+	showVer := flag.Bool("v", false, "只打印版本号后退出")
+	flag.Usage = usage
 	flag.Parse()
+
+	if *showVer {
+		fmt.Printf("%s v%s（%s/%s）\n", appTitle, buildVersion, runtime.GOOS, runtime.GOARCH)
+		return
+	}
+
+	if len(page) == 0 {
+		die("这个 exe 里没有内嵌页面，构建时漏了 index.html。请重新下载完整文件。")
+	}
 
 	addr, url, err := listen(*port)
 	if err != nil {
-		fmt.Printf("\n[×] 起不来：%v\n\n", err)
-		fmt.Print("按回车键退出…")
-		_, _ = fmt.Scanln()
-		os.Exit(1)
-	}
-	if len(page) == 0 {
-		fmt.Println("[×] 这个 exe 里没有内嵌页面，构建时漏了 index.html。")
-		os.Exit(1)
+		die(explainListenErr(err))
 	}
 
 	mux := http.NewServeMux()
@@ -86,27 +93,119 @@ func main() {
 		go func() {
 			time.Sleep(300 * time.Millisecond)
 			if err := openBrowser(url); err != nil {
-				fmt.Printf("  [!] 自动打开浏览器失败（%v），请手动复制上面的地址到浏览器。\n", err)
+				fmt.Printf("  [!] 自动打开浏览器没成功（%v）\n", err)
+				fmt.Println("      不影响使用：把上面的地址复制到浏览器地址栏回车即可。")
 			}
 		}()
 	}
 
-	if err := srv.Serve(addr); err != nil && err != http.ErrServerClosed {
+	if err := srv.Serve(addr); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Printf("[×] 服务异常退出：%v", err)
+		pause()
 	}
+}
+
+func usage() {
+	fmt.Printf(`%s 免安装版 v%s
+
+直接双击运行即可：它会起一个只在本机（127.0.0.1）监听的小服务，并打开浏览器。
+账套数据存在浏览器本地存储里，不在这个程序里。
+
+用法：
+  %s [参数]
+
+参数：
+  -port 17777   监听端口（默认 17777；被占用会自动往后挪 30 个；0 = 让系统挑）
+  -noopen       启动后不自动打开浏览器（服务器上跑、或想自己复制地址时用）
+  -v            只打印版本号后退出
+  -h, --help    显示这段帮助
+
+常见问题：
+  · 双击后闪一下就没了 —— 多半是端口全被占用或被安全软件拦了，请改用命令行运行看提示。
+  · 页面打不开 —— 看窗口里的「地址」，手动复制到浏览器；或换个浏览器（推荐 Chrome / Edge）。
+  · 换电脑数据不见了 —— 数据在浏览器里，换电脑要在旧机器上「数据 → 备份」导出，再到新机器恢复。
+`, appTitle, buildVersion, executableName())
+}
+
+func executableName() string {
+	if len(os.Args) > 0 {
+		if i := lastSep(os.Args[0]); i >= 0 && i+1 < len(os.Args[0]) {
+			return os.Args[0][i+1:]
+		}
+		if os.Args[0] != "" {
+			return os.Args[0]
+		}
+	}
+	return "财务工作台"
+}
+
+func lastSep(s string) int {
+	for i := len(s) - 1; i >= 0; i-- {
+		if s[i] == '/' || s[i] == '\\' {
+			return i
+		}
+	}
+	return -1
+}
+
+// explainListenErr 把底层网络错误翻成人话 —— 双击运行的窗口一闪而过时，
+// 用户唯一能看到的就是这几行字。
+func explainListenErr(err error) string {
+	var sb []string
+	sb = append(sb, "起不来：端口一个都占不上。")
+	if errors.Is(err, syscall.EADDRINUSE) {
+		sb = append(sb, "  原因：17777 起的 30 个端口都被别的程序占了。")
+		sb = append(sb, "  办法：关掉那个程序，或用命令行运行：财务工作台.exe -port 0（让系统自己挑端口）")
+	} else if errors.Is(err, syscall.EACCES) {
+		sb = append(sb, "  原因：系统不让监听端口（安全软件 / 权限不足）。")
+		sb = append(sb, "  办法：把本程序加入安全软件白名单，或换一个目录再试。")
+	} else {
+		sb = append(sb, "  原始错误："+err.Error())
+		sb = append(sb, "  办法：用命令行运行本程序（在地址栏输入 cmd 回车，再把 exe 拖进去回车），就能看到完整提示。")
+	}
+	return joinLines(sb)
+}
+
+func joinLines(xs []string) string {
+	out := ""
+	for i, s := range xs {
+		if i > 0 {
+			out += "\n"
+		}
+		out += s
+	}
+	return out
+}
+
+// die 打印中文原因，并停住窗口让人看清楚（双击运行时窗口默认会立刻关闭）。
+func die(msg string) {
+	fmt.Printf("\n[×] %s\n\n", msg)
+	fmt.Print("按回车键退出…")
+	pause()
+	os.Exit(1)
+}
+
+func pause() {
+	_, _ = fmt.Scanln()
 }
 
 // listen 按偏好端口起监听；端口被占就往后挪，最后一招是交给系统挑。
 func listen(prefer int) (net.Listener, string, error) {
+	var lastErr error
 	if prefer > 0 {
 		for p := prefer; p < prefer+30; p++ {
 			if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p)); err == nil {
 				return ln, fmt.Sprintf("http://127.0.0.1:%d/", p), nil
+			} else {
+				lastErr = err
 			}
 		}
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
+		if lastErr != nil {
+			return nil, "", lastErr
+		}
 		return nil, "", err
 	}
 	return ln, fmt.Sprintf("http://127.0.0.1:%d/", ln.Addr().(*net.TCPAddr).Port), nil
@@ -124,6 +223,6 @@ func openBrowser(url string) error {
 		if p, err := exec.LookPath("xdg-open"); err == nil {
 			return exec.Command(p, url).Start()
 		}
-		return fmt.Errorf("没找到 xdg-open")
+		return fmt.Errorf("没找到 xdg-open（这台机器没装桌面环境？）")
 	}
 }

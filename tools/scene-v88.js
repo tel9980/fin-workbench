@@ -30,7 +30,7 @@ ctx.document = {
 };
 ctx.navigator = { userAgent: 'node' };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8'), ctx, { filename: 'core.js' });
+vm.runInContext(require('./src-join').core(), ctx, { filename: 'core.js' });
 const FB = ctx.window.FB;
 
 let pass = 0, fail = 0;

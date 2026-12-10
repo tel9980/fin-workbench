@@ -8,6 +8,7 @@
  * 用法：
  *   node tools/test-all.js          先构建，再全跑
  *   node tools/test-all.js --no-build   不重新构建（产物刚生成过时用）
+ *   node tools/test-all.js --no-e2e     不跑浏览器端到端（CI 里 e2e 是独立 job，别让发布等它）
  *   node tools/test-all.js --list       只列会跑哪些
  */
 'use strict';
@@ -19,6 +20,7 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
 const noBuild = args.includes('--no-build');
+const noE2e = args.includes('--no-e2e');
 const onlyList = args.includes('--list');
 
 /* 顺序有依赖：build 先，smoke 依赖产物；其余互不依赖，但按「数据层 → 产物层 → 静态层」排，
@@ -26,6 +28,10 @@ const onlyList = args.includes('--list');
 const STEPS = [
   { name: '构建单文件', cmd: 'node', args: ['build.js'], skipIf: 'noBuild' },
   { name: '数据层单测', cmd: 'node', args: ['tools/unit.js'] },
+  /* 覆盖率不只看百分比，还点名要求 16 个「会写数据 / 直接影响报表」的函数必须被执行到。 */
+  { name: '覆盖率基线', cmd: 'node', args: ['tools/coverage.js', '--check'] },
+  /* 9000 条记录的账套，量 9 条用户真会等的路径；超基线 3 倍或超 2 秒就红。 */
+  { name: '性能闸门', cmd: 'node', args: ['tools/perf-gate.js'] },
   { name: '产物冒烟', cmd: 'node', args: ['tools/smoke-dom.js'] },
   { name: '股东借钱专项', cmd: 'node', args: ['tools/shareholder-test.js'] },
   { name: '勾稽对账', cmd: 'node', args: ['tools/demo-recon.js'] },
@@ -34,11 +40,13 @@ const STEPS = [
   { name: 'CSS 变量层级', cmd: 'node', args: ['tools/css-levels.js', '--check'] },
   { name: '对比度', cmd: 'node', args: ['tools/contrast.js'] },
   { name: '版本号一致', cmd: 'node', args: ['tools/version-sync.js'] },
+  /* 源码动过但忘了重新生成 docs/代码地图.md → 红（防止索引慢慢过期变成误导） */
+  { name: '代码地图', cmd: 'node', args: ['tools/code-map.js', '--check'] },
   /* 浏览器端到端：804 项，是唯一能抓到「按钮接了但没写库」这类 bug 的一层。
      没装浏览器 / 缺系统库时跳过（不是失败）——CI 里装了依赖，会真正跑。 */
-  { name: '浏览器端到端', cmd: 'node', args: ['tools/e2e.js'], needsBuild: true,
+  { name: '浏览器端到端', cmd: 'node', args: ['tools/e2e.js'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i }
-].filter((s) => !(s.skipIf === 'noBuild' && noBuild));
+].filter((s) => !((s.skipIf === 'noBuild' && noBuild) || (s.skipIf === 'noE2e' && noE2e)));
 
 if (onlyList) {
   STEPS.forEach((s, i) => console.log(String(i + 1).padStart(2) + '. ' + s.name + '  →  ' + [s.cmd].concat(s.args).join(' ')));

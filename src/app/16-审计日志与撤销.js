@@ -1,0 +1,343 @@
+  /* ---------------- 月结与期初余额 ---------------- */
+  function openClosing() {
+    var op = FB.opening();
+    var closed = FB.isClosed(ST.month);
+    var body =
+      '<div class="close-banner ' + (closed ? 'closed' : '') + '">' +
+      '<div class="cb-main"><b>' + U.mLabel(ST.month) + '</b> ' + (closed ? '已关账' + (FB.db.closings[ST.month] && FB.db.closings[ST.month].at ? '（' + new Date(FB.db.closings[ST.month].at).toLocaleString('zh-CN') + '）' : '') : '尚未关账') + '</div>' +
+      '<div class="cb-act">' + (closed
+        ? '<button class="btn ghost sm" id="doReopen">重新开启本月</button>'
+        : '<button class="btn primary sm" id="doClose">关闭本月账目</button>') + '</div>' +
+      '</div>' +
+      '<p class="modal-text">关账后该月默认<b>不允许再改数</b>（新增 / 编辑 / 删除 / 导入都会被拦下），确认无误再关；要改先「重新开启本月」，或在下面打开强制修改。</p>' +
+      '<label class="chk" style="margin:2px 0 10px"><input type="checkbox" id="allowClosed"' + (FB.settings().allowClosedEdit ? ' checked' : '') + '> 允许修改已关账月份（不推荐，会让已定稿的报表变数）</label>' +
+      '<div class="opening-title">年末结转</div>' + yearCloseHTML() +
+      '<div class="rpt-note">结转 = 把这一年的「本年利润」推进「以前年度未分配利润」，只写一条记录、不动任何业务数据，随时可以撤销。' +
+      '不做结转报表也照样平（权益是倒挤的），但看年报时分不清哪年是哪年的利润。</div>' +
+      '<div class="opening-title">期初余额 / 建账参数</div>' +
+      '<div class="adj-bar">' +
+      '<button class="btn ghost sm" id="opExport"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>导出期初对账表</button>' +
+      '<button class="btn ghost sm" id="opImport"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M8 12V4m0 0L5 7m3-3l3 3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>按对账金额批量导入</button>' +
+      '<span class="adj-hint">先导出现有对账表，按会计给的余额改数字，再导回来</span>' +
+      '<input type="file" id="opFile" accept=".xlsx,.xls" hidden>' +
+      '</div>' +
+      '<div class="adj-bar">' +
+      '<button class="btn ghost sm" id="opPartyRecv">按客户导入期初应收</button>' +
+      '<button class="btn ghost sm" id="opPartyPay">按供应商导入期初应付</button>' +
+      '<button class="btn ghost sm" id="opPartyTpl">下载期初挂账模板</button>' +
+      '<button class="btn ghost sm" id="opPackBtn">期初模板包（四表一起导）</button>' +
+      '<span class="adj-hint">模板三列：客户 / 金额 / 约定回款日，一行一个客户，70 个客户一次导完</span>' +
+      '<input type="file" id="opPartyFile" accept=".xlsx,.xls" hidden>' +
+      '</div>' +
+      '<div class="opening-grid">' +
+      fieldRow('opCash', '期初货币资金', op.cash) +
+      fieldRow('opBank', '期初银行存款', op.bank) +
+      roRow('opRecv', '期初应收账款', FB.openingValue('receivable'), initCount('receivable') + ' 个客户挂了期初；点上面「按客户导入期初应收」批量录') +
+      roRow('opPay', '期初应付账款', FB.openingValue('payable'), initCount('payable') + ' 个供应商挂了期初；点上面「按供应商导入期初应付」批量录') +
+      fieldRow('opOrig', '固定资产原值', op.assetOrig) +
+      fieldRow('opDep', '累计折旧', op.assetDep) +
+      fieldRow('opEquity', '实收资本', (FB.db.reports && FB.db.reports.equity) || 0) +
+      fieldRow('opTax', '所得税率(%)', Math.round(((FB.db.reports && FB.db.reports.taxRate) || 0.25) * 100)) +
+      '</div>' +
+      '<div class="rpt-note">期初货币资金 / 银行存款是资金台账的起点：保存后所有月份余额曲线整体平移，三大报表与勾稽校验立即重算。期初应收应付、实收资本与所得税率用于资产负债表与所得税测算。</div>';
+
+    // 年末结转列表：一年一行，已结转的显示结转时间并可撤销
+    function yearCloseHTML() {
+      var years = {};
+      (FB.MONTHS || []).forEach(function (m) { years[String(m).slice(0, 4)] = true; });
+      var list = Object.keys(years).sort();
+      if (!list.length) return '<div class="empty small"><p>还没有跨年的数据。</p></div>';
+      return '<div class="yc-list">' + list.map(function (y) {
+        var np = FB.yearNetProfit(y);
+        var rec = (FB.db.yearClose || {})[y];
+        var hasDec = FB.MONTHS.indexOf(y + '-12') >= 0;
+        var note = rec ? '已结转 · ' + new Date(rec.at).toLocaleDateString('zh-CN')
+          : (hasDec ? '未结转' : '该年 12 月还没有数据');
+        return '<div class="yc-row' + (rec ? ' done' : '') + '">' +
+          '<span class="yc-year">' + y + ' 年</span>' +
+          '<span class="yc-np">净利润 <b>' + moneyFmt(np) + '</b></span>' +
+          '<span class="yc-state">' + esc(note) + '</span>' +
+          (rec ? '<button class="btn ghost sm" data-yc="' + y + '" data-mode="reopen">撤销结转</button>'
+            : '<button class="btn primary sm" data-yc="' + y + '" data-mode="close">结转</button>') +
+          '</div>';
+      }).join('') + '</div>';
+    }
+
+    function fieldRow(id, label, v) {
+      return '<div class="field"><label for="' + id + '">' + esc(label) + '</label><input class="inp num" id="' + id + '" type="number" step="0.01" value="' + (v == null ? 0 : v) + '"></div>';
+    }
+    // 期初应收/应付是「客户挂账单的汇总」，不是能直接改的数：只读显示 + 说明从哪改
+    function initCount(kind) {
+      return (FB.records(kind) || []).filter(function (x) { return x.init && x.status !== '已作废'; }).length;
+    }
+    function roRow(id, label, v, hint) {
+      return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' +
+        '<input class="inp num" id="' + id + '" type="text" readonly value="' + U.money(v == null ? 0 : v) + '">' +
+        '<div class="field-hint">' + esc(hint) + '</div></div>';
+    }
+
+    var mask = modal({
+      eyebrow: '期末处理',
+      title: '月结与期初余额',
+      sub: '标记已核对月份、维护建账基数',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="saveOpening">保存期初设置</button>'
+    });
+
+    if (closed) {
+      mask.querySelector('#doReopen').addEventListener('click', function () {
+        FB.reopenMonth(ST.month); closeModal(mask); toast(U.mLabel(ST.month) + ' 已重新开启'); render();
+      });
+    } else {
+      mask.querySelector('#doClose').addEventListener('click', function () {
+        FB.closeMonth(ST.month); closeModal(mask); toast(U.mLabel(ST.month) + ' 已关账'); render();
+      });
+    }
+    mask.querySelector('#allowClosed').addEventListener('change', function (e) {
+      FB.setSettings({ allowClosedEdit: e.target.checked });
+      toast(e.target.checked ? '已允许修改已关账月份' : '已恢复：关账后禁止改数', e.target.checked ? 'warn' : 'ok');
+    });
+    mask.querySelector('#saveOpening').addEventListener('click', function () {
+      var g = function (id) { return +mask.querySelector('#' + id).value || 0; };
+      FB.setOpening({
+        cash: g('opCash'), bank: g('opBank'),
+        assetOrig: g('opOrig'), assetDep: g('opDep')
+      });
+      FB.db.reports = FB.db.reports || {};
+      FB.db.reports.equity = g('opEquity');
+      FB.db.reports.taxRate = (g('opTax') || 25) / 100;
+      FB.save(true);
+      closeModal(mask); toast('期初设置已保存'); render();
+    });
+
+    mask.querySelector('#opExport').addEventListener('click', function () {
+      try {
+        var rows = FB.openingRows();
+        var wb = XL().utils.book_new();
+        var ws = XL().utils.aoa_to_sheet(rows);
+        ws['!cols'] = [{ wch: 18 }, { wch: 16 }, { wch: 46 }];
+        XL().utils.book_append_sheet(wb, ws, '期初对账表');
+        writeXlsx(wb, '期初余额对账表_' + ST.month + '.xlsx');
+        toast('已导出期初对账表，改完数字再导回来');
+      } catch (e) { toast('导出失败：' + e.message, 'err'); }
+    });
+
+    mask.querySelector('#opImport').addEventListener('click', function () {
+      mask.querySelector('#opFile').click();
+    });
+
+    mask.querySelector('#opFile').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        try {
+          var wb = readWorkbook(rd.result, f && f.name);
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          var aoa = XL().utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
+          var r = FB.importOpening(aoa);
+          if (!r.ok) { alert('没有读到任何可识别的期初项目：\n' + (r.errors || []).join('\n')); return; }
+          var msg = '已更新 ' + r.applied.length + ' 项：\n' + r.applied.join('\n');
+          if (r.errors && r.errors.length) msg += '\n\n以下行被跳过：\n' + r.errors.join('\n');
+          alert(msg);
+          closeModal(mask); openClosing(); render();
+          toast('期初已按对账金额更新 ' + r.applied.length + ' 项');
+        } catch (err) { alert('导入失败：' + err.message); }
+      };
+      rd.readAsArrayBuffer(f);
+    });
+
+    var partyKind = 'receivable';
+    function partyTpl() {
+      try {
+        var isPay = partyKind === 'payable';
+        var who = isPay ? '供应商' : '客户';
+        var head = isPay ? ['供应商', '金额', '约定付款日'] : ['客户', '金额', '约定回款日'];
+        var notes = [
+          '期初' + (isPay ? '应付' : '应收') + '挂账模板 · 填写说明',
+          '',
+          '1. 一行一个' + who + '，共三列：' + who + ' / 金额 / 约定' + (isPay ? '付款' : '回款') + '日。',
+          '2. 金额填数字，不要带「¥」和千分位；约定日期可以不填（写 2026-09-30 这种格式）。',
+          '3. ' + who + '名要和「批量导入」里填的往来单位**完全一致**，否则以后的收款/付款冲不到这张期初挂账上。',
+          '4. 同一个' + who + '重复导入会被跳过（提示「已有期初挂账」），不会重复计。要改金额，到应收/应付模块的「对账表」导入。',
+          '5. 导入后，期初' + (isPay ? '应付' : '应收') + '自动等于这些挂账单的合计，弹窗里那个框是只读的。'
+        ];
+        saveTemplate((isPay ? '期初应付' : '期初应收') + '挂账模板.xlsx', '期初挂账',
+          [head, [isPay ? '示例供应商' : '示例客户', 125000, '2026-09-30']],
+          [{ wch: 24 }, { wch: 14 }, { wch: 14 }], notes);
+      } catch (e) { toast('下载失败：' + e.message, 'err'); }
+    }
+    mask.querySelector('#opPartyTpl').addEventListener('click', partyTpl);
+    var opPackBtn = mask.querySelector('#opPackBtn');
+    if (opPackBtn) opPackBtn.addEventListener('click', function () {
+      closeModal(mask);
+      openOpeningImport({ after: function () { openClosing(); render(); } });
+    });
+    mask.querySelector('#opPartyRecv').addEventListener('click', function () { partyKind = 'receivable'; mask.querySelector('#opPartyFile').click(); });
+    mask.querySelector('#opPartyPay').addEventListener('click', function () { partyKind = 'payable'; mask.querySelector('#opPartyFile').click(); });
+    mask.querySelector('#opPartyFile').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        try {
+          var wb = readWorkbook(rd.result, f && f.name, { type: 'array', cellDates: true, raw: false });
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          var aoa = XL().utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
+          var r = FB.importPartyOpening(partyKind, aoa, { month: ST.month });
+          if (!r.created) {
+            alert('没有新建任何挂账单。\n' + (r.errors || []).join('\n'));
+            return;
+          }
+          var msg = '已生成 ' + r.created + ' 张期初挂账，合计 ' + moneyFmt(r.total) + '。';
+          if (r.skipped) msg += '\n跳过 ' + r.skipped + ' 行。';
+          if (r.errors && r.errors.length) msg += '\n\n' + r.errors.slice(0, 15).join('\n');
+          alert(msg);
+          closeModal(mask);
+          openClosing();
+          render();
+          toast('期初挂账已导入 ' + r.created + ' 个' + (partyKind === 'payable' ? '供应商' : '客户'));
+        } catch (err) { alert('导入失败：' + err.message); }
+      };
+      rd.readAsArrayBuffer(f);
+    });
+
+    $$('[data-yc]', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var y = b.getAttribute('data-yc'), mode = b.getAttribute('data-mode');
+        if (mode === 'reopen') {
+          FB.yearEndReopen(y);
+          closeModal(mask); openClosing(); render();
+          toast(y + ' 年已撤销结转，本年利润退回');
+        } else {
+          var np = FB.yearNetProfit(y);
+          if (!confirm(y + ' 年结转：把本年利润 ' + moneyFmt(np) + ' 转入以前年度未分配利润。\n结转后该年「本年利润」显示为 0，可随时撤销。继续？')) return;
+          FB.yearEndClose(y);
+          closeModal(mask); openClosing(); render();
+          toast(y + ' 年已结转：' + moneyFmt(np));
+        }
+      });
+    });
+  }
+
+  /* ---------------- 审计日志与撤销 ---------------- */
+  var ACT_LABOR = { seed: '初始化', init: '初始化账套', create: '新增', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改', import: '导入', reset: '重置', close: '关账', reopen: '开账', opening: '期初', pay: '付款', arp: '核销', autofix: '自动修复', batch: '批量', claim: '认领', claimBatch: '批量认领', copyMonth: '复制月度', depreciation: '折旧', depreciationUndo: '折旧撤销', dispose: '处置', dunning: '催收', forecast: '预测', habitForget: '遗忘习惯', match: '匹配', merge: '合并', modeSwitch: '模式切换', modulePreset: '模块预设', moduleToggle: '模块开关', noBill: '无单据', ownerHead: '所有者', ownerSnap: '所有者快照', ownerSnapDel: '所有者快照删除', partyInfo: '合作方信息', partyTag: '合作方标签', prepaid: '预付款', purge: '清除', rate: '费率', settings: '设置', target: '目标', template: '模板', unWriteOff: '取消核销', unclaim: '取消认领', undispose: '取消处置', update: '更新', writeOff: '核销', yearClose: '年结', yearReopen: '重新年结', '模板包导入': '模板包导入' };
+  function openAudit() {
+    var fMod = '', fAct = '', fQ = '';
+    function rows() {
+      return FB.auditLog().filter(function (a) {
+        if (fMod && a.mod !== fMod) return false;
+        if (fAct && a.action !== fAct) return false;
+        if (fQ) {
+          var hay = [a.title, a.note, a.month, a.action].filter(Boolean).join(' ').toLowerCase();
+          if (hay.indexOf(fQ.toLowerCase()) < 0) return false;
+        }
+        return true;
+      });
+    }
+    function bodyHTML() {
+      var log = rows();
+      if (!log.length) return '<div class="empty small"><p>没有符合条件的操作记录。</p></div>';
+      return '<div class="audit-list">' + log.map(function (a) {
+        var t = new Date(a.t);
+        var ts = ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2) + ' ' + ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2) + ':' + ('0' + t.getSeconds()).slice(-2);
+        var modName = a.mod && MOD[a.mod] ? FB.moduleName(a.mod) : '系统';
+        var detail = a.count ? ('共 ' + a.count + ' 条') : '';
+        if (a.month) detail = a.month;
+        if (a.note) detail = a.note;
+        var actor = a.actor || '—';
+        return '<div class="audit-row"><span class="au-time">' + ts + '</span>' +
+          '<span class="au-actor">' + esc(actor) + '</span>' +
+          '<span class="au-act au-' + esc(a.action) + '">' + esc(ACT_LABOR[a.action] || a.action) + '</span>' +
+          '<span class="au-mod">' + esc(modName) + '</span>' +
+          '<span class="au-title">' + esc(a.title || detail || '') + '</span></div>';
+      }).join('') + '</div>';
+    }
+    function matchFilter(a) {
+      if (fMod && a.mod !== fMod) return false;
+      if (fAct && a.action !== fAct) return false;
+      if (fQ) {
+        var hay = [a.title, a.note, a.month, a.action].filter(Boolean).join(' ').toLowerCase();
+        if (hay.indexOf(fQ.toLowerCase()) < 0) return false;
+      }
+      return true;
+    }
+    /* v94：导出全部 = 当前留着的 + 已归档的（归档的在 IndexedDB 里，要异步取） */
+    function exportAllCSV() {
+      loadAuditArchive().then(function (list) {
+        var merged = rows().concat(list.filter(matchFilter));
+        merged.sort(function (a, b) { return String(b.t).localeCompare(String(a.t)); });
+        exportCSV(merged);
+      }).catch(function () { exportCSV(rows()); });
+    }
+    function exportCSV(given) {
+      var log = given || rows();
+      if (!log.length) { toast('没有可导出的操作记录', 'warn'); return; }
+      var head = ['时间', '操作人', '动作', '模块', '对象', '备注'];
+      var lines = [head.join(',')].concat(log.map(function (a) {
+        var cells = [new Date(a.t).toLocaleString('zh-CN'), a.actor || '', ACT_LABOR[a.action] || a.action,
+          a.mod && MOD[a.mod] ? FB.moduleName(a.mod) : '系统', a.title || '', a.note || (a.count ? '共 ' + a.count + ' 条' : (a.month || ''))];
+        return cells.map(function (c) {
+          var t = String(c == null ? '' : c).replace(/"/g, '""');
+          return /[",\n]/.test(t) ? '"' + t + '"' : t;
+        }).join(',');
+      }));
+      var blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = '操作日志_' + ST.month + '.csv';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+      toast('已导出 ' + log.length + ' 条日志');
+    }
+    var body = '<div class="au-tools">' +
+      '<select class="inp sm" id="auMod"><option value="">全部模块</option>' +
+      FB.navList().map(function (m) { return '<option value="' + esc(m.k) + '">' + esc(m.name) + '</option>'; }).join('') +
+      '</select>' +
+      '<select class="inp sm" id="auAct"><option value="">全部动作</option>' +
+      Object.keys(ACT_LABEL).map(function (a) { return '<option value="' + esc(a) + '">' + esc(ACT_LABEL[a]) + '</option>'; }).join('') +
+      '</select>' +
+      '<input class="inp sm" id="auQ" placeholder="搜对象 / 备注">' +
+      '<button class="btn ghost sm" id="auCsv">导出 CSV</button>' +
+      '<button class="btn ghost sm" id="auAll">导出全部（含已归档）</button>' +
+      '<button class="btn ghost sm" id="auHist">能退哪几步</button>' +
+      '<span class="au-count" id="auCount"></span>' +
+      '<span class="au-count" id="auArch"></span></div>' +
+      '<div id="auList"></div>';
+
+    var canUndo = FB.canUndo();
+    var mask = modal({
+      eyebrow: '可追溯',
+      title: '操作日志',
+      sub: '记录最近 ' + (FB.auditKeepInfo ? FB.auditKeepInfo().keep : 2000) + ' 次数据变更，方便核对「谁在什么时候改了什么」',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        '<button class="btn primary" id="doUndo"' + (canUndo ? '' : ' disabled') + '>' + (canUndo ? '撤销：' + esc(FB.undoLabel()) : '暂无可撤销操作') + '</button>'
+    });
+    function refreshList() {
+      mask.querySelector('#auList').innerHTML = bodyHTML();
+      mask.querySelector('#auCount').textContent = '共 ' + rows().length + ' 条';
+    }
+    refreshList();
+    /* 已归档多少条：读一次本地文件库，读到再补上（读不到就不显示，不报错） */
+    var archEl = mask.querySelector('#auArch');
+    loadAuditArchive().then(function (list) {
+      if (!list.length) return;
+      archEl.textContent = '另有 ' + list.length + ' 条已归档';
+      archEl.title = '超出保留条数的操作记录已存进本地文件库（IndexedDB），没丢；点「导出全部」能一起导出来';
+    });
+    mask.querySelector('#auAll').addEventListener('click', exportAllCSV);
+    mask.querySelector('#auHist').addEventListener('click', function () { openUndoHistory(); });
+    mask.querySelector('#auMod').addEventListener('change', function (e) { fMod = e.target.value; refreshList(); });
+    mask.querySelector('#auAct').addEventListener('change', function (e) { fAct = e.target.value; refreshList(); });
+    mask.querySelector('#auQ').addEventListener('input', function (e) { fQ = e.target.value.trim(); refreshList(); });
+    mask.querySelector('#auCsv').addEventListener('click', exportCSV);
+
+    var ub = mask.querySelector('#doUndo');
+    if (canUndo) ub.addEventListener('click', function () {
+      var lbl = FB.undoLabel();
+      FB.undo(); ST.sel = {};
+      closeModal(mask); render(); toast('已撤销：' + lbl);
+    });
+  }
+

@@ -24,9 +24,9 @@ const args = process.argv.slice(2);
 const has = (n) => args.includes('--' + n);
 
 function coreVersion() {
-  const src = fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8');
+  const src = require('./src-join').core();
   const m = src.match(/var\s+VERSION\s*=\s*(\d+)/);
-  if (!m) throw new Error('src/core.js 里没找到 var VERSION');
+  if (!m) throw new Error('src/core/ 里没找到 var VERSION');
   return +m[1];
 }
 
@@ -40,6 +40,51 @@ function haveGo() {
     return true;
   } catch (e) {
     return false;
+  }
+}
+
+// 命令在不在：跑一下看是不是 ENOENT。不能看退出码 —— go-winres --help 本身退出码非 0。
+function cmdExists(name) {
+  try {
+    execFileSync(name, ['--help'], { stdio: 'ignore' });
+    return true;
+  } catch (e) {
+    return !(e && (e.code === 'ENOENT' || e.errno === -2));
+  }
+}
+
+/* Windows 资源（图标 / 版本信息 / 清单）。
+   没有 go-winres 就不生成 —— exe 照样能编，只是没图标、属性里没版本号，
+   属于「有更好，没有也能用」，不该把整条打包流程卡死。 */
+function buildWinRes(exeDir, V) {
+  const ico = path.join(exeDir, 'app.ico');
+  const syso = path.join(exeDir, 'rsrc_windows_amd64.syso');
+  try { if (fs.existsSync(syso)) fs.unlinkSync(syso); } catch (e) { }
+  if (!fs.existsSync(ico)) {
+    say('图标缺失，跳过 Windows 资源（先跑 python3 packaging/exe/make-icon.py）');
+    return;
+  }
+  if (!cmdExists('go-winres')) {
+    say('没有 go-winres，跳过图标/版本资源（go install github.com/tc-hib/go-winres@latest）');
+    return;
+  }
+  try {
+    execFileSync('go-winres', [
+      'simply',
+      '--out', 'rsrc',
+      '--arch', 'amd64',
+      '--icon', 'app.ico',
+      '--manifest', 'gui',
+      '--product-name', '财务工作台',
+      '--product-version', V + '.0.0.0',
+      '--file-version', V + '.0.0.0',
+      '--file-description', '财务工作台 免安装版 v' + V,
+      '--copyright', '财务工作台'
+    ], { cwd: exeDir, stdio: 'inherit' });
+    if (fs.existsSync(syso)) say('Windows 资源  packaging/exe/' + path.basename(syso) + '  ' + (fs.statSync(syso).size / 1024).toFixed(0) + ' KB');
+    else say('go-winres 跑完了但没生成 .syso，exe 会没有图标');
+  } catch (e) {
+    say('[!] 生成 Windows 资源失败（exe 仍会编出来，只是没图标）：' + (e && e.message ? e.message.split('\n')[0] : e));
   }
 }
 
@@ -85,6 +130,9 @@ function main() {
     path.join(exeDir, 'version.go'),
     'package main\n\n// 由 tools/pack.js 生成，请勿手改（每次打包会按 src/core.js VERSION 重写）\nconst buildVersion = "' + V + '"\n'
   );
+
+  // v95 P2-2：图标 + 文件属性里的版本号（右键 → 属性 能看到「财务工作台 v95」）
+  buildWinRes(exeDir, V);
 
   const outExe = path.join(DIST, '财务工作台_v' + V + '_windows_x64.exe');
   execFileSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', outExe, '.'], {

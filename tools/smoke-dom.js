@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* 财务工作台 · 构建产物冒烟检查（v15）
  *
- * 数据层单测（unit.js / shareholder-test.js）跑的是 src/core.js，
+ * 数据层单测（unit.js / shareholder-test.js）跑的是 src/core/ 拼回来的源码，
  * 抓不到「构建把某段脚本拼坏」「模板里某个 id 被改名」「某个入口忘了接」这类问题。
  * 这个脚本不依赖浏览器，直接检查 build.js 产出的单文件：
  *   1. 文件存在、体积合理、不含裸 </script

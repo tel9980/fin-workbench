@@ -1,0 +1,291 @@
+  /* ---------- 导出 JSON / 导入 ---------- */
+  function exportData(opt) {
+    // v66：记下「上次备份时间」，供总览提醒用（一个人做账，丢了没人帮你恢复）
+    try {
+      db.meta = db.meta || {};
+      db.meta.lastBackupAt = new Date().toISOString();
+      save(true);
+    } catch (e) { }
+    var out = { app: '财务工作台', version: VERSION, exportedAt: new Date().toISOString(), data: db };
+    if (opt && opt.files && opt.files.length) {
+      // P2-1：附件（IndexedDB 里的 blob）原来不在备份里，换台电脑恢复就全丢
+      out.files = opt.files;
+    }
+    return out;
+  }
+  /* v66：备份提醒 —— 超过 30 天没导出就提示（按自然日算，不看时分秒） */
+  function backupStatus() {
+    var at = (db.meta && db.meta.lastBackupAt) || '';
+    var t = at ? Date.parse(at) : NaN;
+    if (!at || isNaN(t)) {
+      return { at: '', days: null, stale: true, never: true };
+    }
+    var days = Math.floor((Date.now() - t) / 864e5);
+    return { at: at, days: days, stale: days >= 30, never: false };
+  }
+
+  function importData(obj) {
+    dropIndex();
+    reconCacheClear();
+    if (!obj || !obj.data || !obj.data.records) throw new Error('备份文件格式不正确');
+    db = migrate(obj.data);
+    rebuildMonths();
+    rebuildAllSeries();
+    save(true);
+    var imFiles = Array.isArray(obj.files) ? obj.files : [];
+    lastImportFiles = imFiles;
+    return db;
+  }
+  // 最近一次恢复带进来的附件（app 侧取走回写 IndexedDB 并改 id 前缀）
+  var lastImportFiles = [];
+  function takeImportFiles() { var f = lastImportFiles; lastImportFiles = []; return f; }
+  /* ---------- v66：预算与收入目标可编辑（原来全库只有读，用户既改不掉演示预算也设不了自己的） ---------- */
+  function setBudget(patch) {
+    patch = patch || {};
+    db.budgets = db.budgets || { annual: {}, expenseMonthly: 0 };
+    db.budgets.annual = db.budgets.annual || {};
+    if (patch.expenseMonthly != null) {
+      db.budgets.expenseMonthly = Math.max(0, round2(+patch.expenseMonthly || 0));
+    }
+    if (patch.annual && typeof patch.annual === 'object') {
+      Object.keys(patch.annual).forEach(function (y) {
+        var v = Math.max(0, round2(+patch.annual[y] || 0));
+        if (v > 0.005) db.budgets.annual[y] = v; else delete db.budgets.annual[y];
+      });
+    }
+    logAudit('budget', null, null, { note: '更新预算', annual: db.budgets.annual, monthly: db.budgets.expenseMonthly });
+    save(true);
+    return db.budgets;
+  }
+  function setTarget(patch) {
+    patch = patch || {};
+    db.targets = db.targets || { income: {} };
+    db.targets.income = db.targets.income || {};
+    if (patch.income && typeof patch.income === 'object') {
+      Object.keys(patch.income).forEach(function (y) {
+        var v = Math.max(0, round2(+patch.income[y] || 0));
+        if (v > 0.005) db.targets.income[y] = v; else delete db.targets.income[y];
+      });
+    }
+    logAudit('target', null, null, { note: '更新收入目标', income: db.targets.income });
+    save(true);
+    return db.targets;
+  }
+
+  function resetAll() {
+    dropIndex();
+    try { localStorage.removeItem(STORE_KEY); } catch (e) { }
+    seedFresh();
+    rebuildMonths();
+    save(true);
+    return db;
+  }
+  function resetModule(k) {
+    dropIndex();
+    var m = MODMAP[k];
+    db.records[k] = [];
+    MONTHS.forEach(function (month) {
+      if (mIdx(month) > mIdx(DATA_END)) return;
+      if (month === DATA_END && AUG[k]) {
+        db.records[k] = db.records[k].concat(AUG[k].map(function (r, i) {
+          return Object.assign({ id: k + '-' + month + '-' + i }, r);
+        }));
+      } else {
+        db.records[k] = db.records[k].concat(generateMonth(k, month));
+      }
+    });
+    save();
+  }
+
+  /* ---------- 对外 API ---------- */
+  return {
+    MONTHS: MONTHS, DATA_END: DATA_END, STATUS: STATUS,
+    get db() { return db; },
+    init: function () { if (!db) load(); return db; },
+    save: save,
+    flush: function () { save(true); },
+    util: { num: num, money: money, wan: wan, pct: pct, signed: signed, mLabel: mLabel, mShort: mShort, mShift: mShift, mIdx: mIdx, mYear: mYear, statusCls: statusCls, clamp: clamp, daysInMonth: daysInMonth },
+    modules: mods, modmap: MODMAP, moduleName: moduleName, navList: navList,
+    navGroups: navGroups, toolGroups: toolGroups, navCounts: navCounts,
+    todoSummary: todoSummary, comboFields: comboFields,
+    monthCoverage: monthCoverage, findDuplicate: findDuplicate, partyOf: partyOf,
+    isNavOpen: isNavOpen, setNavOpen: setNavOpen, toggleNavGroup: toggleNavGroup,
+    navOpenAll: navOpenAll, navGroupOf: navGroupOf,
+    records: records, monthly: monthly, total: total, sum: sum, opIncome: opIncome, opExpense: opExpense,
+    kpi: kpi, trend: trend, structure: structure, flowNodes: flowNodes, stats: stats,
+    balanceOf: balanceOf, openBook: openBook, cumulativeOpen: cumulativeOpen,
+    lastClosedBlock: lastClosedBlock, clearClosedBlock: clearClosedBlock, guardClosed: guardClosed,
+    partyBook: partyBook, partySuggest: partySuggest, partyMerge: partyMerge,
+    ownerBook: ownerBook, ownerSuggest: ownerSuggest, ownerMerge: ownerMerge, ownerOptions: ownerOptions, ownerKeyOfName: ownerKeyOfName, normParty: normParty,
+    traceOf: traceOf,
+    searchAll: searchAll,
+    addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds,
+    attachPrefix: attachPrefix, newAttachId: newAttachId, attachIdsOf: attachIdsOf, trashedAttachIds: trashedAttachIds,
+    setFileHook: setFileHook, remapAttachIds: remapAttachIds, takeImportFiles: takeImportFiles,
+    storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount,
+    dataFingerprint: dataFingerprint, yearFacts: yearFacts, archiveList: archiveList, archiveOfYear: archiveOfYear, archiveAdd: archiveAdd, archiveLog: archiveLog, archiveGaps: archiveGaps, archiveVerify: archiveVerify, multiYearSlice: multiYearSlice, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, lastPurgeInfo: lastPurgeInfo, dropIndex: dropIndex,
+    books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
+    saveInterrupted: function () { return saveInterrupted; },
+    // 只给测试用：分片编解码器。reload() 会先 save(true) 把内存写回盘上，
+    // 所以「老格式 / 坏分片 / 空分片」这三类读路径没法靠改 localStorage 再 reload 来测，
+    // 只能直接喂给解码器。（v94 加，业务代码不用它）
+    __shard: { enc: encShard, dec: decShard, ver: SHARD_S },
+    cashForecast: cashForecast, applyForecast: applyForecast,
+    ageDays: ageDays, overdueDays: overdueDays, computeRecvPaySeries: computeRecvPaySeries,
+    momYoY: momYoY, prevMonth: prevMonth, sameMonthLastYear: sameMonthLastYear, change: change,
+    addRecord: addRecord, updateRecord: updateRecord, deleteRecord: deleteRecord, deleteMany: deleteMany,
+    fields: fields, visibleFields: visibleFields, addField: addField, updateField: updateField,
+    removeField: removeField, moveField: moveField, fieldOptions: fieldOptions,
+    dims: dims, addDim: addDim, removeDim: removeDim,
+    settings: function () { return db.settings; }, setSettings: setSettings, setNavName: setNavName,
+    moduleEnabled: moduleEnabled, setModuleEnabled: setModuleEnabled, enabledModules: enabledModules, disabledModules: disabledModules,
+    depreciationSchedule: depreciationSchedule, disposeAsset: disposeAsset, undispose: undispose, disposalOf: disposalOf, assetAccum: assetAccum, disposalSplit: disposalSplit, assetLabel: assetLabel,
+    mode: mode, setMode: setMode, modeInfo: modeInfo, toolEnabled: toolEnabled, btnEnabled: btnEnabled, modulePresets: function () { return MODULE_PRESETS.map(function (p) { return { k: p.k, name: p.name, sub: p.sub }; }); }, applyModulePreset: applyModulePreset,
+    exportData: exportData, importData: importData, resetAll: resetAll, resetModule: resetModule,
+    budgets: function () { return db.budgets; }, setBudget: setBudget, setTarget: setTarget,
+    targets: function () { return db.targets; },
+    // v3 新增
+    reload: reload, rebuildMonths: rebuildMonths, round2: round2,
+    version: VERSION, migratedFromNewer: migratedFromNewer, decodeBytes: decodeBytes,
+    // 内部对账用：新老两版余额序列算法并排跑，unit 里逐月逐位比（正式功能不调用）
+    _seriesCompare: function (d) {
+      var fast = computeRecvPaySeries(d || db);
+      var slow = computeRecvPaySeriesSlow(d || db);
+      return { fast: fast, slow: slow };
+    },
+    auditLog: auditLog, takeAuditOverflow: takeAuditOverflow, auditKeepInfo: auditKeepInfo, setAuditKeep: setAuditKeep, undo: undo, canUndo: canUndo, undoLabel: undoLabel,
+    undoHistory: undoHistory, clearUndo: function () { undoStack.length = 0; },
+    incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
+    incomeStatementRange: incomeStatementRange,
+    taxSplit: taxSplit, vatSummary: vatSummary, billVsPurchase: billVsPurchase,
+    noBillIncomeOf: noBillIncomeOf, noBillRateOf: noBillRateOf, setNoBillRate: setNoBillRate, setNoBillRateDefault: setNoBillRateDefault,
+    noBillOn: noBillOn, setNoBillOn: setNoBillOn, noBillRateMap: noBillRateMap, vatNoBillImpact: vatNoBillImpact,
+    genVatTax: genVatTax, certifyList: certifyList, certifyInvoice: certifyInvoice, certDaysLeft: certDaysLeft,
+    parseRate: parseRate, rateText: rateText, splitGross: splitGross, priceBasis: priceBasis,
+    rateSettings: rateSettings, setRateSettings: setRateSettings, partyTaxRate: partyTaxRate,
+    isNoBillDoc: isNoBillDoc, linkInvoice: linkInvoice, redInvoice: redInvoice, ticketBookDiff: ticketBookDiff, transitOf: transitOf, setTransit: setTransit, transitList: transitList, materialRate: materialRate, stmtLedger: stmtLedger, stmtLedgerRows: stmtLedgerRows, invoiceVerified: invoiceVerified, invoiceTaxCheck: invoiceTaxCheck, accountBalance: accountBalance, citHint: citHint, vatYtd: vatYtd, srcSplit: srcSplit, partyInfoOf: partyInfoOf, setPartyInfo: setPartyInfo, noBillAll: noBillAll, isNoBill: isNoBill, setNoBill: setNoBill, expenseToPayable: expenseToPayable, taxKind: taxKind, invoiceDir: invoiceDir, collectedBasis: collectedBasis,
+    backupStatus: backupStatus, expenseBreak: expenseBreak, depreciationBreak: depreciationBreak, cashClass: cashClass, cashSection: cashSection,
+    fundFlowOf: fundFlowOf, incomeSplit: incomeSplit,
+    // v29 标准成本与实际对比
+    costStdCompare: costStdCompare, costStdCompareRange: costStdCompareRange, costStdDetail: costStdDetail, costStdDetailRange: costStdDetailRange,
+    costByMaterial: costByMaterial, costByMaterialRange: costByMaterialRange,
+    costByParty: costByParty, costByPartyRange: costByPartyRange,
+    materials: materialList, materialAdd: materialAdd, materialDel: materialDel, materialFind: materialFind,
+    cashReality: cashReality, payrollUnpaid: payrollUnpaid,
+    markPrepaid: markPrepaid, unmarkPrepaid: unmarkPrepaid, prepaidBook: prepaidBook,
+    prepaidTagOf: prepaidTagOf, cashBridge: cashBridge, newLoopBook: newLoopBook,
+    claimFlow: claimFlow, unclaimFlow: unclaimFlow, claimPlan: claimPlan, claimApplyMany: claimApplyMany,
+    claimHabits: claimHabits, claimHabitOf: claimHabitOf, forgetHabit: forgetHabit, habitKeyOf: habitKeyOf,
+    flowTitleSuggest: flowTitleSuggest, flowTitleWithParty: flowTitleWithParty, closeCheck: closeCheck, closeActions: closeActions, dupPairs: dupPairs, originOf: originOf, stmtBookCheck: stmtBookCheck, dunningList: dunningList, logDunning: logDunning, promiseList: promiseList, chaseList: chaseList, payList: payList, payPlan: payPlan, payCalendar: payCalendar, payTermOf: payTermOf, payTermsAll: payTermsAll, setPayTerm: setPayTerm, custTermOf: custTermOf, custTermsAll: custTermsAll, setCustTerm: setCustTerm, claimTargets: claimTargets,
+    unclaimedFlows: unclaimedFlows, claimSummary: claimSummary, flowClaims: flowClaims,
+    flowDirOf: flowDirOf,
+    writeOff: writeOff, undoWriteOff: undoWriteOff, writeOffBook: writeOffBook,
+    writeOffSplit: writeOffSplit, writtenOffOf: writtenOffOf,
+    staffAdvance: staffAdvance, staffAdvanceOf: staffAdvanceOf, addAdvance: addAdvance,
+    amortOf: amortOf, amortPlan: amortPlan, amortShareOf: amortShareOf,
+    amortMonthsOf: amortOf, prepaidSplit: prepaidSplit,
+    expenseMonthTotal: expenseMonthTotal,
+    applyMaterialStd: applyMaterialStd, materialStdCoverage: materialStdCoverage, importMaterials: importMaterials,
+    costSegmentOf: costSegmentOf, costStdFromBudget: costStdFromBudget,
+    periodOf: periodOf, periodMonths: periodMonths, prevPeriodOf: prevPeriodOf,
+    samePeriodLastYear: samePeriodLastYear, trendRange: trendRange,
+    cashFlowRange: cashFlowRange, structureRange: structureRange,
+    budgetAlertRange: budgetAlertRange, ownerBudget: ownerBudget, ownerBudgetRange: ownerBudgetRange, ownerBudgetTrend: ownerBudgetTrend,
+    ownerSnapSave: ownerSnapSave, ownerSnapGet: ownerSnapGet, ownerSnapDel: ownerSnapDel, ownerSnapList: ownerSnapList,
+    operatorName: operatorName, setOperator: setOperator, snapKeyOf: snapKeyOf, snapIsRange: snapIsRange,
+    budgetVersions: budgetVersions, budgetVersionNote: budgetVersionNote, ownerSnapCompare: ownerSnapCompare,
+    budgetLookup: budgetLookup, todayLine: todayLine,
+    partyTagOf: partyTagOf, setPartyTag: setPartyTag, partyTagValues: partyTagValues,
+    partyTagSummary: partyTagSummary, partyProfile: partyProfile, PARTY_TAG_DIMS: PARTY_TAG_DIMS,
+    onePager: onePager, bossSheet: bossSheet, dayBook: dayBook, noBillFact: noBillFact, citAddBack: citAddBack, taxProfile: taxProfile, taxSimple: taxSimple, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
+    ownerHeads: ownerHeads, ownerHead: ownerHead, setOwnerHead: setOwnerHead,
+    ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
+    quarterRange: quarterRange, ytdRange: ytdRange,
+    yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
+    yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,
+    isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth,
+    reconcile: reconcile, reconcileCached: reconcileCached,
+    incomeCollected: incomeCollected,
+    collectedOf: collectedOf,
+    syncCollected: syncCollected,
+    syncCollectedAll: syncCollectedAll,
+    syncCollectedEveryMonth: syncCollectedEveryMonth,
+    afterBatch: afterBatch,
+    autoComplete: autoComplete,
+    storageInfo: storageInfo,
+    allocateCollected: allocateCollected,
+    opening: opening, setOpening: setOpening, openingValue: openingValue,
+    importPartyOpening: importPartyOpening,
+    latestMonth: latestMonth, bookInfo: bookInfo, initBook: initBook,
+    // v11 新增：应收应付管理（统一账龄 / 到期分布 / 周转 / 坏账 / 迁徙 / 对账单 / 催收日历 / 净头寸）
+    overdueInfo: overdueInfo, agingBuckets: agingBuckets, dueDistribution: dueDistribution,
+    turnover: turnover, badDebtProvision: badDebtProvision, agingMigration: agingMigration,
+    partyStatement: partyStatement, collectCalendar: collectCalendar, netPosition: netPosition,
+    lastDataMonth: lastDataMonth, balanceSheetRange: balanceSheetRange,
+    dueOpenInMonth: dueOpenInMonth, paidInMonth: paidInMonth,
+    // v8 新增：期初 / 应收应付 按对账金额批量导入导出 + 实际收付联动
+    openingRows: openingRows, importOpening: importOpening,
+    arApRows: arApRows, stmtSections: stmtSections, importArAp: importArAp,
+    partyKey: partyKey, aliasOf: aliasOf, aliases: aliases,
+    aliasCountOf: function (name) { var t = normParty(name), n = 0; var al = aliases(); Object.keys(al).forEach(function (k) { if (al[k] === t) n++; }); return n; },
+    basis: basis, basisLabel: basisLabel, setBasis: setBasis,
+    billVsRevenue: billVsRevenue,
+    importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd, stmtCarryRows: stmtCarryRows,
+    shareholderSheet: shareholderSheet, shareholderExtras: shareholderExtras,
+    agentDetails: agentDetails, moneyShort: moneyShort, pctShort: pctShort,
+    nextThreeThings: nextThreeThings,
+    bookName: function () { return (db.settings && db.settings.bookName) || (db.meta && db.meta.bookName) || ''; },
+    importPack: importPack, PACK_SHEETS: PACK_SHEETS, packAoaToRows: packAoaToRows, packKindOf: packKindOf,
+    importCashFlow: importCashFlow, cashRowsFromAoa: cashRowsFromAoa, cashDirOf: cashDirOf, CASH_HEAD: CASH_HEAD,
+    importOpeningPack: importOpeningPack, openingPackAoaToRows: openingPackAoaToRows, openingSheetKind: openingSheetKind,
+    OPENING_HEAD: OPENING_HEAD, OPENING_PACK: OPENING_PACK,
+    syncActualFlow: syncActualFlow, removeActualFlow: removeActualFlow, actualFlowOf: actualFlowOf,
+    // v14 新增：损益补齐 / 折旧计提
+    pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll, linkPnlMany: linkPnlMany,
+    depreciationPlan: depreciationPlan, depreciationDone: depreciationDone, depreciationPending: depreciationPending,
+    depStartMonth: depStartMonth, depActive: depActive,
+    runDepreciation: runDepreciation, undoDepreciation: undoDepreciation,
+    // v3.1 新增：收款自动冲销应收
+    autoSettle: autoSettleOn, setAutoSettle: setAutoSettle,
+    settlePreview: settlePreview,
+    openPayablePool: openPayablePool,
+    payPayable: payPayable, doPayMany: doPayMany,
+    payPreview: payPreview,
+    payInMonth: payInMonth,
+    importMonthlyRecon: importMonthlyRecon,
+    monthlyReconDone: monthlyReconDone,
+    copyMonth: copyMonth, copyCount: copyCount,
+    settleInMonth: settleInMonth,
+    doPay: doPay,
+    revertPay: revertPay,
+    openCustomers: openCustomers,
+    duplicateRecord: duplicateRecord,
+    dataQuality: dataQuality,
+    payExpense: payExpense, budgetAlert: budgetAlert, bankMatch: bankMatch,
+    budgetActual: budgetActual, budgetActualOf: budgetActualOf, budgetAutoActual: budgetAutoActual,
+    forecastAccuracy: forecastAccuracy,
+    // v4 新增：月结向导 / 收付款批量导入 / 常用单据模板
+    wizardState: wizardState, wizardTick: wizardTick, wizardReset: wizardReset, wizardDefs: WIZ_DEF,
+    batchDocImport: batchDocImport, docSig: docSig, normDate: normDate, parseAmt: parseAmt,
+    templates: templates, addTemplate: addTemplate, removeTemplate: removeTemplate,
+    useTemplate: useTemplate, recentCombos: recentCombos, partyOptions: partyOptions,
+    settleInMonth: settleInMonth, payInMonth: payInMonth, applySettlement: applySettlement,
+    settleFlat: settleFlat, settleDiff: settleDiff, diffBook: diffBook, diffSplit: diffSplit,
+    taxLedger: taxLedger, newReceiptGuard: newReceiptGuard, settleBaseOf: settleBaseOf,
+    diffSettings: diffSettings, setDiffSettings: setDiffSettings, undoDiff: undoDiff,
+    settleTargets: settleTargets, flowBatch: flowBatch, smartMatch: smartMatch,
+    statementBatches: statementBatches, undoStatementBatch: undoStatementBatch,
+    rateOptions: rateOptions, setRateOptions: setRateOptions, contraSettle: contraSettle, contraCandidates: contraCandidates,
+    netting: netting, nettingPreview: nettingPreview, nettingPool: nettingPool, nettingLog: nettingLog, unNetting: unNetting,
+    accountList: accountList, accountNames: accountNames, accountKindOf: accountKindOf,
+    setAccount: setAccount, delAccount: delAccount, accountBalanceByKind: accountBalanceByKind,
+    uninvoicedList: uninvoicedList,
+    accountOpening: accountOpening, setAccountOpening: setAccountOpening,
+    bankStmtBalance: bankStmtBalance, setBankStmt: setBankStmt, bankReconSheet: bankReconSheet,
+    markCleared: markCleared, bookBalanceOfAccount: bookBalanceOfAccount,
+    revertSettlement: revertSettlement, rebuildRecvPaySeries: rebuildRecvPaySeries,
+    rebuildAllSeries: rebuildAllSeries, rebaseCashSeries: rebaseCashSeries,
+    receivablePool: openReceivablePool,
+    _internal: { generateMonth: generateMonth, freshDB: freshDB, seedInto: seedInto }
+  };
+})();

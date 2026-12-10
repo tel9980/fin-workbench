@@ -1,0 +1,247 @@
+{
+  "at": "2026-12-10T14:07:32.508Z",
+  "snap": {
+    "侧栏": {
+      "present": true,
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "w": 232,
+      "h": 904,
+      "zone": "左",
+      "overflowX": false
+    },
+    "侧栏-品牌": {
+      "present": true,
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "w": 232,
+      "h": 128,
+      "zone": "左",
+      "overflowX": false
+    },
+    "侧栏-模块列表": {
+      "present": true,
+      "visible": true,
+      "x": 0,
+      "y": 128,
+      "w": 232,
+      "h": 696,
+      "zone": "左",
+      "overflowX": false
+    },
+    "顶栏": {
+      "present": true,
+      "visible": true,
+      "x": 232,
+      "y": 0,
+      "w": 1208,
+      "h": 104,
+      "zone": "中",
+      "overflowX": false
+    },
+    "顶栏-标题": {
+      "present": true,
+      "visible": true,
+      "x": 264,
+      "y": 48,
+      "w": 360,
+      "h": 32,
+      "zone": "左",
+      "overflowX": false
+    },
+    "主内容区": {
+      "present": true,
+      "visible": true,
+      "x": 232,
+      "y": 0,
+      "w": 1208,
+      "h": 1656,
+      "zone": "中",
+      "overflowX": false
+    },
+    "KPI 卡片网格": {
+      "present": true,
+      "visible": true,
+      "x": 264,
+      "y": 792,
+      "w": 1152,
+      "h": 112,
+      "zone": "中",
+      "overflowX": false
+    },
+    "第一张 KPI 卡": {
+      "present": true,
+      "visible": true,
+      "x": 264,
+      "y": 792,
+      "w": 280,
+      "h": 112,
+      "zone": "左",
+      "overflowX": false
+    },
+    "主表格容器": {
+      "present": false
+    },
+    "主表格": {
+      "present": false
+    },
+    "底部按钮条": {
+      "present": true,
+      "visible": true,
+      "x": 232,
+      "y": 120,
+      "w": 1208,
+      "h": 112,
+      "zone": "中",
+      "overflowX": false
+    },
+    "页面根": {
+      "present": true,
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 1656,
+      "zone": "中",
+      "overflowX": false
+    },
+    "__viewport": {
+      "w": 1440,
+      "h": 900
+    },
+    "__page": {
+      "overflowX": false
+    }
+  },
+  "snapTable": {
+    "侧栏": {
+      "present": true,
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "w": 232,
+      "h": 904,
+      "zone": "左",
+      "overflowX": false
+    },
+    "侧栏-品牌": {
+      "present": true,
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "w": 232,
+      "h": 128,
+      "zone": "左",
+      "overflowX": false
+    },
+    "侧栏-模块列表": {
+      "present": true,
+      "visible": true,
+      "x": 0,
+      "y": 128,
+      "w": 232,
+      "h": 696,
+      "zone": "左",
+      "overflowX": false
+    },
+    "顶栏": {
+      "present": true,
+      "visible": true,
+      "x": 232,
+      "y": 0,
+      "w": 1208,
+      "h": 104,
+      "zone": "中",
+      "overflowX": false
+    },
+    "顶栏-标题": {
+      "present": true,
+      "visible": true,
+      "x": 264,
+      "y": 48,
+      "w": 272,
+      "h": 32,
+      "zone": "左",
+      "overflowX": false
+    },
+    "主内容区": {
+      "present": true,
+      "visible": true,
+      "x": 232,
+      "y": 0,
+      "w": 1208,
+      "h": 1160,
+      "zone": "中",
+      "overflowX": false
+    },
+    "KPI 卡片网格": {
+      "present": true,
+      "visible": true,
+      "x": 264,
+      "y": 232,
+      "w": 1152,
+      "h": 144,
+      "zone": "中",
+      "overflowX": false
+    },
+    "第一张 KPI 卡": {
+      "present": true,
+      "visible": true,
+      "x": 264,
+      "y": 232,
+      "w": 280,
+      "h": 144,
+      "zone": "左",
+      "overflowX": false
+    },
+    "主表格容器": {
+      "present": true,
+      "visible": true,
+      "x": 264,
+      "y": 824,
+      "w": 1144,
+      "h": 248,
+      "zone": "中",
+      "overflowX": false
+    },
+    "主表格": {
+      "present": true,
+      "visible": true,
+      "x": 272,
+      "y": 824,
+      "w": 1136,
+      "h": 248,
+      "zone": "中",
+      "overflowX": false
+    },
+    "底部按钮条": {
+      "present": true,
+      "visible": true,
+      "x": 232,
+      "y": 120,
+      "w": 1208,
+      "h": 112,
+      "zone": "中",
+      "overflowX": false
+    },
+    "页面根": {
+      "present": true,
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 1160,
+      "zone": "中",
+      "overflowX": false
+    },
+    "__viewport": {
+      "w": 1440,
+      "h": 900
+    },
+    "__page": {
+      "overflowX": false
+    }
+  }
+}

@@ -1,0 +1,1411 @@
+  /* ---------------- 三大财务报表 ---------------- */
+  function rptVal(v) {
+    if (v === '' || v == null) return '';
+    if (typeof v === 'string' && v.charAt(0) === '-') {
+      var n = +String(v).slice(1).replace(/,/g, '');
+      return isNaN(n) ? esc(v) : '-' + moneyFmt(n);
+    }
+    var x = +String(v).replace(/,/g, '');
+    return isNaN(x) ? esc(v) : moneyFmt(x);
+  }
+  function reportTable(rows, cols) {
+    var h = '<table class="rpt"><tbody>';
+    rows.forEach(function (r) {
+      var cls = [r.total ? 'rpt-total' : '', r.aux ? 'rpt-aux' : ''].filter(Boolean).join(' ');
+      h += '<tr' + (cls ? ' class="' + cls + '"' : '') + '>' +
+        '<td class="rpt-label" style="padding-left:' + (8 + (r.level || 0) * 16) + 'px">' + esc(r.label) + '</td>' +
+        '<td class="rpt-num' + (r.strong ? ' strong' : '') + '">' + rptVal(r.value) + '</td></tr>';
+    });
+    return h + '</tbody></table>';
+  }
+
+  // 打印专用：把内容塞进 body 下的 #printArea，配合 CSS 只印它
+  function printArea(html, footOverride) {
+    var d = document.getElementById('printArea');
+    if (!d) { d = document.createElement('div'); d.id = 'printArea'; document.body.appendChild(d); }
+    // v18：每页页脚落款 —— 散页后还知道这是哪套账、哪个月的、什么时候打的
+    var bk = (FB.books().filter(function (x) { return x.current; })[0] || {}).name || '财务工作台';
+    var foot = '<div class="print-foot">' + esc(bk) + ' · ' + esc(U.mLabel(ST.month)) + ' · 打印于 ' +
+      new Date().toLocaleString('zh-CN', { hour12: false }) + '</div>';
+    d.innerHTML = html + (footOverride == null ? foot : footOverride);
+    document.body.classList.add('printing');
+    window.print();
+    setTimeout(function () { document.body.classList.remove('printing'); }, 400);
+  }
+
+  // P1（v25）：打印「本页」—— 只印当前模块当前的筛选结果，而不是整个工作台。
+  // 原来 case 'print' 直接调 window.print()，没有填 #printArea，把侧栏、工具栏、图全打出来了。
+  function printCurrentPage() {
+    if (ST.mod === 'overview') { toast('总览页没有表格，请到具体模块再打印', 'warn'); return; }
+    var fs = FB.visibleFields(ST.mod);
+    var rows = filteredRows();
+    if (!rows.length) { toast('当前没有可打印的记录', 'warn'); return; }
+    var M = MOD[ST.mod] || {};
+    var title = (M.name || ST.mod) + '明细表';
+    var subBits = [U.mLabel(ST.month)];
+    if (ST.q) subBits.push('筛选：' + ST.q);
+    subBits.push('共 ' + rows.length + ' 条');
+    var bkName = (FB.books().filter(function (x) { return x.current; })[0] || {}).name || '财务工作台';
+    var stampStr = new Date().toLocaleString('zh-CN', { hour12: false });
+    var PER_PAGE = { a4: 26, letter: 28, a5: 18 }[ST.printSize] || 26;
+    var pages = [];
+    for (var i = 0; i < rows.length; i += PER_PAGE) pages.push(rows.slice(i, i + PER_PAGE));
+    if (!pages.length) pages = [[]];
+    var h = '';
+    pages.forEach(function (pageRows, pi) {
+      h += '<div class="pa-page">';
+      h += '<h1>' + esc(title) + '</h1><p class="pa-sub">' + esc(subBits.join(' · ')) + '</p>';
+      h += '<table class="pa-tbl"><thead><tr>' +
+        fs.map(function (f) { return '<th' + (f.type === 'money' || f.type === 'number' ? ' class="pa-num"' : '') + '>' + esc(f.label) + '</th>'; }).join('') +
+        '</tr></thead><tbody>';
+      pageRows.forEach(function (r) {
+        h += '<tr>' + fs.map(function (f) {
+          var v = r[f.k];
+          var txt;
+          if (f.type === 'money') txt = moneyFmt(+v || 0);
+          else if (f.type === 'number') txt = U.num(+v || 0);
+          else if (f.type === 'percent') txt = (+v || 0) + '%';
+          else txt = (v == null || v === '') ? '' : String(v);
+          var isNum = f.type === 'money' || f.type === 'number' || f.type === 'percent';
+          return '<td' + (isNum ? ' class="pa-num"' : '') + '>' + esc(txt) + '</td>';
+        }).join('') + '</tr>';
+      });
+      h += '</tbody></table>';
+      h += '<div class="print-foot pa-foot">' + esc(bkName) + ' · ' + esc(U.mLabel(ST.month)) +
+        ' · 第 ' + (pi + 1) + ' 页 / 共 ' + pages.length + ' 页 · 打印于 ' + esc(stampStr) + '</div>';
+      h += '</div>';
+    });
+    // 金额类合计：附在最后一页表格下方
+    var moneyFs = fs.filter(function (f) { return f.type === 'money'; });
+    if (moneyFs.length) {
+      var tot = '<p class="pa-chk">合计（本页筛选 ' + rows.length + ' 条）：' + moneyFs.map(function (f) {
+        var t = 0;
+        rows.forEach(function (r) { t += +r[f.k] || 0; });
+        return esc(f.label) + ' ' + moneyFmt(t);
+      }).join(' · ') + '</p>';
+      h = h.replace(/<\/table>(<div class="print-foot pa-foot">[\s\S]*?)<\/div><\/div>$/, '</table>' + '<DIVTOT>' + '$1</div></div>');
+      h = h.replace('<DIVTOT>', tot);
+    }
+    printArea(h, '');
+  }
+
+  // ================= v11：报表期间（本月 / 本季 / 本年累计 / 上年同期） =================
+  function rptPeriod(key) {
+    var m = ST.month;
+    if (key === 'quarter') {
+      var q = FB.quarterRange(m);
+      return { key: key, mode: 'quarter', from: q.from, to: q.to, name: q.name, label: U.mLabel(q.from) + ' — ' + U.mLabel(q.to) };
+    }
+    if (key === 'ytd') {
+      var y = FB.ytdRange(m);
+      return { key: key, mode: 'year', from: y.from, to: y.to, name: '本年累计', label: U.mLabel(y.to).slice(0, 4) + ' 年 1–' + (+m.slice(5)) + ' 月累计' };
+    }
+    if (key === 'last') {
+      var ly = FB.sameMonthLastYear(m);
+      var lyM = String(ly || '').slice(0, 7) || String((+m.slice(0, 4) - 1)) + m.slice(4);
+      var p2 = FB.periodOf(m, 'month');
+      var prevY = String(+m.slice(0, 4) - 1) + m.slice(4);
+      return { key: key, mode: 'month', from: prevY, to: prevY, name: '上年同期', label: U.mLabel(prevY) + '（上年同期）' };
+    }
+    return { key: 'month', mode: 'month', from: m, to: m, name: '本月', label: U.mLabel(m) };
+  }
+  // 按期间取三大报表数据（资产负债表取期末，现金流量表走区间）
+  function reportData(p) {
+    var is;
+    if (p.from === p.to) {
+      is = FB.incomeStatement(p.from);
+    } else {
+      is = FB.incomeStatementRange(p.from, p.to);
+    }
+    is.label = p.label;
+    var bs = FB.balanceSheetRange(p.from, p.to);
+    bs.label = (bs.asOf === p.to ? U.mLabel(p.to) : U.mLabel(bs.asOf)) + ' 期末';
+    var cf = (p.from === p.to) ? FB.cashFlow(p.from) : FB.cashFlowRange(p.from, p.to);
+    cf.label = p.label;
+    return { is: is, bs: bs, cf: cf };
+  }
+  function rptFileTag(p) {
+    if (p.key === 'quarter') return U.mLabel(p.to).slice(0, 4) + '年第' + (+p.to.slice(5) > 9 ? Math.ceil(+p.to.slice(5) / 3) : Math.ceil(+p.to.slice(5) / 3)) + '季度';
+    if (p.key === 'ytd') return U.mLabel(p.to).slice(0, 4) + '年1-' + (+p.to.slice(5)) + '月累计';
+    if (p.key === 'last') return U.mLabel(p.from).slice(0, 4) + '年' + (+p.from.slice(5)) + '月(上年同期)';
+    return U.mLabel(p.to).slice(0, 4) + '年' + (+p.to.slice(5)) + '月';
+  }
+  // P1-3：三张表一起导成 Excel（一个工作簿三个工作表），v11 支持按期间导出
+  function reportAoa(periodKey) {
+    var p = rptPeriod(periodKey || 'month');
+    var d = reportData(p);
+    var is = d.is, bs = d.bs, cf = d.cf;
+    function rowsOf(rs) { return rs.map(function (r) { return [r.label, typeof r.value === 'number' ? Math.round(r.value * 100) / 100 : (r.value || '')]; }); }
+    var inc = [['利润表', p.label, '单位：元'], []].concat(rowsOf(is.rows))
+      .concat([[], ['营业收入', is.rev], ['净利润', is.netProfit]]);
+    var bal = [['资产负债表', bs.label, '单位：元'], []].concat([['资产', '']]).concat(rowsOf(bs.assets))
+      .concat([[], ['负债及所有者权益', '']]).concat(rowsOf(bs.liabs)).concat(rowsOf(bs.equity))
+      .concat([[], ['平衡校验', bs.balanced ? '资产 = 负债 + 所有者权益' : '未平衡']]);
+    var cas = [['现金流量表', p.label, '单位：元'], []].concat(rowsOf(cf.rows))
+      .concat([[], ['期初现金', cf.begin], ['本期净增加', cf.net], ['期末现金', cf.end]]);
+    // v33：成本差异（三段 + 按物料 + 按部门）也进报表包，以前成本 tab 完全导不出去
+    var cst3 = (p.from === p.to) ? FB.costStdCompare(p.to) : FB.costStdCompareRange(p.from, p.to);
+    var cstM = (p.from === p.to) ? FB.costByMaterial(p.to) : FB.costByMaterialRange(p.from, p.to);
+    var cstP = (p.from === p.to) ? FB.costByParty(p.to) : FB.costByPartyRange(p.from, p.to);
+    var cost = [['成本差异 · ' + p.label, '单位：元'], []];
+    cost.push(['一、按成本性质']);
+    cost.push(['成本性质', '实际成本', '标准成本', '差异', '幅度']);
+    cst3.rows.forEach(function (r) {
+      var v = (r.std == null) ? '' : Math.round((r.actual - r.std) * 100) / 100;
+      var pc = (r.std == null || !r.std) ? '' : Math.round((r.actual - r.std) / Math.abs(r.std) * 1000) / 10 + '%';
+      cost.push([r.name, Math.round(r.actual * 100) / 100, r.std == null ? '未设标准' : Math.round(r.std * 100) / 100, v, pc]);
+    });
+    cost.push(['合计', Math.round(cst3.actual * 100) / 100, cst3.standard == null ? '—' : Math.round(cst3.standard * 100) / 100,
+      cst3.variance == null ? '—' : Math.round(cst3.variance * 100) / 100, '']);
+    cost.push([], ['二、按物料（哪种料超支最多）']);
+    cost.push(['物料', '实际用量', '标准用量', '实际金额', '标准金额', '差异', '价格差异', '用量差异']);
+    cstM.groups.forEach(function (g) {
+      cost.push([g.name, g.qty, g.stdQty || '', Math.round(g.amount * 100) / 100,
+        g.standard == null ? '未设标准' : Math.round(g.standard * 100) / 100,
+        g.variance == null ? '' : Math.round(g.variance * 100) / 100,
+        g.priceVar == null ? '' : Math.round(g.priceVar * 100) / 100,
+        g.qtyVar == null ? '' : Math.round(g.qtyVar * 100) / 100]);
+    });
+    cost.push(['合计', '', '', Math.round(cstM.amount * 100) / 100, cstM.standard == null ? '—' : Math.round(cstM.standard * 100) / 100,
+      cstM.variance == null ? '—' : Math.round(cstM.variance * 100) / 100, '', '']);
+    cost.push([], ['三、按部门（承担主体）']);
+    cost.push(['部门', '成本金额', '占比', '标准成本', '差异']);
+    cstP.parties.forEach(function (x) {
+      cost.push([x.name, Math.round(x.amount * 100) / 100, Math.round(x.share * 1000) / 10 + '%',
+        x.standard == null ? '未设标准' : Math.round(x.standard * 100) / 100,
+        x.variance == null ? '' : Math.round(x.variance * 100) / 100]);
+    });
+    cost.push(['合计', Math.round(cstP.amount * 100) / 100, '100%', '', cstP.variance == null ? '—' : Math.round(cstP.variance * 100) / 100]);
+    // v34：责任预算（部门预算 vs 部门实际）
+    var obp = (p.from === p.to) ? FB.ownerBudget(p.to) : FB.ownerBudgetRange(p.from, p.to);
+    var obRows = [['责任预算 · ' + p.label, '单位：元'], [],
+      ['责任部门', '预算', '预算口径实际', '执行率', '差额（超支为正）', '部门成本', '部门费用', '预算科目']];
+    obp.list.forEach(function (x) {
+      obRows.push([x.name, Math.round(x.budget * 100) / 100, Math.round(x.actual * 100) / 100,
+        x.rate == null ? '—' : Math.round(x.rate * 1000) / 10 + '%',
+        x.gap == null ? '—' : Math.round(x.gap * 100) / 100,
+        Math.round(x.cost * 100) / 100, Math.round(x.expense * 100) / 100,
+        (x.items || []).join('、')]);
+    });
+    obRows.push(['合计', Math.round(obp.totalBudget * 100) / 100, Math.round(obp.totalActual * 100) / 100,
+      obp.rate == null ? '—' : Math.round(obp.rate * 1000) / 10 + '%',
+      Math.round((obp.totalActual - obp.totalBudget) * 100) / 100,
+      Math.round(obp.totalCost * 100) / 100, Math.round(obp.totalExpense * 100) / 100, '']);
+    obRows.push([], ['说明：预算口径实际跟着各预算项的取数方式（销售→营业收入 / 管理→管理费用 / 资本→新增固定资产）；部门成本与部门费用按业务对象归集，两列合计天然不相等。']);
+    // v38：超支预警 —— 月报包的第一眼就该看到「哪里超了」，而不是自己翻责任预算表找
+    var alr = (p.from === p.to) ? FB.budgetAlert(p.to) : FB.budgetAlertRange(p.from, p.to);
+    var alertRows = [['超支预警 · ' + p.label, '单位：元'], []];
+    alertRows.push(['一、整体']);
+    alertRows.push(['预算项', '超支项', '整体执行率', '预算合计', '实际发生合计']);
+    alertRows.push([alr.count, alr.overCount, alr.rate == null ? '—' : Math.round(alr.rate * 1000) / 10 + '%',
+      Math.round((alr.totalBudget || 0) * 100) / 100, Math.round((alr.totalActual || 0) * 100) / 100]);
+    var srcTxt = function (x) { return x.actualSource === 'auto' ? '自动取数' : (x.auto ? '自动取数' : '手填'); };
+    alertRows.push([]);
+    alertRows.push(['二、超支的预算项（按执行率倒序）']);
+    alertRows.push(['责任部门', '预算科目', '预算', '实际发生', '执行率', '超出金额', '取数方式']);
+    if (alr.over.length) {
+      alr.over.forEach(function (x) {
+        alertRows.push([x.owner || '未指定部门', x.title || x.dim || '', Math.round((x.budget || 0) * 100) / 100,
+          Math.round((x.actual || 0) * 100) / 100, Math.round((x.rate || 0) * 1000) / 10 + '%',
+          Math.round(((x.actual || 0) - (x.budget || 0)) * 100) / 100, srcTxt(x)]);
+      });
+    } else {
+      alertRows.push(['（这个期间没有超支的预算项）']);
+    }
+    var near = alr.list.filter(function (x) { return !x.over && x.rate != null && x.rate >= 0.9; });
+    alertRows.push([]);
+    alertRows.push(['三、接近超支（执行率 90% 以上、还没超）']);
+    alertRows.push(['责任部门', '预算科目', '预算', '实际发生', '执行率', '还剩多少', '取数方式']);
+    if (near.length) {
+      near.forEach(function (x) {
+        alertRows.push([x.owner || '未指定部门', x.title || x.dim || '', Math.round((x.budget || 0) * 100) / 100,
+          Math.round((x.actual || 0) * 100) / 100, Math.round((x.rate || 0) * 1000) / 10 + '%',
+          Math.round(((x.budget || 0) - (x.actual || 0)) * 100) / 100, srcTxt(x)]);
+      });
+    } else {
+      alertRows.push(['（没有执行率 90% 以上但还没超的预算项）']);
+    }
+    alertRows.push([]);
+    alertRows.push(['说明：取数方式「自动取数」= 跟着业务模块自动算（销售/收入→营业收入、管理/行政→管理费用、研发/技术→研发费用、销售费用→销售费用、资本/投资/设备→当月新增固定资产原值、标准成本/成本→当月归集成本）；「手填」= 记录里手工填的实际发生额。']);
+    alertRows.push(['执行率超过 100% 记为超支；季度/年度的预算基数 = 月度预算 × 期间自然月数。']);
+    // v39：一页纸经营摘要作为月报包第一张表 —— 老板打开先看这一张
+    var one = FB.onePager(p.to);
+    var sumRows = [['经营摘要 · ' + p.label, '单位：元'], [],
+      ['账套', one.bookName],
+      ['期间', p.label + (p.from !== p.to ? '（摘要按期间末月 ' + U.mLabel(p.to) + ' 单月口径）' : '')],
+      ['总体判断', one.worst === 'bad' ? '有需要马上处理的问题' : (one.worst === 'warn' ? '有需要关注的地方' : '本月没有明显异常')],
+      [], ['指标', '数值', '说明']];
+    one.items.forEach(function (it) {
+      sumRows.push([it.label, it.value == null ? '—' : it.value, it.sub]);
+    });
+    sumRows.push([], ['需要你决定的事']);
+    if (one.verdicts.length) {
+      one.verdicts.forEach(function (v2, i2) { sumRows.push([(i2 + 1) + '.', v2.text]); });
+    } else {
+      sumRows.push(['', '本月没有需要特别说明的问题。']);
+    }
+    sumRows.push([]);
+    sumRows.push(['说明：摘要里每个数都从既有口径算 —— 营业收入/净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 ' + reconTotal(p.to) + ' 项。']);
+    // v44：钱在哪 —— 口袋 + 两个口径对照 + 差在哪（一起进月报包）
+    var crr = FB.cashReality(p.to);
+    var mny = [['钱在哪 · ' + crr.label, '单位：元'], [],
+      ['一、两个口径对照'],
+      ['项目', '账面（该收该付）', '现金（实收实付）', '差']];
+    crr.two.forEach(function (t2) {
+      mny.push([t2.name, Math.round(t2.accrual * 100) / 100, Math.round(t2.cash * 100) / 100,
+        Math.round((t2.cash - t2.accrual) * 100) / 100]);
+    });
+    mny.push([], ['二、钱在几个口袋里（合计 = 资产合计）']);
+    mny.push(['口袋', '金额', '占资产', '说明']);
+    crr.pockets.forEach(function (x2) {
+      mny.push([x2.name, Math.round(x2.amount * 100) / 100, x2.share + '%', x2.note || '']);
+    });
+    mny.push(['资产合计', Math.round(crr.totalAssets * 100) / 100, '100.0%', '']);
+    mny.push([], ['三、这些钱不是都能动（还欠着别人）']);
+    mny.push(['谁的钱', '金额', '说明']);
+    crr.owes.forEach(function (x2) {
+      mny.push([x2.name, Math.round(x2.amount * 100) / 100, x2.note || '']);
+    });
+    mny.push(['负债合计', Math.round(crr.totalLiab * 100) / 100, '净资产（所有者权益）' + (Math.round(crr.totalEquity * 100) / 100)]);
+    if (crr.payrollPending > 0) mny.push(['（另外）本月计提未发工资', Math.round(crr.payrollPending * 100) / 100, '当期进费用、发下去才走现金，不在负债合计里']);
+    mny.push([], ['四、为什么赚的和多的不是同一个数（四条线索，不是加总关系）']);
+    crr.leads.forEach(function (x2) {
+      mny.push([x2.name, Math.round(x2.amount * 100) / 100, x2.note || '']);
+    });
+    mny.push([], ['说明：口袋直接取资产负债表的资产侧，合计恒等于资产合计；两个口径里只有「净额」一行可以直接比较（账面是不含增值税、现金是含增值税，上面两行不能相加减出净额差）；四条线索各自解释差异，加起来不等于差额 —— 资金台账与业务单据是两套记录，没有一笔流水认领哪张单据的关系。']);
+    return { summary: sumRows, money: mny, inc: inc, bal: bal, cas: cas, cost: cost, budget: obRows, alert: alertRows, alertData: alr,
+      p: p, is: is, bs: bs, cf: cf, cost3: cst3, costM: cstM, costP: cstP, ob: obp, one: one, cashReal: crr };
+  }
+  function exportReports(periodKey) {
+    try {
+      var a = reportAoa(periodKey);
+      // v92：三大报表也带封面和目录。会计一次性把这一个文件发出去，
+      // 收件人不用问「这是几月的、单位是元还是万元」。
+      var wb = stackBook({
+        book: (FB.db.settings && FB.db.settings.bookName) || '财务工作台',
+        title: '三大报表', period: a.p.label,
+        bookStart: (FB.db.meta && FB.db.meta.bookStart) || '',
+        count: null,
+        note: '三张表口径：利润表按权责发生制，资产负债表取期末数，现金流量表按区间实收实付。金额单位：元。',
+        sheets: [
+          { name: '利润表', aoa: a.inc, desc: '本期收入、成本、费用与净利润', cols: [{ wch: 26 }, { wch: 16 }] },
+          { name: '资产负债表', aoa: a.bal, desc: '期末资产、负债、所有者权益，含平衡校验', cols: [{ wch: 30 }, { wch: 16 }] },
+          { name: '现金流量表', aoa: a.cas, desc: '本期经营/投资/筹资现金进出与期末余额', cols: [{ wch: 30 }, { wch: 16 }] }
+        ]
+      });
+      writeXlsx(wb, '三大报表_' + rptFileTag(a.p) + '.xlsx');
+      toast('已导出三大报表（' + a.p.label + '，封面 + 目录 + 3 张表）');
+    } catch (e) { toast('导出失败：' + e.message, 'err'); }
+  }
+  /* v22 C-1：完整月报包 —— 三张表 + 本月明细 + 勾稽 + 折旧，一个工作簿 6 个 sheet，
+     省得为了交给会计/老板来回导五次。 */
+  function exportMonthPack(periodKey) {
+    try {
+      var a = reportAoa(periodKey);
+      var p = a.p, m = p.to;
+      // v92：先攒成数组，最后统一过 stackBook（封面 + 目录 + 数字格式 + 筛选）
+      var S = [];
+      // 1 经营摘要（v39：老板打开先看这一张）
+      S.push({ name: '经营摘要', aoa: a.summary, desc: '本月结论、关键指标、需要你决定的事' });
+      // 2 钱在哪（v44：赚的和多的差在哪）
+      S.push({ name: '钱在哪', aoa: a.money, desc: '账面利润与现金增加的差异、钱分布在几个口袋' });
+      S.push({ name: '利润表', aoa: a.inc, desc: '本期收入、成本、费用与净利润' });
+      S.push({ name: '资产负债表', aoa: a.bal, desc: '期末资产、负债、所有者权益' });
+      S.push({ name: '现金流量表', aoa: a.cas, desc: '本期现金进出与期末余额' });
+
+      // 本月明细：每个模块一节，横向排列，只放关键列
+      var det = [['本月明细 · ' + p.label], []];
+      var mods = (FB.navList() || []).filter(function (x) { return x.k !== 'overview'; });
+      mods.forEach(function (mod) {
+        var recs = FB.monthly(mod.k, m);
+        if (!recs.length) return;
+        det.push(['【' + mod.name + '】' + recs.length + ' 条']);
+        var fs2 = (FB.fields(mod.k) || []).filter(function (x) { return x.show; }).slice(0, 7);
+        det.push(['日期', '事项'].concat(fs2.map(function (x) { return x.label; })));
+        recs.forEach(function (r) {
+          det.push([String(r.date || ''), r.title || ''].concat(fs2.map(function (x) {
+            var v = r[x.k];
+            return v == null ? '' : v;
+          })));
+        });
+        det.push([]);
+      });
+      S.push({ name: '本月明细', aoa: det, desc: '各模块本月全部业务记录（关键列）' });
+
+      // 5 勾稽
+      var rc = FB.reconcileCached(m);
+      var rk = [['勾稽校验 · ' + p.label], ['序号', '检查项', '结果', '应有', '实有', '差额', '说明', '处理建议']];
+      (rc.items || []).forEach(function (c) {
+        rk.push([c.no || '', c.name || '', c.ok ? '通过' : (c.kind === 'warn' ? '提示' : '不通过'),
+          c.expect, c.actual, c.diff, String(c.hint || ''), String(c.fix || '')]);
+      });
+      rk.push([], ['汇总', '共 ' + (rc.total || 0) + ' 项，真核对 ' + ((rc.cross || []).length) + ' 项，不通过 ' + (rc.failedCross || 0) + ' 项，提示 ' + (rc.warnCount || 0) + ' 条']);
+      S.push({ name: '勾稽校验', aoa: rk, desc: '账内自动核对 ' + (rc.total || 0) + ' 项的结果与处理建议' });
+
+      // 6 折旧表
+      var sch = FB.depreciationSchedule(m);
+      var dp = [['固定资产折旧 · ' + p.label], ['资产', '类别', '原值', '年限', '月折旧', '本月计提', '累计折旧', '净值', '剩余月数', '状态', '处置日期']];
+      var tot = { o: 0, m: 0, a: 0, net: 0 };
+      (sch || []).forEach(function (x) {
+        tot.o += +x.original || 0; tot.m += +x.plan || 0; tot.a += +x.acc || 0; tot.net += +x.net || 0;
+        dp.push([x.name || '', x.category || '', x.original, x.life, x.monthly, x.plan, x.acc, x.net, x.remainMonths, x.state, x.disposedAt || '']);
+      });
+      if (sch && sch.length) dp.push([], ['合计', '', tot.o, '', '', tot.m, tot.a, tot.net]);
+      S.push({ name: '固定资产折旧', aoa: dp, desc: '在册资产的原值、月折旧、累计折旧与净值' });
+
+      // 7 成本差异（v33 新增：按性质 / 按物料 / 按部门）
+      S.push({ name: '成本差异', aoa: a.cost, desc: '实际成本与标准成本对比：按性质 / 按物料 / 按部门' });
+
+      // 8 责任预算（v34 新增：部门预算 vs 部门实际）
+      S.push({ name: '责任预算', aoa: a.budget, desc: '各部门预算额度与实际发生对比' });
+
+      // 9 超支预警（v38 新增：月报包第一眼看到哪里超了）
+      S.push({ name: '超支预警', aoa: a.alert, desc: '超预算、逾期应收应付、库存告警等' });
+
+      var wb = stackBook({
+        book: (FB.db.settings && FB.db.settings.bookName) || '财务工作台',
+        title: '月度报表包', period: p.label,
+        bookStart: (FB.db.meta && FB.db.meta.bookStart) || '',
+        count: null,
+        note: '这套表是同一个月的账：经营摘要到超支预警口径一致，明细是原始记录。金额单位：元。',
+        sheets: S
+      });
+      writeXlsx(wb, '月度报表包_' + rptFileTag(p) + '.xlsx');
+      toast('已导出完整月报包（封面 + 目录 + 9 张数据表，共 11 个工作表）');
+    } catch (e) { toast('导出失败：' + e.message, 'err'); }
+  }
+
+  function tblHTML(rs) {
+    if (rs.length && rs[0]._cols) {
+      // v33：多列打印（成本差异用）。row._cols 是已格式化的单元格文本数组
+      var head = rs[0]._cols.map(function (c, i) { return '<th' + (i ? ' class="pa-num"' : '') + '>' + esc(c) + '</th>'; }).join('');
+      var bodyR = rs.slice(1).map(function (r) {
+        if (r._total) return '<tr class="pa-total">' + r._cols.map(function (c, i) { return '<td' + (i ? ' class="pa-num"' : '') + '>' + esc(c) + '</td>'; }).join('') + '</tr>';
+        return '<tr>' + r._cols.map(function (c, i) { return '<td' + (i ? ' class="pa-num"' : '') + '>' + esc(c) + '</td>'; }).join('') + '</tr>';
+      }).join('');
+      return '<table class="pa-tbl pa-multi"><thead><tr>' + head + '</tr></thead><tbody>' + bodyR + '</tbody></table>';
+    }
+    return '<table class="pa-tbl"><tbody>' + rs.map(function (r) {
+      return '<tr><td>' + esc(r.label) + '</td><td class="pa-num">' +
+        (typeof r.value === 'number' ? moneyFmt(r.value) : esc(r.value || '')) + '</td></tr>';
+    }).join('') + '</tbody></table>';
+  }
+  // v26：三大报表分页打印。原来一次塞进一页，靠 CSS 自然断页 ——
+  // 页脚是 position:fixed，断页后要么压住内容，要么只在最后出现一次，也没有页码。
+  /* v94：printReports(periodKey, { detail: true }) 会多打三张明细（收入 / 支出 / 资金收付），
+     供「打印本月全套」一次出全套 —— 之前这个入口埋在报表弹窗里，且不带明细。 */
+  function printReports(periodKey, opts) {
+    var a = reportAoa(periodKey);
+    var p = a.p, is = a.is, bs = a.bs, cf = a.cf;
+    var CAP = 28;   // A4 竖排 14mm 边距 + 10pt 表格，一页放 28 行比较稳
+    // 把每一节按 CAP 行切片；切片自带「（续）」标题，跨页时重新出现表头
+    var blocks = [];
+    function sliceBody(title, n, render) {
+      var off = 0, first = true;
+      if (!n) { blocks.push({ title: title, html: render(0, 0), units: 2 }); return; }
+      while (off < n || first) {
+        var take = Math.min(n - off, CAP);
+        blocks.push({ title: title + (first ? '' : '（续）'), html: render(off, take), units: take + 2 });
+        off += take; first = false;
+        if (off >= n) break;
+      }
+    }
+    function slice(title, rows, render) { sliceBody(title, rows.length, render); }
+    // v39：打印第一页 = 经营摘要（老板只看第一页；后面才是三张表和明细）
+    var one39 = a.one;
+    if (one39) {
+      var vt39 = function (it) {
+        if (it.value == null) return '—';
+        if (it.unit === 'money') return '¥' + U.num(it.value, 0);
+        if (it.unit === 'pct') return it.value + '%';
+        return String(it.value);
+      };
+      var h39 = '<div class="pa-one pa-' + one39.worst + '">' +
+        '<div class="pa-one-verdict">' + esc(one39.verdicts.length ? one39.verdicts[0].text : '本月没有需要特别说明的问题。') + '</div>' +
+        '<table class="pa-tbl pa-one-tbl"><tbody>';
+      one39.items.forEach(function (it) {
+        h39 += '<tr><th>' + esc(it.label) + '</th><td class="pa-num">' + esc(vt39(it)) + '</td><td class="pa-sub">' + esc(it.sub) + '</td></tr>';
+      });
+      h39 += '</tbody></table>';
+      if (one39.verdicts.length > 1) {
+        h39 += '<div class="pa-one-h">需要你决定的事</div><ol class="pa-one-ol">';
+        one39.verdicts.forEach(function (v3) { h39 += '<li>' + esc(v3.text) + '</li>'; });
+        h39 += '</ol>';
+      }
+      h39 += '<div class="pa-one-note">摘要口径：营业收入 / 净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 ' + reconTotal(p.to) + ' 项。</div></div>';
+      blocks.push({ title: '经营摘要 · ' + p.label, html: h39, units: 22 });
+    }
+    // v44：钱在哪 —— 第二页（账面赚的 vs 卡里多的，以及钱在几个口袋里）
+    var crp = a.cashReal;
+    if (crp) {
+      var mkRow = function (cells) { return { _cols: cells }; };
+      var sgv = function (v) { return (v >= 0 ? '+' : '−') + '¥' + U.num(Math.abs(v), 0); };
+      var mtw = [mkRow(['项目', '账面（该收该付）', '现金（实收实付）', '差'])];
+      crp.two.forEach(function (t) {
+        var dd = Math.round((t.cash - t.accrual) * 100) / 100;
+        mtw.push(mkRow([t.name, '¥' + U.num(t.accrual, 0), '¥' + U.num(t.cash, 0), sgv(dd)]));
+      });
+      var mpk = [mkRow(['口袋', '金额', '占资产', '说明'])];
+      crp.pockets.forEach(function (x) { mpk.push(mkRow([x.name, '¥' + U.num(x.amount, 0), U.num(x.share, 1) + '%', x.note || ''])); });
+      mpk.push(mkRow(['资产合计', '¥' + U.num(crp.totalAssets, 0), '100.0%', '']));
+      var mow = [mkRow(['还欠着谁', '金额', '说明'])];
+      crp.owes.forEach(function (x) { mow.push(mkRow([x.name, '¥' + U.num(x.amount, 0), x.note || ''])); });
+      mow.push(mkRow(['负债合计', '¥' + U.num(crp.totalLiab, 0), '净资产 ¥' + U.num(crp.totalEquity, 0)]));
+      if (crp.payrollPending > 0) mow.push(mkRow(['（另外）本月计提未发工资', '¥' + U.num(crp.payrollPending, 0), '当期进费用、发下去才走现金，不在负债合计里']));
+      var h44 = '<div class="pa-one-note" style="margin-bottom:6px"><b>这个月账面赚了 ¥' + U.num(crp.profit.netProfit, 0) +
+        '，卡里 ' + (crp.cash.net >= 0 ? '多了' : '少了') + ' ¥' + U.num(Math.abs(crp.cash.net), 0) +
+        '，差 ' + sgv(crp.gap) + '。</b></div>' +
+        tblHTML(mtw) + '<div class="pa-one-h">钱在几个口袋里</div>' + tblHTML(mpk) +
+        '<div class="pa-one-h">这些钱不是都能动</div>' + tblHTML(mow) +
+        '<div class="pa-one-h">为什么赚的和多的不是同一个数</div><ol class="pa-one-ol">';
+      crp.leads.forEach(function (x) { h44 += '<li><b>' + esc(x.name) + ' ¥' + U.num(x.amount, 0) + '</b> —— ' + esc(x.note) + '</li>'; });
+      h44 += '</ol><div class="pa-one-note">两个口径里只有「净额」可以直接比（账面不含增值税、现金含增值税，上面两行不能相加减出净额差）；四条线索各自解释差异，加起来不等于差额 —— 资金台账与业务单据是两套记录，没有一笔流水认领哪张单据的关系。本月还有 ' + crp.pendingCount + ' 项折旧没提（合计 ¥' + U.num(crp.pendingDep, 0) + '），提了利润会变小、现金不变。</div>';
+      blocks.push({ title: '钱在哪 · ' + crp.label, html: h44, units: 26 });
+    }
+    slice('利润表', is.rows, function (off, take) {
+      return tblHTML(is.rows.slice(off, off + take));
+    });
+    // v38：超支预警（月报第一页就该看到哪里超了）
+    var alr2 = a.alertData;
+    if (alr2 && alr2.list && alr2.list.length) {
+      var alRows = [{ _cols: ['责任部门', '预算科目', '预算', '实际发生', '执行率', '超出金额'] }].concat(alr2.over.map(function (x) {
+        return { _cols: [x.owner || '未指定部门', x.title || x.dim || '', moneyFmt(x.budget || 0), moneyFmt(x.actual || 0),
+          U.num((x.rate || 0) * 100, 1) + '%', '+' + moneyFmt((x.actual || 0) - (x.budget || 0))] };
+      }));
+      if (!alr2.over.length) alRows.push({ _cols: ['（这个期间没有超支的预算项）', '', '', '', '', ''] });
+      var near2 = alr2.list.filter(function (x) { return !x.over && x.rate != null && x.rate >= 0.9; });
+      if (near2.length) {
+        alRows.push({ _cols: ['接近超支（90% 以上）', '', '', '', '', ''] });
+        near2.forEach(function (x) {
+          alRows.push({ _cols: [x.owner || '未指定部门', x.title || x.dim || '', moneyFmt(x.budget || 0), moneyFmt(x.actual || 0),
+            U.num((x.rate || 0) * 100, 1) + '%', '还剩 ' + moneyFmt((x.budget || 0) - (x.actual || 0))] });
+        });
+      }
+      alRows.push({ _total: 1, _cols: ['合计', alr2.count + ' 个预算项 · 超支 ' + alr2.overCount + ' 个',
+        moneyFmt(alr2.totalBudget || 0), moneyFmt(alr2.totalActual || 0),
+        alr2.rate == null ? '—' : U.num(alr2.rate * 100, 1) + '%', ''] });
+      slice('超支预警 · 预算执行偏差', alRows, function (off, take) {
+        return tblHTML(alRows.slice(off, off + take));
+      });
+    }
+    var bsRight = bs.liabs.concat(bs.equity);
+    // 左右两栏行数不一样（左 6 行、右 10 行很常见），切片必须按「较长那栏」走，
+    // 否则短栏会把长栏尾巴截掉 —— 之前就漏过「未分配利润 / 平衡差额」。
+    var bsDepth = Math.max(bs.assets.length, bsRight.length);
+    sliceBody('资产负债表（' + bs.label + '）', bsDepth, function (off, take) {
+      return '<div class="pa-two"><div>' + tblHTML(bs.assets.slice(off, off + take)) +
+        '</div><div>' + tblHTML(bsRight.slice(off, off + take)) + '</div></div>';
+    });
+    slice('现金流量表', cf.rows, function (off, take) {
+      return tblHTML(cf.rows.slice(off, off + take));
+    });
+    // v33：成本差异（按性质 / 按物料 / 按部门）—— 以前成本 tab 打不出来
+    var c3 = a.cost3, cM = a.costM, cP = a.costP;
+    if (c3.actual > 0) {
+    var costNatureRows = [{ _cols: ['成本性质', '实际成本', '标准成本', '差异'] }].concat(c3.rows.map(function (r) {
+      var v = (r.std == null) ? '—' : moneyFmt(r.actual - r.std);
+      return { _cols: [r.name, moneyFmt(r.actual), r.std == null ? '未设标准' : moneyFmt(r.std), v] };
+    })).concat([{ _total: 1, _cols: ['合计', moneyFmt(c3.actual), c3.standard == null ? '—' : moneyFmt(c3.standard), c3.variance == null ? '—' : moneyFmt(c3.variance)] }]);
+    slice('成本差异 · 按成本性质', costNatureRows, function (off, take) {
+      return tblHTML(costNatureRows.slice(off, off + take));
+    });
+    if (cM.groups.length) {
+      var costMatRows = [{ _cols: ['物料', '实际金额', '标准金额', '差异', '价格差异', '用量差异'] }].concat(cM.groups.map(function (g) {
+        return { _cols: [g.name, moneyFmt(g.amount), g.standard == null ? '未设标准' : moneyFmt(g.standard),
+          g.variance == null ? '—' : moneyFmt(g.variance), g.priceVar == null ? '—' : moneyFmt(g.priceVar), g.qtyVar == null ? '—' : moneyFmt(g.qtyVar)] };
+      })).concat([{ _total: 1, _cols: ['合计', moneyFmt(cM.amount), cM.standard == null ? '—' : moneyFmt(cM.standard), cM.variance == null ? '—' : moneyFmt(cM.variance), '', ''] }]);
+      slice('成本差异 · 按物料', costMatRows, function (off, take) {
+        return tblHTML(costMatRows.slice(off, off + take));
+      });
+    }
+    if (cP.parties.length) {
+      var costPartyRows = [{ _cols: ['部门（承担主体）', '成本金额', '占比', '标准成本', '差异'] }].concat(cP.parties.map(function (x) {
+        return { _cols: [x.name, moneyFmt(x.amount), Math.round(x.share * 1000) / 10 + '%',
+          x.standard == null ? '未设标准' : moneyFmt(x.standard), x.variance == null ? '—' : moneyFmt(x.variance)] };
+      })).concat([{ _total: 1, _cols: ['合计', moneyFmt(cP.amount), '100%', '', cP.variance == null ? '—' : moneyFmt(cP.variance)] }]);
+      slice('成本差异 · 按部门', costPartyRows, function (off, take) {
+        return tblHTML(costPartyRows.slice(off, off + take));
+      });
+    }
+    }
+    // v34：责任预算（部门预算 vs 部门实际）
+    var obp = a.ob;
+    if (obp && obp.list.length) {
+      var obRows2 = [{ _cols: ['责任部门', '预算', '预算口径实际', '执行率', '差额（超支为正）', '部门成本', '部门费用'] }].concat(obp.list.map(function (x) {
+        return { _cols: [x.name, x.budget ? moneyFmt(x.budget) : '未下达', x.budget ? moneyFmt(x.actual) : '—',
+          x.rate == null ? '—' : U.num(x.rate * 100, 1) + '%',
+          x.gap == null ? '—' : (x.gap > 0 ? '+' : '') + moneyFmt(x.gap),
+          x.cost ? moneyFmt(x.cost) : '—', x.expense ? moneyFmt(x.expense) : '—'] };
+      })).concat([{ _total: 1, _cols: ['合计', moneyFmt(obp.totalBudget), moneyFmt(obp.totalActual),
+        obp.rate == null ? '—' : U.num(obp.rate * 100, 1) + '%',
+        (obp.totalActual - obp.totalBudget) > 0 ? '+' + moneyFmt(obp.totalActual - obp.totalBudget) : moneyFmt(obp.totalActual - obp.totalBudget),
+        moneyFmt(obp.totalCost), moneyFmt(obp.totalExpense)] }]);
+      slice('责任预算 · 部门预算 vs 部门实际', obRows2, function (off, take) {
+        return tblHTML(obRows2.slice(off, off + take));
+      });
+    }
+    // v94：明细三张（只打本月，跨月明细靠「导出全量数据」）
+    if (opts && opts.detail) {
+      var DETAIL = [['income', '收入明细'], ['expense', '支出明细'], ['fund', '资金收付明细']];
+      DETAIL.forEach(function (pair) {
+        var k = pair[0];
+        var list = (FB.records(k) || []).filter(function (r) {
+          return String(r.date || '').slice(0, 7) === p.to && r.status !== '已作废';
+        }).sort(function (x, y) { return String(x.date).localeCompare(String(y.date)); });
+        var fs2 = (FB.visibleFields(k) || []).filter(function (f) { return f.k !== 'note' && f.k !== 'id'; }).slice(0, 7);
+        slice(pair[1] + ' · ' + U.mLabel(p.to) + '（' + list.length + ' 条）', list, function (off, take) {
+          var rowsHtml = '';
+          take = take || (list.length - off);
+          list.slice(off, off + take).forEach(function (r) {
+            rowsHtml += '<tr>' + fs2.map(function (f) {
+              var v = r[f.k];
+              var num = f.type === 'money' || f.type === 'number' || f.type === 'percent';
+              var txt = f.type === 'money' ? moneyFmt(+v || 0)
+                : f.type === 'number' ? U.num(+v || 0)
+                  : f.type === 'percent' ? (+v || 0) + '%'
+                    : (v == null || v === '' ? '' : String(v));
+              return '<td' + (num ? ' class="pa-num"' : '') + '>' + esc(txt) + '</td>';
+            }).join('') + '</tr>';
+          });
+          return '<table class="pa-tbl"><thead><tr>' + fs2.map(function (f) {
+            return '<th' + (f.type === 'money' || f.type === 'number' ? ' class="pa-num"' : '') + '>' + esc(f.label) + '</th>';
+          }).join('') + '</tr></thead><tbody>' + (rowsHtml || '<tr><td colspan="' + fs2.length + '">本月没有记录</td></tr>') + '</tbody></table>';
+        });
+      });
+    }
+
+    // 装页：能塞就塞，塞不下另起一页（第一节总在新页顶部）
+    var pages = [[]], used = 0;
+    blocks.forEach(function (b) {
+      var cur = pages[pages.length - 1];
+      if (cur.length && used + b.units > CAP + 4) { pages.push([]); used = 0; cur = pages[pages.length - 1]; }
+      cur.push(b); used += b.units;
+    });
+    var bkName = (FB.books().filter(function (x) { return x.current; })[0] || {}).name || '财务工作台';
+    var nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+    var total = pages.length;
+    var html = '';
+    pages.forEach(function (pg, pi) {
+      html += '<div class="pa-page">';
+      if (pi === 0) html += '<h1>三大财务报表</h1><p class="pa-sub">' + esc(p.label) + ' · 单位：元 · 打印时间 ' + nowStr + '</p>';
+      pg.forEach(function (b) { html += '<h2>' + esc(b.title) + '</h2>' + b.html; });
+      if (pi === total - 1) {
+        html += '<p class="pa-chk">' + (bs.balanced ? '资产 = 负债 + 所有者权益，报表平衡' : '报表未平衡') +
+          (bs.isStale ? '（期间内最后有数据的月份为 ' + esc(U.mLabel(bs.asOf)) + '）' : '') + '</p>' +
+          '<p class="pa-chk">现金流量表：期初 ' + moneyFmt(cf.begin) + ' ／ 本期净增加 ' + moneyFmt(cf.net) + ' ／ 期末 ' + moneyFmt(cf.end) + '</p>';
+      }
+      html += '<div class="print-foot pa-foot">' + esc(bkName) + ' · ' + esc(U.mLabel(ST.month)) +
+        ' · 第 ' + (pi + 1) + ' 页 / 共 ' + total + ' 页 · 打印于 ' + esc(nowStr) + '</div>';
+      html += '</div>';
+    });
+    printArea(html, '');
+  }
+
+  // v72：勾稽项数在页脚写死过「23 项」，v71 加了第 24 项后就成了错话。
+  // 项数是固定清单，不随数据变，所以记一次就够。
+  var _reconTotalCache = {};
+  function reconTotal(month) {
+    var mk = month || ST.month;
+    if (_reconTotalCache[mk] == null) {
+      try { _reconTotalCache[mk] = FB.reconcileCached(mk).total; } catch (e) { _reconTotalCache[mk] = 24; }
+    }
+    return _reconTotalCache[mk];
+  }
+  /* v94 P1-2：待开票清单 —— 卡片上那个数点得进来，看到是哪家、哪一笔、过没过期 */
+  function openUninvoicedList(month) {
+    month = month || ST.month;
+    var u = FB.uninvoicedList(month);
+    var h = '<div class="un-sum"><div class="un-k">应开票还没开</div>' +
+      '<div class="un-v">' + moneyFmt(u.total) + '</div>' +
+      '<div class="un-s">' + u.rows.length + ' 笔 · 已过开票期 ' + u.overdueCnt + ' 笔 ' + moneyFmt(u.overdueAmt) +
+      '（按开票期 ' + u.dueDays + ' 天算）</div></div>' +
+      '<p class="un-chk ' + (u.matched ? 'ok' : 'bad') + '">' +
+      (u.matched ? '清单合计 ' + moneyFmt(u.total) + ' = 收入 × 开票对照里的「应开票还没开」' + moneyFmt(u.card) + '　✓ 对上了'
+        : '清单合计 ' + moneyFmt(u.total) + ' 与卡片上的 ' + moneyFmt(u.card) + ' 差 ' + moneyFmt(Math.abs(u.gap)) + '，说明有收入的单子没落到清单里') +
+      '</p>';
+    if (u.rows.length) {
+      h += '<table class="rpt un-tbl"><thead><tr><th>客户</th><th>单据</th><th>业务月份</th><th class="num">单笔金额</th><th class="num">还该开票</th><th>挂账天数</th><th>开票期</th></tr></thead><tbody>';
+      u.rows.forEach(function (r) {
+        h += '<tr><td>' + esc(r.party) + '</td><td>' + esc(r.title || '—') + '</td><td>' + (r.month ? esc(U.mLabel(r.month)) : '—') + '</td>' +
+          '<td class="num">' + moneyFmt(r.amount) + '</td><td class="num">' + moneyFmt(r.remain) + '</td>' +
+          '<td>' + (r.days == null ? '—' : r.days + ' 天') + '</td>' +
+          '<td>' + (r.overdue ? '<span class="un-over">已过</span>' : '未过') + '</td></tr>';
+      });
+      h += '</tbody></table>';
+      h += '<div class="un-ops"><button class="btn ghost sm" id="unCopy">复制成清单文字</button>' +
+        '<span class="un-tip">复制后直接发给开票的人；票开完在发票页录一张，下个月这里就自动少了</span></div>';
+    } else {
+      h += '<p class="un-empty">本月没有该开票还没开的收入。不开票的收入（' +
+        (FB.billVsRevenue(month).noBillCnt || 0) + ' 户）本来就不进这个清单。</p>';
+    }
+    var mk = modal({
+      eyebrow: '发票',
+      title: '待开票清单 · ' + U.mLabel(month),
+      sub: '按「同一个月、先进先出」把已经开掉的票冲掉最早的单，剩下就是还该开票的',
+      size: 'wide', body: h,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    var cp = mk.querySelector('#unCopy');
+    if (cp) cp.addEventListener('click', function () {
+      var lines = ['待开票清单 · ' + U.mLabel(month), '合计 ' + moneyFmt(u.total)];
+      u.rows.forEach(function (r) {
+        lines.push([r.party, r.title || '—', r.month || '—', moneyFmt(r.remain), r.overdue ? '已过开票期' : ''].join(' | '));
+      });
+      var txt = lines.join('\n');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(function () { toast('清单已复制', 'ok'); }, function () { toast('复制失败，请手动选中表格', 'warn'); });
+      } else { toast('这个浏览器不让直接复制，请手动选中表格', 'warn'); }
+    });
+  }
+
+  /* v94 P1-3：银行余额调节表 —— 四栏，差额归零才算对平 */
+  function openBankRecon() {
+    var month = ST.month;
+    var chosen = null;
+    var first = FB.bankReconSheet(FB.db, { month: month });
+    chosen = first.account;
+    var body = '<div class="field-row"><div class="field"><label>账户</label>' +
+      '<select id="brAcct">' + first.accounts.map(function (a) {
+        return '<option value="' + esc(a) + '">' + esc(a) + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="field"><label>银行对账单余额</label><input id="brStmt" type="number" step="0.01" placeholder="照对账单最后一行填"></div>' +
+      '<div class="field"><label>账面期初（该户建账时余额）</label><input id="brOpen" type="number" step="0.01" placeholder="不填按 0"></div>' +
+      '</div><div id="brPane"></div>';
+    var mask = modal({
+      eyebrow: '银行对账',
+      title: '银行余额调节表',
+      sub: '银行对账单余额 ＋ 企业已收银行未收 － 企业已付银行未付 ＝ 企业账面余额；差额归零才算对平',
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    var sel = mask.querySelector('#brAcct');
+    var stmtIn = mask.querySelector('#brStmt');
+    var openIn = mask.querySelector('#brOpen');
+    var pane = mask.querySelector('#brPane');
+
+    function paint() {
+      var r = FB.bankReconSheet(FB.db, { account: chosen, month: month });
+      stmtIn.value = r.stmt == null ? '' : String(r.stmt);
+      openIn.value = r.opening ? String(r.opening) : '';
+      var tone = r.ok === true ? 'ok' : (r.ok === false ? 'bad' : 'flat');
+      var verdict = r.ok === true ? '对平了' : (r.ok === false ? '差 ' + moneyFmt(Math.abs(r.diff)) + '，差在下面没勾的那几笔' : '还没填对账单余额');
+      var h = '<div class="br-verdict br-' + tone + '">' + esc(verdict) + '</div>';
+      h += '<table class="br-tbl"><tbody>';
+      h += '<tr><th>银行对账单余额</th><td class="br-num">' + (r.stmt == null ? '未填' : moneyFmt(r.stmt)) + '</td><td class="br-hint">照银行给的单子最后一行</td></tr>';
+      h += '<tr><th>＋ 企业已收、银行未收</th><td class="br-num">' + moneyFmt(r.inUncleared) + '</td><td class="br-hint">账上收了，银行那边还没到</td></tr>';
+      h += '<tr><th>－ 企业已付、银行未付</th><td class="br-num">' + moneyFmt(r.outUncleared) + '</td><td class="br-hint">账上付了，银行那边还没出</td></tr>';
+      h += '<tr class="br-sum"><th>＝ 调整后银行侧</th><td class="br-num">' + (r.adjusted == null ? '—' : moneyFmt(r.adjusted)) + '</td><td class="br-hint"></td></tr>';
+      h += '<tr class="br-sum"><th>企业账面余额</th><td class="br-num">' + moneyFmt(r.book) + '</td><td class="br-hint">期初 ' + moneyFmt(r.opening) + ' ＋ 累计收付</td></tr>';
+      h += '<tr class="br-diff br-' + tone + '"><th>差额</th><td class="br-num">' + (r.diff == null ? '—' : moneyFmt(r.diff)) + '</td><td class="br-hint">' + esc(verdict) + '</td></tr>';
+      h += '</tbody></table>';
+      h += '<div class="br-h">未达账项 · 本月 ' + esc(U.mLabel(month)) + ' ' + r.items.length + ' 笔（勾上的表示对账单上已经有，不再算未达）</div>';
+      if (!r.items.length) {
+        h += '<p class="br-empty">本月这个户没有未勾的流水' + (r.ok === true ? '，账对平了。' : '，但差额不为 0 —— 八成是期初填错，或者对账单余额抄错。') + '</p>';
+      } else {
+        h += '<table class="br-tbl br-list"><thead><tr><th style="width:36px"></th><th>日期</th><th>事项</th><th>往来</th><th class="br-num">金额</th><th>方向</th></tr></thead><tbody>';
+        r.items.forEach(function (it) {
+          h += '<tr><td><input type="checkbox" data-cleared="' + esc(it.id) + '"></td>' +
+            '<td>' + esc(it.date || '') + '</td><td>' + esc(it.title || '') + '</td><td>' + esc(it.party || '') + '</td>' +
+            '<td class="br-num">' + moneyFmt(it.amount) + '</td><td>' + esc(it.dir) + '</td></tr>';
+        });
+        h += '</tbody></table>';
+      }
+      pane.innerHTML = h;
+      $$('[data-cleared]', pane).forEach(function (cb) {
+        cb.addEventListener('change', function () {
+          FB.markCleared(FB.db, cb.dataset.cleared, cb.checked);
+          FB.save(true);
+          paint();
+        });
+      });
+    }
+
+    sel.addEventListener('change', function () { chosen = sel.value; paint(); });
+    var onNum = function () {
+      FB.setBankStmt(FB.db, chosen, month, stmtIn.value);
+      FB.setAccountOpening(FB.db, chosen, openIn.value);
+      FB.save(true);
+      paint();
+    };
+    stmtIn.addEventListener('change', onNum);
+    openIn.addEventListener('change', onNum);
+    paint();
+  }
+
+  function openReports() {
+    var tab = 'summary', range = 'month';
+    // v66：成本差异 / 预算执行两个 tab 依赖成本、预算模块。基本模式里没有这两个模块，
+    // 但 tab 照样在、点开照样有数 —— 用户会以为自己在用，实际那两块数据没人维护。
+    var tabCost = FB.moduleEnabled('cost'), tabBudget = FB.moduleEnabled('budget');
+    var body = '<div class="tabs" id="rptTabs">' +
+      '<button class="tab on" data-tab="summary">经营摘要</button>' +
+      '<button class="tab" data-tab="money">钱在哪</button>' +
+      '<button class="tab" data-tab="income">利润表</button>' +
+      '<button class="tab" data-tab="balance">资产负债表</button>' +
+      '<button class="tab" data-tab="cash">现金流量表</button>' +
+      '<button class="tab" data-tab="dep">折旧表</button>' +
+      '<button class="tab" data-tab="cmp">同比环比</button>' +
+      (tabCost ? '<button class="tab" data-tab="cost">成本差异</button>' : '') +
+      (tabBudget ? '<button class="tab" data-tab="budget">预算执行</button>' : '') +
+      (FB.moduleEnabled('invoice') ? '<button class="tab" data-tab="ticket">票账差异</button>' : '') + '</div>' +
+      '<div class="rpt-range" id="rptRange">' +
+      '<button class="seg-btn on" data-r="month">本月</button>' +
+      '<button class="seg-btn" data-r="quarter">本季</button>' +
+      '<button class="seg-btn" data-r="ytd">本年累计</button>' +
+      '<button class="seg-btn" data-r="last">上年同期</button>' +
+      '</div>' +
+      '<div class="rpt-tools"><button class="btn primary sm" id="rptPack">导出完整月报包（11 表）</button>' +
+      '<button class="btn ghost sm" id="rptExport">只导三张表</button>' +
+      '<button class="btn ghost sm" id="rptPrint">打印 / 存 PDF</button>' +
+      '<button class="btn ghost sm" id="rptPrintAll" title="三张表 + 本月收入/支出/资金收付明细，一次进打印队列">打印本月全套</button>' +
+      '<button class="btn ghost sm" id="rptBasis">记账口径 · ' + esc(FB.basisLabel()) + '</button>' +
+      '<button class="btn ghost sm" id="rptSheet">股东版一页纸</button></div>' +
+      '<div id="rptPane"></div>';
+    var mask = modal({
+      eyebrow: '财务报表',
+      title: '三大财务报表',
+      sub: '由各模块数据自动汇总生成；本月 / 本季 / 本年累计 / 上年同期可切换，具体期间见报表标题' +
+        (FB.basis() === 'cash' ? '　·　当前口径：收付实现制（实收实付），报表仅内部参考，对外报送请切权责发生制' : ''),
+      size: 'wide', body: body, footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+
+    function pane() {
+      var box = mask.querySelector('#rptPane');
+      if (tab === 'summary') {
+        var sp = rptPeriod(range);
+        var one = FB.onePager(sp.to);
+        var opDim = ST.opDim || 'all';
+        var vTxt = function (it) {
+          if (it.value == null) return '—';
+          if (it.unit === 'money') return '¥' + U.num(it.value, 0);
+          if (it.unit === 'pct') return it.value + '%';
+          return String(it.value);
+        };
+        var html = '<div class="op-top op-' + one.worst + '">' +
+          '<div class="op-t-label">' + esc(one.bookName) + ' · ' + esc(one.label) + ' 经营摘要</div>' +
+          '<div class="op-t-verdict">' + esc(one.verdicts.length ? one.verdicts[0].text : '本月没有需要特别说明的问题。') + '</div>' +
+          '</div><div class="op-grid">';
+        one.items.forEach(function (it) {
+          html += '<div class="op-card op-' + it.tone + '"><div class="op-k">' + esc(it.label) + '</div>' +
+            '<div class="op-v">' + esc(vTxt(it)) + '</div>' +
+            '<div class="op-s">' + esc(it.sub) + '</div></div>';
+        });
+        html += '</div>';
+        if (one.verdicts.length) {
+          html += '<div class="ag-sec"><div class="ag-title">需要你决定的事</div><div class="op-verdicts">';
+          one.verdicts.forEach(function (v2) {
+            html += '<div class="op-v-item op-' + v2.tone + '"><i class="op-dot"></i>' + esc(v2.text) + '</div>';
+          });
+          html += '</div></div>';
+        }
+        // v40：按部门 / 按往来单位切
+        var dimBtns = [['all', '全公司'], ['owner', '按部门'], ['party', '按客户'], ['channel', '按渠道'], ['industry', '按行业'], ['region', '按区域']].map(function (d2) {
+          return '<button class="seg-btn' + (opDim === d2[0] ? ' on' : '') + '" data-opdim="' + d2[0] + '">' + d2[1] + '</button>';
+        }).join('');
+        var dimHtml = '';
+        if (opDim === 'owner') {
+          var dsO = FB.dimSummary(sp.to, 'owner');
+          var bodyD = dsO.rows.map(function (x) {
+            var hd = x.head ? esc(x.head) : '<span class="dim">未指定</span>';
+            return '<tr class="drill-owner' + (x.over ? ' over' : '') + '" data-owner="' + esc(x.name) + '">' +
+              '<td>' + esc(x.name) + '<span class="drill-i">›</span></td>' +
+              '<td>' + hd + '</td>' +
+              '<td class="num">' + (x.budget ? moneyFmt(x.budget) : '<span class="dim">未下达</span>') + '</td>' +
+              '<td class="num">' + (x.budget ? moneyFmt(x.actual) : '—') + '</td>' +
+              '<td class="num ' + (x.over ? 'neg' : '') + '">' + (x.rate == null ? '—' : U.num(x.rate * 100, 1) + '%') + '</td>' +
+              '<td class="num">' + (x.cost ? moneyFmt(x.cost) : '—') + '</td>' +
+              '<td class="num">' + (x.expense ? moneyFmt(x.expense) : '—') + '</td></tr>';
+          }).join('') || '<tr><td colspan="7" class="dim">这个月没有部门数据</td></tr>';
+          dimHtml = '<div class="ag-sec"><div class="ag-title op-dim-h">按部门看（' + esc(U.mLabel(sp.to)) + '）' +
+            '<span class="op-dims">' + dimBtns + '</span></div>' +
+            '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>责任部门</th><th>负责人</th>' +
+            '<th class="num">预算</th><th class="num">预算口径实际</th><th class="num">执行率</th>' +
+            '<th class="num">部门成本</th><th class="num">部门费用</th></tr></thead><tbody>' + bodyD + '</tbody>' +
+            '<tfoot><tr><td>合计</td><td>' + dsO.totals.overCount + ' 个超支</td>' +
+            '<td class="num foot-num" data-label="预算">' + moneyFmt(dsO.totals.budget) + '</td>' +
+            '<td class="num foot-num" data-label="预算口径实际">' + moneyFmt(dsO.totals.actual) + '</td>' +
+            '<td class="num foot-num" data-label="执行率">' + (dsO.totals.rate == null ? '—' : U.num(dsO.totals.rate * 100, 1) + '%') + '</td>' +
+            '<td class="num foot-num" data-label="部门成本">' + moneyFmt(dsO.totals.cost) + '</td>' +
+            '<td class="num foot-num" data-label="部门费用">' + moneyFmt(dsO.totals.expense) + '</td></tr></tfoot></table></div>' +
+            '<div class="rpt-note">和「预算执行」页签同一个口径：预算口径实际按每个预算项自己的取数规则算（销售预算 = 营业收入等），部门成本 / 部门费用是按成本与费用记录里的「业务对象/部门」归集的明细发生额，两者不是同一个东西，合计天然不相等。点任意一行可下钻看那张单据。</div></div>';
+        } else if (opDim === 'party') {
+          var dsP = FB.dimSummary(sp.to, 'party');
+          var bodyP = dsP.rows.map(function (x) {
+            return '<tr class="pf-row" data-pfp="' + esc(x.name) + '"><td>' + esc(x.name) + '<span class="drill-i">›</span></td>' +
+              '<td class="num">' + moneyFmt(x.arOpen) + '</td>' +
+              '<td class="num">' + (x.share == null ? '—' : U.num(x.share * 100, 1) + '%') + '</td>' +
+              '<td class="num ' + (x.arOverdue > 0 ? 'neg' : '') + '">' + (x.arOverdue ? moneyFmt(x.arOverdue) : '—') + '</td>' +
+              '<td class="num">' + (x.ovCount ? x.ovCount + ' 笔 · 最长 ' + x.maxDays + ' 天' : '—') + '</td>' +
+              '<td class="num">' + (x.cashIn ? moneyFmt(x.cashIn) : '—') + '</td>' +
+              '<td class="num">' + (x.rev ? moneyFmt(x.rev) : '—') + '</td></tr>';
+          }).join('') || '<tr><td colspan="7" class="dim">这个月没有往来单位数据</td></tr>';
+          dimHtml = '<div class="ag-sec"><div class="ag-title op-dim-h">按客户看（截至 ' + esc(U.mLabel(sp.to)) + '）' +
+            '<span class="op-dims">' + dimBtns + '</span></div>' +
+            '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>往来单位</th>' +
+            '<th class="num">应收未结</th><th class="num">占比</th><th class="num">其中逾期</th>' +
+            '<th class="num">逾期情况</th><th class="num">本月回款</th><th class="num">本月收入</th></tr></thead><tbody>' + bodyP + '</tbody>' +
+            '<tfoot><tr><td>合计</td>' +
+            '<td class="num foot-num" data-label="应收未结">' + moneyFmt(dsP.totals.arOpen) + '</td><td>100.0%</td>' +
+            '<td class="num foot-num" data-label="其中逾期">' + moneyFmt(dsP.totals.arOverdue) + '</td>' +
+            '<td class="num">' + dsP.totals.ovCount + ' 笔逾期</td>' +
+            '<td class="num foot-num" data-label="本月回款">' + moneyFmt(dsP.totals.cashIn) + '</td>' +
+            '<td class="num foot-num" data-label="本月收入">' + moneyFmt(dsP.totals.rev) + '</td></tr></tfoot></table></div>' +
+            '<div class="rpt-note">应收未结 = 截至月末还没冲销掉的应收单据金额（与账龄表、未结清单据同一口径）；逾期按约定回款日算，没填回款日的按开票日算；本月回款取「应收催收」里本月记录的回款金额；本月收入取「收入管理」本月发生额。<b>回款和收入不是同一个客户同一个月就该对齐的两个数</b>——回款可能是上月的收入，收入也可能是本月还没收到的，两列并排只是让你看「谁欠着钱、谁在给钱」。<b>点任意一行打开这个客户的档案</b>（标签、未结、最近往来）。</div></div>';
+        } else if (opDim === 'channel' || opDim === 'industry' || opDim === 'region') {
+          var dsT = FB.partyTagSummary(sp.to, opDim);
+          var tDims = FB.PARTY_TAG_DIMS || [];
+          var tName = opDim;
+          tDims.forEach(function (d4) { if (d4.k === opDim) tName = d4.name; });
+          var bodyT = dsT.list.map(function (x) {
+            return '<tr' + (x.ovRate > 0 ? ' class="over"' : '') + '>' +
+              '<td>' + esc(x.tag) + '</td>' +
+              '<td class="num">' + x.count + '</td>' +
+              '<td class="num">' + moneyFmt(x.arOpen) + '</td>' +
+              '<td class="num ' + (x.arOverdue > 0 ? 'neg' : '') + '">' + (x.arOverdue ? moneyFmt(x.arOverdue) : '—') + '</td>' +
+              '<td class="num ' + (x.ovRate > 0 ? 'neg' : '') + '">' + (x.ovRate == null ? '—' : U.num(x.ovRate * 100, 1) + '%') + '</td>' +
+              '<td class="num">' + (x.cashIn ? moneyFmt(x.cashIn) : '—') + '</td>' +
+              '<td class="num">' + (x.maxDays ? x.maxDays + ' 天' : '—') + '</td></tr>';
+          }).join('') || '<tr><td colspan="7" class="dim">还没有客户打上「' + esc(tName) + '」标签</td></tr>';
+          dimHtml = '<div class="ag-sec"><div class="ag-title op-dim-h">按' + esc(tName) + '看（截至 ' + esc(U.mLabel(sp.to)) + '）' +
+            '<span class="op-dims">' + dimBtns + '</span></div>' +
+            '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>' + esc(tName) + '</th>' +
+            '<th class="num">客户数</th><th class="num">应收未结</th><th class="num">其中逾期</th>' +
+            '<th class="num">逾期率</th><th class="num">本月回款</th><th class="num">最长逾期</th></tr></thead><tbody>' + bodyT + '</tbody>' +
+            '<tfoot><tr><td>合计</td><td class="num">' + dsT.count + ' 组</td>' +
+            '<td class="num foot-num" data-label="应收未结">' + moneyFmt(dsT.totals.arOpen) + '</td>' +
+            '<td class="num foot-num" data-label="其中逾期">' + moneyFmt(dsT.totals.arOverdue) + '</td>' +
+            '<td class="num foot-num" data-label="逾期率">' + (dsT.totals.ovRate == null ? '—' : U.num(dsT.totals.ovRate * 100, 1) + '%') + '</td>' +
+            '<td class="num foot-num" data-label="本月回款">' + moneyFmt(dsT.totals.cashIn) + '</td><td></td></tr></tfoot></table></div>' +
+            '<div class="rpt-note">「' + esc(tName) + '」标签在「往来单位」弹窗里逐个客户打，一个客户可以只打其中几项；没打标签的会单独列成「未打标签」一行，不会混进任何一组。逾期率 = 逾期未收 ÷ 该组应收未结，<b>组越小这个比例越容易被一两笔带偏</b>，所以同时给出「客户数」和「最长逾期天」。点这里只能看趋势，要改标签去「往来单位」。</div></div>';
+        } else {
+          dimHtml = '<div class="ag-sec op-dim-h op-dim-only"><div class="ag-title">想看「哪个客户拖累了现金流」「哪个部门在超」？' +
+            '<span class="op-dims">' + dimBtns + '</span></div></div>';
+        }
+        html += dimHtml;
+        html += '<div class="rpt-note">摘要里每个数都从既有口径算：营业收入 / 净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 ' + reconTotal(sp.to) + ' 项。' +
+          (sp.from !== sp.to ? '期间选的是「' + esc(sp.name) + '」，摘要固定按期间末月（' + esc(U.mLabel(sp.to)) + '）的单月口径。' : '') +
+          '一页纸只是提请注意，具体到哪笔、哪个部门，点对应的表看。</div>';
+        box.innerHTML = html;
+        Array.prototype.forEach.call(box.querySelectorAll('[data-opdim]'), function (b3) {
+          b3.addEventListener('click', function () {
+            var v3 = b3.getAttribute('data-opdim');
+            if (v3 === opDim) return;
+            ST.opDim = v3;
+            pane();
+            if (v3 !== 'all') {
+              var sec = box.querySelector('.ag-sec.op-dim-h') || box.querySelector('.ag-sec');
+              if (sec) setTimeout(function () { sec.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 80);
+            }
+          });
+        });
+        Array.prototype.forEach.call(box.querySelectorAll('#rptPane tr.drill-owner, .op-grid + .ag-sec tr.drill-owner'), function (tr) {
+          tr.addEventListener('click', function () {
+            openOwnerDrill(tr.getAttribute('data-owner'), sp.to);
+          });
+        });
+        Array.prototype.forEach.call(box.querySelectorAll('#rptPane tr.pf-row'), function (tr) {
+          tr.addEventListener('click', function () {
+            openPartyProfile(tr.getAttribute('data-pfp'));
+          });
+        });
+        return;   // 不 return 会掉进下面 if/else-if 链的兜底分支（默认渲染折旧表）
+      }
+      if (tab === 'income') {
+        var p = rptPeriod(range);
+        var is = reportData(p).is;
+        box.innerHTML = '<div class="rpt-head"><h3>利润表</h3><span>' + esc(is.label) + ' · 单位：元</span></div>' + reportTable(is.rows) +
+          '<div class="rpt-cash rpt-cash-3"><div><span>营业收入</span><b>' + moneyFmt(is.rev) + '</b></div>' +
+          '<div><span>净利润</span><b>' + moneyFmt(is.netProfit) + '</b></div>' +
+          '<div><span>净利率</span><b>' + (is.rev ? U.num(is.netProfit / is.rev * 100, 2) + '%' : '—') + '</b></div></div>' +
+          '<div class="rpt-note">营业收入取「收入管理」，营业成本取「成本核算」，销售 / 管理 / 研发费用按「费用报销」的预算科目拆分，职工薪酬取「工资管理」，税金及附加与所得税费用取「税务管理」。' +
+          (range === 'month' ? '' : '累计口径是逐月金额直接相加（所得税也逐月相加），所以累计净利润恒等于各月净利润之和，可以一条条核对回去。') +
+          '<br>按《小企业会计准则》第八十一条：费用按功能分类列报；<b>增值税是价外税，不进利润表</b>；<b>企业所得税在营业利润之下单列为「所得税费用」</b>，直接取税务模块的「企业所得税计提」数，不再按税率估算；个人所得税属代扣代缴，也不进利润表。职工薪酬单列一行——严格准则下它含在营业成本与期间费用里，本系统为便于核对单独列示，注意营业成本中的「直接人工」与它不可重复理解。</div>';
+      } else if (tab === 'balance') {
+        var pp = rptPeriod(range);
+        var bs = reportData(pp).bs;
+        box.innerHTML = '<div class="rpt-head"><h3>资产负债表</h3><span>' + esc(bs.label) + ' · 单位：元</span></div>' +
+          '<div class="rpt-two">' +
+          '<div><div class="rpt-sub">资产</div>' + reportTable(bs.assets) + '</div>' +
+          '<div><div class="rpt-sub">负债及所有者权益</div>' + reportTable(bs.liabs.concat([{ label: '—', value: '' }]).concat(bs.equity)) + '</div>' +
+          '</div>' +
+          '<div class="rpt-check ' + (bs.balanced ? 'ok' : 'bad') + '">' + (bs.balanced ? '✔ 资产 = 负债 + 所有者权益，报表平衡' : '⚠ 报表未平衡，请检查期初余额与该月数据') + '</div>' +
+          (bs.isStale ? '<div class="rpt-note warn">该期间最后有数据的月份是 ' + esc(U.mLabel(bs.asOf)) + '，' + esc(U.mLabel(bs.periodTo)) + ' 还没有业务发生，余额按上月结转，所以期末数取自 ' + esc(U.mLabel(bs.asOf)) + '。</div>' : '') +
+          '<div class="rpt-note">货币资金与应收账款取各模块月末余额；固定资产按期初原值/折旧 + 截至本月资产模块新增计算；「应交税费」取税务模块截至本月的未缴税额（计提 − 已缴）；所有者权益按第五十三条列示实收资本、资本公积、盈余公积、本年利润、未分配利润，合计为倒挤值（资产 − 负债），实收资本等可在「月结与期初」中维护。资产负债表是时点数，季度/年度口径取「期末月」，不累加。</div>';
+      } else if (tab === 'cash') {
+        var pc = rptPeriod(range);
+        var cf = reportData(pc).cf;
+        box.innerHTML = '<div class="rpt-head"><h3>现金流量表</h3><span>' + esc(cf.label) + ' · 单位：元</span></div>' + reportTable(cf.rows) +
+          '<div class="rpt-head rpt-head-2"><h3>现金余额</h3></div>' +
+          '<div class="rpt-cash"><div><span>期初现金</span><b>' + moneyFmt(cf.begin) + '</b></div><div><span>本期净增加</span><b>' + moneyFmt(cf.net) + '</b></div><div><span>期末现金</span><b>' + moneyFmt(cf.end) + '</b></div></div>' +
+          '<div class="rpt-note">经营收支直接取「资金管理」台账（台账就是现金日记账），不再叠加收款、费用等模块，避免重复计算。按《小企业会计准则》第八十二条～八十五条分三类列报，经营类单列「销售商品、提供劳务收到的现金」「购买商品、接受劳务支付的现金」「支付给职工以及为职工支付的现金」「支付的各项税费」，分类依据是台账里的事项名称（如「工资发放」「税费划转」「供应商付款」「设备采购」）。净增加额以资金台账月末余额与上月末余额之差为准，筹资及其他为轧差项，所以三段净额合计恒等于净增加额。</div>';
+      } else if (tab === 'cmp') {
+        // v18：同比环比 —— 老板最常问的那句「比去年这时候好还是差」
+        var cm0 = ST.month, cy = +cm0.slice(0, 4), cmn = +cm0.slice(5);
+        var pm0 = cmn === 1 ? (cy - 1) + '-12' : cy + '-' + (cmn - 1 < 10 ? '0' : '') + (cmn - 1);
+        var ly0 = (cy - 1) + cm0.slice(4);
+        var st0 = FB.incomeStatement(cm0), st1 = FB.incomeStatement(pm0), st2 = FB.incomeStatement(ly0);
+        function rowOf(st, label) {
+          for (var i = 0; i < st.rows.length; i++) if (st.rows[i].label === label) return +st.rows[i].value || 0;
+          return 0;
+        }
+        var labs = [];
+        st0.rows.forEach(function (r) {
+          if (typeof r.value === 'number' && labs.indexOf(r.label) < 0) labs.push(r.label);
+        });
+        function pctCell(diff, base) {
+          if (!base) return '<td class="num dim">—</td>';
+          var p = diff / Math.abs(base) * 100;
+          var cls = Math.abs(p) < 0.05 ? 'dim' : (p > 0 ? 'up' : 'down');
+          return '<td class="num ' + cls + '">' + (p > 0 ? '+' : '') + U.num(p, 1) + '%</td>';
+        }
+        function diffCell(diff) {
+          if (!diff) return '<td class="num dim">—</td>';
+          return '<td class="num ' + (diff > 0 ? 'up' : 'down') + '">' + (diff > 0 ? '+' : '') + moneyFmt(diff) + '</td>';
+        }
+        var bodyC = labs.map(function (lb) {
+          var v0 = rowOf(st0, lb), v1 = rowOf(st1, lb), v2 = rowOf(st2, lb);
+          return '<tr><td>' + esc(lb) + '</td><td class="num strong">' + moneyFmt(v0) + '</td>' +
+            '<td class="num">' + moneyFmt(v1) + '</td>' + diffCell(v0 - v1) + pctCell(v0 - v1, v1) +
+            '<td class="num">' + moneyFmt(v2) + '</td>' + diffCell(v0 - v2) + pctCell(v0 - v2, v2) + '</tr>';
+        }).join('');
+        box.innerHTML = '<div class="rpt-head"><h3>利润表 · 同比环比</h3><span>' + esc(U.mLabel(cm0)) + ' vs ' + esc(U.mLabel(pm0)) + ' vs ' + esc(U.mLabel(ly0)) + ' · 单位：元</span></div>' +
+          '<div class="preview-table"><table class="rpt cmp"><thead><tr><th>项目</th>' +
+          '<th class="num">' + esc(U.mLabel(cm0)) + '</th><th class="num">' + esc(U.mLabel(pm0)) + '</th>' +
+          '<th class="num">环比</th><th class="num">幅度</th>' +
+          '<th class="num">' + esc(U.mLabel(ly0)) + '</th><th class="num">同比</th><th class="num">幅度</th></tr></thead>' +
+          '<tbody>' + (bodyC || '<tr><td colspan="8" class="dim">本月还没有利润表数据</td></tr>') + '</tbody></table></div>' +
+          '<div class="rpt-note">环比 = 本月 − 上月，同比 = 本月 − 上年同期；幅度 = 差额 ÷ 对比期绝对值。<b>颜色只表示数字升降，不表示好坏</b>——收入、利润升是好事，成本、费用升要盯。<br>' +
+          '上年同期取 <b>' + esc(U.mLabel(ly0)) + '</b>；该月没有数据时各列为 0，幅度显示「—」。</div>';
+      } else if (tab === 'budget') {
+        // v34：责任预算 —— 部门预算 vs 部门实际，回答「哪个部门在超」
+        // v36：月度视图优先吃「当月留痕快照」（历史口径不会因为事后补单而变）；区间合计仍走实时
+        function repaint36() {
+          var tb = $$('#rptTabs .tab', mask).filter(function (x) { return x.getAttribute('data-tab') === 'budget'; })[0];
+          if (tb) tb.click();
+        }
+        var pb = rptPeriod(range);
+        var isM36 = (pb.from === pb.to);
+        // v38：留痕的 key 既可以是单月（2026-08），也可以是区间（2026-07~2026-09）
+        var key36 = isM36 ? pb.to : (pb.from + '~' + pb.to);
+        var periodTxt36 = isM36 ? U.mLabel(pb.to) : (U.mLabel(pb.from) + ' → ' + U.mLabel(pb.to));
+        var snap36 = FB.ownerSnapGet(key36);
+        var snapList36 = FB.ownerSnapList();
+        var ob = FB.ownerBudgetView(key36);
+        var pctTxt = function (v) { return v == null ? '—' : U.num(v * 100, 1) + '%'; };
+        // v36：留痕口径条 —— 现在看的是「当时的数」还是「现在的数」，必须一句话说清
+        var snapBar;
+        if (snap36) {
+          var atTxt = String(snap36.at || '').slice(0, 16).replace('T', ' ');
+          snapBar = '<div class="snap-bar on"><span class="snap-dot"></span><b>' + (isM36 ? '这个月' : '这个区间') + '看的是留痕快照</b>' +
+            '<span class="snap-meta">' + esc(periodTxt36) + ' · ' + esc(atTxt) + (snap36.by === 'close' ? ' · 关账自动留痕' : ' · 手动留痕') +
+            (snap36.operator ? ' · ' + esc(snap36.operator) : '') +
+            ' · ' + snap36.count + ' 个部门 · 事后补单不会改这张表</span>' +
+            '<span class="snap-act">' + (snapList36.length ? '<button class="btn sm ghost" data-snap="list">历史留痕</button>' : '') +
+            '<button class="btn sm ghost" data-snap="diff">对比当前数据</button>' +
+            '<button class="btn sm ghost" data-snap="save">用当前数据重新留痕</button>' +
+            '<button class="btn sm ghost" data-snap="del">取消留痕</button></span></div>';
+        } else {
+          snapBar = '<div class="snap-bar"><span class="snap-dot off"></span><b>' + (isM36 ? '这个月' : '这个区间') + '按当前数据实时计算</b>' +
+            '<span class="snap-meta">' + esc(periodTxt36) + ' · ' +
+            (isM36 ? '事后补单、改数都会改变这个月的数字，月报印过的数会对不上'
+                   : '区间内任一笔单据变化都会改掉这个累计数；月报上的累计数建议留痕固化') + '</span>' +
+            '<span class="snap-act"><button class="btn sm primary" data-snap="save">留痕' + (isM36 ? '这个月' : '这个区间') + '</button>' +
+            (snapList36.length ? '<button class="btn sm ghost" data-snap="list">历史留痕</button>' : '') + '</span></div>';
+        }
+        // v35：部门趋势（近 6 个月，固定以当前账期为终点，不随区间按钮变）
+        var tr35 = FB.ownerBudgetTrend(ST.month, 6);
+        var trendCls = { '连续超': 'neg', '偶发超': 'warn', '未超': 'ok', '无预算': 'dim' };
+        var bodyTrend = tr35.owners.map(function (o) {
+          var spark = o.series.map(function (v) {
+            return '<i class="spark' + (v == null ? ' none' : (v > 1.0001 ? ' over' : '')) + '" title="' + (v == null ? '无预算' : U.num(v * 100, 1) + '%') + '"></i>';
+          }).join('');
+          return '<tr><td>' + esc(o.name) + '</td><td class="num">' + o.hit + '</td>' +
+            '<td class="num ' + (o.over ? 'neg' : '') + '">' + o.over + '</td>' +
+            '<td class="num">' + (o.avgRate == null ? '—' : U.num(o.avgRate * 100, 1) + '%') + '</td>' +
+            '<td class="' + (trendCls[o.trend] || '') + '">' + esc(o.trend) + '</td>' +
+            '<td><span class="spark-row">' + spark + '</span></td></tr>';
+        }).join('');
+        // v39 → v40：与去年同期对比（单月 / 本季 / 本年累计都支持）
+        var yoyBlock = '';
+        var yo = FB.ownerBudgetYoYRange(pb.from, pb.to);
+        var yoTitle = (pb.from === pb.to)
+          ? (U.mLabel(pb.to) + ' vs ' + U.mLabel(yo.lyFrom) + ' · 单月口径')
+          : (U.mLabel(pb.from) + ' → ' + U.mLabel(pb.to) + ' vs ' + U.mLabel(yo.lyFrom) + ' → ' + U.mLabel(yo.lyTo) + ' · ' + yo.nMonths + ' 个月累计');
+        if (yo.hasLy) {
+          var yoBody = yo.rows.map(function (x) {
+            var cls = x.deltaRate == null ? '' : (x.deltaRate > 0.0001 ? 'neg' : (x.deltaRate < -0.0001 ? 'ok' : ''));
+            return '<tr><td>' + esc(x.name) + (x.status !== '共同' ? ' <span class="dim">' + esc(x.status) + '</span>' : '') + '</td>' +
+              '<td class="num">' + (x.budgetCur == null ? '—' : moneyFmt(x.budgetCur)) + '</td>' +
+              '<td class="num">' + (x.budgetLy == null ? '—' : moneyFmt(x.budgetLy)) + '</td>' +
+              '<td class="num strong">' + (x.actualCur == null ? '—' : moneyFmt(x.actualCur)) + '</td>' +
+              '<td class="num">' + (x.actualLy == null ? '—' : moneyFmt(x.actualLy)) + '</td>' +
+              '<td class="num">' + (x.rateLy == null ? '—' : pctTxt(x.rateLy)) + ' → ' + (x.rateCur == null ? '—' : pctTxt(x.rateCur)) + '</td>' +
+              '<td class="num ' + cls + '">' + (x.deltaRate == null ? '—' : ((x.deltaRate > 0 ? '+' : '') + U.num(x.deltaRate * 100, 1) + ' pt')) + '</td></tr>';
+          }).join('');
+          yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(yoTitle) + '</span></div>' +
+            '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">今年预算</th><th class="num">去年预算</th>' +
+            '<th class="num">今年实际</th><th class="num">去年实际</th><th class="num">执行率（去年 → 今年）</th><th class="num">变化</th></tr></thead>' +
+            '<tbody>' + (yoBody || '<tr><td colspan="7" class="dim">去年同期没有部门预算数据</td></tr>') + '</tbody>' +
+            '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(yo.budget) + '</td><td class="num">' + moneyFmt(yo.budgetLy) + '</td>' +
+            '<td class="num">' + moneyFmt(yo.actual) + '</td><td class="num">' + moneyFmt(yo.actualLy) + '</td>' +
+            '<td class="num">' + (yo.rateLy == null ? '—' : pctTxt(yo.rateLy)) + ' → ' + (yo.rate == null ? '—' : pctTxt(yo.rate)) + '</td>' +
+            '<td class="num ' + (yo.deltaRate == null ? '' : (yo.deltaRate > 0.0001 ? 'neg' : 'ok')) + '">' + (yo.deltaRate == null ? '—' : ((yo.deltaRate > 0 ? '+' : '') + U.num(yo.deltaRate * 100, 1) + ' pt')) + '</td></tr></tfoot></table></div>' +
+            '<div class="rpt-note">去年同期对比只列<b>今年或去年有预算/有发生额</b>的部门，状态标「仅今年」「仅去年」的说明那个部门只在一边出现（常见于今年新设或去年撤销）。变化列为执行率的百分点差：正 = 今年更接近/更超预算。' +
+            (pb.from === pb.to ? '' : '<br>区间口径的去年预算 = 去年同区间各月预算相加（今年预算同理），所以「预算自己也被放大」，两边同倍放大才可比；差的是<b>执行率</b>，不是绝对金额。') +
+            '</div>';
+        } else {
+          yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(U.mLabel(yo.lyFrom)) + '</span></div>' +
+            '<div class="rpt-note">' + esc(U.mLabel(yo.lyFrom)) + ' 不在这个账套的数据范围内，没有可比的去年同期。</div>';
+        }
+        // v36：每行可点，进部门下钻
+        var bodyO = (ob.list || []).map(function (x) {
+          return '<tr class="drill-owner' + (x.over ? ' over' : '') + '" data-owner="' + esc(x.name) + '" title="点这一行，看这个部门的预算项 / 成本 / 费用明细">' +
+            '<td><span class="own-name">' + esc(x.name) + '</span><span class="drill-i">›</span>' +
+            (x.items && x.items.length ? ' <span class="dim">' + esc(x.items.join('、')) + '</span>' : '') + '</td>' +
+            '<td>' + (FB.ownerHead(x.name) ? esc(FB.ownerHead(x.name)) : '<span class="dim">未指定</span>') + '</td>' +
+            '<td class="num">' + (x.budget ? moneyFmt(x.budget) : '<span class="dim">未下达</span>') + '</td>' +
+            '<td class="num strong">' + (x.budget ? moneyFmt(x.actual) : '<span class="dim">—</span>') + '</td>' +
+            '<td class="num ' + (x.over ? 'neg' : '') + '">' + pctTxt(x.rate) + '</td>' +
+            '<td class="num ' + (x.gap == null ? 'dim' : (x.gap > 0 ? 'neg' : 'ok')) + '">' + (x.gap == null ? '—' : (x.gap > 0 ? '+' : '') + moneyFmt(x.gap)) + '</td>' +
+            '<td class="num">' + (x.cost ? moneyFmt(x.cost) : '—') + '</td>' +
+            '<td class="num">' + (x.expense ? moneyFmt(x.expense) : '—') + '</td></tr>';
+        }).join('');
+        box.innerHTML = '<div class="rpt-head"><h3>责任预算 · 部门预算 vs 部门实际</h3><span>' + esc(pb.label) + ' · 单位：元</span></div>' +
+          '<div class="dtx-bar"><button class="btn ghost sm" data-act="owners">部门档案（把部门名对齐）</button>' +
+          '<span class="dtx-bar-hint">同一个部门写成两种叫法会散成两行、各自算执行率</span></div>' +
+          snapBar +
+          '<div class="rpt-cash rpt-cash-3"><div><span>部门预算合计</span><b>' + moneyFmt(ob.totalBudget) + '</b></div>' +
+          '<div><span>预算口径实际</span><b>' + moneyFmt(ob.totalActual) + '</b></div>' +
+          '<div><span>整体执行率' + (ob.overCount ? '（' + ob.overCount + ' 个部门超）' : '') + '</span><b class="' + (ob.rate != null && ob.rate > 1 ? 'neg' : '') + '">' + pctTxt(ob.rate) + '</b></div></div>' +
+          '<div class="ag-sec"><div class="ag-title">近 6 个月：整体执行率与各部门执行率走势</div>' +
+          '<div class="chart-wrap" style="height:260px"><div class="chart-slot" data-chart="ownerTrend" role="img" aria-label="责任预算执行率走势图"></div></div></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th>负责人</th><th class="num">预算</th><th class="num">预算口径实际</th>' +
+          '<th class="num">执行率</th><th class="num">差额（超支为正）</th><th class="num">部门成本</th><th class="num">部门费用</th></tr></thead>' +
+          '<tbody>' + (bodyO || '<tr><td colspan="8" class="dim">这段时间没有预算或部门数据</td></tr>') + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td></td><td class="num">' + moneyFmt(ob.totalBudget) + '</td><td class="num">' + moneyFmt(ob.totalActual) + '</td>' +
+          '<td class="num">' + pctTxt(ob.rate) + '</td><td class="num">' + ((ob.totalActual - ob.totalBudget) > 0 ? '+' : '') + moneyFmt(ob.totalActual - ob.totalBudget) + '</td>' +
+          '<td class="num">' + moneyFmt(ob.totalCost) + '</td><td class="num">' + moneyFmt(ob.totalExpense) + '</td></tr></tfoot></table></div>' +
+          '<div class="rpt-head rpt-head-2"><h3>部门趋势（近 6 个月）</h3><span>一直超，还是这个月才超</span></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>责任部门</th><th class="num">有预算月数</th><th class="num">超支月数</th>' +
+          '<th class="num">6 个月平均执行率</th><th>判断</th><th>逐月执行率</th></tr></thead><tbody>' + bodyTrend + '</tbody></table></div>' +
+          yoyBlock +
+          '<div class="rpt-note"><b>两个「实际」不是同一个东西，别混：</b><br>' +
+          '· <b>预算口径实际</b>：跟着每个预算项自己的取数口径走（销售预算的自动实际是<b>营业收入</b>，管理预算是<b>管理费用</b>，资本预算是<b>当月新增固定资产原值</b>）。用来判断「目标完成得怎么样」。' +
+          '<br>· <b>部门成本 / 部门费用</b>：按成本记录、费用记录里的「业务对象/部门」归集的明细发生额。用来判断「这个部门到底花了多少」。' +
+          '<br>所以两列合计天然不相等，这不是错。' +
+          (ob.noBudget ? '<br><b>还有 ' + ob.noBudget + ' 个部门只有支出没有预算</b>（如生产中心的成本归集），说明预算还没下达到这个部门——这类部门最容易失控。' : '') +
+          '<br>区间口径的预算基数按「月度预算 × 期间自然月数」算，与超支清单一致。' +
+          '<br><b>点任意一个部门</b>可以下钻，看这个部门的预算项（按什么口径自动取数）、成本按成本池、费用按类别到底由哪些单据组成。</div>';
+        // v36：部门下钻绑定 + 留痕按钮绑定
+        Array.prototype.forEach.call(box.querySelectorAll('tr.drill-owner'), function (tr) {
+          tr.addEventListener('click', function () { openOwnerDrill(tr.getAttribute('data-owner'), pb.to); });
+        });
+        Array.prototype.forEach.call(box.querySelectorAll('.snap-bar [data-snap]'), function (b2) {
+          b2.addEventListener('click', function (e2) {
+            e2.stopPropagation();
+            var act2 = b2.getAttribute('data-snap');
+            if (act2 === 'save') {
+              if (snap36 && !window.confirm(periodTxt36 + ' 已经留过痕了（' + String(snap36.at || '').slice(0, 16).replace('T', ' ') + '）。用当前数据覆盖它？覆盖后「当时的数」就找不回来了。')) return;
+              var res36 = FB.ownerSnapSave(key36, { by: 'manual' });
+              if (!res36.ok) { toast((isM36 ? '这个月' : '这个区间') + '还没有预算或部门数据，留痕没有意义', 'warn'); return; }
+              toast((res36.existed ? '已用当前数据覆盖留痕' : '已留痕') + ' · ' + periodTxt36 + ' · ' + res36.count + ' 个部门', 'ok');
+              repaint36();
+            } else if (act2 === 'diff') {
+              openOwnerSnapDiff(key36);
+            } else if (act2 === 'del') {
+              if (!window.confirm('取消 ' + periodTxt36 + ' 的留痕？取消后回到「按当前数据实时计算」，之后补单就会改掉它。')) return;
+              FB.ownerSnapDel(key36);
+              toast('已取消 ' + periodTxt36 + ' 的留痕', 'warn');
+              repaint36();
+            } else if (act2 === 'list') {
+              openOwnerSnapList();
+            }
+          });
+        });
+        setTimeout(drawOwnerTrend, 60);
+      } else if (tab === 'money') {
+        // v44：钱在哪 —— 五个口袋 + 账面赚的和卡里多的差在哪
+        var prm = rptPeriod(range);
+        var cr = FB.cashReality(prm.to);
+        var isM = (prm.from === prm.to);
+        var sgn2 = function (v) { return (v > 0 ? '+' : '') + moneyFmt(v); };
+        var kindCls = function (v) { return Math.abs(v) < 0.5 ? 'dim' : (v > 0 ? 'up' : 'down'); };
+        var pk = cr.pockets.map(function (x) {
+          return '<tr>' +
+            '<td>' + esc(x.name) + '</td>' +
+            '<td class="num strong">' + moneyFmt(x.amount) + '</td>' +
+            '<td class="num">' + U.num(x.share, 1) + '%</td>' +
+            '<td class="dim">' + esc(x.note || '') + '</td></tr>';
+        }).join('');
+        var ow = cr.owes.map(function (x) {
+          return '<tr><td>' + esc(x.name) + '</td>' +
+            '<td class="num strong">' + moneyFmt(x.amount) + '</td>' +
+            '<td class="dim">' + esc(x.note || '') + '</td></tr>';
+        }).join('');
+        var tw = cr.two.map(function (t) {
+          var d = Math.round((t.cash - t.accrual) * 100) / 100;
+          return '<tr class="' + (t.strong ? 'rpt-total' : '') + '">' +
+            '<td>' + esc(t.name) + '</td>' +
+            '<td class="num">' + moneyFmt(t.accrual) + '</td>' +
+            '<td class="num">' + moneyFmt(t.cash) + '</td>' +
+            '<td class="num ' + kindCls(d) + '">' + sgn2(d) + '</td></tr>';
+        }).join('');
+        var ld = cr.leads.map(function (x) {
+          return '<li><b>' + esc(x.name) + '</b> ' + moneyFmt(x.amount) +
+            ' <span class="dim">' + esc(x.note) + '</span></li>';
+        }).join('');
+        var gapTone = cr.gap >= 0 ? 'ok' : 'warn';
+        box.innerHTML = '<div class="rpt-head"><h3>钱在哪</h3><span>' + esc(cr.label) + ' · 单位：元</span></div>' +
+          '<div class="rpt-cash rpt-cash-3">' +
+          '<div><span>这个月账面赚了</span><b>' + moneyFmt(cr.profit.netProfit) + '</b></div>' +
+          '<div><span>卡里多了（少了）</span><b class="' + kindCls(cr.cash.net) + '">' + sgn2(cr.cash.net) + '</b></div>' +
+          '<div><span>差 ' + (cr.gap >= 0 ? '（钱比利润多）' : '（钱比利润少）') + '</span><b class="' + kindCls(cr.gap) + '">' + sgn2(cr.gap) + '</b></div>' +
+          '</div>' +
+          (cr.transit && cr.transit.count
+            ? '<div class="rpt-note-s">其中 <b>' + moneyFmt(cr.transit.amount) + '</b> 是<b>在途资金</b>（' + cr.transit.count +
+              ' 笔，客户说已付、银行还没到账），这部分已从逾期与催收名单里扣掉。</div>' : '') +
+          '<div class="rpt-head mt"><h3>钱在几个口袋里</h3><span>合计 = 资产合计 ' + moneyFmt(cr.totalAssets) + ' · 按资产负债表的资产侧逐项取，不会漏也不会重</span></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>口袋</th><th class="num">金额</th><th class="num">占资产</th><th>说明</th></tr></thead>' +
+          '<tbody>' + (pk || '<tr><td colspan="4" class="dim">这个月还没有资产数据</td></tr>') + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>资产合计</td><td class="num">' + moneyFmt(cr.totalAssets) + '</td><td class="num">100.0%</td><td></td></tr></tfoot></table></div>' +
+          '<div class="rpt-head mt"><h3>这些钱不是都能动</h3><span>另一头还欠着别人 ' + moneyFmt(cr.totalLiab) + '</span></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>谁的钱</th><th class="num">金额</th><th>说明</th></tr></thead>' +
+          '<tbody>' + (ow || '') + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>负债合计</td><td class="num">' + moneyFmt(cr.totalLiab) + '</td><td class="dim">净资产（所有者权益）' + moneyFmt(cr.totalEquity) + '</td></tr></tfoot></table></div>' +
+          (cr.payrollPending > 0 ? '<div class="rpt-note-s">另外：本月还有 <b>' + moneyFmt(cr.payrollPending) + '</b> 工资已计提未发 —— 工资当期进费用、发下去才走现金，所以它不在「负债合计」里，但确实是下个月要付的钱。</div>' : '') +
+          '<div class="rpt-head mt"><h3>两个口径：账面 vs 卡里</h3><span>权责发生制（该收该付）　对照　收付实现制（实在收到实在付出）</span></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>项目</th><th class="num">账面（该收该付）</th><th class="num">现金（实收实付）</th><th class="num">差</th></tr></thead>' +
+          '<tbody>' + tw + '</tbody></table></div>' +
+          '<div class="rpt-head mt"><h3>为什么赚的和多的不是同一个数</h3><span>四条线索，每条都能单独核对</span></div>' +
+          '<ul class="money-leads">' + ld + '</ul>' +
+          (function () {
+            // v45：把「钱」和「单」对上 —— 还没挂到单据上的收付在这里能看到并直接认领
+            var uc = cr.unclaimed || { inLeft: 0, outLeft: 0, count: 0, list: [] };
+            var urows = (uc.list || []).slice(0, 6).map(function (x) {
+              return '<tr><td>' + esc(x.date || '') + '</td><td>' + esc(x.title || '') + '</td>' +
+                '<td class="' + (x.dir === 'out' ? 'cl-out' : 'cl-in') + '">' + (x.dir === 'out' ? '付出' : '收到') + '</td>' +
+                '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+                '<td class="num strong">' + moneyFmt(x.left) + '</td>' +
+                '<td><button class="btn ghost sm" data-act="claims">去认领</button></td></tr>';
+            }).join('');
+            return '<div class="rpt-head mt"><h3>还没挂到单据上的收付</h3>' +
+              '<span>收 ' + moneyFmt(uc.inLeft) + ' · 付 ' + moneyFmt(uc.outLeft) + ' · ' + (uc.count || 0) + ' 笔没对上单</span></div>' +
+              ((uc.count || 0)
+                ? '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr><th>日期</th><th>摘要</th><th>方向</th>' +
+                  '<th class="num">金额</th><th class="num">还没认</th><th></th></tr></thead><tbody>' + urows + '</tbody></table></div>'
+                : '<p class="rpt-note-s">这个月的收付都能对上单据了。</p>') +
+              '<div class="rpt-note-s">这一节是把「钱」和「单」缝起来的地方：认领一笔流水，就是告诉系统这笔钱收的是哪张单、付的是哪张单。' +
+              '认完以后应收应付余额直接减、不会再挂一遍，勾稽也会跟着对上。</div>';
+          })() +
+          (function () {
+            // v46：净利润 → 现金 的桥表（一行一行把账面利润调成卡里净增）
+            var bg = FB.cashBridge(prm.to);   // 这里在 money 分支里，期间变量是 prm（sp 只在经营摘要分支）
+            var trows = bg.terms.map(function (t, i) {
+              return '<tr' + (i === 0 ? ' class="bg-first"' : '') + '><td>' + esc(t.name) + '</td>' +
+                '<td class="num ' + (t.amount < 0 ? 'neg' : (t.amount > 0 ? 'pos' : '')) + '">' + moneyFmt(t.amount) + '</td>' +
+                '<td class="dim">' + esc(t.note || '') + '</td></tr>';
+            }).join('');
+            return '<div class="rpt-head mt"><h3>净利润 → 现金：逐项调节</h3>' +
+              '<span>' + esc(bg.label) + ' · ' + (bg.balanced ? '正好配上' : '还差 ' + moneyFmt(Math.abs(bg.residual))) + '</span></div>' +
+              '<div class="preview-table"><table class="rpt bg-tbl"><thead><tr><th>项目</th><th class="num">金额</th><th>说明</th></tr></thead><tbody>' +
+              trows +
+              '<tr class="bg-sum"><td>调整后应该是多少现金净增</td><td class="num strong">' + moneyFmt(bg.total) + '</td><td class="dim">上面几项相加</td></tr>' +
+              '<tr class="bg-sum"><td>现金流量表实际净增</td><td class="num strong">' + moneyFmt(bg.cashNet) + '</td><td class="dim">资金台账</td></tr>' +
+              '<tr class="' + (bg.balanced ? 'bg-ok' : 'bg-diff') + '"><td>还没解释的差额</td><td class="num strong">' + moneyFmt(bg.residual) + '</td>' +
+              '<td class="dim">为 0 说明每一分钱都对上了</td></tr>' +
+              '</tbody></table></div>' +
+              '<div class="rpt-note-s">' + esc(bg.note) + '</div>';
+          })() +
+          '<div class="rpt-note">' +
+          '<b>这张表在看什么</b>：同一段时间，账面上「赚了多少」和卡里「多了多少」通常不是同一个数。' +
+          '原因是记账按「该收该付」（开了单就算收入、收到票就算成本），而现金按「实在收到、实在付出」走。' +
+          '<br><b>净额那一行</b>才是可以直接比的：账面净利润 ' + moneyFmt(cr.profit.netProfit) + ' vs 卡里净增 ' + moneyFmt(cr.cash.net) + '，差 ' + moneyFmt(cr.gap) + '。' +
+          '上面两行（收入 / 成本费用）<b>不能相加减出净额差</b> —— 账面是不含增值税的，现金是含增值税的，还有代扣个税、所得税这些只进一边不进另一边的项。' +
+          '<br><b>四条线索不是加总关系</b>：它们各自解释「为什么差」，但加起来不等于差额。' +
+          '因为本项目里资金台账（收款/付款流水）和各模块单据（应收、成本、工资）是<b>分开录入</b>的，没有「哪笔流水是哪张单的」这层对应关系，硬凑等式只会凑出假数。' +
+          '现在有了「流水认领单据」和上面的桥表：把收付认到具体的单上以后，这一行差额会越来越小；' +
+          '想看「完全配平」长什么样，可以新建一本「闭环示例账套」（账套弹窗里一键生成），那本账的差额是 0。' +
+          '<br><b>折旧这条要特别注意</b>：本月还有 ' + cr.pendingCount + ' 项折旧没提（合计 ' + moneyFmt(cr.pendingDep) + '）。' +
+          '提了以后账面利润会变小，但卡里一分钱不变 —— 这就是「赚的」和「多的」天然会拉开的地方。' +
+          (!isM ? '<br><b>期间</b>：上方数字固定按<b>期间末月（' + esc(cr.label) + '）单月</b>口径；要按区间看得把「本月」切回来。' : '') +
+          '</div>';
+      } else if (tab === 'ticket') {
+        // v71：票账差异 —— 开了票没确认收入 / 确认了收入没开票，各多少、配对了多少
+        var tPr = rptPeriod(range);   // 这一支不能借 prm（它只在「钱在哪」分支里赋值）
+        var tb = FB.ticketBookDiff(tPr.to);
+        var tsum = function (label, val, sub, tone) {
+          return '<div class="tk-card"><div class="tk-l">' + esc(label) + '</div>' +
+            '<div class="tk-v ' + (tone || '') + '">' + moneyFmt(val) + '</div>' +
+            '<div class="tk-s">' + esc(sub) + '</div></div>';
+        };
+        var tbody = tb.rows.map(function (x) {
+          var why = Math.abs(x.net) < 0.005 ? '两边对平'
+            : (x.net > 0 ? ('开票比确认收入多 ' + moneyFmt(x.net) + '（预开票 / 上期收入本期开票）')
+              : ('还有 ' + moneyFmt(-x.net) + ' 收入没开票'));
+          return '<tr><td>' + esc(x.party) + '</td>' +
+            '<td class="num">' + moneyFmt(x.rev) + '</td>' +
+            '<td class="num">' + moneyFmt(x.billOut) + '</td>' +
+            '<td class="num">' + (x.over > 0.005 ? moneyFmt(x.over) : '—') + '</td>' +
+            '<td class="num">' + (x.under > 0.005 ? moneyFmt(x.under) : '—') + '</td>' +
+            '<td class="num">' + (x.paired > 0.005 ? moneyFmt(x.paired) : '—') + '</td>' +
+            '<td class="dim">' + esc(why) + '</td></tr>';
+        }).join('');
+        body = '<div class="tk-cards">' +
+          tsum('已开票、还没确认收入', tb.overAll, '票开了，收入还没确认（预开票）', tb.overAll > 0.005 ? 'warn' : '') +
+          tsum('已确认收入、还没开票', tb.underAll, '收入确认了，票还没开（不开票也算）', tb.underAll > 0.005 ? 'warn' : '') +
+          tsum('本月已配对', tb.pairedAll, tb.pairCnt + ' 张票配上了单据', 'ok') +
+          '</div>' +
+          (tb.rows.length ? '<div class="preview-table"><table class="rpt"><thead><tr><th>客户</th>' +
+            '<th class="num">确认收入</th><th class="num">销项票面</th>' +
+            '<th class="num">已开票未确认</th><th class="num">已确认未开票</th><th class="num">已配对</th><th>说明</th></tr></thead><tbody>' +
+            tbody + '</tbody></table></div>'
+            : '<div class="adv-note">' + esc(tPr.to) + ' 这个月既没有确认收入、也没有销项票。</div>') +
+          '<div class="rpt-note-s">差额不是错误，是<b>开票与确认收入的时间差</b>：先开票后发货、或先发货后开票，两边就会差一笔。' +
+          '想看当月并排去「收入 × 开票对照」；想减少差异，用那里的「配票」把票和单据对上，这一页的「已配对」就会动。' +
+          '收入与应收只认对账单，发票怎么开都不改收入 —— 这是 v67 定下的口径。</div>';
+        box.innerHTML = body;
+      } else if (tab === 'cost') {
+        // v29：标准成本 vs 实际 —— 材料 / 人工 / 制造费用三段差异
+        var prc = rptPeriod(range);
+        var cc = (prc.from === prc.to) ? FB.costStdCompare(prc.to) : FB.costStdCompareRange(prc.from, prc.to);
+        var hasStd = cc.standard != null;
+        var sgn = function (v) { return (v > 0 ? '+' : '') + moneyFmt(v); };
+        var vCls = function (v) { return v == null ? 'dim' : (Math.abs(v) < 0.5 ? 'dim' : (v > 0 ? 'up' : 'down')); };
+        var body3 = cc.rows.map(function (r) {
+          var v = (r.std == null) ? null : r.actual - r.std;
+          var pct = (r.std == null || !r.std) ? null : (r.actual - r.std) / Math.abs(r.std) * 100;
+          return '<tr class="drill" data-costseg="' + r.k + '" title="点这一行看是哪几条成本记录贡献的差异">' +
+            '<td>' + esc(r.name) + ' <span class="drill-i">›</span></td>' +
+            '<td class="num strong">' + moneyFmt(r.actual) + '</td>' +
+            '<td class="num">' + (r.std == null ? '<span class="dim">未设标准</span>' : moneyFmt(r.std)) + '</td>' +
+            '<td class="num ' + vCls(v) + '">' + (v == null ? '—' : sgn(v)) + '</td>' +
+            '<td class="num ' + vCls(v) + '">' + (pct == null ? '—' : (pct > 0 ? '+' : '') + U.num(pct, 1) + '%') + '</td></tr>';
+        }).join('');
+        var totV = cc.variance;
+        // v32：按物料汇总 —— 哪种料超支最多、是买贵了还是用多了
+        var bm = (prc.from === prc.to) ? FB.costByMaterial(prc.to) : FB.costByMaterialRange(prc.from, prc.to);
+        var bodyM = bm.groups.map(function (g) {
+          return '<tr class="drill-mat" data-mat="' + esc(g.name) + '" title="点这一行看这个物料下的成本记录">' +
+            '<td>' + esc(g.name) + (g.matched ? '' : ' <span class="dim">未匹配物料表</span>') + ' <span class="drill-i">›</span></td>' +
+            '<td class="num">' + (g.qty ? g.qty + (g.unit ? ' ' + esc(g.unit) : '') : '—') +
+              (g.stdQty ? '<span class="dim"> / ' + g.stdQty + '</span>' : '') + '</td>' +
+            '<td class="num strong">' + moneyFmt(g.amount) + '</td>' +
+            '<td class="num">' + (g.standard == null ? '<span class="dim">未设标准</span>' : moneyFmt(g.standard)) + '</td>' +
+            '<td class="num ' + vCls(g.variance) + '">' + (g.variance == null ? '—' : sgn(g.variance)) + '</td>' +
+            '<td class="num ' + vCls(g.priceVar) + '">' + (g.priceVar == null ? '—' : sgn(g.priceVar)) + '</td>' +
+            '<td class="num ' + vCls(g.qtyVar) + '">' + (g.qtyVar == null ? '—' : sgn(g.qtyVar)) + '</td></tr>';
+        }).join('');
+        // v33：按部门（承担主体）汇总 —— 谁在花钱
+        var bp = (prc.from === prc.to) ? FB.costByParty(prc.to) : FB.costByPartyRange(prc.from, prc.to);
+        var bodyP = bp.parties.map(function (g) {
+          return '<tr>' +
+            '<td>' + esc(g.name) + '</td>' +
+            '<td class="num">' + g.count + '</td>' +
+            '<td class="num strong">' + moneyFmt(g.amount) + '</td>' +
+            '<td class="num">' + U.num(g.share * 100, 1) + '%</td>' +
+            '<td class="num">' + moneyFmt(g.qty) + '</td>' +
+            '<td class="num">' + (g.standard == null ? '<span class="dim">未设标准</span>' : moneyFmt(g.standard)) + '</td>' +
+            '<td class="num ' + vCls(g.variance) + '">' + (g.variance == null ? '—' : sgn(g.variance)) + '</td></tr>';
+        }).join('');
+        box.innerHTML = '<div class="rpt-head"><h3>成本差异分析</h3><span>' + esc(prc.label) + ' · 单位：元</span></div>' +
+          '<div class="rpt-cash rpt-cash-3"><div><span>实际成本</span><b>' + moneyFmt(cc.actual) + '</b></div>' +
+          '<div><span>标准成本</span><b>' + (hasStd ? moneyFmt(cc.standard) : '未设标准') + '</b></div>' +
+          '<div><span>差异' + (hasStd && cc.rate != null ? '（' + (cc.rate > 0 ? '+' : '') + U.num(cc.rate, 1) + '%）' : '') + '</span><b class="' + vCls(totV) + '">' + (hasStd ? sgn(totV) : '—') + '</b></div></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>成本性质</th><th class="num">实际成本</th><th class="num">标准成本</th><th class="num">差异</th><th class="num">幅度</th></tr></thead>' +
+          '<tbody>' + body3 + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + moneyFmt(cc.actual) + '</td><td class="num">' + (hasStd ? moneyFmt(cc.standard) : '—') + '</td>' +
+          '<td class="num ' + vCls(totV) + '">' + (hasStd ? sgn(totV) : '—') + '</td>' +
+          '<td class="num ' + vCls(totV) + '">' + (hasStd && cc.rate != null ? (cc.rate > 0 ? '+' : '') + U.num(cc.rate, 1) + '%' : '—') + '</td></tr></tfoot></table></div>' +
+          '<div class="rpt-head mt"><h3>按物料看</h3><span>哪种料超支最多 · 按差异绝对值排序</span></div>' +
+          '<div class="preview-table"><table class="rpt mat-sum"><thead><tr><th>物料</th><th class="num">实际 / 标准用量</th>' +
+          '<th class="num">实际金额</th><th class="num">标准金额</th><th class="num">差异</th><th class="num">价格差异</th><th class="num">用量差异</th></tr></thead>' +
+          '<tbody>' + (bodyM || '<tr><td colspan="7" class="dim">这段时间没有成本记录</td></tr>') + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td></td><td class="num">' + moneyFmt(bm.amount) + '</td>' +
+          '<td class="num">' + (bm.standard == null ? '—' : moneyFmt(bm.standard)) + '</td>' +
+          '<td class="num ' + vCls(bm.variance) + '">' + (bm.variance == null ? '—' : sgn(bm.variance)) + '</td>' +
+          '<td colspan="2"></td></tr></tfoot></table></div>' +
+          '<div class="rpt-head mt"><h3>按部门看（承担主体）</h3><span>谁在花钱 · 按归集金额排序</span></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>部门 / 承担主体</th><th class="num">笔数</th>' +
+          '<th class="num">归集成本</th><th class="num">占比</th><th class="num">业务量</th><th class="num">标准成本</th><th class="num">差异</th></tr></thead>' +
+          '<tbody>' + (bodyP || '<tr><td colspan="7" class="dim">这段时间没有成本记录</td></tr>') + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td class="num">' + bp.count + '</td><td class="num">' + moneyFmt(bp.amount) + '</td>' +
+          '<td class="num">100.0%</td><td></td>' +
+          '<td class="num">' + (bp.hasStd ? moneyFmt(bp.parties.reduce(function (a, g) { return a + (g.standard || 0); }, 0)) : '—') + '</td>' +
+          '<td class="num ' + vCls(bp.variance) + '">' + (bp.variance == null ? '—' : sgn(bp.variance)) + '</td></tr></tfoot></table></div>' +
+          '<div class="rpt-note">' +
+          '<b>按部门看</b>：按成本记录的「业务对象/部门」归集，回答「哪个部门承担了多少成本」。和「按物料看」是同一批数据的两种切法，合计必然一致。' +
+          '<br><b>按物料看</b>：事项名里能对上「物料标准表」的物料名（长名优先）就归到这个物料下，对不上的按成本池单列（如「其他 · 直接人工」），<b>不会把不同计量的用量加在一起</b>。点任意一行可以看这个物料下的成本记录。' +
+          '<br><b>怎么读</b>：差异 = 实际 − 标准。<b>正数 = 超支（不利）</b>，负数 = 低于标准（有利、省钱）。颜色只表示金额高低，不代表责任归属——产量结构变了也会让材料差异变正。' +
+          '<br><b>标准从哪来</b>：①成本记录上填了「单位标准成本」→ 标准 = 单位标准 × 当月业务量（本表当前口径：' + (cc.stdSource === 'unit' ? '<b>逐条单位标准</b>' : cc.stdSource === 'budget' ? '<b>预算模块里的标准成本</b>（按各段实际占比拆分，仅供参考）' : '<b>未设标准</b>') + '）；' +
+          '②没填就看「预算管理」里业务维度为「标准成本」的那笔数。' +
+          '<br><b>没设标准的那一段只显示实际</b>，不参与合计差异，避免把「没设标准」当成「省了钱」。想用起来：在成本模块给每条记录填「单位标准成本」，或到预算模块加一条维度为「标准成本」的月度预算。' +
+          '<br><b>口径</b>：实际成本取成本模块当月归集额（含「折旧归集」那条制造费用，<b>不再叠加折旧计提</b>，否则制造费用会算两遍）。' +
+          '<br><b>点上面任意一行</b>可以下钻，看是哪几条成本记录把差异拉开的（有标准单价/标准用量的记录会拆成价格差异与用量差异）。' +
+          '</div>';
+        Array.prototype.forEach.call(box.querySelectorAll('tr.drill'), function (tr) {
+          tr.addEventListener('click', function () { openCostDrill(prc, tr.getAttribute('data-costseg')); });
+        });
+        Array.prototype.forEach.call(box.querySelectorAll('tr.drill-mat'), function (tr) {
+          var nm = tr.getAttribute('data-mat');
+          var grp = bm.groups.filter(function (g) { return g.name === nm; })[0];
+          tr.addEventListener('click', function () { openMaterialDrill(prc, nm, grp ? grp.ids : []); });
+        });
+      } else {
+        // v16：折旧表 —— 每台资产的月折旧、已提累计、净值、剩余月数
+        var pd = rptPeriod(range);
+        var dm = pd.to;
+        var rows2 = FB.depreciationSchedule(dm);
+        var totOrig = rows2.reduce(function (a, r) { return a + r.original; }, 0);
+        var totAcc = rows2.reduce(function (a, r) { return a + r.acc; }, 0);
+        var totMonth = rows2.reduce(function (a, r) { return a + (r.done ? 0 : r.plan); }, 0);
+        var body2 = rows2.length ? rows2.map(function (r) {
+          return '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.category || '—') + '</td>' +
+            '<td class="num">' + moneyFmt(r.original) + '</td><td class="num">' + r.life + '</td>' +
+            '<td class="num">' + moneyFmt(r.monthly) + '</td>' +
+            '<td class="num">' + (r.done ? '已提' : moneyFmt(r.plan)) + '</td>' +
+            '<td class="num">' + moneyFmt(r.acc) + '</td>' +
+            '<td class="num strong">' + moneyFmt(r.net) + '</td>' +
+            '<td class="num">' + r.remainMonths + '</td>' +
+            '<td>' + esc(r.state) + (r.disposedAt ? '<i class="pst-note">' + esc(r.disposedAt) + '</i>' : '') + '</td></tr>';
+        }).join('') : '<tr><td colspan="10" class="dim">还没有录入固定资产</td></tr>';
+        box.innerHTML = '<div class="rpt-head"><h3>折旧表</h3><span>' + esc(U.mLabel(dm)) + ' · 单位：元</span></div>' +
+          '<div class="preview-table"><table class="rpt"><thead><tr><th>资产</th><th>类别</th><th class="num">原值</th><th class="num">年限</th>' +
+          '<th class="num">月折旧</th><th class="num">本月</th><th class="num">累计折旧</th><th class="num">净值</th>' +
+          '<th class="num">剩余月数</th><th>状态</th></tr></thead><tbody>' + body2 + '</tbody>' +
+          '<tfoot><tr class="rpt-total"><td>合计</td><td></td><td class="num">' + moneyFmt(totOrig) + '</td><td></td><td></td>' +
+          '<td class="num">' + moneyFmt(totMonth) + '</td><td class="num">' + moneyFmt(totAcc) + '</td>' +
+          '<td class="num">' + moneyFmt(totOrig - totAcc) + '</td><td></td><td></td></tr></tfoot></table></div>' +
+          '<div class="rpt-cash rpt-cash-3"><div><span>原值合计</span><b>' + moneyFmt(totOrig) + '</b></div>' +
+          '<div><span>累计折旧</span><b>' + moneyFmt(totAcc) + '</b></div>' +
+          '<div><span>净值</span><b>' + moneyFmt(totOrig - totAcc) + '</b></div></div>' +
+          '<div class="rpt-note">按直线法：月折旧 = 原值 ÷ 折旧年限 ÷ 12。当月增加的资产下月起提，处置当月照提、次月停提；「本月」列显示本月计划额或「已提」。净值 = 原值 − 累计折旧，与资产负债表固定资产净值口径一致；单台明细到「固定资产」列表点卡片图标看。</div>';
+      }
+    }
+    pane();
+    mask.querySelector('#rptExport').addEventListener('click', function () { exportReports(range); });
+    mask.querySelector('#rptPack').addEventListener('click', function () { exportMonthPack(range); });
+    mask.querySelector('#rptPrint').addEventListener('click', function () { printReports(range); });
+    var rptAllBtn = mask.querySelector('#rptPrintAll');
+    if (rptAllBtn) rptAllBtn.addEventListener('click', function () { printReports(range, { detail: true }); });
+    var shBtn = mask.querySelector('#rptSheet');
+    if (shBtn) shBtn.addEventListener('click', function () { closeModal(mask); openShareholderSheet(); });
+    var rptBasisBtn = mask.querySelector('#rptBasis');
+    if (rptBasisBtn) rptBasisBtn.addEventListener('click', function () { openBasis(); });
+    $$('#rptTabs .tab', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        tab = b.getAttribute('data-tab');
+        $$('#rptTabs .tab', mask).forEach(function (x) { x.classList.toggle('on', x === b); });
+        // v11：三个 tab 都支持切换期间（资产负债表取期末，现金流量表走区间累计）
+        mask.querySelector('#rptRange').style.display = '';
+        pane();
+      });
+    });
+    $$('#rptRange .seg-btn', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        range = b.getAttribute('data-r');
+        $$('#rptRange .seg-btn', mask).forEach(function (x) { x.classList.toggle('on', x === b); });
+        pane();
+      });
+    });
+  }
+

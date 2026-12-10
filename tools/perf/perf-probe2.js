@@ -23,7 +23,7 @@ ctx.document = { addEventListener() {}, createElement: () => ({ style: {}, setAt
   body: { appendChild() {} }, querySelector: () => null, querySelectorAll: () => [] };
 ctx.navigator = { userAgent: 'node' };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8'), ctx, { filename: 'core.js' });
+vm.runInContext(require('../../src-join').core(), ctx, { filename: 'core.js' });
 const FB = ctx.window.FB, log = console.log.bind(console);
 const hr = () => Number(process.hrtime.bigint()) / 1e6;
 const ms = t => Math.round((hr() - t) * 10) / 10;

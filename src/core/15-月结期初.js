@@ -1,0 +1,326 @@
+  /* ---------- v41 部门档案 ---------- */
+  // 部门名的「归一化比较键」：去空格 + 去掉末尾一个常见组织后缀。
+  // 只去一个后缀、且剩余至少 2 个字 —— 「产品中心」→「产品」、「产品部」→「产品」，
+  // 但「一部」这种不会变成「」，也不会把「财务」和「财务部」之外的东西凑到一起。
+  var OWNER_SUFFIX = ['事业部', '分公司', '中心', '部门', '组', '部', '科', '室', '处', '团队'];
+  function ownerKeyOfName(name) {
+    var s = normParty(name).replace(/\s+/g, '');
+    for (var i = 0; i < OWNER_SUFFIX.length; i++) {
+      var sfx = OWNER_SUFFIX[i];
+      if (s.length - sfx.length >= 2 && s.slice(-sfx.length) === sfx) {
+        return s.slice(0, s.length - sfx.length);
+      }
+    }
+    return s;
+  }
+  // 一个部门在「记录里」的名字：与 ownerBudget 完全同源（owner 优先，其次 party），不能另立口径
+  function ownerRawOf(r) { return !r ? '' : normParty(String(r.owner || r.party || '')); }
+  // 部门合并时允许改 party 字段的模块：这两处的 party 语义就是部门（structSub 写的是「按部门」），
+  // fund / bankrec 的 party 是账户名，绝不能碰。
+  var OWNER_PARTY_MODS = ['cost', 'payroll'];
+  // 部门档案只统计「部门语义」的模块。fund / bankrec 的 party 是账户名，
+  // income / receivable 的 party 是客户，混进来会把部门档案弄脏。
+  var OWNER_MODS = ['budget', 'cost', 'expense', 'payroll'];
+
+  function ownerBook() {
+    var map = {}, order = [];
+    var heads = ownerHeads();
+    Object.keys(db.records || {}).forEach(function (k) {
+      if (OWNER_MODS.indexOf(k) < 0) return;
+      (db.records[k] || []).forEach(function (r) {
+        if (r.status === '已作废') return;
+        var name = ownerRawOf(r);
+        if (!name) return;
+        var o = map[name];
+        if (!o) { o = map[name] = { name: name, count: 0, mods: {}, budget: 0, cost: 0, expense: 0, amount: 0, last: '', months: {} }; order.push(name); }
+        o.count++;
+        o.mods[k] = (o.mods[k] || 0) + 1;
+        o.amount = round2(o.amount + (+r.amount || 0));
+        if (k === 'budget') o.budget = round2(o.budget + (+r.budgetAmt || 0));
+        if (k === 'cost') o.cost = round2(o.cost + (+r.amount || 0));
+        if (k === 'expense') o.expense = round2(o.expense + (+r.amount || 0));
+        var mk = String(r.date || '').slice(0, 7);
+        if (mk) o.months[mk] = 1;
+        if (mk > o.last) o.last = mk;
+      });
+    });
+    return order.map(function (n) {
+      var o = map[n];
+      o.head = heads[n] || '';
+      o.monthCount = Object.keys(o.months).length;
+      delete o.months;
+      return o;
+    }).sort(function (a, b) {
+      var sa = a.budget + a.cost + a.expense, sb = b.budget + b.cost + b.expense;
+      return sb - sa || b.count - a.count;
+    });
+  }
+  // 疑似同一个部门：①归一化键相同（产品中心 / 产品部）②一个名字完整包含另一个（研发中心 / 研发中心一部）
+  // 不做「差一个字」的模糊匹配 —— 生产中心 / 生产一部 是两个真部门时，误合并代价远大于漏提示。
+  function ownerSuggest() {
+    var book = ownerBook();
+    var cnt = {};
+    book.forEach(function (x) { cnt[x.name] = x.count; });
+    var list = book.map(function (x) { return x.name; });
+    var out = [], seen = {};
+    for (var i = 0; i < list.length; i++) {
+      for (var j = i + 1; j < list.length; j++) {
+        var a = list[i], b = list[j];
+        var ka = ownerKeyOfName(a), kb = ownerKeyOfName(b);
+        var why = '', key = '';
+        if (ka === kb && a !== b) { why = '去掉部门后缀后同名：' + ka; key = 'k|' + ka; }
+        else {
+          var short = a.length <= b.length ? a : b, long = a.length <= b.length ? b : a;
+          if (short.length >= 2 && long.length - short.length <= 6 && long.indexOf(short) >= 0) {
+            why = '「' + short + '」被「' + long + '」包含';
+            key = 'c|' + short + '|' + long;
+          }
+        }
+        if (!key || seen[key]) continue;
+        seen[key] = 1;
+        // 保留哪一边：记录多的那边。提示「合并到只有 2 条的那个」是坏默认。
+        var keep = (cnt[a] || 0) >= (cnt[b] || 0) ? a : b;
+        out.push({ a: a, b: b, why: why, keep: keep, drop: keep === a ? b : a });
+      }
+    }
+    return out;
+  }
+  // 把 from 合并进 to：改所有记录的 owner；只有 cost / payroll 才顺带改 party
+  function ownerMerge(from, to, dryRun) {
+    var f = normParty(String(from || '')), t = normParty(String(to || ''));
+    if (!f || !t || f === t) return { changed: 0, mods: {}, owner: 0, party: 0 };
+    var changed = 0, ownerN = 0, partyN = 0, mods = {};
+    Object.keys(db.records || {}).forEach(function (k) {
+      (db.records[k] || []).forEach(function (r) {
+        var hit = false;
+        if (r.owner && normParty(String(r.owner)) === f) {
+          if (!dryRun) r.owner = t;
+          ownerN++; hit = true;
+        }
+        if (!hit && OWNER_PARTY_MODS.indexOf(k) >= 0 && r.party && normParty(String(r.party)) === f) {
+          if (!dryRun) r.party = t;
+          partyN++; hit = true;
+        }
+        if (hit) { changed++; mods[k] = (mods[k] || 0) + 1; }
+      });
+    });
+    if (!dryRun && changed) {
+      var heads = ownerHeads();
+      if (heads[f] && !heads[t]) setOwnerHead(t, heads[f]);
+      if (heads[f]) setOwnerHead(f, '');
+      logAudit('merge', '', null, { note: '部门合并：' + f + ' → ' + t + '，影响 ' + changed + ' 条（owner ' + ownerN + ' / party ' + partyN + '）' });
+      rebuildMonths();
+      save(true);
+    }
+    return { changed: changed, mods: mods, owner: ownerN, party: partyN };
+  }
+  // 部门下拉的候选：档案里已有的 + 记录里出现过但没进档案的（保证老数据也能选到）
+  function ownerOptions() { return ownerBook().map(function (x) { return x.name; }); }
+
+  /* ---------- 月结 / 期初 ---------- */
+  function isClosed(month) { return !!(db.closings && db.closings[month]); }
+  function closeMonth(month) {
+    if (!db.closings) db.closings = {};
+    if (!db.ownerSnaps) db.ownerSnaps = {};
+    // v36：关账时自动留痕一份责任预算快照 —— 关账后再补单会被 guardClosed 拦住，
+    // 所以关账那一刻的数就是「这个月在账上的最终数」，正是最该固化的时点。
+    // 已经有快照就不覆盖（手动留痕的时点更早，保持不动，差异可以在「对比差异」里看到）
+    var snapRes = null;
+    if (!db.ownerSnaps[month]) snapRes = ownerSnapSave(month, { by: 'close' });
+    db.closings[month] = { at: new Date().toISOString(), count: 0, snap: !!(snapRes && snapRes.ok) };
+    logAudit('close', null, null, { month: month, snap: !!(snapRes && snapRes.ok) });
+    save(true);
+  }
+  function reopenMonth(month) {
+    if (db.closings) delete db.closings[month];
+    logAudit('reopen', null, null, { month: month });
+    save(true);
+  }
+  /* ---------- 账套信息与初始化 ---------- */
+  // 最近一个有数据的月份（空账套时回落到启用月）——「最新月」按钮用它，不再写死演示数据截止月
+  function latestMonth() {
+    var last = '';
+    Object.keys(db.records || {}).forEach(function (k) {
+      (db.records[k] || []).forEach(function (r) {
+        var m = String(r.date || '').slice(0, 7);
+        if (/^\d{4}-\d{2}$/.test(m) && m > last) last = m;
+      });
+    });
+    if (last) return last;
+    var bs = db.meta && db.meta.bookStart;
+    return /^\d{4}-\d{2}$/.test(String(bs || '')) ? bs : (MONTHS[MONTHS.length - 1] || DATA_END);
+  }
+
+  function bookInfo() {
+    var n = 0;
+    MODULES.forEach(function (m) { if (m.kind !== 'overview') n += (db.records[m.k] || []).length; });
+    return {
+      name: (db.settings && db.settings.bookName) || '',
+      start: (db.meta && db.meta.bookStart) || MONTHS[0] || MONTH_START,
+      demo: !!(db.meta && db.meta.demo),
+      records: n,
+      months: MONTHS.length
+    };
+  }
+
+  // 初始化账套：设定名称/启用月/期初余额，可清空演示数据从零开始
+  // mode: 'blank' = 清空业务记录（保留字段、维度、模板等设置）；其它 = 保留演示数据
+  function initBook(opt) {
+    opt = opt || {};
+    var start = String(opt.start || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(start)) start = MONTHS[0] || MONTH_START;
+    if (!db.meta) db.meta = {};
+    if (!db.settings) db.settings = {};
+
+    if (opt.name != null) db.settings.bookName = String(opt.name).trim();
+    // 清空演示数据后徽章不能再写「演示数据」
+    if (opt.mode === 'blank') db.settings.brand = '单机版 · 自建账套';
+    if (opt.title) db.settings.title = String(opt.title).trim();
+    if (opt.subtitle != null) db.settings.subtitle = String(opt.subtitle).trim();
+    db.meta.bookStart = start;
+
+    var cleared = 0;
+    if (opt.mode === 'blank') {
+      MODULES.forEach(function (m) {
+        if (m.kind === 'overview') return;
+        cleared += (db.records[m.k] || []).length;
+        db.records[m.k] = [];
+      });
+      db.closings = {}; db.yearClose = {}; db.wizard = {}; db.audit = [];
+      db.undoStack = []; undoStack = [];
+      db.series = {};
+      // v48：认领习惯是「这个账套里这些客户」的知识，清空演示数据时一并忘掉
+      db.claimHabits = {};
+      // v66：预算与收入目标也是演示数据，不清掉就会让新账套一开张就显示
+      // 「预算占用 8.3%」「收入目标达成 0.0%」这类基于 860 万假预算的离谱数字
+      db.budgets = { annual: {}, expenseMonthly: 0 };
+      db.targets = { income: {} };
+      // 期初同理：不显式清零，Object.assign 会把演示的 27 万现金 / 76 万应收原样留下
+      db.opening = { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 };
+      // v70：实收资本也属于演示数据。v66 只清了期初，报表里的「实收资本 320 万」还留着，
+      // 于是新账套一打开资产负债表就是「实收资本 320 万 + 未分配利润 −320 万」，看着像坏了。
+      db.reports = Object.assign({}, db.reports || {}, { equity: 0, capitalReserve: 0, surplusReserve: 0 });
+      db.meta.seeded = false;
+      db.meta.dataEnd = '';
+      db.meta.demo = false;
+      // v73：「开始用」四步卡片按 settings.demo 判定要不要出现。meta.demo 清了但 settings.demo
+      // 还留着 true，卡片就永远不出现 —— 建账向导建出来的真账套一次都看不到引导。
+      db.settings.demo = false;
+    }
+
+    var op = Object.assign({}, db.opening || {}, opt.opening || {});
+    db.opening = op;
+    if (opt.equity != null) { db.reports = db.reports || {}; db.reports.equity = round2(opt.equity); }
+    if (opt.taxRate != null) { db.reports = db.reports || {}; db.reports.taxRate = Math.max(0, Math.min(1, +opt.taxRate || 0)); }
+
+    // 期初应收/应付要落成「期初挂账」单据，否则资产负债表里根本看不到（期初只是个数字，没人读它）
+    if (opt.mode === 'blank') {
+      ['receivable', 'payable'].forEach(function (k) {
+        db.records[k] = (db.records[k] || []).filter(function (r) { return !r.init; });
+      });
+      if (+op.receivable > 0) {
+        db.records.receivable.push({
+          id: 'init-recv', date: start + '-01', month: start, title: '期初应收挂账', party: '期初往来',
+          dim: (db.dims.receivable || ['其他'])[0] || '其他', amount: round2(op.receivable),
+          openAmt: round2(op.receivable), status: '待审核', init: true
+        });
+      }
+      if (+op.payable > 0) {
+        db.records.payable.push({
+          id: 'init-pay', date: start + '-01', month: start, title: '期初应付挂账', party: '期初往来',
+          supplier: '期初往来', dim: (db.dims.payable || ['其他'])[0] || '其他', amount: round2(op.payable),
+          openAmt: round2(op.payable), status: '待审核', init: true
+        });
+      }
+    }
+
+    // 月份范围：启用月起至少 12 个月
+    MONTH_START = start;
+    var needEnd = monthAbs(start) + 11;
+    if (monthAbs(MONTH_END_BASE) < needEnd) MONTH_END_BASE = monthStr(needEnd);
+    rebuildMonths();
+    rebuildAllSeries();
+
+    logAudit('init', null, null, {
+      note: '账套初始化：' + (db.settings.bookName || '未命名') + ' · 启用 ' + start +
+        (opt.mode === 'blank' ? ' · 清空 ' + cleared + ' 条演示记录' : ' · 保留演示数据')
+    });
+    save(true);
+    return db;
+  }
+
+  function opening() { return db.opening || {}; }
+
+  // 期初应收 / 应付不是独立数字：资产负债表读的是应收应付余额（= 单据未结清合计）。
+  // 所以改期初时必须同步「期初挂账」单据，否则改了数字报表纹丝不动。
+  function syncOpeningRecords() {
+    var op = db.opening || {};
+    var bm = String(db.meta && db.meta.bookStart || MONTH_START || '').slice(0, 7) || MONTH_START;
+    [['receivable', 'init-recv', '期初应收挂账', null],
+     ['payable', 'init-pay', '期初应付挂账', 'supplier']].forEach(function (cfg) {
+      var k = cfg[0], id = cfg[1], title = cfg[2], extra = cfg[3];
+      var want = round2(+op[k] || 0);
+      db.records[k] = db.records[k] || [];
+      var cur = db.records[k].filter(function (r) { return r.id === id; })[0];
+      if (want <= 0.005) {
+        db.records[k] = db.records[k].filter(function (r) { return r.id !== id; });
+        return;
+      }
+      if (cur) {
+        cur.amount = want; cur.openAmt = want; cur.settleAt = bm;
+        return;
+      }
+      var nr = {
+        id: id, date: bm + '-01', month: bm, title: title, party: '期初往来',
+        dim: (db.dims[k] || ['其他'])[0] || '其他', amount: want, openAmt: want,
+        status: '待审核', init: true, settleAt: bm
+      };
+      if (extra) nr[extra] = '期初往来';
+      db.records[k].push(nr);
+    });
+  }
+
+  function setOpening(patch) {
+    db.opening = Object.assign({}, db.opening || {}, patch);
+    // 期初现金是资金链的起点：改完要把整条余额曲线按新起点重算，
+    // 否则「期初」只是个摆设，改了半天报表纹丝不动。
+    rebaseCashSeries();
+    // 期初应收/应付同步到「期初挂账」单据
+    if (patch && (patch.receivable != null || patch.payable != null)) {
+      syncOpeningRecords();
+      rebuildRecvPaySeries();
+    }
+    logAudit('opening', null, null, { note: '期初货币资金 ' + num(db.opening.cash) + ' / 银行存款 ' + num(db.opening.bank) });
+    save(true);
+    return db.opening;
+  }
+
+  // 按「期初 + 累计资金净流量」重算资金台账余额序列（与资产负债表现金科目保持一致）
+  // 一次把三类余额序列都按明细重算：备份恢复、跨年数据导入之后必须跑一遍
+  function rebuildAllSeries() {
+    rebuildRecvPaySeries();
+    rebaseCashSeries();
+    return true;
+  }
+  function rebaseCashSeries() {
+    var s = db.series || (db.series = {});
+    var flows = {};
+    records('fund').forEach(function (r) {
+      var mm = String(r.date || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mm)) return;
+      var a = Math.abs(+r.amount || 0);
+      // v46：同样按摘要判方向，否则手录的付款流水会被当成收入加进余额
+      flows[mm] = (flows[mm] || 0) + (flowDirOf(r) === 'out' ? -a : a);
+    });
+    var lo = monthAbs(MONTH_START), hi = monthAbs(MONTH_END);
+    var run = +((db.opening || {}).cash) || 0;
+    var out = {};
+    for (var i = lo; i <= hi; i++) {
+      var mm2 = monthStr(i);
+      run += (flows[mm2] || 0);
+      out[mm2] = Math.round(run * 100) / 100;
+    }
+    s.fund = out;
+    s.bank = Object.assign({}, out);
+  }
+

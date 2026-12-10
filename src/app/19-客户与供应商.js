@@ -1,0 +1,349 @@
+  /* ---------------- 单据追溯（v7） ---------------- */
+  var TR_LABEL = { create: '录入', settle: '收款冲销', apply: '冲销他人', bill: '开票', link: '派生收款单', fund: '资金流水' };
+  function openTrace(kind, id) {
+    var t = FB.traceOf(kind, id);
+    if (!t) { toast('这条记录已经不存在了', 'warn'); return; }
+    var rec = t.rec;
+    var head =
+      '<div class="tr-head">' +
+      '<div class="tr-title"><b>' + esc(rec.title || rec.id) + '</b>' +
+      '<span class="tr-meta">' + esc(FB.moduleName(kind)) + ' · ' + esc(String(rec.date || '').slice(0, 10)) +
+      (rec.party ? ' · ' + esc(rec.party) : '') + '</span></div>' +
+      '<div class="tr-amt">' + moneyFmt(rec.amount) +
+      (rec.openAmt != null ? '<span class="tr-open">未结 ' + moneyFmt(rec.openAmt) + '</span>' : '') + '</div>' +
+      '</div>';
+    var list = t.events.length
+      ? '<div class="tr-list">' + t.events.map(function (e) {
+        return '<div class="tr-item tr-' + esc(e.type) + '">' +
+          '<span class="tr-dot"></span>' +
+          '<span class="tr-date">' + esc(String(e.at || '').slice(0, 10) || '—') + '</span>' +
+          '<span class="tr-tag">' + esc(TR_LABEL[e.type] || e.type) + '</span>' +
+          '<span class="tr-label">' + esc(e.label) + '</span>' +
+          '<span class="tr-num">' + (e.amount == null ? '' : moneyFmt(e.amount)) + '</span>' +
+          (e.ref ? '<button class="link-btn" data-tr="' + esc(e.ref.k) + '|' + esc(e.ref.id) + '">查看</button>' : '') +
+          '</div>';
+      }).join('') + '</div>'
+      : '<div class="empty small"><p>这张单子还没有关联记录。</p></div>';
+    modal({
+      eyebrow: 'TRACE', title: '单据追溯', size: 'wide',
+      sub: '一张单子前后牵扯了谁：谁冲的、冲了谁、开了几张票、生成了哪条流水。',
+      body: head + list +
+        '<div class="rpt-note">「收款冲销」= 别的收款单冲掉了这张应收；「冲销他人」= 这张单子冲掉了别人的应收/收入；' +
+        '「派生收款单」= 收入单回款自动生成的收款单；「资金流水」= 报销付款自动记的资金台账。</div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    $$('[data-tr]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var p = b.getAttribute('data-tr').split('|');
+        closeModal();
+        if (p[0] !== kind) { ST.mod = p[0]; render(); }
+        setTimeout(function () { openTrace(p[0], p[1]); }, 180);
+      });
+    });
+  }
+
+  /* ---------------- 客户与供应商（v7：往来单位档案） ---------------- */
+  function openPartyProfile(name) {
+    var dims = FB.PARTY_TAG_DIMS || [];
+    var mk = modal({
+      eyebrow: 'PARTY', title: name, sub: '把一个客户的账、标签、最近往来放在一页',
+      size: 'wide',
+      body: '<div id="pfBody"></div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    function render() {
+      var pf = FB.partyProfile(name);
+      var pi = FB.partyInfoOf(name);
+      pi.noBill = FB.isNoBill(name);
+      var tagRows = dims.map(function (d) {
+        var cur = pf.tags[d.k] || '';
+        var vals = FB.partyTagValues(d.k);
+        return '<label class="pf-f"><span class="pf-fk">' + esc(d.name) + '</span>' +
+          '<input class="inp pf-in" data-ptag="' + esc(d.k) + '" list="dl_ptag_' + esc(d.k) + '" maxlength="20" ' +
+          'placeholder="如 ' + esc(vals[0] || '未填') + '" value="' + esc(cur) + '">' +
+          '<datalist id="dl_ptag_' + esc(d.k) + '">' +
+          vals.map(function (v) { return '<option value="' + esc(v) + '">'; }).join('') +
+          '</datalist></label>';
+      }).join('');
+      var recent = pf.recent.map(function (r) {
+        return '<tr><td>' + esc(r.date) + '</td><td>' + esc(FB.moduleName(r.k)) + '</td>' +
+          '<td>' + esc(r.title || '—') + '</td><td class="num">' + moneyFmt(r.amount) + '</td></tr>';
+      }).join('') || '<tr><td colspan="4" class="dim">这个单位还没有任何单据</td></tr>';
+      var body = '<div class="rpt-cash rpt-cash-3">' +
+        '<div><span>累计单据</span><b>' + pf.count + ' 笔 · ' + moneyFmt(pf.amount) + '</b></div>' +
+        '<div><span>应收未结' + (pf.arOverdue ? '（其中逾期）' : '') + '</span><b>' + moneyFmt(pf.ar) +
+        (pf.arOverdue ? ' <i class="neg">其中逾期 ' + moneyFmt(pf.arOverdue) + '</i>' : '') + '</b></div>' +
+        '<div><span>应付未付</span><b>' + moneyFmt(pf.ap) + '</b></div>' +
+        '</div>' +
+        '<div class="pf-tags"><div class="pf-tags-h">分类标签<span class="pf-tags-s">用来在摘要里按渠道 / 行业 / 区域看，留空就是「未打标签」</span></div>' + tagRows + '</div>' +
+        '<div class="pf-tags"><div class="pf-tags-h">开票资料<span class="pf-tags-s">开票时直接抄；不开票的客户勾上，就不会天天提醒你「还有收入没开票」</span></div>' +
+          '<label class="pf-f"><span class="pf-fk">税号</span><input class="inp pf-in" data-pinfo="taxNo" maxlength="30" placeholder="选填，如 91310000MA1FL…" value="' + esc(pi.taxNo) + '"></label>' +
+          '<label class="pf-f"><span class="pf-fk">地址电话</span><input class="inp pf-in" data-pinfo="addr" maxlength="60" placeholder="选填" value="' + esc(pi.addr) + '"></label>' +
+          '<label class="pf-f"><span class="pf-fk">开户行账号</span><input class="inp pf-in" data-pinfo="bank" maxlength="60" placeholder="选填" value="' + esc(pi.bank) + '"></label>' +
+          // v70：这家默认几个点的票。填了以后，对账单导入时按它把含税额拆成收入 + 应交增值税
+          '<label class="pf-f"><span class="pf-fk">默认税率</span><input class="inp pf-in num" data-pinfo="taxRate" maxlength="6" placeholder="如 13（%，不填就不拆税）" value="' + esc(pi.taxRate || '') + '"></label>' +
+          '<label class="pf-nb"><input type="checkbox" id="pfNoBill"' + (pi.noBill ? ' checked' : '') + '> 这家不开票（收入照常按对账单确认）</label>' +
+        '</div>' +
+        (pf.ovCount ? '<div class="rpt-note">这个单位有 ' + pf.ovCount + ' 笔逾期，最长 ' + pf.maxDays + ' 天，平均已挂 ' + Math.round(pf.avgLeft) + ' 天。</div>' : '') +
+        '<div class="ag-sec"><div class="ag-title">最近 ' + Math.min(pf.recent.length, 30) + ' 笔</div>' +
+        '<div class="preview-table"><table class="rpt drill-tbl"><thead><tr><th>日期</th><th>模块</th><th>事项</th><th class="num">金额</th></tr></thead><tbody>' + recent + '</tbody></table></div></div>';
+      mk.querySelector('#pfBody').innerHTML = body;
+      Array.prototype.forEach.call(mk.querySelectorAll('[data-pinfo]'), function (inp3) {
+        inp3.addEventListener('change', function () {
+          var fk = inp3.getAttribute('data-pinfo');
+          var patch = {};
+          patch[fk] = inp3.value;
+          FB.setPartyInfo(name, patch);
+          var fn = { taxNo: '税号', addr: '地址电话', bank: '开户行账号', taxRate: '默认税率' }[fk] || fk;
+          toast(inp3.value ? '已保存「' + name + '」的' + fn : '已清空「' + name + '」的' + fn, 'ok');
+          render();
+        });
+      });
+      var nbEl = mk.querySelector('#pfNoBill');
+      if (nbEl) nbEl.addEventListener('change', function () {
+        FB.setNoBill(name, nbEl.checked);
+        toast(nbEl.checked ? '已标记「' + name + '」不开票' : '已取消「' + name + '」的不开票标记', 'ok');
+        render();
+      });
+      Array.prototype.forEach.call(mk.querySelectorAll('[data-ptag]'), function (inp2) {
+        inp2.addEventListener('change', function () {
+          var dk = inp2.getAttribute('data-ptag');
+          FB.setPartyTag(name, dk, inp2.value);
+          var dn = dk;
+          dims.forEach(function (d) { if (d.k === dk) dn = d.name; });
+          toast(inp2.value ? '已保存「' + name + '」的' + dn + '：' + inp2.value : '已清空「' + name + '」的' + dn, 'ok');
+          render();
+          if (ST.mod) render();
+        });
+      });
+    }
+    render();
+  }
+
+  function openParties() {
+    var q = '';
+    function render() {
+    refreshChartColors();
+      var book = FB.partyBook();
+      var sug = FB.partySuggest();
+      var kw = q.trim().toLowerCase();
+      var list = kw ? book.filter(function (x) { return x.name.toLowerCase().indexOf(kw) >= 0; }) : book;
+      var arT = 0, apT = 0;
+      book.forEach(function (x) { arT += x.ar; apT += x.ap; });
+      var body =
+        '<div class="pt-head">' +
+        '<input class="inp" id="ptQ" placeholder="搜客户 / 供应商名称" value="' + esc(q) + '" style="max-width:240px">' +
+        '<span class="pt-stat">共 <b>' + book.length + '</b> 户 · 应收余额 <b>' + moneyFmt(arT) + '</b> · 应付余额 <b>' + moneyFmt(apT) + '</b></span>' +
+        '</div>' +
+        (sug.length ? '<div class="pt-dupbox"><div class="pt-duptitle">疑似同一户（' + sug.length + ' 组）</div>' +
+          sug.map(function (x, i) {
+            return '<div class="pt-dup"><span class="pt-duptxt"><b>' + esc(x.a) + '</b> ↔ <b>' + esc(x.b) + '</b><i>' + esc(x.why) + '</i></span>' +
+              '<span class="pt-dupact"><button class="btn ghost sm" data-merge="' + esc(x.a) + '|' + esc(x.b) + '">合并到「' + esc(x.b) + '」</button></span></div>';
+          }).join('') + '</div>' : '<div class="pt-ok">没有发现重复的往来单位名称。</div>') +
+        '<div class="pt-table-wrap"><table class="data pt-table"><caption class="sr-only">客户与供应商档案</caption>' +
+        '<thead><tr><th scope="col">名称</th><th scope="col">标签</th><th scope="col">记录数</th><th scope="col">应收余额</th><th scope="col">应付余额</th><th scope="col">累计金额</th><th scope="col">最近</th><th scope="col">操作</th></tr></thead><tbody>' +
+        (list.length ? list.map(function (x) {
+          var tg = FB.partyTagOf(x.name);
+          var tgHtml = [tg.channel, tg.industry, tg.region].filter(function (v) { return v; })
+            .map(function (v) { return '<span class="pf-tag">' + esc(v) + '</span>'; }).join('') || '<span class="dim">—</span>';
+          var al = FB.aliasCountOf ? FB.aliasCountOf(x.name) : 0;
+          return '<tr><td><button class="link-btn pt-name" data-pf="' + esc(x.name) + '">' + esc(x.name) + '</button>' +
+            (al ? '<span class="pf-tag" title="这些老写法已并入本户">+ ' + al + ' 个别名</span>' : '') + '</td><td>' + tgHtml + '</td><td class="num">' + x.count + '</td>' +
+            '<td class="num">' + (x.ar ? moneyFmt(x.ar) : '<span class="dim">—</span>') + '</td>' +
+            '<td class="num">' + (x.ap ? moneyFmt(x.ap) : '<span class="dim">—</span>') + '</td>' +
+            '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+            '<td class="dim">' + (x.last || '—') + '</td>' +
+            '<td><button class="link-btn" data-stmt="' + esc(x.name) + '">对账单</button></td></tr>';
+        }).join('') : '<tr><td colspan="8"><div class="empty small"><p>没有匹配的往来单位。</p></div></td></tr>') +
+        '</tbody></table></div>' +
+        '<div class="pt-merge">' +
+        '<span class="pt-merge-lbl">手动合并：把</span>' +
+        '<select class="inp" id="ptFrom">' + book.map(function (x) { return '<option>' + esc(x.name) + '</option>'; }).join('') + '</select>' +
+        '<span class="pt-merge-lbl">合并到</span>' +
+        '<select class="inp" id="ptTo">' + book.map(function (x) { return '<option>' + esc(x.name) + '</option>'; }).join('') + '</select>' +
+        '<button class="btn primary sm" id="ptMerge">合并</button></div>';
+      modalBody(body);
+      var qi = $('#ptQ');
+      if (qi) {
+        qi.addEventListener('input', function (e) { q = e.target.value; var pos = e.target.selectionStart; render(); var n = $('#ptQ'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
+      }
+      $$('[data-merge]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var p = b.getAttribute('data-merge').split('|');
+          doMerge(p[0], p[1]);
+        });
+      });
+      $$('[data-stmt]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          openPartyStatement(b.getAttribute('data-stmt'));
+        });
+      });
+      $$('[data-pf]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          openPartyProfile(b.getAttribute('data-pf'));
+        });
+      });
+      var pm = $('#ptMerge');
+      if (pm) pm.addEventListener('click', function () {
+        var f = $('#ptFrom').value, t = $('#ptTo').value;
+        if (f === t) { toast('源和目标是同一户', 'warn'); return; }
+        doMerge(f, t);
+      });
+    }
+    function doMerge(from, to) {
+      var dry = FB.partyMerge(from, to, true);
+      if (!dry.changed) { toast('没有找到需要合并的记录', 'warn'); return; }
+      if (!window.confirm('把「' + from + '」的 ' + dry.changed + ' 条记录全部改成「' + to + '」？\n影响模块：' + Object.keys(dry.mods).map(function (k) { return FB.moduleName(k); }).join('、'))) return;
+      var r = FB.partyMerge(from, to);
+      toast('已合并 ' + r.changed + ' 条记录', 'ok');
+      render(); renderNav();
+      if (ST.mod) render();
+    }
+    modal({
+      eyebrow: 'ARCHIVE', title: '客户与供应商', size: 'wide',
+      sub: '「华东商贸」和「华东商贸有限公司」现在自动算一户（公司后缀、括号、空格、全角都不算差别）；' +
+        '写法差别太大但确属同一家（如「华东」和「华东商贸」），在这里合并 —— 合并会记下别名，以后导入自动归户。',
+      body: '', footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    render();
+  }
+
+  /* ---------- v64 股东版月报一页纸 ---------- */
+  // 一页纸的样式：屏幕和打印共用一份，打印时只留这张纸（弹窗其余部分不进纸）
+  var SHEET_CSS = [
+    '.sx-paper{background:#fff;color:#1c1c1e;padding:26px 30px;border-radius:6px;font-size:12.5px;line-height:1.6}',
+    '.sx-top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #1c1c1e;padding-bottom:10px}',
+    '.sx-eyebrow{font-size:10px;letter-spacing:.18em;color:#8a8a8e}',
+    '.sx-title{font-size:19px;font-weight:700;margin-top:2px}',
+    '.sx-sub{font-size:11px;color:#6b6b70;margin-top:3px}',
+    '.sx-brand{font-size:11px;color:#8a8a8e;white-space:nowrap;padding-top:4px}',
+    '.sx-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0 4px}',
+    '.sx-kpi-c{border:1px solid #e3e3e6;border-radius:6px;padding:9px 11px}',
+    '.sx-kpi-c span{display:block;font-size:11px;color:#6b6b70}',
+    '.sx-kpi-c b{display:block;font-size:18px;font-variant-numeric:tabular-nums;margin:3px 0 1px}',
+    '.sx-kpi-c b.pos{color:#1f7a45}.sx-kpi-c b.neg{color:#b4342b}',
+    '.sx-kpi-c i{font-style:normal;font-size:10.5px;color:#8a8a8e}',
+    '.sx-cols{display:grid;grid-template-columns:1.05fr .95fr;gap:18px;margin-top:12px}',
+    '.sx-cols h4,.sx-concl h4{font-size:12px;font-weight:700;margin:12px 0 6px;padding-left:7px;border-left:3px solid #1c1c1e}',
+    '.sx-tbl{width:100%;border-collapse:collapse;font-size:11.5px}',
+    '.sx-tbl th{text-align:left;font-weight:600;color:#6b6b70;border-bottom:1px solid #d8d8dc;padding:3px 4px}',
+    '.sx-tbl td{padding:3.5px 4px;border-bottom:1px dotted #e8e8ea}',
+    '.sx-tbl td.num,.sx-tbl th.num{text-align:right;font-variant-numeric:tabular-nums}',
+    '.sx-tbl tr.sx-strong td{font-weight:700;border-top:1px solid #d8d8dc}',
+    '.sx-bars{display:flex;flex-direction:column;gap:5px;margin-bottom:4px}',
+    '.sx-bar{display:grid;grid-template-columns:68px 1fr 78px 34px;gap:7px;align-items:center;font-size:11px}',
+    '.sx-bar-lab{color:#4a4a4f}',
+    '.sx-bar-track{height:9px;background:#efeff1;border-radius:4px;overflow:hidden}',
+    '.sx-bar-track i{display:block;height:100%;background:#3a3a3f}',
+    '.sx-bar:nth-child(1) .sx-bar-track i{background:#b4342b}',
+    '.sx-bar-num{text-align:right;font-variant-numeric:tabular-nums}',
+    '.sx-bar-pct{text-align:right;color:#8a8a8e}',
+    '.sx-apnote{font-size:10.5px;color:#8a8a8e;margin-top:4px}',
+    '.sx-concl{margin-top:14px;border-top:1px solid #e3e3e6;padding-top:8px}',
+    '.sx-concl ul{margin:4px 0 0;padding-left:16px}',
+    '.sx-line{margin:2px 0;font-size:12px}',
+    '.sx-good{color:#1f7a45}.sx-warn{color:#8a5a00}.sx-bad{color:#b4342b}',
+    '.sx-sign{display:flex;gap:28px;margin-top:16px;padding-top:8px;border-top:1px dashed #c8c8cc;font-size:11px;color:#6b6b70}',
+    '@media print{body{margin:0;padding:0;background:#fff}.sx-paper{padding:0;border-radius:0;box-shadow:none}@page{size:A4;margin:14mm}}'
+  ].join('');
+  /* ---------- v64 股东版月报一页纸 ---------- */
+  // 股东只问三件事：赚了多少、账上还有多少钱、外面还欠我多少。所以这一页只放这四个数 +
+  // 利润摘要 + 账龄 + 欠款前五 + 一句话结论，别的都不放。能直接打印签字。
+  function openShareholderSheet() {
+    var m = ST.month;
+    var sh = FB.shareholderSheet(m);
+    var toneCls = { ok: 'sx-good', warn: 'sx-warn', bad: 'sx-bad' };
+    var concl = sh.lines.map(function (l) {
+      return '<li class="sx-line ' + (toneCls[l.tone] || '') + '">' + esc(l.text) + '</li>';
+    }).join('');
+    var maxAr = sh.arBuckets.reduce(function (a, x) { return Math.max(a, x.amount); }, 1) || 1;
+    var arRows = sh.arBuckets.map(function (b) {
+      var w = Math.round((b.amount / maxAr) * 100);
+      return '<div class="sx-bar"><span class="sx-bar-lab">' + esc(b.label) + '</span>' +
+        '<span class="sx-bar-track"><i style="width:' + w + '%"></i></span>' +
+        '<span class="sx-bar-num">' + moneyFmt(b.amount) + '</span>' +
+        '<span class="sx-bar-pct">' + U.pct(b.pct, 0) + '</span></div>';
+    }).join('');
+    var apRows = sh.apTop.length ? sh.apTop.map(function (x) {
+      return '<tr><td>' + esc(x.party) + '</td><td class="num">' + moneyFmt(x.open) + '</td></tr>';
+    }).join('') : '<tr><td colspan="2" class="dim">没有未结清的供应商</td></tr>';
+    var custRows = sh.topCust.length ? sh.topCust.map(function (x, i) {
+      return '<tr><td class="num">' + (i + 1) + '</td><td>' + esc(x.party) + '</td><td class="num">' + moneyFmt(x.amount) + '</td>' +
+        '<td class="num">' + U.pct(sh.rev ? x.amount / sh.rev : 0, 0) + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="dim">本月还没有收入单据</td></tr>';
+
+    if (!document.getElementById('sxStyle')) {
+      var st = document.createElement('style');
+      st.id = 'sxStyle';
+      st.textContent = SHEET_CSS;
+      // 打印时单独再塞一份，弹窗内的样式在打印窗口里拿不到
+      var st2 = document.createElement('style');
+      st2.id = 'sheetPrintCss';
+      st2.textContent = SHEET_CSS;
+      st2.setAttribute('media', 'print');
+      document.head.appendChild(st);
+      document.head.appendChild(st2);
+    }
+    var sheet =
+      '<div class="sx-paper" id="sxPaper">' +
+        '<div class="sx-top"><div><div class="sx-eyebrow">SHAREHOLDER MONTHLY · 一页纸</div>' +
+        '<div class="sx-title">' + (FB.bookName() ? esc(FB.bookName()) + ' · ' : '') + esc(sh.label) + '经营月报</div>' +
+        '<div class="sx-sub">口径：权责发生制（收入按确认，不看钱到没到）· 金额单位：元 · 生成于 ' + esc(new Date().toLocaleDateString('zh-CN')) + '</div></div>' +
+        '<div class="sx-brand">财务工作台</div></div>' +
+        '<div class="sx-kpi">' +
+          '<div class="sx-kpi-c"><span>营业收入</span><b>' + moneyFmt(sh.rev) + '</b><i>上月 ' + moneyFmt(FB.shareholderSheet(FB.prevMonth(m)).rev) + '</i></div>' +
+          '<div class="sx-kpi-c"><span>净利润</span><b class="' + (sh.netProfit >= 0 ? 'pos' : 'neg') + '">' + moneyFmt(sh.netProfit) + '</b><i>净利率 ' + U.pct(sh.rev ? sh.netProfit / sh.rev : 0, 1) + '</i></div>' +
+          '<div class="sx-kpi-c"><span>现金余额</span><b>' + moneyFmt(sh.cash) + '</b><i>' + (sh.cashDelta >= 0 ? '比上月末多 ' : '比上月末少 ') + moneyFmt(Math.abs(sh.cashDelta)) + '</i></div>' +
+          '<div class="sx-kpi-c"><span>应收未收</span><b>' + moneyFmt(sh.arTotal) + '</b><i>其中逾期 ' + moneyFmt(sh.arOverdue) + '</i></div>' +
+        '</div>' +
+        (function () {
+          var ex = FB.shareholderExtras ? FB.shareholderExtras(m) : { lines: [] };
+          if (!ex.lines || !ex.lines.length) return '';
+          return '<div class="sx-extra">' + ex.lines.map(function (ln) {
+            return '<div class="sx-x sx-x-' + ln.level + '"><b>' + esc(ln.title) + '</b><span>' + esc(ln.text) + '</span></div>';
+          }).join('') + '</div>';
+        })() +
+        '<div class="sx-cols">' +
+          '<div class="sx-col">' +
+            '<h4>钱是怎么赚的</h4>' +
+            '<table class="sx-tbl"><tbody>' +
+              '<tr><td>营业收入</td><td class="num">' + moneyFmt(sh.rev) + '</td></tr>' +
+              '<tr><td>− 营业成本</td><td class="num">' + moneyFmt(sh.cost) + '</td></tr>' +
+              '<tr class="sx-strong"><td>营业毛利</td><td class="num">' + moneyFmt(sh.gross) + '</td></tr>' +
+              '<tr><td>− 期间费用</td><td class="num">' + moneyFmt(sh.expense) + '</td></tr>' +
+              '<tr><td>　其中职工薪酬</td><td class="num dim">' + moneyFmt(sh.payroll) + '</td></tr>' +
+              '<tr class="sx-strong"><td>净利润</td><td class="num">' + moneyFmt(sh.netProfit) + '</td></tr>' +
+            '</tbody></table>' +
+            '<h4>本月收入前五家</h4>' +
+            '<table class="sx-tbl"><thead><tr><th>#</th><th>客户</th><th class="num">金额</th><th class="num">占比</th></tr></thead><tbody>' + custRows + '</tbody></table>' +
+          '</div>' +
+          '<div class="sx-col">' +
+            '<h4>外面欠我多久（应收账龄）</h4>' +
+            '<div class="sx-bars">' + arRows + '</div>' +
+            '<h4>我欠供应商</h4>' +
+            '<table class="sx-tbl"><thead><tr><th>供应商</th><th class="num">未付余额</th></tr></thead><tbody>' + apRows + '</tbody></table>' +
+            '<div class="sx-apnote">共 ' + sh.apCount + ' 家 · 合计 ' + moneyFmt(sh.apTotal) + '（欠得越久越要先付，见「该付名单」）</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="sx-concl"><h4>一句话结论</h4><ul>' + concl + '</ul></div>' +
+        '<div class="sx-sign"><span>制表：__________</span><span>复核：__________</span><span>日期：' + esc(new Date().toLocaleDateString('zh-CN')) + '</span></div>' +
+      '</div>';
+
+    modal({
+      eyebrow: 'REPORT', title: '股东版月报 · ' + sh.label, size: 'wide',
+      sub: '给不参与经营的人看的一页纸：赚了多少、账上多少钱、外面还欠多少。可直接打印或存 PDF。',
+      body: sheet,
+      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn primary" id="sxPrint">打印 / 存 PDF</button>'
+    });
+    var pb = document.getElementById('sxPrint');
+    if (pb) pb.addEventListener('click', function () {
+      var html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>' + esc(FB.bookName()) + ' ' + esc(sh.label) + '月报</title><style>' +
+        document.getElementById('sheetPrintCss').textContent + '</style></head><body>' +
+        document.getElementById('sxPaper').outerHTML + '</body></html>';
+      var w = window.open('', '_blank');
+      if (!w) { toast('浏览器拦了弹窗，允许后重试', 'warn'); return; }
+      w.document.open(); w.document.write(html); w.document.close();
+      setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 300);
+    });
+  }
+

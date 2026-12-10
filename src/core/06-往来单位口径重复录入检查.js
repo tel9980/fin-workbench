@@ -1,0 +1,1157 @@
+  /* ---------- CRUD ---------- */
+  var seq = 0;
+  function newId(k) { seq++; return k + '-' + Date.now().toString(36) + '-' + seq; }
+
+  /* 审计日志：只记「谁/何时/对哪条/改了什么」，随 db 一起持久化。
+     v94：原来超过 500 条**静默丢弃**最早的 —— 查「上个月谁把这笔金额改了」查不到，
+     税务/审计要留痕时给不出。现在：
+       · 保留条数提到 2000（`settings.auditKeep` 可调，5~20000）
+       · 超出的不丢，进内存队列等外面（app.js）搬到 IndexedDB 归档，
+         由 takeAuditOverflow() 取走；没搬走的也不影响业务，只是在盘上多占一点 */
+  var AUDIT_KEEP = 2000, AUDIT_MAX_KEEP = 20000;
+  var auditOverflow = [];
+  function auditKeep() {
+    var v = db.settings && +db.settings.auditKeep;
+    if (!isFinite(v) || v < 5) v = AUDIT_KEEP;
+    if (v > AUDIT_MAX_KEEP) v = AUDIT_MAX_KEEP;
+    return Math.round(v);
+  }
+  function logAudit(action, k, rec, extra) {
+    if (!db.audit) db.audit = [];
+    db.audit.push(Object.assign({
+      t: new Date().toISOString(),
+      at: new Date().toISOString(),
+      action: action,      // create | update | delete | batchDelete | batchUpdate | import | reset
+      mod: k,
+      actor: operatorName(),
+      id: rec && rec.id,
+      title: rec && (rec.title || rec.id),
+      date: rec && rec.date
+    }, extra || {}));
+    var keep = auditKeep();
+    if (db.audit.length > keep) {
+      var cut = db.audit.length - keep;
+      var gone = db.audit.slice(0, cut);
+      // 只留最近 5000 条待归档，避免「IndexedDB 一直没搬」时内存无限涨
+      auditOverflow = auditOverflow.concat(gone);
+      if (auditOverflow.length > 5000) auditOverflow = auditOverflow.slice(auditOverflow.length - 5000);
+      db.audit = db.audit.slice(cut);
+      db.auditArchivedAt = new Date().toISOString();
+    }
+  }
+  function auditLog(limit) {
+    var a = (db.audit || []).slice().reverse();
+    return limit ? a.slice(0, limit) : a;
+  }
+  function takeAuditOverflow() {
+    var out = auditOverflow;
+    auditOverflow = [];
+    return out;
+  }
+  function auditKeepInfo() {
+    return { keep: auditKeep(), have: (db.audit || []).length, maxKeep: AUDIT_MAX_KEEP, defaultKeep: AUDIT_KEEP };
+  }
+  function setAuditKeep(n) {
+    if (!db.settings) db.settings = {};
+    var v = Math.round(+n);
+    if (!isFinite(v) || v < 5) return { ok: false, msg: '至少留 5 条' };
+    if (v > AUDIT_MAX_KEEP) return { ok: false, msg: '最多留 ' + AUDIT_MAX_KEEP + ' 条' };
+    db.settings.auditKeep = v;
+    logAudit('settings', '审计日志保留条数', null, { note: '改为 ' + v });
+    save(true);
+    return { ok: true, keep: v };
+  }
+
+  // 撤销栈：内存 + 落盘（刷新/关页后仍可撤销最近 8 步）
+  var undoStack = [];
+  var UNDO_KEEP = 8, UNDO_MAX_BYTES = 200 * 1024;
+  function persistUndo() {
+    if (undoStack.length > UNDO_KEEP) undoStack = undoStack.slice(undoStack.length - UNDO_KEEP);
+    // 体积保护：批量删除几百条时不要把 localStorage 撑爆
+    while (undoStack.length > 1) {
+      var size = 0;
+      try { size = JSON.stringify(undoStack).length; } catch (e) { size = 0; }
+      if (!size || size <= UNDO_MAX_BYTES) break;
+      undoStack.shift();
+    }
+    db.undoStack = undoStack;
+  }
+  function pushUndo(entry) {
+    if (!entry.at) entry.at = new Date().toISOString();
+    entry.actor = entry.actor || operatorName();
+    undoStack.push(entry);
+    persistUndo();
+  }
+  function canUndo() { return undoStack.length > 0; }
+  // v22：把撤销栈摊开给界面看（只能一步一步退，但至少知道退的是哪几步）
+  function undoHistory(limit) {
+    var arr = undoStack.slice().reverse().map(function (e, i) {
+      return { i: i + 1, type: e.type, mod: e.mod || '', label: e.label || (e.type + ' 操作'), at: e.at || '', actor: e.actor || '' };
+    });
+    return limit ? arr.slice(0, limit) : arr;
+  }
+  function undoLabel() { return undoStack.length ? undoStack[undoStack.length - 1].label : ''; }
+  function undo() {
+    var e = undoStack.pop();
+    if (!e) return null;
+    if (e.type === 'delete') {
+      db.records[e.mod] = db.records[e.mod] || [];
+      db.records[e.mod].push(e.rec);
+      if (e.mod === 'income' || e.mod === 'expense') syncActualFlow(e.mod, e.rec);
+    } else if (e.type === 'update') {
+      updateRecordRaw(e.mod, e.rec.id, e.rec);
+      if (e.mod === 'income' || e.mod === 'expense') syncActualFlow(e.mod, e.rec);
+    } else if (e.type === 'create') {
+      db.records[e.mod] = (db.records[e.mod] || []).filter(function (r) { return r.id !== e.rec.id; });
+      if (e.mod === 'income' || e.mod === 'expense') removeActualFlow(e.mod, e.rec.id);
+    } else if (e.type === 'netting') {
+      /* v91：跨户对冲的撤销 —— 两边一起回退（unNetting 里做），这里只负责入口 */
+      unNetting(e.id);
+    } else if (e.type === 'contra') {
+      /* 互抵回退：openAmt 加回去，settledBy 里那条互抵痕迹一并抹掉 ——
+         只做一半会让 openAtMonth 再减一遍，余额看不出来。 */
+      (e.rc || []).forEach(function (x) {
+        (db.records.receivable || []).forEach(function (r) {
+          if (r.id !== x.id) return;
+          r.openAmt = round2((+r.openAmt || 0) + x.amt);
+          r.settledBy = (r.settledBy || []).filter(function (z) { return String(z.contra || '').indexOf('contra-') !== 0; });
+          if (r.status === '已完成') r.status = '处理中';
+        });
+      });
+      (e.py || []).forEach(function (x) {
+        (db.records.payable || []).forEach(function (r) {
+          if (r.id !== x.id) return;
+          r.openAmt = round2((+r.openAmt || 0) + x.amt);
+          r.settledBy = (r.settledBy || []).filter(function (z) { return String(z.contra || '').indexOf('contra-') !== 0; });
+          if (r.status === '已完成') r.status = '处理中';
+        });
+      });
+      rebuildMonths(); rebuildRecvPaySeries(); save(true);
+    } else if (e.type === 'batchDelete') {
+      db.records[e.mod] = (db.records[e.mod] || []).concat(e.recs);
+      if (e.mod === 'income' || e.mod === 'expense') (e.recs || []).forEach(function (r) { syncActualFlow(e.mod, r); });
+    } else if (e.type === 'batchCreate') {
+      // 批量新增要连「副作用」一起退：收款冲掉的应收、开票回写的收入都得还回去，
+      // 只删记录不撤冲销，应收余额会永久少一块。
+      (e.recs || []).forEach(function (it) {
+        var r = (db.records[it.mod] || []).filter(function (x) { return x.id === it.rec.id; })[0];
+        if (!r) return;
+        if (it.mod === 'collect') revertSettlement(r);
+      });
+      (e.recs || []).forEach(function (it) {
+        if (it.mod === 'income' || it.mod === 'expense') removeActualFlow(it.mod, it.rec.id);
+        db.records[it.mod] = (db.records[it.mod] || []).filter(function (r) { return r.id !== it.rec.id; });
+      });
+    } else if (e.type === 'monthlyRecon') {
+      // 月度对账导入要连副作用一起退：回款冲掉的应收、付款冲掉的应付都得还回去
+      if (e.pays && e.pays.length) revertPay(e.pays);
+      (e.created || []).forEach(function (it) {
+        var r = (db.records[it.mod] || []).filter(function (x) { return x.id === it.rec.id; })[0];
+        if (r && it.mod === 'collect') revertSettlement(r);
+      });
+      (e.created || []).forEach(function (it) {
+        db.records[it.mod] = (db.records[it.mod] || []).filter(function (x) { return x.id !== it.rec.id; });
+      });
+    } else if (e.type === 'pay') {
+      revertPay(e.items);
+      // v24：批量付款会同时记资金流出，撤销时一并删掉（只删本批次的 id）
+      (e.funds || []).forEach(function (fid) {
+        db.records.fund = (db.records.fund || []).filter(function (x) { return x.id !== fid; });
+      });
+    } else if (e.type === 'pnlLink') {
+      var r0 = (db.records[e.mod] || []).filter(function (x) { return x.id === e.rec.id; })[0];
+      if (r0) delete r0.linkedPnl;
+      (e.created || []).forEach(function (c) {
+        if (c.mod === 'fund') removeActualFlow(e.mod, e.rec.id);
+        else db.records[c.mod] = (db.records[c.mod] || []).filter(function (x) { return x.id !== c.rec.id; });
+      });
+      updateRecordRaw(e.mod, e.rec.id, e.rec);
+    } else if (e.type === 'depreciation') {
+      // 只删当月计提记录；累计折旧由剩余 source='depreciation' 记录的 dep 之和重算，母资产不回写。
+      (e.created || []).forEach(function (c) {
+        db.records[c.mod] = (db.records[c.mod] || []).filter(function (x) { return x.id !== c.rec.id; });
+      });
+    } else if (e.type === 'claimBatch') {
+      // v47：批量认领也是一条撤销记录，倒序逐笔退回（流水的 claims 与单据的 settledBy 都要退）
+      (e.list || []).slice().reverse().forEach(function (c) {
+        var bf = recOf('fund', c.fundId);
+        if (bf && Array.isArray(bf.claims)) {
+          for (var bi = bf.claims.length - 1; bi >= 0; bi--) {
+            if (bf.claims[bi].id === c.docId && Math.abs((+bf.claims[bi].amount || 0) - c.take) < 0.005) { bf.claims.splice(bi, 1); break; }
+          }
+          bf.claimedAmt = round2(flowClaims(bf).sum);
+        }
+        var br = recOf(c.mod, c.docId);
+        if (br) {
+          var bsb = Array.isArray(br.settledBy) ? br.settledBy : [];
+          for (var bj = bsb.length - 1; bj >= 0; bj--) {
+            if (bsb[bj].fund === c.fundId && Math.abs((+bsb[bj].amt || 0) - c.take) < 0.005) { bsb.splice(bj, 1); break; }
+          }
+          br.settledBy = bsb;
+          br.openAmt = round2((br.openAmt == null ? 0 : +br.openAmt || 0) + c.take);
+          if (c.status0 != null) br.status = c.status0;
+          else if (br.openAmt > 0.005 && br.status === '已完成') br.status = '处理中';
+          if (c.mod === 'payable') br.paid = round2(Math.max(0, (+br.paid || 0) - c.take));
+        }
+      });
+    } else if (e.type === 'claim' || e.type === 'unclaim') {
+      // v45：认领是「流水 + 单据」两边一起动的，撤销要两边一起退/一起补
+      var uf = recOf('fund', e.fundId);
+      var uc = (uf && Array.isArray(uf.claims)) ? uf.claims : [];
+      if (e.type === 'claim') {
+        for (var ci = uc.length - 1; ci >= 0; ci--) {
+          if (uc[ci].id === e.docId) { uc.splice(ci, 1); break; }
+        }
+      } else {
+        uc.push({ kind: e.mod, id: e.docId, amount: e.take, at: new Date().toISOString() });
+      }
+      if (uf) { uf.claims = uc; uf.claimedAmt = round2(flowClaims(uf).sum); }
+      var ur = recOf(e.mod, e.docId);
+      if (ur) {
+        var usb = Array.isArray(ur.settledBy) ? ur.settledBy : [];
+        if (e.type === 'claim') {
+          for (var ui = usb.length - 1; ui >= 0; ui--) {
+            if (usb[ui].fund === e.fundId && Math.abs((+usb[ui].amt || 0) - e.take) < 0.005) { usb.splice(ui, 1); break; }
+          }
+          ur.openAmt = round2((ur.openAmt == null ? 0 : +ur.openAmt || 0) + e.take);
+          if (e.status0 != null) ur.status = e.status0;
+          else if (ur.openAmt > 0.005 && ur.status === '已完成') ur.status = '处理中';
+        } else {
+          usb.push({ fund: e.fundId, at: new Date().toISOString().slice(0, 7), amt: e.take });
+          ur.openAmt = round2(Math.max(0, (ur.openAmt == null ? 0 : +ur.openAmt || 0) - e.take));
+          if (ur.openAmt <= 0.005) { ur.openAmt = 0; ur.status = '已完成'; }
+          else if (e.status0 != null) ur.status = e.status0;
+        }
+        ur.settledBy = usb;
+        if (e.mod === 'payable') {
+          ur.paid = e.type === 'claim'
+            ? round2(Math.max(0, (+ur.paid || 0) - e.take))
+            : round2((+ur.paid || 0) + e.take);
+        }
+      }
+    } else if (e.type === 'purgeYear') {
+      // v28：把清理掉的那一年按模块原样放回（附件从未删除，撤销后立即可用）
+      Object.keys(e.byMod || {}).forEach(function (k) {
+        db.records[k] = (db.records[k] || []).concat(e.byMod[k]);
+      });
+    }
+    persistUndo();
+    rebuildMonths();
+    if (e.type === 'batchCreate') {
+      (e.recs || []).forEach(function (it) { syncSeriesFor(it.mod); });
+      rebuildRecvPaySeries();
+      if ((e.recs || []).some(function (it) { return it.mod === 'fund'; })) rebaseCashSeries();
+    }
+    // v14：损益补齐会增删应收/应付或资金流水，折旧会改资产/利润；撤销后必须重算全部序列，
+    // 否则 balanceOf() 仍读旧 series，界面显示的钱和记录对不上。
+    if (e.type === 'pnlLink' || e.type === 'depreciation' || e.type === 'monthlyRecon' || e.type === 'purgeYear' ||
+        e.type === 'claim' || e.type === 'unclaim' || e.type === 'claimBatch') rebuildAllSeries();
+    save(true);
+    return e;
+  }
+  function updateRecordRaw(k, id, rec) {
+    var arr = db.records[k] || [];
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) { arr[i] = rec; return; }
+  }
+
+  /* ---------- 自动冲销（收款 → 应收） ----------
+     收款记录一落地，就按「同客户优先、日期最早优先」把金额逐笔冲减应收明细的未收余额，
+     把原来靠人脑记的「这笔钱冲的是哪笔应收」变成可追溯的冲销明细。 */
+  function autoSettleOn() {
+    return !db.settings || db.settings.autoSettle !== false;
+  }
+  function setAutoSettle(on) {
+    if (!db.settings) db.settings = {};
+    db.settings.autoSettle = !!on;
+    save(true);
+    return db.settings.autoSettle;
+  }
+  /* v79：跨户对冲的「同户优先」排序 —— cross 打开时不再把别家的单排除，
+     但仍然把本往来单位的单排在前面先冲，冲完才轮到别家（A 付的其实是 B 的货款）。 */
+  function poolSamePartyFirst(pool, party) {
+    if (!party) return pool;
+    var byDate = function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); };
+    var mine = [], other = [];
+    pool.forEach(function (r) { ((r.party === party || (r.supplier || '') === party) ? mine : other).push(r); });
+    // 组内仍按日期升序 —— 否则后面的统一 sort 会把「同户优先」这层打散
+    return mine.sort(byDate).concat(other.sort(byDate));
+  }
+  function openReceivablePool(party, cross) {
+    var pool = (db.records.receivable || []).filter(function (r) {
+      return (+r.openAmt || 0) > 0.005 && r.status !== '已作废';
+    });
+    // 默认只冲同一往来单位的未收余额：A 客户的钱不能拿去冲 B 客户的应收，
+    // 多出来的部分按「预收/挂账」留着（settlePreview 的 leftover 会如实报出来）。
+    // v79：cross=true 时才放宽 —— 同户优先，冲完仍有余款再按日期冲别家的单，
+    // 用于「A 付的其实是 B 的货款」这类实际发生。
+    if (party && !cross) pool = pool.filter(function (r) { return r.party === party; });
+    if (cross) return poolSamePartyFirst(pool, party);
+    return pool.sort(function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); });
+  }
+  /* 已冲金额的统一算法。amount 理论上不会是负数（界面只传正数），但它是公开 API，
+     传进来一个负数时 total 不能跟着变成负的 —— 否则界面会显示「已冲 -50 元」。
+     v95：以前 5 处各自写 `(+amount||0) - left`，一起收敛到这里。 */
+  function appliedTotalOf(amount, left) { return round2(Math.max(0, +amount || 0) - left); }
+  // dryRun=true 只算出「能冲多少」，不动数据（给表单做实时预览）
+  function applySettlement(amount, party, dryRun) {
+    var left = Math.max(0, round2(+amount || 0));
+    var applied = [];
+    openReceivablePool(party).forEach(function (r) {
+      if (left <= 0.005) return;
+      var open = +r.openAmt || 0;
+      var take = round2(Math.min(open, left));
+      if (take <= 0) return;
+      applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.party });
+      left = round2(left - take);
+      if (!dryRun) {
+        r.openAmt = round2(open - take);
+        if (r.openAmt <= 0.005) {
+          r.openAmt = 0;
+          if (r.status !== '已作废') r.status = '已完成';
+        }
+      }
+    });
+    return { applied: applied, total: appliedTotalOf(amount, left), leftover: round2(left) };
+  }
+  // 反冲：把某条收款记录之前冲掉的金额加回对应应收
+  function revertSettlement(rec) {
+    if (!rec || !rec.applied || !rec.applied.length) return 0;
+    var back = 0;
+    rec.applied.forEach(function (a) {
+      var t = (db.records.receivable || []).filter(function (r) { return r.id === a.id; })[0];
+      if (!t) return;
+      t.openAmt = round2((+t.openAmt || 0) + a.amt);
+      if (t.openAmt > 0.005 && t.status === '已完成') t.status = '处理中';
+      // 把这条收款在应收单上留下的冲销痕迹一起摘掉，否则勾稽第 15 项会对不上
+      var hit = false;
+      t.settledBy = (t.settledBy || []).filter(function (x) {
+        if (hit || +x.amt !== +a.amt) return true;
+        if (x.collect === rec.id || (!x.collect && x.at === String(rec.date || '').slice(0, 7))) { hit = true; return false; }
+        return true;
+      });
+      back += a.amt;
+    });
+    rec.applied = [];
+    rec.settled = 0;
+    return round2(back);
+  }
+  /* ---------- v88：税点另收 / 另付（指南 5.3） ----------
+     场景：货款 11300（含税），客户把税钱也一起打过来，实际到账 12600。
+     这 1300 不是还货款，是「另外收的税」—— 冲进应收会把欠款冲多，
+     冲不完的还会变成预收，账上就多出一笔莫名其妙的预收。
+     所以算「拿去冲单的钱」时先把税点摘出来，除非明确勾了「并入货款」。 */
+  function settleBaseOf(rec, amtKey) {
+    if (!rec) return 0;
+    var amt = +(rec[amtKey] != null && rec[amtKey] !== '' ? rec[amtKey] : rec.amount) || 0;
+    var tax = round2(Math.abs(+rec.taxExtra || 0));
+    if (tax <= 0.005) return round2(amt);
+    // 只有明确选了「并入货款」才不摘；空值按指南默认「不冲货款」处理
+    if (rec.taxExtraNotOffset && String(rec.taxExtraNotOffset).indexOf('并入') === 0) return round2(amt);
+    return round2(Math.max(0, amt - tax));
+  }
+
+  /* 税费台账 —— 指南 5.3 那个表：另外收 − 另外付 − 上缴 = 手上压着。
+     正数 = 收进来还没交上；负数 = 自己先垫了。 */
+  function taxLedger(month) {
+    var m = String(month || DATA_END).slice(0, 7);
+    var recv = 0, paid = 0, remit = 0;
+    var recvList = [], paidList = [], remitList = [];
+    function inRange(d) {
+      var mk = String(d || '').slice(0, 7);
+      return !!mk && mk <= m;
+    }
+    (db.records.collect || []).forEach(function (r) {
+      if (!live(r) || !inRange(r.date)) return;
+      var t = round2(Math.abs(+r.taxExtra || 0));
+      if (t <= 0.005) return;
+      recv += t;
+      recvList.push({ id: r.id, date: String(r.date || '').slice(0, 10), party: partyOf(r) || '', amount: t, title: r.title || '' });
+    });
+    (db.records.payable || []).forEach(function (r) {
+      if (!live(r) || !inRange(r.date)) return;
+      var t = round2(Math.abs(+r.taxExtra || 0));
+      if (t <= 0.005) return;
+      paid += t;
+      paidList.push({ id: r.id, date: String(r.date || '').slice(0, 10), party: partyOf(r) || '', amount: t, title: r.title || '' });
+    });
+    (db.records.tax || []).forEach(function (r) {
+      if (!live(r) || String(r.isRemit || '') !== '上缴' || !inRange(r.date)) return;
+      var t = round2(Math.abs(+r.taxAmt != null ? +r.taxAmt : +r.amount || 0));
+      if (t <= 0.005) return;
+      remit += t;
+      remitList.push({ id: r.id, date: String(r.date || '').slice(0, 10), party: partyOf(r) || '', amount: t, title: r.title || '' });
+    });
+    recv = round2(recv); paid = round2(paid); remit = round2(remit);
+    var holding = round2(recv - paid - remit);
+    return {
+      month: m, received: recv, paid: paid, remitted: remit, holding: holding,
+      recvList: recvList, paidList: paidList, remitList: remitList,
+      hasData: recvList.length + paidList.length + remitList.length > 0
+    };
+  }
+
+  /* ---------- v88 P0-2：收钱别记成新开单（指南 4.2.1） ----------
+     小白最常见的错：客户还钱，他去「新增应收」里记一笔。
+     结果欠款不减反增（7000 → 12000），而且当时看不出来，月底对账才发现。
+     这里在保存「新增应收/收入」前探一下：同客户 + 金额等于某张未结单（或差在抹零额度内）。
+     只是提醒，不是拦截 —— 判断权还在人手上。 */
+  function newReceiptGuard(k, data) {
+    if (k !== 'receivable' && k !== 'income') return null;
+    var party = String((data && (data.customer || data.party)) || '').trim();
+    if (!party) return null;
+    var amt = Math.abs(+(data && data.amount) || 0);
+    if (amt <= 0.005) return null;
+    var hit = [], openSum = 0;
+    (db.records.receivable || []).forEach(function (r) {
+      if (!live(r)) return;
+      if (String(partyOf(r) || '').trim() !== party) return;
+      var open = round2(r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (open <= 0.005) return;
+      openSum += open;
+      // 同额，或差在抹零额度内（500 元）—— 这两种八成就是回款
+      if (Math.abs(amt - open) <= 500.005) {
+        hit.push({ id: r.id, title: r.title || '', date: String(r.date || '').slice(0, 10), open: open, diff: round2(amt - open) });
+      }
+    });
+    if (!hit.length) return null;
+    // 最近的那张排前面
+    hit.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    return { party: party, amount: round2(amt), hits: hit, openSum: round2(openSum) };
+  }
+
+  function settlePreview(amount, party, month) { return settleInMonth(amount, month || '', party, true); }
+  // 本月优先：本月有未收余额时先冲本月，避免「在 8 月付钱却去冲 2025 年的老账」
+  function receivablePoolOf(month, party, cross) {
+    var pool = openReceivablePool(party, cross);
+    if (!month) return pool;
+    var cur = pool.filter(function (r) { return String(r.date || '').slice(0, 7) === month; });
+    var rest = pool.filter(function (r) { return String(r.date || '').slice(0, 7) !== month; });
+    return cur.concat(rest);
+  }
+  function settleInMonth(amount, month, party, dryRun, cross) {
+    var left = Math.max(0, round2(+amount || 0));
+    var applied = [];
+    receivablePoolOf(month, party, cross).forEach(function (r) {
+      if (left <= 0.005) return;
+      var open = +r.openAmt || 0;
+      var take = round2(Math.min(open, left));
+      if (take <= 0) return;
+      applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.party });
+      left = round2(left - take);
+      if (!dryRun) {
+        r.openAmt = round2(open - take);
+        if (r.openAmt <= 0.005) { r.openAmt = 0; if (r.status !== '已作废') r.status = '已完成'; }
+        // 两边都要留痕：收款单记 applied，应收单记 settledBy，勾稽第 15 项靠它对平
+        r.settledBy = r.settledBy || [];
+        r.settledBy.push({ collect: currentCollectId || null, at: month || String(r.date || '').slice(0, 7), amt: take });
+        noteAgent(r, take, party, currentCollectId, true, month);
+      }
+    });
+    /* 余额序列读的是 mIdxCache 里的快照：这里改了 openAmt 不重建，
+       balanceOf 就还停在旧值（实测冲完 12000 余额纹丝不动）。 */
+    if (!dryRun) rebuildRecvPaySeries();
+    return { applied: applied, total: appliedTotalOf(amount, left), leftover: round2(left) };
+  }
+  function payablePoolOf(month, party, cross) {
+    var pool = openPayablePool(party, cross);
+    if (!month) return pool;
+    var cur = pool.filter(function (r) { return String(r.date || '').slice(0, 7) === month; });
+    var rest = pool.filter(function (r) { return String(r.date || '').slice(0, 7) !== month; });
+    return cur.concat(rest);
+  }
+  function payInMonth(amount, month, party, dryRun, cross) {
+    var left = Math.max(0, round2(+amount || 0));
+    var applied = [];
+    payablePoolOf(month, party, cross).forEach(function (r) {
+      if (left <= 0.005) return;
+      var open = +r.openAmt || 0;
+      var take = round2(Math.min(open, left));
+      if (take <= 0) return;
+      applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.supplier || r.party });
+      left = round2(left - take);
+      if (!dryRun) {
+        r.openAmt = round2(open - take);
+        r.paid = round2((+r.paid || 0) + take);
+        if (r.openAmt <= 0.005) { r.openAmt = 0; if (r.status !== '已作废') r.status = '已完成'; }
+        r.settledBy = r.settledBy || [];
+        r.settledBy.push({ pay: currentPayId || null, at: month || String(r.date || '').slice(0, 7), amt: take });
+        noteAgent(r, take, party, currentPayId, false, month);
+      }
+    });
+    if (!dryRun) rebuildRecvPaySeries();
+    return { applied: applied, total: appliedTotalOf(amount, left), leftover: round2(left) };
+  }
+  /* v79：把「差额」一次冲平。整户余额被一笔款结清时，抹零/取整/现金折扣留下的
+     小尾巴不该永远挂在单上。flat 只在差额占比不超过 diffCap（默认 5%）时才动手，
+     超了就如实拒掉并把余款留着 —— 不能拿「冲平」当借口把大额差异洗掉。 */
+  function settleFlat(kind, amount, month, party, opts) {
+    var dryRun = opts && opts.dryRun;
+    var isRecv = kind !== 'payable';
+    var cross = !!(opts && opts.cross) || diffSettings().crossParty;
+    var res = isRecv ? settleInMonth(amount, month, party, dryRun, cross) : payInMonth(amount, month, party, dryRun, cross);
+    if (!(opts && opts.flat)) return res;
+    if (diffSettings().policy === 'off') return res;
+    var settled = res.total;
+    var rest = 0, restDocs = [], restOrig = 0;
+    var pool = isRecv ? openReceivablePool(party, cross) : openPayablePool(party, cross);
+    var mk = String(month || '').slice(0, 7);
+    pool.forEach(function (r) {
+      var p = isRecv ? r.party : (r.supplier || r.party);
+      if (party && p !== party) return;
+      if (mk && String(r.date || '').slice(0, 7) > mk) return;
+      var o = +r.openAmt || 0;
+      if (o > 0.005) {
+        rest = r2(rest + o);
+        restOrig = r2(restOrig + (+r.amount || 0));
+        restDocs.push({ id: r.id, open: o });
+      }
+    });
+    if (!(rest > 0.005)) return res;
+    var cap = diffSettings().cap;
+    /* 上限的基准是「这些还没结清的单子原本开票多少」——
+       用（本轮已冲 + 残留）当基准在分次冲销时会失真：
+       先冲 12000 再调一次差额时本轮已冲是 0，残留就变成 100%，永远被拒。
+       用单据原始金额做基准，第几次调都一样。 */
+    var base = restOrig > 0 ? restOrig : r2(settled + rest);
+    /* 绝对小额（≤ 500 元）一律当抹零：小生意的抹零就是几十上百块，
+       而「差额占单据 6%」这种比例在几百块上完全没有意义。
+       大额差异才需要按比例拦 —— 那才是会被洗掉的钱。 */
+    var ABS_FLOOR = 500;
+    if (base > 0 && rest / base > cap && rest > ABS_FLOOR) {
+      res.flatRefused = { rest: rest, cap: cap, base: base, floor: ABS_FLOOR };
+      return res;
+    }
+    if (dryRun) { res.flat = rest; res.flatDocs = restDocs.length; return res; }
+    var booked = 0;
+    restDocs.forEach(function (d) {
+      var r = settleDiff(kind, d.id, d.open, 'out', '抹零/取整/现金折扣（整户结清）', month ? month + '-01' : '');
+      if (r && r.ok) booked = r2(booked + r.diff);
+    });
+    res.flat = booked;
+    res.flatDocs = restDocs.length;
+    if (booked > 0 && !(opts && opts.noRebuild)) rebuildRecvPaySeries();
+    return res;
+  }
+
+  /* ---------- 应收/应付余额：累计口径（v7） ----------
+     余额 = 截至该月末「所有仍未结清的单据」之和，而不是「当月单据」之和。
+     单条单据在某月的未结额 = 金额 − 截至该月末已收到的冲销额
+     （冲销日期取 settledBy 里收款单的日期）。
+     没有 settledBy 但 openAmt 已经变小（手工改过 / 外部导入）时，
+     差额视为在单据所属月份即已结清，避免把历史差异堆到当前月。 */
+  function openAtMonth(r, mk, idx) {
+    var amt = +r.amount || 0;
+    var open = (r.openAmt == null) ? amt : (+r.openAmt || 0);
+    var settled = Math.max(0, amt - open);
+    var byMonth = {};
+    (r.settledBy || []).forEach(function (s) {
+      var cm = s.at || idx[s.collect] || String(r.date || '').slice(0, 7);
+      var a = +s.amt || 0;
+      if (a <= 0) return;
+      byMonth[cm] = (byMonth[cm] || 0) + a;
+      settled -= a;
+    });
+    if (settled > 0.005) {
+      // 对账导入（importArAp）会把「账实差额」的生效月份记在 settleAt 上，
+      // 否则差额会被算回单据所属月，本月末余额纹丝不动，对账就白做了。
+      var rm = String(r.settleAt || r.date || '').slice(0, 7);
+      byMonth[rm] = (byMonth[rm] || 0) + settled;
+    }
+    var cut = 0;
+    Object.keys(byMonth).forEach(function (cm) { if (cm && cm <= mk) cut += byMonth[cm]; });
+    return Math.max(0, round2(amt - cut));
+  }
+
+  function seriesMonthsOf(d) {
+    var lo = null, hi = null;
+    Object.keys(d.records || {}).forEach(function (k) {
+      (d.records[k] || []).forEach(function (r) {
+        var mk = String(r.date || '').slice(0, 7);
+        if (!/^\d{4}-\d{2}$/.test(mk)) return;
+        if (!lo || mk < lo) lo = mk;
+        if (!hi || mk > hi) hi = mk;
+      });
+    });
+    var bs = (d.meta && /^\d{4}-\d{2}$/.test(String(d.meta.bookStart || ''))) ? d.meta.bookStart : '';
+    if (bs && (!lo || bs < lo)) lo = bs;
+    var de = (d.meta && /^\d{4}-\d{2}$/.test(String(d.meta.dataEnd || ''))) ? d.meta.dataEnd : '';
+    if (de && (!hi || de > hi)) hi = de;
+    if (!lo) lo = MONTH_START || '2025-01';
+    if (!hi || hi < lo) hi = lo;
+    var a = monthAbs(lo), b = monthAbs(hi), out = [];
+    if (!(b >= a)) return [lo];
+    for (var i = a; i <= b && i - a < 600; i++) out.push(monthStr(i));
+    return out;
+  }
+
+  // 现金制判断（不依赖全局 db，迁移/重算时也能用）
+  function cashBasisOf(d) {
+    var s = (d && d.settings) || {};
+    if (s.basis === 'cash' || s.basis === 'accrual') return s.basis === 'cash';
+    return s.mode === 'basic';
+  }
+  /* v94：把「每月 × 每张单」的二维扫描换成一次增量扫描。
+     原来对每个月都要把所有应收/应付单重算一遍余额（20,000 条 × 24 个月 ≈ 48 万次 openAtMonth，
+     实测 57ms）；单条录入还会连带整表重算，于是「连录 20 笔」卡到 400ms。
+
+     新写法：每张单只在它自己出现的那一月「入场」，之后只有收付/核销发生时才动一次余额，
+     逐月推进时维护一个滚动合计 —— 复杂度从 O(月×单) 降到 O(单 + 事件 + 月)。
+     口径与 openAtMonth 逐条对齐（含 settleAt 残差、按 0 兜底、两位小数），
+     unit 里用老实现做对照，逐月逐位比。 */
+  function computeRecvPaySeriesSlow(d) {
+    var months = seriesMonthsOf(d);
+    var skipMemo = cashBasisOf(d);
+    var idx = {};
+    (d.records.collect || []).forEach(function (c) { idx[c.id] = String(c.date || '').slice(0, 7); });
+    function prep(arr) {
+      return (arr || []).filter(function (r) { return r.status !== '已作废' && !(skipMemo && r.memo); })
+        .map(function (r) { return { r: r, mk: String(r.date || '').slice(0, 7) }; })
+        .filter(function (x) { return /^\d{4}-\d{2}$/.test(x.mk); })
+        .sort(function (x, y) { return x.mk < y.mk ? -1 : x.mk > y.mk ? 1 : 0; });
+    }
+    var recs = prep(d.records.receivable), pays = prep(d.records.payable);
+    var recv = {}, pay = {};
+    months.forEach(function (m) {
+      var a = 0, b = 0;
+      for (var i = 0; i < recs.length; i++) if (recs[i].mk <= m) a += openAtMonth(recs[i].r, m, idx);
+      for (var j = 0; j < pays.length; j++) if (pays[j].mk <= m) b += openAtMonth(pays[j].r, m, idx);
+      recv[m] = round2(a);
+      pay[m] = round2(b);
+    });
+    return { recv: recv, pay: pay, months: months };
+  }
+  /* 把一张单压成「入场月 + 之后的扣减事件」，与 openAtMonth 的算法一一对应 */
+  function openCurveOf(r, idx) {
+    var amt = +r.amount || 0;
+    var open = (r.openAmt == null) ? amt : (+r.openAmt || 0);
+    var settled = Math.max(0, amt - open);
+    var ev = {};
+    (r.settledBy || []).forEach(function (s) {
+      var cm = s.at || idx[s.collect] || String(r.date || '').slice(0, 7);
+      var a = +s.amt || 0;
+      if (a <= 0) return;
+      ev[cm] = (ev[cm] || 0) + a;
+      settled -= a;
+    });
+    if (settled > 0.005) {
+      var rm = String(r.settleAt || r.date || '').slice(0, 7);
+      ev[rm] = (ev[rm] || 0) + settled;
+    }
+    return { amount: amt, ev: ev };
+  }
+  function seriesOf(kind, d, months, skipMemo, idx) {
+    var list = (d.records[kind] || []).filter(function (r) { return r.status !== '已作废' && !(skipMemo && r.memo); });
+    var enterAt = {}, evAt = {}, open = 0, out = {};
+    function addAt(c, upto) {
+      var st = { c: c, v: 0 };
+      var sub = 0;
+      Object.keys(c.ev).forEach(function (cm) {
+        if (!cm) return;
+        if (cm <= upto) { sub += c.ev[cm]; return; }
+        (evAt[cm] || (evAt[cm] = [])).push({ st: st, amt: c.ev[cm] });
+      });
+      var v = round2(c.amount - sub);
+      st.v = v < 0 ? 0 : v;
+      open = round2(open + st.v);
+    }
+    list.forEach(function (r) {
+      var mk = String(r.date || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mk)) return;
+      var c = openCurveOf(r, idx);
+      c.mk = mk;
+      (enterAt[mk] || (enterAt[mk] = [])).push(c);
+    });
+    // 早于序列起点的单，先进场（它们的扣减事件一律按「已发生」计入）
+    Object.keys(enterAt).forEach(function (mk) {
+      if (mk < months[0]) enterAt[mk].forEach(function (c) { addAt(c, months[0]); });
+    });
+    months.forEach(function (m) {
+      var ins = enterAt[m];
+      if (ins) ins.forEach(function (c) { addAt(c, m); });
+      var evs = evAt[m];
+      if (evs) {
+        // 先按记录归并，再一次扣完，避免同一张单当月有收付+核销时多减
+        evs.forEach(function (e) {
+          var d0 = Math.min(e.amt, e.st.v);
+          if (d0 < 0) d0 = 0;
+          e.st.v = round2(e.st.v - d0);
+          open = round2(open - d0);
+        });
+      }
+      out[m] = round2(open);
+    });
+    return out;
+  }
+  function computeRecvPaySeries(d) {
+    var months = seriesMonthsOf(d);
+    var skipMemo = cashBasisOf(d);   // 现金制：对账单台账(memo)不进资产负债表，否则资产虚增、权益被倒挤灌水
+    var idx = {};
+    (d.records.collect || []).forEach(function (c) { idx[c.id] = String(c.date || '').slice(0, 7); });
+    var recv = seriesOf('receivable', d, months, skipMemo, idx);
+    var pay = seriesOf('payable', d, months, skipMemo, idx);
+    return { recv: recv, pay: pay, months: months };
+  }
+
+  // 应收余额序列跟着明细走，冲销后必须重算，否则勾稽校验会报假账
+  function rebuildRecvPaySeries() {
+    var s = db.series || (db.series = {});
+    var r = computeRecvPaySeries(db);
+    s.receivable = r.recv;
+    s.payable = r.pay;
+    return r;
+  }
+
+  /* ---------- v43-2 核销：确认收不回来的钱 ----------
+     以前没有这个动作，一笔真的收不回来的应收只能永远挂在「逾期」里：
+     逾期金额虚高、账龄越来越难看、一页纸摘要里「逾期 ¥842,600」永远消不掉。
+     核销做三件事，而且只做这三件：
+       ① 把这张单的未收余额划掉（openAmt 减小）—— 逾期、账龄、余额立刻跟着降；
+       ② **不动现金**（没收到钱，不算资金流水），所以不生成 fund 记录；
+       ③ 按《小企业会计准则》第十条「应收及预付款项的坏账损失应当于实际发生时计入营业外支出」，
+          核销当期记一笔营业外支出 —— 这样资产负债表上「应收减少 = 权益减少」自动勾平，
+          不会在「平衡差额（未联动损益）」里留一个说不清的尾巴。
+     应付侧对称：确认不用再付的钱（对方豁免）记营业外收入。 */
+  function writeOffBook(kind, month) {
+    var isPay = kind === 'payable';
+    var out = [];
+    records(kind).forEach(function (r) {
+      (r.writeOffLog || []).forEach(function (w, i) {
+        var mk = String(w.date || '').slice(0, 7);
+        if (month && mk !== month) return;
+        out.push({
+          id: r.id + '#' + i, mod: kind, recId: r.id, date: w.date || '', month: mk,
+          party: partyOf(r) || r.party || '', title: r.title || '',
+          amount: round2(+w.amount || 0), reason: w.reason || '', at: w.at || ''
+        });
+      });
+    });
+    return out.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+  }
+
+  // 核销对损益的影响：应收核销 → 营业外支出；应付核销 → 营业外收入
+  function writeOffSplit(month) {
+    var ar = 0, ap = 0;
+    writeOffBook('receivable', month).forEach(function (x) { ar += x.amount; });
+    writeOffBook('payable', month).forEach(function (x) { ap += x.amount; });
+    return { ar: r2(ar), ap: r2(ap), loss: r2(ar), gain: r2(ap) };
+  }
+
+  function writeOff(kind, id, amount, reason, dateStr) {
+    dropIndex();
+    if (kind !== 'receivable' && kind !== 'payable') return { ok: false, msg: '只有应收、应付可以核销' };
+    var arr = db.records[kind] || [];
+    var rec = null;
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) { rec = arr[i]; break; }
+    if (!rec) return { ok: false, msg: '这张单找不到了，刷新看一下' };
+    if (rec.status === '已作废') return { ok: false, msg: '这张单已作废，不用核销' };
+    var open = round2(rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0));
+    if (open <= 0.005) return { ok: false, msg: '这张单已经收齐了，没有可核销的余额' };
+    var amt = round2(+amount || 0);
+    if (!(amt > 0)) return { ok: false, msg: '核销金额要大于 0' };
+    if (amt > open + 0.005) return { ok: false, msg: '核销金额不能超过未结余额 ' + money(open) };
+    var date = normMonthDate(dateStr || '', '') || new Date().toISOString().slice(0, 10);
+    var mk = String(date).slice(0, 7);
+    if (isClosed(mk)) return { ok: false, msg: mk + ' 已关账，先解锁再核销' };
+
+    var before = JSON.parse(JSON.stringify(rec));
+    rec.openAmt = round2(open - amt);
+    rec.writtenOff = round2((+rec.writtenOff || 0) + amt);
+    rec.writeOffLog = (rec.writeOffLog || []).concat([{ date: date, amount: amt, reason: String(reason || '').slice(0, 80), at: new Date().toISOString() }]);
+    if (rec.openAmt <= 0.005) { rec.openAmt = 0; rec.status = '已核销'; }
+    pushUndo({ type: 'update', mod: kind, rec: before, label: '核销「' + (rec.title || rec.id) + '」' + money(amt) });
+    logAudit('writeOff', kind, rec, { amount: amt, reason: String(reason || ''), before: before });
+    rebuildMonths();
+    // 核销改了 openAmt，应收/应付余额序列必须跟着重算 ——
+    // 否则勾稽第 1 项（应收余额 ↔ 未结清单据合计）会报「差 12,000」这种假账
+    rebuildRecvPaySeries();
+    save();
+    return { ok: true, amount: amt, left: rec.openAmt, month: mk };
+  }
+
+  // 单笔撤销核销（不必连整条记录一起退）
+  function undoWriteOff(kind, id, index) {
+    var arr = db.records[kind] || [];
+    var rec = null;
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) { rec = arr[i]; break; }
+    if (!rec || !rec.writeOffLog || !rec.writeOffLog[index]) return false;
+    var w = rec.writeOffLog[index];
+    rec.writeOffLog = rec.writeOffLog.filter(function (x, j) { return j !== index; });
+    rec.openAmt = round2((+rec.openAmt || 0) + (+w.amount || 0));
+    rec.writtenOff = round2(Math.max(0, (+rec.writtenOff || 0) - (+w.amount || 0)));
+    if (rec.status === '已核销' && rec.openAmt > 0.005) rec.status = '处理中';
+    logAudit('unWriteOff', kind, rec, { amount: w.amount });
+    rebuildMonths();
+    rebuildRecvPaySeries();
+    save();
+    return true;
+  }
+
+  // 累计核销（不按月份）：给「这张单已经抹掉多少」用
+  function writtenOffOf(kind, id) {
+    var arr = db.records[kind] || [];
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) return round2(+arr[i].writtenOff || 0);
+    return 0;
+  }
+
+  /* ---------- v43-3 员工借支 ----------
+     借支和费用是两件事，以前挤不出来：员工借 5000 出差，那 5000 在账上不是「公司花了」，
+     而是「公司的钱在员工手上」。所以：
+       借支单  amount=0、advance=5000、actualOut=5000  → 现金少 5000，损益不动，员工欠公司 5000
+       报销单  amount=3200、offset=3200、actualOut=0 → 费用 3200 进损益，现金不重复流出，员工欠款清零
+     两边都不动应收应付，所以回款/账龄口径完全不受影响。 */
+  function staffAdvance(month) {
+    var map = {};
+    records('expense').forEach(function (r) {
+      if (r.status === '已作废') return;
+      var who = normParty(String(r.applicant || r.owner || '').trim());
+      if (!who) return;
+      var a = round2(+r.advance || 0), o = round2(+r.offset || 0);
+      if (a <= 0.005 && o <= 0.005) return;
+      var mk = String(r.date || '').slice(0, 7);
+      if (month && mk > month) return;
+      var x = map[who] || (map[who] = { name: who, loan: 0, used: 0, count: 0, last: '', items: [] });
+      x.loan = round2(x.loan + a);
+      x.used = round2(x.used + o);
+      x.count++;
+      if (mk > x.last) x.last = mk;
+      x.items.push({ id: r.id, date: r.date || '', month: mk, title: r.title || '', advance: a, offset: o });
+    });
+    var list = Object.keys(map).map(function (n) {
+      var x = map[n];
+      x.left = round2(x.loan - x.used);
+      x.items.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+      return x;
+    }).filter(function (x) { return Math.abs(x.loan) > 0.005 || Math.abs(x.used) > 0.005; })
+      .sort(function (a, b) { return b.left - a.left; });
+    var loan = 0, used = 0;
+    list.forEach(function (x) { loan = round2(loan + x.loan); used = round2(used + x.used); });
+    return { month: month || '', list: list, count: list.length, loan: loan, used: used, left: r2(loan - used) };
+  }
+  function staffAdvanceOf(name, month) {
+    var key = normParty(String(name || '').trim());
+    var all = staffAdvance(month).list;
+    for (var i = 0; i < all.length; i++) if (all[i].name === key) return all[i];
+    return { name: key, loan: 0, used: 0, left: 0, count: 0, last: '', items: [] };
+  }
+
+  // 借出一笔（建一条 isAdvance 的费用记录：金额=借出额、现金流出、不进损益）
+  function addAdvance(who, amount, date, note) {
+    var w = normParty(String(who || '').trim());
+    var amt = r2(+amount || 0);
+    if (!w) return { ok: false, msg: '要写清借给谁' };
+    if (!(amt > 0)) return { ok: false, msg: '借支金额要大于 0' };
+    var d = normMonthDate(date || '', '') || new Date().toISOString().slice(0, 10);
+    if (isClosed(String(d).slice(0, 7))) return { ok: false, msg: String(d).slice(0, 7) + ' 已关账，先解锁' };
+    var rec = {
+      id: '', date: d, title: '借支 · ' + w, party: w, applicant: w, dim: '',
+      budgetItem: '管理费用', amount: amt, advance: amt, actualOut: amt,
+      status: '已完成', isAdvance: true, note: String(note || '').slice(0, 80)
+    };
+    var out = addRecord('expense', rec);
+    if (!out) return { ok: false, msg: '借支没记上（账期可能已关）' };
+    out.title = '借支 · ' + w;
+    return { ok: true, rec: out, left: staffAdvanceOf(w, '').left };
+  }
+
+  /* ---------- v43-4 押金与待摊 ----------
+     月末是 36000 的房租，一次全进当月费用会让这个月的利润凭空崩掉，也不符合权责发生制。
+     所以给 expense 加一个「摊销月数」：
+       空 / 1 → 当月一次性进费用（以前的行为，老数据一位不变）
+       ≥ 2    → 按 (金额 ÷ 月数) 平均摊，尾差记到最后一期，摊完为止
+       0      → 押金：不摊、不进损益，挂在资产上（退租时整笔收回）
+     裁定依据：《小企业会计准则》第二条/第十条 —— 小企业按权责发生制核算，预付性质且受益期
+     超过一个会计年度的支出应予摊销；押金属于其他应收款，不属于费用。
+     月序号用「年×12+月」自己算，不用 MONTHS 索引 —— MONTHS 有范围边界，账套外的月份会算错。 */
+  function mAbsIdx(m) {
+    var p = String(m || '').split('-');
+    var y = +p[0], mm = +p[1];
+    if (!y || !mm) return null;
+    return y * 12 + (mm - 1);
+  }
+  function amortOf(r) {
+    var raw = r && r.amortMonths;
+    if (raw == null || raw === '') return 1;
+    var n = Math.floor(+raw);
+    if (!isFinite(n) || n < 0) return 1;
+    return n;
+  }
+  function amortPlan(amount, n) {
+    var a = r2(+amount || 0), out = [], acc = 0;
+    if (n <= 0) return out;
+    var per = r2(a / n);
+    for (var i = 0; i < n; i++) {
+      var v = (i === n - 1) ? r2(a - acc) : per;
+      out.push(v);
+      acc = r2(acc + v);
+    }
+    return out;
+  }
+  // 某条费用在 month 这个月应该进损益多少
+  function amortShareOf(r, month) {
+    if (r && r.isAdvance) return 0;          // 借支不是费用，见 staffAdvance 注释
+    var n = amortOf(r);
+    if (n === 0) return 0;
+    var amt = r2(+r.amount || 0);
+    if (amt <= 0) return 0;
+    var start = String(r.date || '').slice(0, 7);
+    if (!start) return 0;
+    if (n === 1) return String(month).slice(0, 7) === start ? amt : 0;
+    var i0 = mAbsIdx(start), i1 = mAbsIdx(month);
+    if (i0 == null || i1 == null) return 0;
+    var k = i1 - i0;
+    if (k < 0 || k >= n) return 0;
+    return amortPlan(amt, n)[k];
+  }
+  // 截至 month：押金余额 + 还没摊完的待摊余额（资产负债表的两行）
+  function prepaidSplit(month) {
+    var deposit = 0, amort = 0, list = [];
+    var m1 = mAbsIdx(month);
+    records('expense').forEach(function (r) {
+      if (r.status === '已作废') return;
+      if (r.isAdvance) return;
+      var n = amortOf(r);
+      if (n !== 0 && n < 2) return;
+      var amt = r2(+r.amount || 0);
+      if (amt <= 0.005) return;
+      var start = String(r.date || '').slice(0, 7);
+      if (!start) return;
+      var i0 = mAbsIdx(start);
+      if (i0 == null || m1 == null || i0 > m1) return;
+      if (n === 0) {
+        deposit = r2(deposit + amt);
+        list.push({ id: r.id, kind: 'deposit', title: r.title || '', party: r.party || '', start: start, months: 0, amount: amt, left: amt, used: 0 });
+        return;
+      }
+      var plan = amortPlan(amt, n);
+      var k = m1 - i0, used = 0;
+      for (var j = 0; j <= Math.min(k, n - 1); j++) used = r2(used + plan[j]);
+      var rem = r2(amt - used);
+      if (rem <= 0.005) return;
+      amort = r2(amort + rem);
+      list.push({ id: r.id, kind: 'amort', title: r.title || '', party: r.party || '', start: start, months: n, amount: amt, left: rem, used: used });
+    });
+    list.sort(function (a, b) { return b.left - a.left; });
+    return { deposit: r2(deposit), amort: r2(amort), total: r2(deposit + amort), list: list };
+  }
+
+  // 截至某月仍未结清的应收/应付单（用于账龄、逾期、余额明细）
+  function openBook(kind, month) {
+    return (db.records[kind] || []).filter(function (r) {
+      if (r.status === '已作废') return false;
+      var mk = String(r.date || '').slice(0, 7);
+      if (!mk || mk > month) return false;
+      var open = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      return open > 0.005;
+    });
+  }
+
+  // 勾稽用：截至某月所有未结清单据之和（与 series 独立算一遍，便于交叉验证）
+  function cumulativeOpen(kind, month) {
+    var idx = {};
+    (db.records.collect || []).forEach(function (c) { idx[c.id] = String(c.date || '').slice(0, 7); });
+    var t = 0;
+    var skipMemo = cashBasisOf(db);   // 与余额序列同一口径，否则勾稽第 1 项天天报假差
+    (db.records[kind] || []).forEach(function (r) {
+      if (r.status === '已作废') return;
+      if (skipMemo && r.memo) return;
+      var mk = String(r.date || '').slice(0, 7);
+      if (!mk || mk > month) return;
+      t += openAtMonth(r, month, idx);
+    });
+    return round2(t);
+  }
+
+  /* ---------- 应付付款冲销（付款 → 应付） ----------
+     与收款侧的冲销对称：一笔付款按「同供应商优先、日期最早优先」冲减应付未付余额。 */
+  function openPayablePool(party, cross) {
+    var pool = (db.records.payable || []).filter(function (r) {
+      return (+r.openAmt || 0) > 0.005 && r.status !== '已作废';
+    });
+    // 同应收侧：只冲同一供应商，多出来的按预付挂账
+    var nameOf = function (r) { return r.supplier || r.party || ''; };
+    if (party && !cross) pool = pool.filter(function (r) { return nameOf(r) === party; });
+    if (cross) return poolSamePartyFirst(pool, party);
+    return pool.sort(function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); });
+  }
+  function payPayable(amount, party, dryRun) {
+    var left = Math.max(0, round2(+amount || 0));
+    var applied = [];
+    openPayablePool(party).forEach(function (r) {
+      if (left <= 0.005) return;
+      var open = +r.openAmt || 0;
+      var take = round2(Math.min(open, left));
+      if (take <= 0) return;
+      applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.supplier || r.party });
+      left = round2(left - take);
+      if (!dryRun) {
+        r.openAmt = round2(open - take);
+        r.paid = round2((+r.paid || 0) + take);
+        if (r.openAmt <= 0.005) {
+          r.openAmt = 0;
+          if (r.status !== '已作废') r.status = '已完成';
+        }
+      }
+    });
+    return { applied: applied, total: appliedTotalOf(amount, left), leftover: round2(left) };
+  }
+  function payPreview(amount, party, month) { return payInMonth(amount, month || '', party, true); }
+  function revertPay(items) {
+    var back = 0;
+    (items || []).forEach(function (it) {
+      var t = (db.records.payable || []).filter(function (r) { return r.id === it.id; })[0];
+      if (!t) return;
+      t.openAmt = round2((+t.openAmt || 0) + it.amt);
+      t.paid = Math.max(0, round2((+t.paid || 0) - it.amt));
+      if (t.openAmt > 0.005 && t.status === '已完成') t.status = '处理中';
+      var hit = false;
+      t.settledBy = (t.settledBy || []).filter(function (x) {
+        if (hit || +x.amt !== +it.amt || x.seed) return true;
+        hit = true; return false;
+      });
+      back += it.amt;
+    });
+    rebuildRecvPaySeries();
+    return round2(back);
+  }
+  function doPay(amount, party, month) {
+    var res = payInMonth(amount, month || '', party, false);
+    if (res.applied.length) {
+      rebuildRecvPaySeries();
+      pushUndo({ type: 'pay', label: '付款 ' + money(res.total, 0), items: res.applied });
+      logAudit('pay', 'payable', { id: '', title: '付款冲销', date: new Date().toISOString().slice(0, 10) },
+        { note: '冲销 ' + res.applied.length + ' 笔应付，共 ' + money(res.total, 0) + (party ? '（' + party + ' 优先）' : '') });
+      save(true);
+    }
+    return res;
+  }
+
+  /* 批量付款（v24）：一次给多个供应商付款，逐个按「同供应商优先、日期最早优先」冲应付，
+     并同时记一笔资金流出（与「月度对账导入」的实付口径一致）。整批只重建一次、只存一次盘。 */
+  function doPayMany(items, month, opt) {
+    opt = opt || {};
+    var applied = [], funds = [], total = 0, paid = 0, missed = [];
+    (items || []).forEach(function (it) {
+      var amt = round2(+(it && it.amount) || 0);
+      var party = String((it && it.party) || '');
+      if (amt <= 0) return;
+      var r = payInMonth(amt, month || '', party, false);
+      if (!r.applied.length) { missed.push(party || '（未指定）'); return; }
+      applied = applied.concat(r.applied);
+      total = round2(total + r.total);
+      paid++;
+      if (opt.fund === false) return;
+      var f = addRecord('fund', {
+        date: (month || latestMonth() || DATA_END) + '-28',
+        title: '付款 · ' + (party || '未指定'), party: party, dim: '流出',
+        amount: r.total, status: '已完成', account: opt.account || '基本户', cashFlow: '经营'
+      }, { batch: true, silent: true, noUndo: true });
+      if (f) funds.push(f.id);
+    });
+    if (!applied.length) return { applied: [], total: 0, funds: 0, suppliers: 0, missed: missed };
+    pushUndo({ type: 'pay', label: '批量付款 ' + money(total, 0), items: applied, funds: funds });
+    rebuildRecvPaySeries();
+    if (funds.length) rebaseCashSeries();
+    rebuildMonths();
+    logAudit('pay', 'payable', { id: '', title: '批量付款', date: new Date().toISOString().slice(0, 10) },
+      { note: '批量付款：' + paid + ' 个供应商，冲销 ' + applied.length + ' 笔应付，共 ' + money(total, 0) });
+    save(true);
+    return { applied: applied, total: total, funds: funds.length, suppliers: paid, missed: missed };
+  }
+
+  /* 按往来单位汇总未收/未付余额（批量回款、付款选择用） */
+  function openCustomers(kind) {
+    var map = {};
+    (db.records[kind] || []).forEach(function (r) {
+      if (r.status === '已作废') return;
+      var open = +r.openAmt;
+      if (!isFinite(open) || open <= 0.005) return;
+      var name = (kind === 'payable' ? (r.supplier || r.party) : r.party) || '未指定';
+      if (!map[name]) map[name] = { party: name, open: 0, count: 0 };
+      map[name].open = round2(map[name].open + open);
+      map[name].count++;
+    });
+    return Object.keys(map).map(function (n) { return map[n]; })
+      .sort(function (a, b) { return b.open - a.open; });
+  }
+
+  /* 复制一行：同样的内容再来一条（改月份做「复制上月」很方便） */
+  function duplicateRecord(k, id) {
+    var src = (db.records[k] || []).filter(function (r) { return r.id === id; })[0];
+    if (!src) return null;
+    var c = JSON.parse(JSON.stringify(src));
+    delete c.id;
+    c.title = (src.title || '') + '（副本）';
+    c.applied = []; c.settled = 0; c.settledBy = [];
+    // 复制的是「这一笔业务」，不是「这笔业务的执行结果」：
+    // 未收/未付余额回到全额，已收/已付/已开票/已核销全部清零，否则应收应付会凭空翻倍。
+    if (c.openAmt != null) c.openAmt = c.amount || 0;
+    ['paid', 'paidAmt', 'recovered', 'invoiced', 'allocated', 'verified', 'deductible', 'flows'].forEach(function (f) {
+      if (c[f] != null && typeof c[f] === 'number') c[f] = 0;
+    });
+    if (k === 'receivable' || k === 'payable' || k === 'collect') c.status = '待审核';
+    return addRecord(k, c);
+  }
+
+  /* 数据体检：结构性问题一次性列清楚，比逐条翻表快得多 */
+  function dataQuality(limit) {
+    // v77 P1-2：边扫边只留前 cap 条。以前 issues/dupes 全量构造（1 万条负数就造 1 万个对象）
+    // 再 slice(0,40) 丢掉 —— 数据体检面板只显示 40 条，却为全部脏数据付构造+内存开销。
+    // 计数照常累加，口径不变（issueCount/dupeCount/ok 与优化前完全一致）。
+    var cap = limit || 60;
+    var issues = [], dupes = [], checked = 0, issueCount = 0, dupeCount = 0;
+    Object.keys(db.records || {}).forEach(function (k) {
+      var sig = {};
+      (db.records[k] || []).forEach(function (r) {
+        checked++;
+        var mo = String(r.date || '').slice(0, 7);
+        var push = function (type, msg) {
+          issueCount++;
+          if (issues.length < cap) issues.push({ k: k, id: r.id, title: r.title || '', type: type, msg: msg });
+        };
+        if (!/^\d{4}-\d{2}$/.test(mo)) push('badDate', '日期缺失或格式异常：' + (r.date || '（空）'));
+        else if (MONTHS.indexOf(mo) < 0) push('outOfRange', '日期 ' + mo + ' 不在当前月份范围内');
+        var SIGNED = { forecast: 1, fund: 1 };   // 这两个模块的 amount 用正负号表示流入/流出，负数合法
+        ['amount', 'openAmt', 'paid', 'recovered', 'invoiced', 'deductible', 'allocated', 'qty'].forEach(function (f) {
+          var v = r[f];
+          if (v == null || v === '') return;
+          if (typeof v !== 'number' || !isFinite(v)) { push('badNum', f + ' 不是有效数字：' + v); return; }
+          if (v < 0 && !SIGNED[k]) push('negative', f + ' 为负数：' + v);
+        });
+        var s = [mo, r.title || '', r.party || r.supplier || '', String(r.amount == null ? '' : r.amount)].join('|');
+        if (sig[s]) { dupeCount++; if (dupes.length < cap) dupes.push({ k: k, id: r.id, title: r.title || '', type: 'dupe', msg: '与「' + (sig[s].title || '另一条') + '」同日期同事项同单位同金额，可能是重复录入' }); }
+        else sig[s] = r;
+      });
+    });
+    return {
+      checked: checked,
+      issues: issues,
+      issueCount: issueCount,
+      dupes: dupes,
+      dupeCount: dupeCount,
+      ok: !issueCount && !dupeCount
+    };
+  }
+
+  /* 明细一改，余额序列就得跟着重算：应收应付走明细汇总，资金走「期初 + 累计净流量」。
+     以前只重建应收应付，往资金台账里加一笔，余额和勾稽第 3 项就会停在旧值。 */
+  function syncSeriesFor(k, opt) {
+    // v24：批量场景（批量导入/月度对账/期初挂账/损益补挂/折旧补提）由调用方末尾统一重建，
+    // 逐条重建是 O(N²)：实测 400 行对账导入 10.4 秒 → 61 毫秒。
+    if (opt && opt.batch) return;
+    if (k === 'fund') rebaseCashSeries();
+    if (k === 'receivable' || k === 'payable') rebuildRecvPaySeries();
+  }
+  /* 关账拦截（v7）：已关账月份默认不允许改数，避免「关完账还能动」。
+     设置里打开 allowClosedEdit 或调用时传 opt.force 才放行。 */
+  var closedBlocked = null;
+  function guardClosed(kind, date, opt) {
+    var mk = String(date || '').slice(0, 7);
+    if (!mk || !isClosed(mk)) return true;
+    if (opt && opt.force) return true;
+    if (db.settings && db.settings.allowClosedEdit) return true;
+    closedBlocked = { month: mk, kind: kind };
+    return false;
+  }
+  function lastClosedBlock() { return closedBlocked; }
+  function clearClosedBlock() { closedBlocked = null; }
+

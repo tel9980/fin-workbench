@@ -18,10 +18,11 @@ const xlsxGzB64 = zlib.deflateRawSync(xlsxBuf, { level: 9 }).toString('base64');
 const inflate = read('inflate.js');
 const chart = fs.readFileSync(vendor('chart.umd.js'), 'utf8');
 const css = read('css.css');
-const core = read('core.js');
+const join = require('./tools/src-join');
+const core = join.core();   // 由 src/core/*.js 章节文件拼回（逐字节等同原单体文件）
 const pptx = read('pptx.js');
 const shareholder = read('shareholder.js');
-const app = read('app.js');
+const app = join.app();     // 同上，src/app/*.js
 const tpl = read('index.html');
 
 const guard = (name, code) => {

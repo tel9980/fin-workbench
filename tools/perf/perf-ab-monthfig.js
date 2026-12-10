@@ -4,7 +4,7 @@
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.resolve(__dirname, '..', '..'), N = +(process.argv[2] || 20000);
-const ORIG = fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8');
+const ORIG = require('../../src-join').core();
 const CACHE_HEAD = `function monthFigures(month) {
     var MF = monthFigures._c || (monthFigures._c = { rev: -1, m: {} });
     if (MF.rev === dataRev && Object.prototype.hasOwnProperty.call(MF.m, month)) return MF.m[month];`;

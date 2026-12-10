@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* 财务工作台 · 数据层单元测试
  * 用法：node tools/unit.js
- * 直接 eval src/core.js（数据层不依赖 DOM），用假 localStorage 跑真实逻辑。 */
+ * 直接 eval src/core/ 拼回来的源码（数据层不依赖 DOM），用假 localStorage 跑真实逻辑。 */
 'use strict';
 const PKG_MAJOR = parseInt(require(require('path').join(__dirname,'..','package.json')).version.split('.')[0], 10);
 
@@ -32,7 +32,7 @@ ctx.document = {
 };
 ctx.navigator = { userAgent: 'node' };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8'), ctx, { filename: 'core.js' });
+vm.runInContext(require('./src-join').core(), ctx, { filename: 'core.js' });
 const FB = ctx.window.FB;
 
 let pass = 0, fail = 0;
@@ -6741,6 +6741,297 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
   db.records.fund = db.records.fund.filter(x => !/^brt\d$/.test(String(x.id)));
   FB.setAccountOpening(db, ACC, '');
   FB.setBankStmt(db, ACC, '2026-08', '');
+})();
+
+/* ===== v95：CSV 编码兜底（GBK 也能认） ===== */
+(function () {
+  group('v95 文件解码：UTF-8 / GBK / 坏字节都不抛');
+  var hex = function (h) {
+    var out = new Uint8Array(h.length / 2);
+    for (var i = 0; i < out.length; i++) out[i] = parseInt(h.substr(i * 2, 2), 16);
+    return out;
+  };
+  var SAMPLE = '日期,摘要,金额';
+  var gbk = hex('c8d5c6da2cd5aad2aa2cbdf0b6ee');          // SAMPLE 的 GB18030 编码
+  var utf8 = hex('e697a5e69c9f2ce69198e8a6812ce98791e9a29d'); // 同一句的 UTF-8 编码
+
+  var d1 = FB.decodeBytes(utf8);
+  ok('v95 UTF-8 文件按 UTF-8 解出来', d1.text === SAMPLE, d1.text);
+  ok('v95 UTF-8 编码标记正确', d1.enc === 'utf-8', d1.enc);
+
+  var d2 = FB.decodeBytes(gbk);
+  ok('v95 GBK 文件自动识别并解对', d2.text === SAMPLE, d2.text);
+  ok('v95 GBK 编码标记正确（界面要提示）', d2.enc === 'gb18030', d2.enc);
+
+  var d3 = FB.decodeBytes(new Uint8Array([]));
+  ok('v95 空文件不抛错', d3.text === '' && typeof d3.enc === 'string');
+
+  var d4 = FB.decodeBytes(hex('ffe0fe01ff'));
+  ok('v95 坏字节也不抛错', typeof d4.text === 'string' && typeof d4.enc === 'string');
+
+  var d5 = FB.decodeBytes(utf8.buffer);
+  ok('v95 传 ArrayBuffer 也认', d5.text === SAMPLE, d5.text);
+})();
+
+/* ===== v95 P0-2：真业务但以前没人测的 core 函数 =====
+   这一组函数「会写数据」或「直接影响报表」，e2e 只能碰巧走到主路径，
+   空账套 / 跨年 / 负金额 / 刚好到期这些边界只有单测能便宜地铺开。
+   方案里列的 15 个里有 1 个（budgetRange）全库不存在，实际补 14 个 + yearEndReopen。 */
+(function () {
+  group('v95 P0-2 真业务函数补测（14 个）');
+  FB.newBook('v95 补测');
+  const D = FB.db;
+
+  const mkRecv = function (o) {
+    const r = FB.addRecord('receivable', Object.assign({ date: '2026-03-05', title: '货款', party: '甲', amount: 1000, status: '处理中' }, o));
+    if (o && o.openAmt != null) r.openAmt = o.openAmt;
+    return r;
+  };
+  const mkPay = function (o) {
+    const r = FB.addRecord('payable', Object.assign({ date: '2026-03-05', title: '进料', supplier: '甲', amount: 800, status: '处理中' }, o));
+    if (o && o.openAmt != null) r.openAmt = o.openAmt;
+    return r;
+  };
+
+  /* ---- 1. yearEndClose / yearEndReopen：年终结转，错一次整年账不对 ---- */
+  FB.addRecord('income', { date: '2026-03-10', title: '服务费', party: '甲', amount: 10000, status: '已完成' });
+  FB.addRecord('expense', { date: '2026-03-11', title: '房租', dim: '管理费用', amount: 4000, status: '已完成' });
+  const np26 = FB.yearNetProfit('2026');
+  const bs26 = FB.balanceSheet('2026-12');
+  const yc = FB.yearEndClose('2026');
+  eq('年终结转：本年利润与 yearNetProfit 一致', yc.netProfit, np26);
+  eq('年终结转：未分配利润 = 期初 + 本年利润', yc.retainedAfter, Math.round((bs26.priorRetained + np26) * 100) / 100);
+  eq('年终结转：实收资本取自 12 月资产负债表', yc.paidIn, bs26.paidIn);
+  ok('年终结转：账套里留下记录', !!D.yearClose['2026']);
+  const yc2 = FB.yearEndClose('2026');
+  eq('年终结转：重复调用返回同一条，不重复结转', yc2.at, yc.at);
+  ok('年终结转：重复调用后未分配利润没翻倍', yc2.retainedAfter === yc.retainedAfter);
+  eq('撤销结转：第一次返回 true', FB.yearEndReopen('2026'), true);
+  ok('撤销结转：记录已删除', !D.yearClose['2026']);
+  eq('撤销结转：再撤一次返回 false', FB.yearEndReopen('2026'), false);
+
+  /* ---- 2. contraCandidates：跨户对冲候选，配错对就串账 ---- */
+  D.records.receivable = []; D.records.payable = [];
+  mkRecv({ party: '甲', amount: 3000, openAmt: 3000, date: '2026-03-01' });
+  mkPay({ supplier: '甲', amount: 2000, openAmt: 2000, date: '2026-03-02' });
+  mkRecv({ party: '乙', amount: 1000, openAmt: 1000, date: '2026-03-03' });      // 只有应收，不该出现
+  mkPay({ supplier: '丙', amount: 500, openAmt: 500, date: '2026-03-04' });       // 只有应付，不该出现
+  mkRecv({ party: '丁', amount: 900, openAmt: 900, date: '2026-09-01' });        // 月份晚于筛选月
+  mkPay({ supplier: '丁', amount: 900, openAmt: 900, date: '2026-09-02' });
+  const cc = FB.contraCandidates('2026-06');
+  eq('对冲候选：只有两家都有的才出现', cc.length, 1);
+  eq('对冲候选：往来单位对得上', cc[0].party, '甲');
+  eq('对冲候选：可抵额取两边小值', cc[0].cap, 2000);
+  eq('对冲候选：差额 = 应收 − 应付', cc[0].gap, 1000);
+  ok('对冲候选：晚于筛选月的单据不参与', cc.every(x => x.party !== '丁'));
+  eq('对冲候选：不传月份 = 不限月份', FB.contraCandidates('').filter(x => x.party === '丁').length, 1);
+  D.records.receivable = []; D.records.payable = [];
+  mkRecv({ party: '戊', amount: 800, openAmt: 800 });
+  eq('对冲候选：只有应收时返回空', FB.contraCandidates('').length, 0);
+
+  /* ---- 3. newReceiptGuard：录入护栏，防手滑 ---- */
+  D.records.receivable = [];
+  mkRecv({ party: '甲', amount: 3000, openAmt: 3000, date: '2026-03-05' });
+  const g1 = FB.newReceiptGuard('receivable', { customer: '甲', amount: 3000 });
+  ok('护栏：同额回款命中', g1 && g1.hits.length === 1, JSON.stringify(g1));
+  eq('护栏：差额 0', g1.hits[0].diff, 0);
+  const g2 = FB.newReceiptGuard('receivable', { customer: '甲', amount: 3200 });
+  ok('护栏：抹零额度内（差 200）也算命中', g2 && g2.hits.length === 1);
+  eq('护栏：差额记下来给用户看', g2.hits[0].diff, 200);
+  eq('护栏：差 2000 不命中（不像同一笔）', FB.newReceiptGuard('receivable', { customer: '甲', amount: 5000 }), null);
+  eq('护栏：别的往来单位不命中', FB.newReceiptGuard('receivable', { customer: '乙', amount: 3000 }), null);
+  eq('护栏：只对收入类单据生效', FB.newReceiptGuard('payable', { customer: '甲', amount: 3000 }), null);
+  eq('护栏：金额为 0 不命中', FB.newReceiptGuard('receivable', { customer: '甲', amount: 0 }), null);
+  ok('护栏：openSum 是这家全部未收', g1.openSum === 3000, String(g1.openSum));
+
+  /* ---- 4. payExpense：报销付款 ---- */
+  D.records.fund = [];
+  const ex = FB.addRecord('expense', { date: '2026-03-20', title: '差旅', dim: '管理费用', amount: 1000, paid: 300, status: '处理中', applicant: '张三' });
+  const pe = FB.payExpense(ex.id);
+  eq('付款：本次付出剩余额', pe.rest, 700);
+  eq('付款：paid 累加到全额', ex.paid, 1000);
+  eq('付款：状态转已完成', ex.status, '已完成');
+  const fundOf = D.records.fund.filter(x => x.sourceId === ex.id);
+  eq('付款：生成一条资金流出', fundOf.length, 1);
+  eq('付款：资金流出金额 = 剩余额', fundOf[0].amount, 700);
+  eq('付款：方向是流出', fundOf[0].dim, '流出');
+  const pe2 = FB.payExpense(ex.id);
+  ok('付款：已付清再点不再付', pe2.done === true && pe2.fund === null, JSON.stringify(pe2));
+  eq('付款：不存在的单据返回 null', FB.payExpense('nope'), null);
+
+  /* ---- 5. applySettlement：结清/收清/抹零共用，只在 core 内部被调用 ---- */
+  D.records.receivable = [];
+  const s1 = mkRecv({ party: '甲', amount: 1000, openAmt: 1000, date: '2026-03-01' });
+  const s2 = mkRecv({ party: '甲', amount: 500, openAmt: 500, date: '2026-03-02' });
+  const dry = FB.applySettlement(1200, '甲', true);
+  eq('结算预演：按先进先出冲两张', dry.applied.length, 2);
+  eq('结算预演：合计 = 申请额', dry.total, 1200);
+  eq('结算预演：没有剩余', dry.leftover, 0);
+  eq('结算预演：预演不动账（第一张仍是全额）', s1.openAmt, 1000);
+  eq('结算预演：预演不动账（第二张仍是全额）', s2.openAmt, 500);
+  const real = FB.applySettlement(1200, '甲', false);
+  eq('结算实做：第一张冲平', s1.openAmt, 0);
+  eq('结算实做：第一张转已完成', s1.status, '已完成');
+  eq('结算实做：第二张只冲 200', s2.openAmt, 300);
+  eq('结算实做：第二张仍是处理中', s2.status, '处理中');
+  eq('结算实做：合计仍是 1200', real.total, 1200);
+  const over = FB.applySettlement(9999, '丙', true);
+  eq('结算：没有这家单据时全部剩余', over.leftover, 9999);
+  eq('结算：没有这家单据时没冲任何单', over.applied.length, 0);
+  const zero = FB.applySettlement(-50, '甲', true);
+  eq('结算：负数金额按 0 处理', zero.total, 0);
+
+  /* ---- 6. budgetAlertRange：区间预算执行（分母用自然月数，不是有数据的月数） ---- */
+  // 账套的可用月份由数据决定（rebuildMonths 会按最早/最晚单据扩展），
+  // 所以区间要从 FB.MONTHS 里取，不能写死 —— 否则测试随造数顺序漂移。
+  const MS = FB.MONTHS;
+  const P0 = MS[0], P1 = MS[1], P3 = MS[3];
+  const span = MS.filter(m => m >= P0 && m <= P3).length;   // 区间内自然月数
+  D.records.budget = [];
+  FB.addRecord('budget', { date: P1 + '-01', title: '差旅费', dim: '管理费用', budgetAmt: 1000, owner: '李四', status: '进行中' });
+  const bar = FB.budgetAlertRange(P0, P3);
+  eq('区间预算：月数 = 自然月数', bar.months, span);
+  const trip = bar.list.filter(x => x.title === '差旅费')[0];
+  ok('区间预算：预算 = 月度预算 × 自然月数（不能只算有数据的月）',
+    trip && trip.budget === 1000 * span, JSON.stringify(trip));
+  eq('区间预算：负责人带出来', trip.owner, '李四');
+  eq('区间预算：只有一个月有预算数据', bar.dataMonths, 1);
+  const bar1 = FB.budgetAlertRange(P1, P1);
+  eq('区间预算：单月区间只有 1 个月', bar1.months, 1);
+  eq('区间预算：单月预算 = 1000', bar1.list.filter(x => x.title === '差旅费')[0].budget, 1000);
+  ok('区间预算：超支能标出来（实际 > 预算）', typeof bar1.list[0].over === 'boolean');
+
+  /* ---- 7. dataQuality：数据体检，边扫边只留前 cap 条 ---- */
+  D.records.receivable = [];
+  mkRecv({ party: '甲', amount: 100, openAmt: 100, date: '2026-03-01' });
+  const q0 = FB.dataQuality();
+  ok('体检：干净账套 ok', q0.ok === true, JSON.stringify({ i: q0.issueCount, d: q0.dupeCount }));
+  ok('体检：体检过至少一条记录', q0.checked >= 1);
+  mkRecv({ party: '乙', amount: 200, openAmt: 200, date: '乱写' });
+  mkRecv({ party: '丙', amount: -50, openAmt: -50, date: '2026-03-02' });
+  mkRecv({ party: '甲', amount: 100, openAmt: 100, date: '2026-03-01' });   // 与第一条完全同签名
+  const q1 = FB.dataQuality();
+  ok('体检：日期坏了能报出来', q1.issues.some(x => x.type === 'badDate'));
+  ok('体检：负数能报出来', q1.issues.some(x => x.type === 'negative'));
+  ok('体检：重复录入能报出来', q1.dupeCount >= 1, String(q1.dupeCount));
+  ok('体检：有问题时 ok 为 false', q1.ok === false);
+  const q2 = FB.dataQuality(1);
+  eq('体检：limit 控制返回条数（只显示前几条，计数照旧）', q2.issues.length, 1);
+  ok('体检：截断不影响计数', q2.issueCount === q1.issueCount, q2.issueCount + ' vs ' + q1.issueCount);
+
+  /* ---- 8. addTemplate：常用模板 ---- */
+  D.templates = [];
+  const tpl = FB.addTemplate('income', '月度服务费', {
+    date: '2026-03-01', status: '已完成', id: 'x', amount: 999,
+    title: '服务费', customer: '甲', note: '每月固定'
+  });
+  ok('模板：日期不存进模板（每次都不一样）', tpl.fields.date === undefined);
+  ok('模板：状态不存进模板', tpl.fields.status === undefined);
+  ok('模板：金额不存进模板', tpl.fields.amount === undefined);
+  ok('模板：id 不存进模板', tpl.fields.id === undefined);
+  eq('模板：业务字段照存', tpl.fields.customer, '甲');
+  eq('模板：名字照存', tpl.name, '月度服务费');
+  eq('模板：新模板使用次数为 0', tpl.used, 0);
+  eq('模板：空名字给默认名', FB.addTemplate('income', '   ', { title: 'x' }).name, '未命名模板');
+  for (let i = 0; i < 65; i++) FB.addTemplate('income', '批量' + i, { title: 't' });
+  eq('模板：最多留 60 条（超出丢最老的）', D.templates.length, 60);
+  ok('模板：留下的是最新的', D.templates[D.templates.length - 1].name === '批量64');
+
+  /* ---- 9. trendRange / structureRange / trend：区间报表边界 ---- */
+  D.records.income = []; D.records.expense = [];
+  FB.addRecord('income', { date: P0 + '-10', title: 'A', party: '甲', dim: '软件', amount: 5000, status: '已完成' });
+  FB.addRecord('income', { date: P3 + '-10', title: 'B', party: '乙', dim: '硬件', amount: 3000, status: '已完成' });
+  const tr = FB.trendRange('overview', P0, P3);
+  eq('区间趋势：总览是组合图', tr.type, 'combo');
+  eq('区间趋势：标签数 = 月数', tr.labels.length, span);
+  eq('区间趋势：月份序列首尾对得上', tr.months[0] + '~' + tr.months[tr.months.length - 1], P0 + '~' + P3);
+  eq('区间趋势：收入合计对得上', Math.round(tr.income.reduce((a, b) => a + b, 0) * 100) / 100, 8000);
+  eq('区间趋势：利润 = 收入 − 费用', Math.round(tr.profit.reduce((a, b) => a + b, 0) * 100) / 100, 8000);
+  eq('区间趋势：单模块是折线', FB.trendRange('income', P0, P3).type, 'line');
+  eq('区间趋势：单模块序列长度 = 月数', FB.trendRange('income', P0, P3).values.length, span);
+  const sr = FB.structureRange('income', P0, P3);
+  eq('区间结构：月数记下来', sr.months, span);
+  eq('区间结构：按收入类别分两行', sr.items.length, 2);
+  ok('区间结构：按金额降序', sr.items[0].value >= sr.items[1].value, JSON.stringify(sr.items));
+  eq('区间结构：最大一项是 5000 那类', sr.items[0].value, 5000);
+  const t3 = FB.trend('overview', P3, 3);
+  eq('近 N 月趋势：默认 3 个月', t3.labels.length, 3);
+  eq('近 N 月趋势：最后一月是传入的月',
+    t3.labels[2], FB.trendRange('overview', P3, P3).labels[0]);
+  eq('近 N 月趋势：不传 n 时默认 6 个月', FB.trend('overview', P3).labels.length, 6);
+
+  /* ---- 10. duplicateRecord：复制一笔业务，不复制它的执行结果 ---- */
+  D.records.receivable = [];
+  const orig = mkRecv({ party: '甲', amount: 1000, openAmt: 400, paid: 100, status: '处理中' });
+  const dup = FB.duplicateRecord('receivable', orig.id);
+  ok('复制：生成新单据', dup && dup.id !== orig.id);
+  ok('复制：标题带（副本）', /（副本）$/.test(dup.title), dup.title);
+  eq('复制：未收余额回到全额（否则应收凭空翻倍）', dup.openAmt, 1000);
+  eq('复制：已付清零', dup.paid, 0);
+  eq('复制：状态回到待审核', dup.status, '待审核');
+  eq('复制：原单据没被动', orig.openAmt, 400);
+  eq('复制：不存在的单据返回 null', FB.duplicateRecord('receivable', 'nope'), null);
+
+  /* ---- 11. undoDiff：撤销一笔差额冲平 ---- */
+  D.records.receivable = [];
+  const ud = mkRecv({ party: '甲', amount: 1000, openAmt: 400, status: '已完成' });
+  ud.diffLog = [{ dir: 'out', amount: 100, at: '2026-03-05' }];
+  eq('撤销冲平：返回 true', FB.undoDiff('receivable', ud.id, 0), true);
+  eq('撤销冲平：未收余额加回去', ud.openAmt, 500);
+  eq('撤销冲平：已完成的转回处理中', ud.status, '处理中');
+  eq('撤销冲平：冲平记录被删掉', ud.diffLog.length, 0);
+  eq('撤销冲平：同一笔不能撤两次', FB.undoDiff('receivable', ud.id, 0), false);
+  eq('撤销冲平：不存在的单据返回 false', FB.undoDiff('receivable', 'nope', 0), false);
+
+  /* ---- 12. resetModule：清空并重造某个模块 ---- */
+  const beforeReset = D.records.income.length;
+  FB.resetModule('income');
+  ok('重置模块：模块被重造（不是空表）', D.records.income.length > 0, String(D.records.income.length));
+  ok('重置模块：造出来的是当月数据', D.records.income.every(r => /^\d{4}-\d{2}/.test(String(r.date || ''))));
+  ok('重置模块：重造后条数与原来不同（确实是新数据）', D.records.income.length !== beforeReset || beforeReset === 0);
+
+  FB.resetAll(); FB.init();
+})();
+
+/* ===== v95：KPI 卡片全模块（每个模块的 kpi() 都是一大段 switch 分支，
+   界面天天用、单测从没直接点过 —— 空账套最容易被「除以 0」坑成 NaN） ===== */
+(function () {
+  group('v95 KPI 卡片：16 个模块 × 空账套 / 演示账套');
+  const MODS = ['income', 'receivable', 'payable', 'collect', 'fund', 'forecast', 'budget',
+    'asset', 'cost', 'verify', 'payroll', 'bankrec', 'invoice', 'tax', 'expense', 'overview'];
+  const scan = function (label, month) {
+    const bad = [];
+    MODS.forEach(function (k) {
+      let cards = null;
+      try { cards = FB.kpi(k, month); }
+      catch (e) { bad.push(k + ' 抛错：' + e.message); return; }
+      if (!Array.isArray(cards) || !cards.length) { bad.push(k + ' 没返回卡片'); return; }
+      cards.forEach(function (c) {
+        if (typeof c.label !== 'string' || !c.label) bad.push(k + ' 有卡片没标题');
+        const txt = JSON.stringify(c);
+        if (/NaN/.test(txt)) bad.push(k + ' 的「' + c.label + '」算出了 NaN');
+        if (/undefined/.test(txt)) bad.push(k + ' 的「' + c.label + '」里有 undefined');
+      });
+    });
+    ok(label + '：16 个模块都算得出来，没有 NaN / undefined', bad.length === 0, bad.slice(0, 4).join(' | '));
+    return bad;
+  };
+
+  FB.newBook('v95 空账套 KPI');
+  const emptyMonth = FB.MONTHS[FB.MONTHS.length - 1];
+  scan('空账套', emptyMonth);
+  const inc = FB.kpi('income', emptyMonth);
+  ok('空账套：收入 KPI 给出「未设目标」而不是 0.0%',
+    inc.some(function (c) { return /未设目标/.test(String(c.value)); }), JSON.stringify(inc.map(c => c.value)));
+  const pay = FB.kpi('payable', emptyMonth);
+  ok('空账套：应付 KPI 也照常返回 4 张卡', pay.length === 4, String(pay.length));
+
+  FB.resetAll(); FB.init();
+  const demoMonth = FB.DATA_END || FB.MONTHS[FB.MONTHS.length - 1];
+  scan('演示账套', demoMonth);
+  const taxCards = FB.kpi('tax', demoMonth);
+  ok('演示账套：税务模块照常出卡', taxCards.length >= 4, String(taxCards.length));
+  ok('演示账套：每张卡都带图标', taxCards.every(function (c) { return typeof c.icon === 'string' && c.icon.length > 0; }));
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

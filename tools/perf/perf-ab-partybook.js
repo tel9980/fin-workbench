@@ -3,7 +3,7 @@
 'use strict';
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const ROOT=path.resolve(__dirname,'..'),N=+(process.argv[2]||20000);
-const SRC=fs.readFileSync(path.join(ROOT,'src/core.js'),'utf8');
+const SRC=require('../../src-join').core();
 function patched(s){
   let r=s.replace('  function partyBook() {\n    var map = {};',
 `  function partyBook() {

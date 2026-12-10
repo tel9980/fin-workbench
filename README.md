@@ -10,7 +10,8 @@
 | 照着把乱账录进去（六种常见情形） | [小会计操作卡.md](小会计操作卡.md) |
 | 看每一版改了什么、为什么改 | [优化方案.md](优化方案.md) |
 | 查某一轮的详细方案 | [docs/ 索引](docs/README.md) |
-| 改代码 / 跑测试 | `npm test`（11 项体检一次跑完；含浏览器端到端 983 项，机器上没有浏览器会自动跳过）；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
+| 改代码 / 跑测试 | `npm test`（14 步体检一次跑完：构建 / 单测 2916 / 覆盖率闸门 / 性能闸门 / 产物冒烟 / 勾稽 / 六场景 / 死代码 / CSS / 对比度 / 版本号 / 代码地图 / 端到端 983）；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
+| 想知道某函数在哪 | 搜 [`docs/代码地图.md`](docs/代码地图.md)（939 个函数 → `文件:行` + 一句话说明），或直接翻 `src/core/` `src/app/` 里按章节切好的文件 |
 | 装到别人电脑上（不装环境） | `npm run pack` → `dist/财务工作台_v94_windows_x64.exe`（免安装）＋ 镜像 `docker build -t fin-workbench packaging/docker`，详见 [docs/方案_分发打包.md](docs/方案_分发打包.md) |
 | 看同类开源项目怎么做的 | [开源调研.md](开源调研.md) |
 
@@ -1369,12 +1370,20 @@ v12 把报表格式对齐了准则，但审计发现三个会真实影响判断�
 开源调研.md        AtomGit 与 GitHub 可选开源件调研结论
 build.js          构建脚本：把 src/ 与 vendor/ 拼成单文件
 src/index.html    页面骨架（含占位符）
-src/core.js       数据层（window.FB）：模块定义、聚合、勾稽、报表、CRUD、存储
-src/app.js        界面层：渲染、图表、弹窗、表格、导入导出
+src/core/         数据层（window.FB）按章节切成 18 段：常量 / 种子 / 持久化 / 聚合 / KPI /
+                  字段 / 统计 / 预算 / 部门 / 月结 / 期初 / 预算目标……
+src/app/          界面层按章节切成 31 段：外壳 / 概览 / 图表 / 表单 / 批量 / 对账 / 导入导出……
+                  （两目录都是「片段」，构建时由 tools/src-join.js 按文件名顺序拼回一整段，
+                   拼出来的字节与原单体文件完全相同，行号不变）
 src/css.css       样式（三档主题变量组、打印、移动端、减弱动效）
 src/inflate.js    同步 raw-DEFLATE 解压（用于内联 gzip 后的 SheetJS）
 vendor/           第三方库：SheetJS 0.18.5、Chart.js 4.4.1
-tools/            数据层单测 unit.js（1605 项）、PPTX 引擎测试 shareholder-test.js（66 项）、
+tools/            数据层单测 unit.js（2916 项）、PPTX 引擎测试 shareholder-test.js（66 项）、
+                  覆盖率闸门 coverage.js（94.2%/90.3% 基线 + 16 个必测函数点名）、
+                  性能闸门 perf-gate.js（9000 条记录量 9 条热路径，超基线 3 倍即红）、
+                  布局快照 layout-snapshot.js（侧栏/顶栏/表格位置与溢出，比截图稳）、
+                  代码地图 code-map.js（--check 防过期）、发布说明 release-notes.js、
+                  源码切片 split-src.js + 拼接 src-join.js、
                   产物冒烟 smoke-dom.js（501 项）、浏览器端到端 e2e.js（494 项）、
                   死代码体检 lint-dead.js、配色对比度体检 contrast.js（78 组配对）、
                   五档底色插值 css-levels.js（--check 防手改漂移）、
@@ -1387,16 +1396,23 @@ shots/            界面截图
 ## 构建
 
 ```bash
-node build.js        # 读取 src/ + vendor/ → 财务系统.html
+node build.js        # 读取 src/（core/ + app/ 片段）+ vendor/ → 财务系统.html
 ```
+
+**改代码改哪里**：源码按章节切在 `src/core/*.js`、`src/app/*.js` 里，**没有** `src/core.js` 这个文件了。构建和测试用 `tools/src-join.js` 在内存里按文件名顺序拼回一整段（拼接结果与原单体文件逐字节相同，所以行号、断点、覆盖率统计都不变）。新增章节就在对应目录加一个 `NN-名字.js`，数字决定顺序。
 
 `build.js` 会校验各段代码里不含 `</script`，并把 SheetJS 以 deflate + base64 内联、由自带的同步 inflate 在首次用到 Excel 时解压 —— 这样首屏不必解析 600 KB 的库。
 
 ## 回归测试
 
 ```bash
-node tools/unit.js              # 566 项单元测试（v16 资产处置/折旧表/模块预设 + v15 折旧生命周期/模块开关 + v14 损益补齐/折旧 + v13 报表口径 + 勾稽分组 + v8 对账/实收录入）
-node tools/shareholder-test.js  # 66 项（PPTX 引擎 + 8 页结构 + 数值自洽）
+npm test                        # 14 步全跑（约 4 分钟，含浏览器端到端）
+npm test -- --no-e2e            # 不跑浏览器（发布流水线用这个，e2e 在独立 job）
+node tools/unit.js              # 2916 项数据层单测
+node tools/coverage.js --check  # 覆盖率不低于基线（94.2% 行 / 90.3% 函数 + 16 个必测函数）
+node tools/perf-gate.js         # 性能闸门（9000 条记录，9 条热路径，超基线 3 倍或 2 秒即红）
+node tools/layout-snapshot.js   # 布局快照（需 playwright；改了版式才 --update）
+node tools/code-map.js          # 重新生成 docs/代码地图.md（--check 校验没过期）
 ```
 
 

@@ -1,0 +1,384 @@
+  /* ---------------- 模态框 ---------------- */
+  var modalStack = [];
+  function modal(opts) {
+    var mask = document.createElement('div');
+    mask.className = 'mask';
+    mask.innerHTML =
+      '<div class="modal ' + (opts.size || '') + '" role="dialog" aria-modal="true">' +
+      '<header class="modal-head"><div>' +
+      (opts.eyebrow ? '<div class="modal-eyebrow">' + esc(opts.eyebrow) + '</div>' : '') +
+      '<h3>' + esc(opts.title) + '</h3>' +
+      (opts.sub ? '<p class="modal-sub">' + esc(opts.sub) + '</p>' : '') +
+      '</div><button class="x-btn" data-close aria-label="关闭">' +
+      '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></header>' +
+      '<div class="modal-body">' + opts.body + '</div>' +
+      (opts.footer === null ? '' : '<footer class="modal-foot">' + (opts.footer || '') + '</footer>') +
+      '</div>';
+    document.body.appendChild(mask);
+    document.body.classList.add('modal-open');
+    modalStack.push(mask);
+    requestAnimationFrame(function () { mask.classList.add('on'); });
+
+    mask.addEventListener('click', function (e) {
+      if (e.target === mask || e.target.closest('[data-close]')) closeModal(mask);
+    });
+    // P3 无障碍：焦点圈定在弹窗内 + Esc 关闭（已全局）+ 关闭后焦点归还触发元素
+    mask._prevFocus = document.activeElement;
+    mask.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab') return;
+      var f = Array.prototype.slice.call(mask.querySelectorAll(
+        'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+      )).filter(function (el) { return el.offsetParent !== null; });
+      if (!f.length) return;
+      var first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+    if (opts.onMount) opts.onMount(mask);
+    var f = $('.modal-body input, .modal-body select, .modal-body textarea', mask);
+    if (f && opts.autofocus !== false) setTimeout(function () { try { f.focus(); } catch (e) { } }, 60);
+    return mask;
+  }
+  function closeModal(which) {
+    var m = which || modalStack[modalStack.length - 1];
+    if (!m) return;
+    modalStack = modalStack.filter(function (x) { return x !== m; });
+    if (typeof m._onClose === 'function') { try { m._onClose(); } catch (e) { } }
+    m.classList.remove('on');
+    setTimeout(function () {
+      m.remove();
+      if (!modalStack.length) document.body.classList.remove('modal-open');
+      if (m._prevFocus && m._prevFocus.focus) { try { m._prevFocus.focus(); } catch (e) { } }
+    }, 160);
+  }
+  function modalBody(html) { return $('.modal-body', modalStack[modalStack.length - 1]).innerHTML = html; }
+  function modalFoot(html) { return $('.modal-foot', modalStack[modalStack.length - 1]).innerHTML = html; }
+
+  /* ---------------- 新手教程（小白也能看懂） ---------------- */
+  var GUIDE = [
+    {
+      t: '它替你做的三件事',
+      b: '<p class="gd-p">很多财务软件一上来就让你选会计科目、分清借贷方向。这个不用 —— 你只要回答「这笔钱是什么事」，剩下的它算。</p>' +
+        '<ul class="gd-list">' +
+        '<li><b>记账</b>：每笔钱的进出留一条记录 —— 谁、哪天、多少钱、干什么用的。</li>' +
+        '<li><b>算账</b>：本月赚了多少、谁欠我钱、账上还剩多少，随时算好，不用自己拿计算器加。</li>' +
+        '<li><b>出表</b>：利润表、资产负债表、现金流量表，点一下就有，而且能互相核对得上。</li>' +
+        '</ul>' +
+        '<div class="gd-tip">数据只存在这台电脑的浏览器里，不上传任何服务器。换电脑前记得导出备份（第八章）。</div>'
+    },
+    {
+      t: '第一次用：10 分钟建自己的账',
+      b: '<p class="gd-p">现在打开看到的是<b>演示数据</b>（2025 年 1 月到 2026 年 8 月，约 1,956 条），专门用来看功能长什么样。正式用之前，先做一次初始化：</p>' +
+        '<ol class="gd-steps">' +
+        '<li><b>填账套名</b>：公司名或「我的账本」，只影响显示。</li>' +
+        '<li><b>选启用年月</b>：从哪个月开始记账。建议选本月，之前的账不用补。</li>' +
+        '<li><b>填期初余额</b>：手上现金、银行卡余额、别人欠你的、你欠别人的。不清楚就先填 0，以后在「月结与期初余额」里随时能改。</li>' +
+        '<li><b>选起步方式</b>：正式用选「清空演示数据」；想先玩两天就保留。</li>' +
+        '</ol>' +
+        '<div class="gd-tip">清空只删业务记录，字段、部门、业务维度、常用模板这些设置都会留着。</div>' +
+        '<div class="gd-foot"><span class="gd-pos">准备好了就点这里</span><button class="btn primary" data-goto="initBook">打开初始化账套</button></div>'
+    },
+    {
+      t: '日常只做四件事',
+      b: '<p class="gd-p">15 个模块听着多，日常其实只用四个。按「钱发生的那一刻」挑一个录进去就行：</p>' +
+        '<table class="gd-table"><thead><tr><th>发生了什么</th><th>记在哪个模块</th></tr></thead><tbody>' +
+        '<tr><td>签了合同 / 开了发票，钱还没到</td><td>收入管理</td></tr>' +
+        '<tr><td>客户把钱打过来了</td><td>应收催收（收款单）</td></tr>' +
+        '<tr><td>欠供应商的钱，或者要付出去</td><td>应付账款</td></tr>' +
+        '<tr><td>报销、房租水电、日常开销</td><td>费用报销</td></tr>' +
+        '<tr><td>银行流水、账户之间互转</td><td>资金管理</td></tr>' +
+        '</tbody></table>' +
+        '<div class="gd-warn"><b>一条铁律：一笔业务只录一次。</b>收到钱只录收款单，系统会自动把对应的应收冲掉；不要再去收入管理里改「回款金额」——那个数字现在是系统算的，改不了。</div>' +
+        '<p class="gd-p"><b>举个例子：</b>8 月 12 日卖给华东商贸 12.6 万，约定 30 天账期。</p>' +
+        '<ul class="gd-list"><li>8/12 → 收入管理 新增一条，金额 126000，状态「处理中」。</li>' +
+        '<li>9/10 收到钱 → 应收催收 新增一条收款单，金额 126000，客户填「华东商贸」。</li>' +
+        '<li>保存后系统提示「已自动冲销应收 1 笔」—— 那条应收的未收余额就变成 0 了。</li></ul>'
+    },
+    {
+      t: '客户付款对不上单子怎么办',
+      b: '<p class="gd-p">小公司的钱经常<b>不是一对一</b>：A 打来的钱其实是 B 的货款，一笔钱分着冲三张单，供应商付了 8 万只认 7 万 9 千 8（抹零、取整、含税不含税）。这几件事都有专门的地方做，不用自己凑。</p>' +
+        '<table class="gd-table"><thead><tr><th>实际发生了什么</th><th>用哪里</th></tr></thead><tbody>' +
+        '<tr><td>一笔钱要冲好几张单，或者 A 付的是 B 的货款</td><td>应收/应付 →「逐笔收付」</td></tr>' +
+        '<tr><td>A 欠我 10 万、我也欠 A 8 万，说好抵掉</td><td>应收/应付 →「应收应付互抵」</td></tr>' +
+        '<tr><td>客户少付几十上百块，抹零了</td><td>逐笔收付里勾「整户结清后自动冲平」</td></tr>' +
+        '<tr><td>一次录十几笔收付款</td><td>逐笔收付 —— 从 Excel 直接粘进去</td></tr>' +
+        '</tbody></table>' +
+        '<div class="gd-warn"><b>指单据不是猜日期。</b>「指定单据」那一列留空，它就按同户最早的单自动冲；填了单据号，就只冲你指的那几张。指错了它会停下来告诉你，不会顺手把钱冲到别的单上。</div>' +
+        '<p class="gd-p"><b>抹零不用手工调。</b>整户结清后剩下的小尾巴（比如 12556 收到 12000），勾了「自动冲平」就记成营业外收支 —— 少收记支出、少付记收入，方向是它自己判的。差额占单据比例太大（超过上限）时会拦下来问，不会悄悄抹掉。</p>' +
+        '<div class="gd-tip">「有票账户」和「现金」是两条线：G 银行这类有票账户进对账与票账对照；N 银行 + 微信当现金零钱箱，只记收支。在「账套设置 → 账户档案」里分。</div>'
+    },
+    {
+      t: '月底 20 分钟收尾',
+      b: '<p class="gd-p">月底要做的事排成了 8 步，在「月结向导」里一步一步走，每步都会告诉你还差什么：</p>' +
+        '<ol class="gd-steps"><li>补齐本月单据（收入 / 应付 / 报销有没有漏）</li><li>银行对账（还有几笔未达账项）</li>' +
+        '<li>发票核对（开了多少票、对上收入没有）</li><li>成本分摊（归集了多少、还剩多少没摊）</li>' +
+        '<li>工资录入</li><li>三大报表是否平衡</li><li>数据勾稽是否全绿</li><li>关闭本月账目</li></ol>' +
+        '<div class="gd-tip">绿色＝已就绪，橙色＝要你自己判断（比如成本还剩 2 万没摊，可能是有意的），红色＝确实缺东西。关账只是打标记，随时能重开。</div>' +
+        '<div class="gd-foot"><span class="gd-pos">现在就可以试试</span><button class="btn ghost" data-goto="wizard">打开月结向导</button></div>'
+    },
+    {
+      t: '报表怎么看',
+      b: '<p class="gd-p">「三大财务报表」一个弹窗看全，切月份就换数：</p>' +
+        '<ul class="gd-list">' +
+        '<li><b>利润表</b>：收入 − 成本 = 毛利，再减费用、工资、税金 = 营业利润，扣所得税就是净利润。上方可切 <b>本月 / 本季 / 本年累计</b> —— 报税、看年报用「本年累计」。</li>' +
+        '<li><b>资产负债表</b>：左边是资产（现金、应收、设备），右边是欠别人的和真正属于股东的。底下一行会自动校验「资产 = 负债 + 权益」，不平会变红。</li>' +
+        '<li><b>现金流量表</b>：钱从哪来、到哪去，分经营、投资、筹资三段。三段净额加起来一定等于账上余额的变化。</li>' +
+        '</ul>' +
+        '<div class="gd-tip">年末想分清「今年赚的」和「以前年度剩的」，在「月结与期初余额 → 年末结转」点一下，把本年利润转进未分配利润，随时能撤销。</div>' +
+        '<div class="gd-foot"><span class="gd-pos">看你现在这套账</span><button class="btn ghost" data-goto="reports">打开三大报表</button></div>'
+    },
+    {
+      t: '数字对不上怎么办',
+      b: '<p class="gd-p">最怕的是「账不对但不知道哪不对」。「数据勾稽校验」一屏列 22 项，分三组逐项告诉你对不对：</p>' +
+        '<ul class="gd-list"><li><b>跨模块核对 11 项</b>：应收余额 ↔ 明细未收合计、资金余额 ↔ 上月余额 + 本月净流量、发票票面与税额是否相符、收入回款 ↔ 收款单分摊、收款冲销两头是否一致、税种能否归类、自动生成的资金流水是否还有对应单据…</li>' +
+        '<li><b>提示项 2 项</b>：权益可推导性（差额来自「损益没和往来/资金联动」，属管理口径）、间接法核对（经营现金净额 ↔ 净利润 + 折旧 − 应收增加 + 应付增加）</li>' +
+        '<li><b>定义性恒等 9 项</b>：资产 = 负债 + 权益、现金三段净额 = 净增加这类表内算术，永远成立，列出来只是让你确认口径</li></ul>' +
+        '<div class="gd-tip">红的点进去看那行右侧的说明，通常一句话就指出该去哪个模块改；「处理：」那行给的是具体操作。跨模块核对全绿说明这套账内部自洽。</div>' +
+        '<div class="gd-foot"><span class="gd-pos">看看当前月份</span><button class="btn ghost" data-goto="reconcile">打开勾稽校验</button></div>'
+    },
+    {
+      t: '钱不够、账收不回',
+      b: '<ul class="gd-list">' +
+        '<li><b>现金预测</b>：按已知的应收应付推算未来几个月的现金余额，提前看到哪个月会紧张。</li>' +
+        '<li><b>应收催收</b>：按账龄分档（30 天内 / 31–60 / 61–90 / 90 天以上），谁欠得久一眼看出来；一屏可做批量回款。</li>' +
+        '<li><b>预算管理</b>：执行率超 100% 的科目自动标红，弹出预警。</li>' +
+        '<li><b>数据体检</b>（勾稽弹窗底部）：扫全库找重复录入、日期异常、不该为负的数字。</li>' +
+        '</ul>' +
+        '<div class="gd-tip">这些都不用你算，页面一打开就是算好的。</div>'
+    },
+    {
+      t: '数据安全：别把账弄丢',
+      b: '<ul class="gd-list">' +
+        '<li><b>自动保存</b>：每次改完 0.3 秒自动存进浏览器，右上角会显示「数据已保存」。</li>' +
+        '<li><b>手动保存</b>：Ctrl / ⌘ + S。</li>' +
+        '<li><b>备份</b>：侧栏「数据备份与恢复 → 完整备份」，导出一个 JSON 文件。建议每月底存一份到网盘。</li>' +
+        '<li><b>换电脑 / 换浏览器</b>：在新机器上打开同一个文件，用「从备份恢复」导入那个 JSON。</li>' +
+        '<li><b>两个标签页</b>：同时开着也没事，一边改了另一边会自动同步并提示。</li>' +
+        '</ul>' +
+        '<div class="gd-warn">在线版（https://cw.1211.cc.cd/）和本地文件是<b>两套独立的数据</b> —— 浏览器按来源隔离存储。要搬家就用 JSON 备份倒一次。</div>' +
+        '<div class="gd-foot"><span class="gd-pos">现在就备份一份</span><button class="btn ghost" data-goto="backup">打开备份</button></div>'
+    }
+  ];
+
+  function openGuide(idx) {
+    var cur = Math.max(0, Math.min(GUIDE.length - 1, idx || 0));
+    var body = '<div class="gd">' +
+      '<div class="gd-nav">' + GUIDE.map(function (g, i) {
+        return '<button class="gd-tab' + (i === cur ? ' on' : '') + '" data-gd="' + i + '">' +
+          '<span class="gd-no">' + (i + 1) + '</span><span class="gd-tt">' + esc(g.t) + '</span></button>';
+      }).join('') + '</div>' +
+      '<div class="gd-main" id="gdMain"></div></div>';
+
+    var mask = modal({
+      eyebrow: '3 分钟上手',
+      title: '新手教程',
+      sub: '不用懂会计也能用；按顺序看一遍，或者直接跳到你关心的那一章',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-gd="prev">上一章</button>' +
+        '<button class="btn ghost" data-gd="next">下一章</button>' +
+        '<button class="btn primary" id="gdDone">知道了，开始记账</button>'
+    });
+
+    function paint(i) {
+      cur = Math.max(0, Math.min(GUIDE.length - 1, i));
+      $$('.gd-tab', mask).forEach(function (b, j) { b.classList.toggle('on', j === cur); });
+      var g = GUIDE[cur];
+      var html = '<div class="gd-h"><span class="gd-badge">' + (cur + 1) + '</span><h4>' + esc(g.t) + '</h4></div>' + g.b;
+      if (g.b.indexOf('gd-foot') < 0) html += '<div class="gd-foot"><span class="gd-pos">第 ' + (cur + 1) + ' / ' + GUIDE.length + ' 章</span></div>';
+      var main = $('#gdMain', mask);
+      main.innerHTML = html;
+      main.scrollTop = 0;
+    }
+    paint(cur);
+
+    mask.addEventListener('click', function (e) {
+      var t = e.target.closest('[data-gd]');
+      if (t) {
+        var v = t.getAttribute('data-gd');
+        if (v === 'prev') paint(cur - 1);
+        else if (v === 'next') paint(cur + 1);
+        else paint(+v);
+        return;
+      }
+      if (e.target.closest('#gdDone')) {
+        FB.setSettings({ guideSeen: true });
+        closeModal(mask);
+        render();
+        toast('教程看完了。下一步：初始化账套，把演示数据换成你自己的账', 'ok');
+        return;
+      }
+      var g2 = e.target.closest('[data-goto]');
+      if (g2) {
+        FB.setSettings({ guideSeen: true });
+        var k = g2.getAttribute('data-goto');
+        closeModal(mask);
+        if (k === 'initBook') openInit();
+        else if (k === 'backup') openBackup();
+        else if (k === 'reports') openReports();
+        else if (k === 'wizard') openWizard();
+        else if (k === 'reconcile') openReconcile();
+        else go(k);
+      }
+    });
+    return mask;
+  }
+
+  /* ---------------- 初始化账套 ---------------- */
+  function openInit() {
+    var info = FB.bookInfo(), op0 = FB.opening(), s = FB.settings();
+    // 演示账套默认「本月」开始（别把 2025-01 当成用户的建账月）；自建账套沿用已设定的启用月
+    var _now = new Date();
+    var nowM = _now.getFullYear() + '-' + ('0' + (_now.getMonth() + 1)).slice(-2);
+    var startDef = info.demo ? nowM : (/^\d{4}-\d{2}$/.test(info.start) ? info.start : nowM);
+    // v66：演示账套的期初是编的（27 万现金 / 76 万应收 / 520 万设备），
+    // 建新账套时绝不能拿来当默认值——否则用户不填就默默背上一套假期初。
+    var op = info.demo ? { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 } : op0;
+
+    function numRow(id, label, v, hint) {
+      return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' +
+        '<input class="inp num" id="' + id + '" type="number" step="0.01" value="' + (v == null ? 0 : v) + '">' +
+        (hint ? '<span class="fhint">' + esc(hint) + '</span>' : '') + '</div>';
+    }
+
+    var body =
+      '<div class="init-steps">' + ['账套信息', '期初余额', '起步方式'].map(function (t, i) {
+        return '<span class="is' + (i === 0 ? ' on' : '') + '" data-is="' + i + '"><i>' + (i + 1) + '</i>' + t + '</span>';
+      }).join('') + '</div>' +
+
+      '<div class="init-pane on" data-ip="0">' +
+        '<p class="gd-p">给自己的账本起个名字，选从哪个月开始记。以后随时可以在「月结与期初余额」里改。</p>' +
+        '<div class="init-grid">' +
+          '<div class="field"><label for="ibName">账套名称</label><input class="inp" id="ibName" value="' + esc(info.name || '我的公司') + '" placeholder="例如：华东贸易有限公司"></div>' +
+          '<div class="field"><label for="ibStart">启用年月</label><input class="inp" id="ibStart" type="month" value="' + esc(startDef) + '"><span class="fhint">从这个月开始记账，之前的空月份不再显示</span></div>' +
+          '<div class="field"><label for="ibTitle">系统标题</label><input class="inp" id="ibTitle" value="' + esc(s.title || '财务工作台') + '"></div>' +
+          '<div class="field"><label for="ibSub">标题下方说明</label><input class="inp" id="ibSub" value="' + esc(s.subtitle || '') + '"></div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="init-pane" data-ip="1">' +
+        '<p class="gd-p">建账那天账上有什么？<b>不清楚就先都填 0</b>，以后在「月结与期初余额」随时能改，改完所有月份自动重算。</p>' +
+        '<div class="init-grid">' +
+          (info.demo ? '<div class="gd-warn">当前是演示账套，下面的期初已按 0 预填（演示数据不会带进你的新账套）。</div>' : '') +
+          numRow('ibMoney', '货币资金（现金 + 银行卡）', op.cash, '建账那天账上实际有多少钱，两样加一起填') +
+          numRow('ibRecv', '别人欠你的（应收）', op.receivable, '已经开了票 / 交了货，钱还没到') +
+          numRow('ibPay', '你欠别人的（应付）', op.payable, '已经收到货 / 服务，钱还没付') +
+          numRow('ibOrig', '设备等固定资产原值', op.assetOrig, '设备、车、装修的买入价合计') +
+          numRow('ibDep', '累计已折旧', op.assetDep, '这些资产已经折旧掉多少，不清楚填 0') +
+          numRow('ibEquity', '股东实际投入（实收资本）', (FB.db.reports && FB.db.reports.equity) || 0, '股东真金白银投进来的钱') +
+          numRow('ibTax', '所得税率 (%)', Math.round(((FB.db.reports && FB.db.reports.taxRate) || 0.25) * 100), '小微企业常用 5 或 25') +
+        '</div>' +
+        '<div class="gd-tip" id="ibCheck"></div>' +
+        '<div class="gd-tip">填「应收 / 应付」会自动生成两张期初挂账单据，资产负债表上看得见，以后收款也能自动冲掉。</div>' +
+        '<div class="init-foot-note"><button class="btn ghost sm" id="ibOpTpl">期初用模板导入（货币资金 / 应收 / 应付 / 固定资产一次导完）</button></div>' +
+      '</div>' +
+
+      '<div class="init-pane" data-ip="2">' +
+        '<p class="gd-p">现在这套账里有 <b>' + info.records + '</b> 条演示记录。要怎么处理？</p>' +
+        '<label class="pick"><input type="radio" name="ibMode" value="blank" checked><span><b>清空演示数据，从零开始</b>' +
+        '<i>推荐正式使用。业务记录清空，字段、部门、业务维度、常用模板保留。</i></span></label>' +
+        '<label class="pick"><input type="radio" name="ibMode" value="keep"><span><b>先保留演示数据，熟悉一下</b>' +
+        '<i>数据留着当样例。以后想清空，再点一次「初始化账套」就行。</i></span></label>' +
+        '<div class="gd-warn">清空不可撤销。想稳妥，先点下面「先导出一份备份」再清。</div>' +
+        '<div class="init-foot-note"><button class="btn ghost sm" data-goto="backup">先导出一份备份</button></div>' +
+      '</div>';
+
+    var mask = modal({
+      eyebrow: '建账向导',
+      title: '初始化账套',
+      sub: '三步建好自己的账本，之后随时可以再改',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" id="ibPrev" disabled>上一步</button>' +
+        '<button class="btn primary" id="ibNext">下一步</button>'
+    });
+
+    var step = 0;
+    function show(i) {
+      step = Math.max(0, Math.min(2, i));
+      $$('.init-pane', mask).forEach(function (p, j) { p.classList.toggle('on', j === step); });
+      $$('.init-steps .is', mask).forEach(function (p, j) { p.classList.toggle('on', j === step); });
+      mask.querySelector('#ibPrev').disabled = step === 0;
+      mask.querySelector('#ibNext').textContent = step === 2 ? '完成，开始记账' : '下一步';
+      mask.querySelector('.modal-body').scrollTop = 0;
+    }
+    show(0);
+
+    // 期初平衡提示：资产 − 负债 − 实收资本 的差额会进「以前年度未分配利润」，先让人看见
+    function ibCheck() {
+      var g = function (id) { return +mask.querySelector('#' + id).value || 0; };
+      var assets = g('ibMoney') + g('ibRecv') + (g('ibOrig') - g('ibDep'));
+      var diff = assets - g('ibPay') - g('ibEquity');
+      var box = mask.querySelector('#ibCheck');
+      if (!box) return;
+      box.innerHTML = '期初资产 <b>' + U.money(assets) + '</b> = 负债 ' + U.money(g('ibPay')) +
+        ' + 实收资本 ' + U.money(g('ibEquity')) +
+        (Math.abs(diff) < 0.005
+          ? ' —— <b>平的，可以直接下一步</b>'
+          : ' + 差额 ' + U.money(diff) + '（会自动记成「以前年度未分配利润」，不影响使用）');
+    }
+    $$('.init-pane[data-ip="1"] input', mask).forEach(function (inp) { inp.addEventListener('input', ibCheck); });
+    var ibOpBtn = mask.querySelector('#ibOpTpl');
+    if (ibOpBtn) ibOpBtn.addEventListener('click', function () {
+      // 导完把四个数字回填到向导里，让「期初平衡」提示马上跟着变
+      openOpeningImport({ after: function (r) {
+        var op2 = FB.opening();
+        var set = function (id, v) { var el = mask.querySelector('#' + id); if (el) el.value = v; };
+        set('ibMoney', op2.cash || 0); set('ibRecv', op2.receivable || 0); set('ibPay', op2.payable || 0);
+        set('ibOrig', op2.assetOrig || 0); set('ibDep', op2.assetDep || 0);
+        ibCheck();
+        toast('期初已导入，四个数字已回填，确认无误继续下一步');
+      } });
+    });
+    ibCheck();
+
+    mask.querySelector('#ibPrev').addEventListener('click', function () { show(step - 1); });
+
+    mask.querySelector('#ibNext').addEventListener('click', function () {
+      if (step === 0) {
+        var nm = mask.querySelector('#ibName').value.trim();
+        var st = mask.querySelector('#ibStart').value;
+        if (!nm) { toast('给账套起个名字吧', 'warn'); return; }
+        if (!/^\d{4}-\d{2}$/.test(st)) { toast('启用年月格式不对', 'warn'); return; }
+        show(1); return;
+      }
+      if (step === 1) { show(2); return; }
+
+      // 完成
+      var mode = (mask.querySelector('input[name="ibMode"]:checked') || {}).value || 'blank';
+      if (mode === 'blank' && info.records > 0) {
+        if (!window.confirm('将清空 ' + info.records + ' 条演示记录（不可撤销），确定继续？')) return;
+      }
+      var v = function (id) { return +mask.querySelector('#' + id).value || 0; };
+      var patch = {
+        name: mask.querySelector('#ibName').value.trim(),
+        start: mask.querySelector('#ibStart').value,
+        title: mask.querySelector('#ibTitle').value.trim(),
+        subtitle: mask.querySelector('#ibSub').value.trim() || (mask.querySelector('#ibName').value.trim() + ' · 财务台账'),
+        mode: mode,
+        opening: {
+          cash: v('ibMoney'), bank: v('ibMoney'), receivable: v('ibRecv'),
+          payable: v('ibPay'), assetOrig: v('ibOrig'), assetDep: v('ibDep')
+        },
+        equity: v('ibEquity'),
+        taxRate: v('ibTax') / 100
+      };
+      FB.initBook(patch);
+      FB.setSettings({ guideSeen: true });
+      ST.month = FB.latestMonth();
+      ST.page = 1; ST.sel = {};
+      closeModal(mask);
+      renderNav();
+      render();
+      toast('账套「' + patch.name + '」已建好，从 ' + patch.start + ' 开始记账', 'ok');
+    });
+
+    mask.addEventListener('click', function (e) {
+      var g = e.target.closest('[data-goto]');
+      if (!g) return;
+      closeModal(mask);
+      openBackup();
+    });
+    return mask;
+  }
+

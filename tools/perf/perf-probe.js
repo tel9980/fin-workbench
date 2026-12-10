@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* 财务工作台 · 性能探针 v2（模拟数据实测）
  * 用法：node tools/perf-probe.js [条数]   默认 20000
- * eval src/core.js，用假 localStorage 跑真实逻辑。
+ * eval src/core/ 拼回来的源码，用假 localStorage 跑真实逻辑。
  * mock setItem 只累计字节数 → 测的是 CPU 侧（序列化/计算）耗时；
  * 浏览器端 setItem 磁盘 IO 另计（v73 实测约 24ms/次）。 */
 'use strict';
@@ -30,7 +30,7 @@ ctx.document = { addEventListener() {}, createElement: () => ({ style: {}, setAt
   body: { appendChild() {} }, querySelector: () => null, querySelectorAll: () => [] };
 ctx.navigator = { userAgent: 'node' };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8'), ctx, { filename: 'core.js' });
+vm.runInContext(require('../../src-join').core(), ctx, { filename: 'core.js' });
 const FB = ctx.window.FB;
 const log = console.log.bind(console);
 const hr = () => Number(process.hrtime.bigint()) / 1e6;

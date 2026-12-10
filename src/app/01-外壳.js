@@ -1,0 +1,331 @@
+  /* ---------------- 消息 ---------------- */
+  var toastTimer;
+  function toast(msg, type, opt) {
+    var host = $('#toasts');
+    if (!host) return;
+    var el = document.createElement('div');
+    el.className = 'toast ' + (type || '');
+    el.setAttribute('role', type === 'err' ? 'alert' : 'status');
+    var html = '<span class="toast-dot"></span><span>' + esc(msg) + '</span>';
+    // v16：大额操作（一次补提几百条折旧）在提示条上给一个「撤销」，不用再回头找弹窗按钮
+    if (opt && opt.action) html += '<button class="toast-act" type="button">' + esc(opt.action) + '</button>';
+    el.innerHTML = html;
+    host.appendChild(el);
+    var life = (opt && opt.action) ? 8000 : 2400;
+    if (opt && opt.action) {
+      el.querySelector('.toast-act').addEventListener('click', function () {
+        el.remove();
+        try { if (opt.onAction) opt.onAction(); } catch (e) { /* 撤销失败不阻塞界面 */ }
+      });
+    }
+    setTimeout(function () { el.classList.add('out'); }, life);
+    setTimeout(function () { el.remove(); }, life + 500);
+  }
+
+  var dirty = false;
+  /* v94：审计日志超出保留条数的那部分，搬进 IndexedDB 归档（别丢）。
+     放在「已保存」回调里做，因为它一定在 logAudit 之后跑；失败就静默 ——
+     归档是锦上添花，不能因为它没搬成就不让人存账。 */
+  var AUDIT_ARCHIVE_ID = 'auditArchive', AUDIT_ARCHIVE_MAX = 50000;
+  var auditArchivedCount = -1;      // -1 = 还没读过
+  function archiveAuditOverflow() {
+    var rows;
+    try { rows = FB.takeAuditOverflow ? FB.takeAuditOverflow() : []; } catch (e) { rows = []; }
+    if (!rows || !rows.length) return;
+    idbGet(AUDIT_ARCHIVE_ID).then(function (cur) {
+      var list = (cur && cur.rows) ? cur.rows.concat(rows) : rows.slice();
+      if (list.length > AUDIT_ARCHIVE_MAX) list = list.slice(list.length - AUDIT_ARCHIVE_MAX);
+      return idbPut({ id: AUDIT_ARCHIVE_ID, rows: list, updatedAt: new Date().toISOString(), count: list.length });
+    }).then(function (o) {
+      auditArchivedCount = o.count;
+    }).catch(function () { /* 归档失败不打扰用户 */ });
+  }
+  function loadAuditArchive() {
+    return idbGet(AUDIT_ARCHIVE_ID).then(function (cur) {
+      var list = (cur && cur.rows) || [];
+      auditArchivedCount = list.length;
+      return list;
+    }).catch(function () { auditArchivedCount = 0; return []; });
+  }
+  var dirty = false;
+  FB.onSaved = function () {
+    dirty = false;
+    archiveAuditOverflow();
+    var pill = $('#savePill');
+    if (pill) {
+      pill.className = 'save-pill';
+      pill.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>数据已保存';
+      pill.title = '全部更改已写入本机浏览器 · ' + new Date().toLocaleTimeString('zh-CN');
+    }
+  };
+  FB.onDirty = function () {
+    dirty = true;
+    var pill = $('#savePill');
+    if (pill) {
+      pill.className = 'save-pill dirty';
+      pill.innerHTML = '<span class="dot-warn"></span>有未保存更改';
+      pill.title = '自动保存已关闭，请点此手动保存';
+    }
+  };
+  FB.onError = function (m) {
+    toast(m, 'err');
+    // v79：写盘失败意味着「改的东西只在内存里」，一条几秒就消失的 toast 太轻了 ——
+    // 关掉页面就没了，得挂一条持久横幅，并给一个「先导备份」的出口。
+    if (/写入失败|空间不足|quota/i.test(String(m || ''))) saveFailedBar();
+  };
+
+  /* ---------------- 外壳 ---------------- */
+  function shell() {
+    var s = FB.settings();
+    document.body.innerHTML =
+      '<div class="app">' +
+      '<aside class="sidebar" id="sidebar">' +
+      '<div class="brand">' +
+      '<div class="brand-mark">财</div>' +
+      '<div class="brand-text"><div class="brand-title" id="brandTitle">' + esc(s.title) + '</div>' +
+      '<div class="brand-badge" id="brandBadge">' + esc(s.brand) + '</div>' +
+      '<div class="brand-sub" id="brandSub">' + esc(s.subtitle) + '</div></div>' +
+      '</div>' +
+      '<nav class="nav" id="nav"></nav>' +
+      '<div class="side-foot"><button class="mode-pill" id="modePill" type="button" data-act="mode" title="切换基本 / 完整模式">' +
+      '<span class="live-dot"></span><span id="modePillText">完整模式</span></button>' +
+      '<span class="side-note">数据保存在本机浏览器</span></div>' +
+      '</aside>' +
+      '<div class="scrim" id="scrim"></div>' +
+      '<button class="fab" type="button" data-act="quickAdd" aria-label="记一笔" title="记一笔：收入 / 费用 / 收款 / 付款（Alt+Q）">' +
+      '<svg viewBox="0 0 16 16" width="22" height="22"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>' +
+      '<span class="fab-lb">记一笔</span></button>' +
+      '<main class="main">' +
+      '<header class="topbar">' +
+      '<button class="nav-toggle" type="button" data-act="nav" aria-label="展开模块列表" aria-controls="sidebar"><span></span><span></span><span></span></button>' +
+      '<div class="topbar-left">' +
+      '<div class="eyebrow">FINANCIAL OPERATING SYSTEM</div>' +
+      '<h1 class="page-title" id="pageTitle">财务总览</h1>' +
+      '<p class="page-sub" id="pageSub"></p>' +
+      '</div>' +
+      '<div class="topbar-right">' +
+      '<button class="save-pill" id="savePill" type="button"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>数据已保存</button>' +
+      '<label class="switch" title="关闭后需手动保存"><input type="checkbox" id="autoSave"' + (s.autoSave ? ' checked' : '') + '><span class="track"></span><span class="switch-label">自动保存</span></label>' +
+      '</div>' +
+      '</header>' +
+      '<div class="toolbar" id="toolbar"></div>' +
+      '<div class="content" id="content"></div>' +
+      '</main>' +
+      '</div>' +
+      '<div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>';
+
+    renderNav();
+
+    $('#autoSave').addEventListener('change', function (e) {
+      FB.setSettings({ autoSave: e.target.checked });
+      if (e.target.checked) { FB.flush(); toast('已开启自动保存'); }
+      else { FB.onDirty(); toast('已关闭自动保存，改完记得手动保存'); }
+    });
+    $('#savePill').addEventListener('click', function () {
+      FB.flush();
+      toast('已保存到本机浏览器');
+      FB.onSaved();
+      dirty = false;
+    });
+    $('#scrim').addEventListener('click', closeNav);
+    $('#nav').addEventListener('click', function (e) {
+      var hd = e.target.closest('[data-navgroup]');
+      if (hd) {
+        var gk = hd.getAttribute('data-navgroup');
+        // v42：窄屏下工具组是「会话级折叠」的，点一下就解除
+        if ((window.innerWidth || 0) <= 920 && !ST._navToolOpen) ST._navToolOpen = true;
+        FB.toggleNavGroup(gk); renderNav(); return;
+      }
+      var b = e.target.closest('[data-mod]');
+      if (!b) return;
+      go(b.getAttribute('data-mod'));
+      closeNav();
+    });
+    $('#nav').addEventListener('click', function (e) {
+      var act = e.target.closest('[data-act]');
+      if (act && act.getAttribute('data-act') === 'backup') { closeNav(); openBackup(); return; }
+    });
+    // v76：存储计量那一条是 role=button + tabindex=0，键盘用户能聚焦却按不动 —— 补上回车/空格。
+    $('#nav').addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+      var act = e.target.closest('[data-act="backup"]');
+      if (!act) return;
+      e.preventDefault();
+      closeNav(); openBackup();
+    });
+    document.addEventListener('keydown', function (e) {
+      // C-7：? 打开快捷键面板
+      if (e.key === '?' && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || ''))) {
+        e.preventDefault(); openShortcuts(); return;
+      }
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        var sb = document.querySelector('.modal #saveRec, .modal #payOk, .modal #bcSave');
+        if (sb) { e.preventDefault(); sb.click(); return; }
+      }
+      if (e.key === 'Escape') { closeModal(); closeNav(); }
+    });
+  }
+
+  function openNav() { document.body.classList.add('nav-open'); }
+  function closeNav() { document.body.classList.remove('nav-open'); }
+
+  function navCountHtml(n, cls) {
+    if (!n) return '';
+    var t = n > 99 ? '99+' : String(n);
+    return '<span class="nav-count' + (cls ? ' ' + cls : '') + '">' + t + '</span>';
+  }
+  function navItem(k, badge, name, count) {
+    return '<button class="nav-item" data-mod="' + k + '"><span class="nav-badge">' + esc(badge) + '</span>' +
+      '<span class="nav-label">' + esc(name) + '</span>' + navCountHtml(count) + '</button>';
+  }
+  // 一组 = 组标题 + 可折叠的子项。收起用 CSS display:none（不删 DOM）：
+  // 全局搜索、快捷键、「#nav [data-mod] 共 15 个」这类断言都依赖 DOM 里始终齐全。
+  function navGroupHtml(g, kind) {
+    var sum = g.items.reduce(function (a, it) { return a + (it.count || 0); }, 0);
+    var sub = g.items.map(function (it) {
+      if (kind === 'mod') return navItem(it.k, it.badge, it.name, it.count);
+      return '<button class="nav-item nav-tool" data-act="' + it.k + '">' +
+        '<span class="nav-badge ghost">' + esc(it.badge) + '</span>' +
+        '<span class="nav-label">' + esc(it.label) + '</span>' +
+        navCountHtml(it.count, it.k === 'reconcile' ? 'hot' : '') + '</button>';
+    }).join('');
+    return '<div class="nav-group' + (g.open ? '' : ' closed') + '" data-gk="' + g.k + '">' +
+      '<button class="nav-head" data-navgroup="' + g.k + '" aria-expanded="' + (g.open ? 'true' : 'false') + '">' +
+      '<span class="nav-head-name">' + esc(g.name) + '</span>' +
+      (g.open ? '' : navCountHtml(sum)) +
+      '<span class="nav-caret" aria-hidden="true">▾</span></button>' +
+      '<div class="nav-sub">' + sub + '</div></div>';
+  }
+  function renderNav() {
+    var s = FB.settings();
+    var m = ST.month || FB.DATA_END;
+    var mods = FB.navGroups(m), tools = FB.toolGroups(m);
+    var html = '';
+    html += navItem('overview', '总', '财务总览');
+    html += mods.map(function (g) { return navGroupHtml(g, 'mod'); }).join('');
+    html += '<div class="nav-sep"></div>';
+    // v42 D2：手机上侧栏 34 项、可视只有 11 项 —— 工具组默认收起，先看模块。
+    // 用会话级标记 ST._navToolOpen 而不是存库，免得把桌面端的展开状态也改掉。
+    var narrow = (window.innerWidth || 0) <= 920;
+    html += tools.map(function (g) {
+      var gg = g;
+      if (narrow && !ST._navToolOpen && !(FB.settings().navOpen || {})[g.k]) {
+        gg = { k: g.k, name: g.name, items: g.items, open: false, count: g.count };
+      }
+      return navGroupHtml(gg, 'tool');
+    }).join('');
+    // v73：侧栏底部一条「本机已用 / 5MB」，快满时变黄变红，点一下去备份
+    var si = FB.storageInfo ? FB.storageInfo() : null;
+    if (si) {
+      var lv = si.pct >= 0.85 ? 'bad' : (si.pct >= 0.6 ? 'warn' : '');
+      html += '<div class="st-mini ' + lv + '" data-act="backup" role="button" tabindex="0" title="本机存储 ' + si.mb + ' MB / 5 MB，点一下去备份">' +
+        '<span>本机 ' + si.mb + 'MB</span><span class="st-mini-bar"><i style="width:' + Math.min(100, Math.round(si.pct * 100)) + '%"></i></span></div>';
+    }
+    $('#nav').innerHTML = html;
+    $$('#nav [data-mod]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-mod') === ST.mod);
+    });
+    var mi = FB.modeInfo();
+    ST._modeRendered = mi.mode;
+    var pill = $('#modePillText');
+    if (pill) pill.textContent = mi.name;
+    var pillBox = $('#modePill');
+    if (pillBox) pillBox.setAttribute('data-mode', mi.mode);
+    $('#brandTitle').textContent = s.title;
+    $('#brandBadge').textContent = s.brand;
+    $('#brandSub').textContent = s.subtitle;
+  }
+
+  /* ---------------- 跳转 ---------------- */
+  function go(k) {
+    ST.mod = k; ST.page = 1; ST.q = ''; ST.sel = {}; ST.hl = null;
+    // 跳进收起分组里的模块时，先把这一组展开（否则高亮项在 display:none 里，用户会以为没跳过去）
+    var gk = FB.navGroupOf(k);
+    if (gk && !FB.isNavOpen(gk)) { FB.setNavOpen(gk, true); renderNav(); }
+    render();
+  }
+
+  /* ---------------- 主渲染 ---------------- */
+  // P3-2：全局错误兜底 —— 任何一处抛异常都不该让页面变白屏
+  function crashBar(msg) {
+    try {
+      var bar = document.getElementById('crashBar');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'crashBar';
+        bar.className = 'crash-bar';
+        bar.setAttribute('role', 'alert');
+        document.body.appendChild(bar);
+      }
+      bar.innerHTML = '<span class="crash-txt">⚠ 页面出错了：' + esc(String(msg || '未知错误').slice(0, 160)) +
+        '。数据还在本机，建议先导出备份再刷新。</span>' +
+        '<span class="crash-act"><button class="btn sm ghost" id="crashDl">导出备份</button>' +
+        '<button class="btn sm primary" id="crashReload">刷新页面</button></span>';
+      var dl = document.getElementById('crashDl');
+      if (dl) dl.addEventListener('click', function () {
+        try {
+          var blob = new Blob([JSON.stringify(FB.exportData(), null, 2)], { type: 'application/json' });
+          download(blob, '财务工作台备份_救急_' + Date.now() + '.json');
+          toast('备份已导出');
+        } catch (e2) { toast('导出也失败了，请截图联系维护者', 'err'); }
+      });
+      var rl = document.getElementById('crashReload');
+      if (rl) rl.addEventListener('click', function () { location.reload(); });
+    } catch (e) { /* 连错误条都画不出来就放弃 */ }
+  }
+  window.addEventListener('error', function (e) {
+    if (e && e.message) crashBar(e.message);
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e && e.reason;
+    crashBar((r && (r.message || r)) || '异步操作失败');
+  });
+
+  function render() {
+    refreshChartColors();
+    // v57：模式变了（弹窗切换 / 恢复备份）就重画侧栏，否则药丸和模块数还是旧的
+    if (ST._modeRendered !== FB.mode()) renderNav();
+    try { renderUnsafe(); }
+    catch (err) {
+      console.error('渲染失败', err);
+      crashBar(err && err.message ? err.message : err);
+    }
+  }
+
+  function renderUnsafe() {
+    // v66 兜底：任何路径（待办、体检按钮、向导、代码里的 ST.mod=）把状态指到当前模式没有的模块，
+    // 一律回总览。以前只有侧栏判了 moduleEnabled，弹窗/待办/向导都能把用户送进「打不开的页面」。
+    if (ST.mod !== 'overview' && !FB.moduleEnabled(ST.mod)) {
+      var _blockedName = FB.moduleName(ST.mod);
+      ST.mod = 'overview';
+      if (typeof toast === 'function') toast('「' + _blockedName + '」不在当前模式，已回到总览', 'info');
+    }
+    var M = MOD[ST.mod];
+    var isOverview = M.kind === 'overview';
+    $('#pageTitle').textContent = isOverview ? '财务总览' : FB.moduleName(M.k);
+    $('#pageSub').textContent = isOverview
+      ? '收入、支出、利润、资金、应收应付 —— 一站式财务全景工作台'
+      : M.sub;
+    document.title = FB.moduleName(M.k) + ' · ' + FB.settings().title;
+    rememberView();
+
+    $$('#nav [data-mod]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-mod') === ST.mod);
+    });
+
+    renderToolbar(isOverview);
+    $('#content').innerHTML = isOverview ? overviewHTML() : moduleHTML();
+    bindContent();
+    // v22 P-1：图表挪到下一帧再画 —— 先让表格/KPI 出现，用户不再对着空白等图；
+    // 用 token 防止连续切月份时旧图回填到新页面。
+    var chartTok = (ST._chartTok = (ST._chartTok || 0) + 1);
+    var paint = function () {
+      if (ST._chartTok !== chartTok) return;
+      try { if (isOverview) drawOverviewCharts(); else drawModuleCharts(M); } catch (e) { }
+    };
+    if (window.requestAnimationFrame) requestAnimationFrame(paint); else setTimeout(paint, 0);
+    $('#toolbar').scrollLeft = 0;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    if (!FB.settings().autoSave) FB.onDirty();
+  }
+

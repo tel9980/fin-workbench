@@ -28,7 +28,7 @@ jobs:
       - id: v
         name: 读出 VERSION
         run: |
-          V=$(node -p "require('fs').readFileSync('src/core.js','utf8').match(/var VERSION = (\d+)/)[1]")
+          V=$(node -p "require('./tools/src-join').core().match(/var VERSION = (\d+)/)[1]")
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "本次打包 v$V"
 
@@ -51,6 +51,29 @@ jobs:
 
       - name: 准备镜像上下文
         run: node tools/pack.js --no-build --skip-exe
+
+      # v95 P1-4：推之前先在 CI 里真起一次容器 —— 本地没 docker，Dockerfile 错了
+      # 以前要等用户拉镜像才发现。这一步查三件事：服务起得来、页面版本号对、首页没被缓存。
+      - name: 本机构建并起容器自测
+        run: |
+          docker build -t fw-selftest packaging/docker
+          docker run -d --name fw-selftest -p 18080:80 fw-selftest
+          ok=0
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:18080/healthz | grep -q "^ok "; then ok=1; break; fi
+            sleep 0.5
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::容器起来了但 /healthz 不通"
+            docker logs fw-selftest || true
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:18080/ | grep -q "VERSION = ${{ needs.meta.outputs.version }}" \
+            || { echo "::error::页面里的版本号不是 v${{ needs.meta.outputs.version }}"; exit 1; }
+          curl -fsSI http://127.0.0.1:18080/ | grep -qi "cache-control: no-store" \
+            || { echo "::error::首页没禁缓存，用户会看到旧版本"; exit 1; }
+          echo "镜像自测通过（healthz / 版本号 / no-store）"
+          docker rm -f fw-selftest
 
       - uses: docker/setup-qemu-action@v3
         with:
@@ -88,7 +111,10 @@ jobs:
     needs: meta
     runs-on: ubuntu-latest
     steps:
+      # fetch-depth: 0 —— 发布说明要读 tag 和完整提交历史
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -98,6 +124,13 @@ jobs:
         with:
           go-version: 'stable'
           cache: false
+
+      # v95 P2-2：exe 的图标和「右键 → 属性」里的版本号靠 go-winres 生成 .syso。
+      # 装不上也不影响出包（pack.js 会跳过并说明），所以这里不让它失败。
+      - name: 装 go-winres（生成 exe 图标与版本信息）
+        run: |
+          go install github.com/tc-hib/go-winres@latest || echo "装不上 go-winres，exe 会没有图标（不影响使用）"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: 构建单文件
         run: node build.js
@@ -122,6 +155,10 @@ jobs:
           if [ "$ok" != "1" ]; then echo "免安装版起服务失败"; exit 1; fi
           echo "免安装版自测通过"
 
+      # v95 P2-3：发布说明由 git 生成（怎么用写死在模板里，变了什么从提交里取）
+      - name: 生成发布说明
+        run: node tools/release-notes.js --out dist/RELEASE-NOTES.md
+
       - name: 产物清单
         run: |
           ls -lh dist/
@@ -144,17 +181,7 @@ jobs:
           files: |
             dist/fin-workbench_v*.exe
             dist/fin-workbench_v*.html
-          generate_release_notes: true
-          body: |
-            # 财务工作台 v${{ needs.meta.outputs.version }}
-
-            两种用法，都不需要装 Node、不需要数据库：
-
-            - **Windows 免安装**：下载 `fin-workbench_v${{ needs.meta.outputs.version }}_windows_x64.exe`（就是「财务工作台」免安装版），双击运行。
-              会弹一个黑窗口 + 自动打开浏览器，账套存在浏览器里（跟网页版是同一份存储）。
-              **别关黑窗口**（关了网页就连不上），用完先关网页、再关窗口。
-            - **单文件网页**：下载 `fin-workbench_v${{ needs.meta.outputs.version }}.html`，双击用浏览器打开。
-              注意 `file://` 下各浏览器对本地存储的处理不一样，长期用建议走 exe 或线上站点。
-
-            容器镜像：`docker run -d -p 8080:80 ghcr.io/tel9980/fin-workbench:v${{ needs.meta.outputs.version }}`
-            线上站点：https://cw.1211.cc.cd/
+            dist/RELEASE-NOTES.md
+          # 说明正文由 tools/release-notes.js 生成（含用法 + 本版提交清单）
+          body_path: dist/RELEASE-NOTES.md
+          generate_release_notes: false

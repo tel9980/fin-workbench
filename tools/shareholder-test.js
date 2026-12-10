@@ -22,7 +22,10 @@ global.document = { createElement: () => ({ style: {} }) };
 global.navigator = { userAgent: 'node' };
 
 function load(f) {
-  const code = fs.readFileSync(path.join(root, 'src', f), 'utf8');
+  /* v95 P2-1：core 已按章节切片，走 join 拼回整段；其余文件照常按单文件读 */
+  const code = f === 'core.js'
+    ? require('./src-join').core()
+    : fs.readFileSync(path.join(root, 'src', f), 'utf8');
   // eslint-disable-next-line no-eval
   (0, eval)(code);
 }

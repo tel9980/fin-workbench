@@ -6,7 +6,7 @@
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.resolve(__dirname, '..', '..'), ROWS = +(process.argv[2] || 400);
-const SRC = fs.readFileSync(path.join(ROOT, 'src/core.js'), 'utf8');
+const SRC = require('../../src-join').core();
 
 function makeBaseline(s) {
   let r = s;

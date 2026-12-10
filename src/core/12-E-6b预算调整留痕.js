@@ -1,0 +1,528 @@
+  /* ---------- v36：部门下钻（这个部门的数到底由哪些单据组成） ---------- */
+  function ownerDetail(name, month) {
+    name = name || '';
+    var ob = ownerBudget(month);
+    var mine = ob.list.filter(function (x) { return x.name === name; })[0] || null;
+    var buds = liveRows('budget', month).filter(function (r) { return ownerKeyOf(r) === name; });
+    var costs = liveRows('cost', month).filter(function (r) { return ownerKeyOf(r) === name; });
+    var exps = liveRows('expense', month).filter(function (r) { return ownerKeyOf(r) === name; });
+
+    var budgetItems = buds.map(function (r) {
+      var act = budgetActualOf(r, month);
+      var bud = +r.budgetAmt || 0;
+      var rule = act.source === 'auto' ? budgetAutoRuleName(r.title, r.dim) : '';
+      return {
+        id: r.id, date: r.date, title: r.title || '', dim: r.dim || r.title || '',
+        budget: r2(bud), actual: act.value, source: act.source, rule: rule,
+        rate: bud ? act.value / bud : null, over: bud ? act.value / bud > 1.0001 : false
+      };
+    }).sort(function (a, b) { return b.budget - a.budget; });
+
+    function groupBy(arr, keyFn, valFn) {
+      var m = {}, order = [];
+      arr.forEach(function (r) {
+        var kk = keyFn(r) || '未分类';
+        if (!m[kk]) { m[kk] = { name: kk, amount: 0, count: 0 }; order.push(kk); }
+        m[kk].amount = r2(m[kk].amount + valFn(r));
+        m[kk].count++;
+      });
+      return order.map(function (kk) { return m[kk]; }).sort(function (a, b) { return b.amount - a.amount; });
+    }
+    var costByPool = groupBy(costs, function (r) { return r.pool || r.dim; }, function (r) { return +r.amount || 0; });
+    var expByCat = groupBy(exps, function (r) { return r.budgetItem || r.dim; }, function (r) { return +r.amount || 0; });
+    var costTotal = r2(costs.reduce(function (s2, r) { return s2 + (+r.amount || 0); }, 0));
+    var expTotal = r2(exps.reduce(function (s2, r) { return s2 + (+r.amount || 0); }, 0));
+    costByPool.forEach(function (g) { g.share = costTotal ? g.amount / costTotal : 0; });
+    expByCat.forEach(function (g) { g.share = expTotal ? g.amount / expTotal : 0; });
+
+    var trend = [];
+    for (var i = 5; i >= 0; i--) {
+      var m2 = mShift(month, -i);
+      var row = ownerBudget(m2).list.filter(function (x) { return x.name === name; })[0];
+      trend.push({
+        month: m2,
+        budget: row ? row.budget : 0, actual: row ? row.actual : 0,
+        cost: row ? row.cost : 0, expense: row ? row.expense : 0,
+        rate: row ? row.rate : null, over: row ? !!row.over : false
+      });
+    }
+
+    return {
+      month: month, name: name, found: !!mine, row: mine,
+      budget: mine ? mine.budget : 0, actual: mine ? mine.actual : 0, rate: mine ? mine.rate : null,
+      spend: r2(costTotal + expTotal), costTotal: costTotal, expTotal: expTotal,
+      budgetItems: budgetItems,
+      costs: costs.map(function (r) {
+        return { id: r.id, date: r.date, title: r.title || '', pool: r.pool || r.dim || '',
+          amount: r2(+r.amount || 0), qty: +r.qty || 0 };
+      }).sort(function (a, b) { return b.amount - a.amount; }),
+      expenses: exps.map(function (r) {
+        return { id: r.id, date: r.date, title: r.title || '',
+          cat: r.budgetItem || r.dim || '', amount: r2(+r.amount || 0) };
+      }).sort(function (a, b) { return b.amount - a.amount; }),
+      costByPool: costByPool, expByCat: expByCat, trend: trend,
+      head: ownerHead(name)          // v39：部门负责人（没设就是空串）
+    };
+  }
+
+  /* ---------- E-6b 预算调整留痕（原定 → 调整后 → 实际） ---------- */
+  // month 传空 = 全部月份
+  function budgetVersions(month) {
+    var rows = month ? liveRows('budget', month) : (db.records.budget || []).filter(live);
+    var list = [];
+    rows.forEach(function (r) {
+      var hist = Array.isArray(r.budgetHist) ? r.budgetHist : [];
+      if (!hist.length) return;
+      var orig = r.budgetOrig != null ? r2(r.budgetOrig) : r2(+hist[0].from || 0);
+      var cur = r2(+r.budgetAmt || 0);
+      var m = String(r.date || '').slice(0, 7);
+      var act = budgetActualOf(r, month || m);
+      var last = hist[hist.length - 1];
+      list.push({
+        id: r.id, date: r.date, month: m,
+        title: r.title || r.dim || '', dim: r.dim || '', owner: r.owner || '',
+        orig: orig, current: cur, delta: r2(cur - orig), count: hist.length,
+        actual: r2(act.value), actualSource: act.source,
+        rateOrig: orig ? act.value / orig : null,
+        rateCur: cur ? act.value / cur : null,
+        lastAt: last.at || '', note: last.note || '',
+        // v38：谁改的（单机应用没有登录态，取设置里的「操作人」，没填就是空）
+        by: last.by || '', byList: hist.map(function (h) { return h.by || ''; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; }),
+        hist: hist
+      });
+    });
+    list.sort(function (a, b) { return Math.abs(b.delta) - Math.abs(a.delta); });
+    var up = 0, down = 0, totalOrig = 0, totalCur = 0, overOrig = 0, overCur = 0;
+    list.forEach(function (x) {
+      if (x.delta > 0) up += x.delta; else if (x.delta < 0) down += x.delta;
+      totalOrig += x.orig; totalCur += x.current;
+      if (x.rateOrig != null && x.rateOrig > 1.0001) overOrig++;
+      if (x.rateCur != null && x.rateCur > 1.0001) overCur++;
+    });
+    return {
+      month: month || '', list: list, count: list.length,
+      up: r2(up), down: r2(down), net: r2(up + down),
+      totalOrig: r2(totalOrig), totalCur: r2(totalCur),
+      overOrig: overOrig, overCur: overCur
+    };
+  }
+  // 给最近一条调整记录补一句原因（在「预算调整记录」弹窗里填，不打断录单）
+  function budgetVersionNote(id, note) {
+    var arr = db.records.budget || [];
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i].id !== id) continue;
+      var hist = Array.isArray(arr[i].budgetHist) ? arr[i].budgetHist : [];
+      if (!hist.length) return false;
+      hist[hist.length - 1].note = String(note || '').slice(0, 200);
+      arr[i].budgetHist = hist;
+      logAudit('update', 'budget', arr[i], { note: '调整原因' });
+      save();
+      return true;
+    }
+    return false;
+  }
+  // 两个月留痕并排比（快照 vs 快照）
+  function ownerSnapCompare(monthA, monthB) {
+    var A = (db.ownerSnaps || {})[monthA], B = (db.ownerSnaps || {})[monthB];
+    if (!A || !B) return { ok: false, reason: !A ? 'noA' : 'noB', monthA: monthA, monthB: monthB };
+    var map = {};
+    function put(src, tag) {
+      (src.list || []).forEach(function (x) {
+        var k = x.name;
+        if (!map[k]) map[k] = { name: k, budgetA: null, budgetB: null, actualA: null, actualB: null,
+          costA: null, costB: null, expenseA: null, expenseB: null, rateA: null, rateB: null };
+        map[k]['budget' + tag] = r2(+x.budget || 0);
+        map[k]['actual' + tag] = r2(+x.actual || 0);
+        map[k]['cost' + tag] = r2(+x.cost || 0);
+        map[k]['expense' + tag] = r2(+x.expense || 0);
+        map[k]['rate' + tag] = (x.rate == null ? null : x.rate);
+      });
+    }
+    put(A, 'A'); put(B, 'B');
+    var rows = Object.keys(map).map(function (k) {
+      var x = map[k];
+      x.status = (x.budgetA != null && x.budgetB != null) ? '共同' : (x.budgetB == null ? '仅 A' : '仅 B');
+      x.deltaBudget = (x.budgetA != null && x.budgetB != null) ? r2(x.budgetB - x.budgetA) : null;
+      x.deltaActual = (x.actualA != null && x.actualB != null) ? r2(x.actualB - x.actualA) : null;
+      x.deltaCost = (x.costA != null && x.costB != null) ? r2(x.costB - x.costA) : null;
+      x.deltaExpense = (x.expenseA != null && x.expenseB != null) ? r2(x.expenseB - x.expenseA) : null;
+      x.deltaRate = (x.rateA != null && x.rateB != null) ? (x.rateB - x.rateA) : null;
+      return x;
+    });
+    rows.sort(function (a, b) {
+      var av = a.deltaActual == null ? -1e18 : Math.abs(a.deltaActual);
+      var bv = b.deltaActual == null ? -1e18 : Math.abs(b.deltaActual);
+      return bv - av;
+    });
+    return {
+      ok: true, monthA: monthA, monthB: monthB,
+      atA: A.at || '', atB: B.at || '', byA: A.by || '', byB: B.by || '',
+      rateA: (A.rate == null ? null : A.rate), rateB: (B.rate == null ? null : B.rate),
+      actualA: r2(+A.totalActual || 0), actualB: r2(+B.totalActual || 0),
+      budgetA: r2(+A.totalBudget || 0), budgetB: r2(+B.totalBudget || 0),
+      costA: r2(+A.totalCost || 0), costB: r2(+B.totalCost || 0),
+      deltaActual: r2((+B.totalActual || 0) - (+A.totalActual || 0)),
+      deltaBudget: r2((+B.totalBudget || 0) - (+A.totalBudget || 0)),
+      deltaCost: r2((+B.totalCost || 0) - (+A.totalCost || 0)),
+      deltaRate: (A.rate != null && B.rate != null) ? (B.rate - A.rate) : null,
+      rows: rows,
+      common: rows.filter(function (x) { return x.status === '共同'; }).length,
+      onlyA: rows.filter(function (x) { return x.status === '仅 A'; }).length,
+      onlyB: rows.filter(function (x) { return x.status === '仅 B'; }).length
+    };
+  }
+
+  /* ================= v39：一页纸经营摘要 =================
+     老板不会翻 9 张表。这里给 8 个关键数 + 几句话，一屏看完。
+     每个数字都从既有口径算（利润表 / 现金流量表 / 未结清单据 / 责任预算 /
+     成本差异 / 勾稽），不引入新口径 —— 「摘要跟报表对不上」是最难受的那种 bug。 */
+  function onePager(month) {
+    month = month || DATA_END;
+    var f = monthFigures(month);
+    var prev = monthFigures(mShift(month, -1));
+    var lyM = String(+month.slice(0, 4) - 1) + month.slice(4);
+    var ly = MONTHS.indexOf(lyM) >= 0 ? monthFigures(lyM) : null;
+    var cf = cashFlow(month);
+    var ob = ownerBudget(month);
+    var cs = costStdCompare(month);
+    var rc = reconcileCached(month);
+
+    function openAgg(kind) {
+      var rows = openBook(kind, month), amt = 0, od = 0, odN = 0, maxDays = 0, soon = 0, soonN = 0, noDue = 0;
+      rows.forEach(function (r) {
+        var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+        if (v <= 0.005) return;
+        amt += v;
+        if (!r.dueDate) noDue++;
+        var info = overdueInfo(r, month);
+        if (!info.notDue && info.overdue > 0) {
+          od += v; odN++;
+          if (info.overdue > maxDays) maxDays = info.overdue;
+        } else if (info.leftDays > 0 && info.leftDays <= 7) { soon += v; soonN++; }
+      });
+      return {
+        amt: r2(amt), overdue: r2(od), overdueCount: odN, maxDays: maxDays,
+        soon: r2(soon), soonCount: soonN, noDue: noDue, count: rows.length
+      };
+    }
+    var ar = openAgg('receivable'), ap = openAgg('payable');
+
+    function chg(cur, base) {
+      if (base == null || Math.abs(+base || 0) < 0.005) return null;
+      return (cur - base) / Math.abs(base);
+    }
+    function chgTxt(r, word) {
+      if (r == null) return (word || '环比') + ' 无基数';
+      return (word || '环比') + (r >= 0 ? ' +' : ' ') + pct(r, 1);
+    }
+
+    var netRate = f.rev ? f.netProfit / f.rev : null;
+    var arOdRate = ar.amt ? ar.overdue / ar.amt : null;
+    var revChg = chg(f.rev, prev.rev), revYoy = ly ? chg(f.rev, ly.rev) : null;
+    var netChg = chg(f.netProfit, prev.netProfit), netYoy = ly ? chg(f.netProfit, ly.netProfit) : null;
+
+    var items = [];
+    items.push({
+      k: 'rev', label: '营业收入', value: f.rev, unit: 'money',
+      sub: chgTxt(revChg) + (revYoy == null ? '' : ' · 同比 ' + (revYoy >= 0 ? '+' : '') + pct(revYoy, 1)),
+      tone: revChg == null ? 'info' : (revChg < -0.1 ? 'warn' : 'ok')
+    });
+    items.push({
+      k: 'net', label: '净利润', value: f.netProfit, unit: 'money',
+      sub: (netRate == null ? '无收入' : '净利率 ' + pct(netRate, 1)) + (netYoy == null ? '' : ' · 同比 ' + (netYoy >= 0 ? '+' : '') + pct(netYoy, 1)),
+      tone: f.netProfit < 0 ? 'bad' : (netRate != null && netRate < 0.05 ? 'warn' : 'ok')
+    });
+    items.push({
+      k: 'cash', label: '现金净额', value: cf.net, unit: 'money',
+      sub: '期末余额 ' + num(cf.end, 0) + ' · 经营净额 ' + signed(cf.opNet, 0),
+      tone: cf.net < 0 ? 'warn' : 'ok'
+    });
+    items.push({
+      k: 'ar', label: '应收未收', value: ar.amt, unit: 'money',
+      sub: (ar.overdueCount ? ('其中逾期 ' + num(ar.overdue, 0) + '（' + pct(arOdRate, 1) + ' · ' + ar.overdueCount + ' 笔 · 最长 ' + ar.maxDays + ' 天）') : (ar.amt > 0 ? '全部在信用期内' : '没有未收款项')) +
+        (ar.noDue ? ' · ' + ar.noDue + ' 笔未填约定回款日（按开票日算）' : ''),
+      tone: ar.overdueCount ? (arOdRate > 0.3 ? 'bad' : 'warn') : 'ok'
+    });
+    items.push({
+      k: 'ap', label: '应付未付', value: ap.amt, unit: 'money',
+      sub: (ap.overdueCount ? ('其中已逾期 ' + num(ap.overdue, 0) + ' · ' + ap.overdueCount + ' 笔') : (ap.soonCount ? (ap.soonCount + ' 笔 ' + num(ap.soon, 0) + ' 将在 7 天内到期') : (ap.amt > 0 ? '都在 7 天以上' : '没有未付款项'))) +
+        (ap.noDue ? ' · ' + ap.noDue + ' 笔未填约定付款日' : ''),
+      tone: ap.overdueCount ? 'warn' : 'ok'
+    });
+    items.push({
+      k: 'budget', label: '预算执行率', value: ob.rate == null ? null : Math.round(ob.rate * 1000) / 10, unit: 'pct',
+      sub: ob.count ? (ob.count + ' 个部门 · ' + (ob.overCount ? ob.overCount + ' 个超支' : '没有超支') + (ob.noBudget ? ' · ' + ob.noBudget + ' 个有支出没预算' : '')) : '本月没下达预算',
+      tone: ob.overCount ? 'bad' : (ob.rate != null && ob.rate > 0.9 ? 'warn' : 'ok')
+    });
+    items.push({
+      k: 'cost', label: '成本对标准', value: cs.rate == null ? null : cs.rate, unit: 'pct',
+      sub: cs.standard == null ? '没有标准成本可比' : ('实际 ' + num(cs.actual, 0) + ' / 标准 ' + num(cs.standard, 0) + ' · 差异 ' + signed(cs.variance, 0)),
+      tone: cs.rate == null ? 'info' : (Math.abs(cs.rate) > 5 ? 'warn' : 'ok')
+    });
+    items.push({
+      k: 'check', label: '数据勾稽', value: rc.failedCross || 0, unit: 'count',
+      sub: (rc.failedCross ? (rc.failedCross + ' 项不通过，报表可信度打折') : '全部通过'),
+      tone: rc.failedCross ? 'bad' : 'ok'
+    });
+
+    // —— 一句话判断：只写「需要你决定的那件事」，不写「一切正常」这种废话
+    var verdicts = [];
+    if (f.netProfit < 0) {
+      verdicts.push({ tone: 'bad', text: '本月亏损 ' + num(Math.abs(f.netProfit), 0) + ' 元（净利率 ' + pct(netRate, 1) + '），先看是收入掉了还是成本费用顶上去了。' });
+    } else if (netRate != null && netRate < 0.05) {
+      verdicts.push({ tone: 'warn', text: '净利率只有 ' + pct(netRate, 1) + '，利润薄：毛利率 ' + pct(f.rev ? f.grossProfit / f.rev : 0, 1) + '，三项费用吃掉 ' + pct(f.rev ? f.expense / f.rev : 0, 1) + '。' });
+    } else {
+      verdicts.push({ tone: 'ok', text: '本月盈利 ' + num(f.netProfit, 0) + ' 元，净利率 ' + pct(netRate, 1) + '。' });
+    }
+    if (cf.net < 0) {
+      verdicts.push({ tone: 'warn', text: '现金净流出 ' + num(Math.abs(cf.net), 0) + ' 元，期末还有 ' + num(cf.end, 0) + '；账上有利润但没钱，通常是回款慢了或备货压着。' });
+    }
+    if (ar.overdueCount) {
+      verdicts.push({
+        tone: arOdRate > 0.3 ? 'bad' : 'warn',
+        text: ar.overdueCount + ' 笔应收逾期、合计 ' + num(ar.overdue, 0) + ' 元，占未收 ' + pct(arOdRate, 1) + '，最长逾期 ' + ar.maxDays + ' 天' + (arOdRate > 0.3 ? ' —— 超过三成，该催了。' : '。')
+      });
+    }
+    if (ap.overdueCount) {
+      verdicts.push({ tone: 'warn', text: '自己也有 ' + ap.overdueCount + ' 笔应付逾期、' + num(ap.overdue, 0) + ' 元没付，注意供应商关系。' });
+    }
+    if (ob.overCount) {
+      verdicts.push({ tone: 'bad', text: ob.overCount + ' 个部门预算超支（整体执行率 ' + pct(ob.rate, 1) + '），报表 → 预算执行可看是哪个部门、哪个科目。' });
+    } else if (ob.noBudget) {
+      verdicts.push({ tone: 'warn', text: '整体执行率 ' + pct(ob.rate, 1) + '，但还有 ' + ob.noBudget + ' 个部门只有支出、没有预算 —— 这部分不在任何额度里。' });
+    }
+    if (cs.rate != null && Math.abs(cs.rate) > 5) {
+      verdicts.push({
+        tone: 'warn',
+        text: '成本比标准' + (cs.rate > 0 ? '高' : '低') + ' ' + pct(Math.abs(cs.rate), 1) + '（' + signed(cs.variance, 0) + '）' +
+          (cs.rate > 0 ? '，先看是不是料涨价或用料超了。' : '，省得太多也要确认成本有没有少归集。')
+      });
+    }
+    if (rc.failedCross) {
+      verdicts.push({ tone: 'bad', text: '有 ' + rc.failedCross + ' 项勾稽不通过，先修数据再看经营结论。' });
+    }
+
+    var order = { bad: 0, warn: 1, ok: 2, info: 3 };
+    var worst = 'ok';
+    items.concat(verdicts).forEach(function (x) {
+      if (order[x.tone] < order[worst]) worst = x.tone;
+    });
+
+    // v39：顶部那句话要放最严重的，不能总是「本月盈利」——按严重度稳定排序
+    var RANK_V = { bad: 0, warn: 1, ok: 2, info: 3 };
+    verdicts.sort(function (a, b) {
+      return (RANK_V[a.tone] == null ? 9 : RANK_V[a.tone]) - (RANK_V[b.tone] == null ? 9 : RANK_V[b.tone]);
+    });
+
+    return {
+      month: month, label: mLabel(month),
+      bookName: (db.settings && db.settings.bookName) || '财务工作台',
+      rev: f.rev, netProfit: f.netProfit, netRate: netRate,
+      items: items, verdicts: verdicts, worst: worst
+    };
+  }
+
+  /* ================= v40：去年同期对比（支持本季 / 本年累计） =================
+     v39 只做了单月。累计数的「去年同期」不能拿单月数糊弄：预算基数要按月数放大，
+     实际也要取去年同区间的合计，否则「本季 59%」会被拿去跟「去年 8 月 80%」比。 */
+  function ownerBudgetYoYRange(from, to) {
+    var ms = periodMonths(from, to);
+    var nMonths = ms.length;
+    var lyFrom = mShift(from, -12), lyTo = mShift(to, -12);
+    var lyMs = periodMonths(lyFrom, lyTo);
+    var hasLy = MONTHS.indexOf(lyFrom) >= 0 && MONTHS.indexOf(lyTo) >= 0;
+    var cur = ownerBudgetRange(from, to);
+    var ly = hasLy ? ownerBudgetRange(lyFrom, lyTo) : null;
+    var map = {}, order = [];
+    function slot(name) {
+      if (!map[name]) {
+        map[name] = {
+          name: name, budgetCur: 0, budgetLy: 0, actualCur: 0, actualLy: 0,
+          costCur: 0, costLy: 0, rateCur: null, rateLy: null,
+          deltaBudget: null, deltaActual: null, deltaRate: null, status: '共同'
+        };
+        order.push(name);
+      }
+      return map[name];
+    }
+    (cur.list || []).forEach(function (x) {
+      var o = slot(x.name);
+      o.budgetCur = r2(x.budget || 0); o.actualCur = r2(x.actual || 0);
+      o.costCur = r2(x.cost == null ? 0 : x.cost);
+      o.rateCur = x.rate == null ? null : Math.round(x.rate * 1000) / 1000;
+      o._inCur = true;
+    });
+    if (ly) {
+      (ly.list || []).forEach(function (x) {
+        var o = slot(x.name);
+        o.budgetLy = r2(x.budget || 0); o.actualLy = r2(x.actual || 0);
+        o.costLy = r2(x.cost == null ? 0 : x.cost);
+        o.rateLy = x.rate == null ? null : Math.round(x.rate * 1000) / 1000;
+        o._inLy = true;
+      });
+    }
+    var totalB = 0, totalBLy = 0, totalA = 0, totalALy = 0, overCur = 0, overLy = 0, noB = 0;
+    order.forEach(function (nm) {
+      var o = map[nm];
+      if (o._inCur && !o._inLy) o.status = '仅今年';
+      else if (!o._inCur && o._inLy) o.status = '仅去年';
+      if (o.budgetCur > 0) o.deltaBudget = r2(o.budgetCur - o.budgetLy);
+      if (o._inCur || o._inLy) o.deltaActual = r2(o.actualCur - o.actualLy);
+      if (o.rateCur != null && o.rateLy != null) o.deltaRate = Math.round((o.rateCur - o.rateLy) * 1000) / 1000;
+      delete o._inCur; delete o._inLy;
+      totalB += o.budgetCur; totalBLy += o.budgetLy;
+      totalA += o.actualCur; totalALy += o.actualLy;
+      if (o.rateCur != null && o.rateCur > 1.0001) overCur++;
+      if (o.rateLy != null && o.rateLy > 1.0001) overLy++;
+      if (!o.budgetCur && o.actualCur) noB++;
+    });
+    order.sort(function (a, b) { return Math.abs(map[b].actualCur) - Math.abs(map[a].actualCur); });
+    var rows = order.map(function (k) { return map[k]; });
+    var rateCur = totalB ? Math.round((totalA / totalB) * 1000) / 1000 : null;
+    var rateLy = totalBLy ? Math.round((totalALy / totalBLy) * 1000) / 1000 : null;
+    return {
+      month: (from === to ? to : null), range: true, from: from, to: to,
+      lyFrom: lyFrom, lyTo: lyTo, lyMonth: (from === to ? lyFrom : null),
+      nMonths: nMonths, lyMonths: lyMs.length, hasLy: hasLy,
+      rows: rows, count: rows.length,
+      rate: rateCur, rateLy: rateLy,
+      deltaRate: (rateCur != null && rateLy != null) ? Math.round((rateCur - rateLy) * 1000) / 1000 : null,
+      budget: r2(totalB), budgetLy: r2(totalBLy),
+      actual: r2(totalA), actualLy: r2(totalALy),
+      overCount: overCur, overCountLy: overLy, noBudget: noB
+    };
+  }
+
+  /* ================= v40：经营摘要按维度切（部门 / 往来单位） =================
+     全公司口径回答不了「哪个客户拖累了现金流」。这里给两张按主体的表：
+     - owner：直接复用 ownerBudget（预算 / 预算口径实际 / 部门成本 / 部门费用）+ 负责人
+     - party：按应收未结 / 逾期 / 本月回款 / 本月收入归集，按未结金额倒序
+     口径与 onePager、openBook、ownerBudget 完全一致，不新造算法。 */
+  function dimSummary(month, kind) {
+    month = month || DATA_END;
+    kind = (kind === 'owner') ? 'owner' : 'party';
+    if (kind === 'owner') {
+      var ob = ownerBudget(month);
+      var rowsO = (ob.list || []).map(function (x) {
+        return {
+          name: x.name, head: ownerHead(x.name),
+          budget: x.budget, actual: x.actual, rate: x.rate, over: !!x.over,
+          cost: x.cost, expense: x.expense, spend: x.spend, items: x.items
+        };
+      });
+      return {
+        month: month, kind: 'owner', rows: rowsO, count: rowsO.length,
+        totals: {
+          budget: ob.totalBudget, actual: ob.totalActual, cost: ob.totalCost,
+          expense: ob.totalExpense, rate: ob.rate, overCount: ob.overCount, noBudget: ob.noBudget
+        }
+      };
+    }
+    var agg = {}, list = [];
+    function slot(name) {
+      var nm = name || '未指定往来单位';
+      if (!agg[nm]) {
+        agg[nm] = {
+          name: nm, arOpen: 0, arCount: 0, arOverdue: 0, ovCount: 0, maxDays: 0,
+          cashIn: 0, rev: 0, share: null, avgLeft: null
+        };
+        list.push(agg[nm]);
+      }
+      return agg[nm];
+    }
+    openBook('receivable', month).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      var x = slot(partyOf(r));
+      x.arOpen += v; x.arCount++;
+      var info = overdueInfo(r, month);
+      if (!info.notDue && info.overdue > 0) {
+        x.arOverdue += v; x.ovCount++;
+        if (info.overdue > x.maxDays) x.maxDays = info.overdue;
+      }
+    });
+    liveRows('collect', month).forEach(function (r) { slot(partyOf(r)).cashIn += (+r.amount || 0); });
+    liveRows('income', month).forEach(function (r) { slot(partyOf(r)).rev += (+r.amount || 0); });
+    var tAr = 0, tOd = 0, tCash = 0, tRev = 0, tOvN = 0;
+    list.forEach(function (x) {
+      x.arOpen = r2(x.arOpen); x.arOverdue = r2(x.arOverdue);
+      x.cashIn = r2(x.cashIn); x.rev = r2(x.rev);
+      x.avgLeft = x.arCount ? Math.round((x.arOpen / x.arCount) * 100) / 100 : null;
+      tAr += x.arOpen; tOd += x.arOverdue; tCash += x.cashIn; tRev += x.rev; tOvN += x.ovCount;
+    });
+    list.forEach(function (x) { x.share = tAr ? Math.round((x.arOpen / tAr) * 1000) / 1000 : null; });
+    list.sort(function (a, b) { return b.arOpen - a.arOpen; });
+    return {
+      month: month, kind: 'party', rows: list, count: list.length,
+      totals: { arOpen: r2(tAr), arOverdue: r2(tOd), cashIn: r2(tCash), rev: r2(tRev), ovCount: tOvN }
+    };
+  }
+
+  /* ================= v39：去年同期对比（责任预算） =================
+     单看「本月执行率 107%」没意义 —— 去年同月是 88% 还是 120%？
+     这里逐部门给 本月 / 去年同月 的预算、实际、执行率与差值，只列有数的部门。 */
+  function ownerBudgetYoY(month) {
+    month = month || DATA_END;
+    var lyM = String(+month.slice(0, 4) - 1) + month.slice(4);
+    var cur = ownerBudget(month);
+    var hasLy = MONTHS.indexOf(lyM) >= 0;
+    var ly = hasLy ? ownerBudget(lyM) : { list: [], count: 0, rate: null, totalBudget: 0, totalActual: 0 };
+    var map = {};
+    function put(src, tag) {
+      (src.list || []).forEach(function (x) {
+        var o = map[x.name] || (map[x.name] = { name: x.name });
+        o['budget' + tag] = r2(+x.budget || 0);
+        o['actual' + tag] = r2(+x.actual || 0);
+        o['cost' + tag] = r2(+x.cost || 0);
+        o['expense' + tag] = r2(+x.expense || 0);
+        o['rate' + tag] = (x.rate == null ? null : x.rate);
+      });
+    }
+    put(ly, 'Ly');
+    put(cur, 'Cur');
+    var rows = Object.keys(map).map(function (k) {
+      var x = map[k];
+      x.status = (x.budgetCur != null && x.budgetLy != null) ? '共同' : (x.budgetCur == null ? '仅去年' : '仅今年');
+      x.deltaBudget = (x.budgetCur != null && x.budgetLy != null) ? r2(x.budgetCur - x.budgetLy) : null;
+      x.deltaActual = (x.actualCur != null && x.actualLy != null) ? r2(x.actualCur - x.actualLy) : null;
+      x.deltaRate = (x.rateCur != null && x.rateLy != null) ? (x.rateCur - x.rateLy) : null;
+      return x;
+    });
+    rows.sort(function (a, b) {
+      var av = a.actualCur == null ? -1e18 : Math.abs(a.actualCur);
+      var bv = b.actualCur == null ? -1e18 : Math.abs(b.actualCur);
+      return bv - av;
+    });
+    return {
+      month: month, lyMonth: lyM, hasLy: hasLy,
+      rows: rows, count: rows.length,
+      rate: cur.rate, rateLy: ly.rate,
+      deltaRate: (cur.rate != null && ly.rate != null) ? (cur.rate - ly.rate) : null,
+      budget: cur.totalBudget, budgetLy: ly.totalBudget,
+      actual: cur.totalActual, actualLy: ly.totalActual,
+      overCount: cur.overCount, overCountLy: ly.overCount || 0,
+      noBudget: cur.noBudget
+    };
+  }
+
+  /* ================= v39：部门负责人 =================
+     部门名是自由文本，之前只有名字没有「归谁管」。多一个部门 → 负责人的映射，
+     存在 db.ownerHeads（跟着账套走），责任预算表与部门下钻都能看到。 */
+  function ownerHeads() {
+    return Object.assign({}, (db && db.ownerHeads) || {});
+  }
+  function ownerHead(name) {
+    var h = (db && db.ownerHeads) || {};
+    return h[name] || '';
+  }
+  function setOwnerHead(name, head) {
+    if (!name) return false;
+    if (!db.ownerHeads || typeof db.ownerHeads !== 'object') db.ownerHeads = {};
+    var v = String(head == null ? '' : head).trim().slice(0, 20);
+    if (v) db.ownerHeads[name] = v;
+    else delete db.ownerHeads[name];
+    logAudit('ownerHead', null, null, { name: name, head: v });
+    save(true);
+    return true;
+  }
+
