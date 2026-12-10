@@ -36,8 +36,14 @@ function version() {
 
 function lastTag() {
   if (sinceArg) return sinceArg;
-  const t = git(['describe', '--tags', '--abbrev=0']);
-  return t || '';
+  /* 打 tag 的那次构建里 HEAD 正好就是这个 tag，
+     `describe --abbrev=0` 会返回它自己 → 区间 v95.0.0..HEAD 是空的，
+     发布说明就会变成「没有取到提交记录」。所以先看 HEAD 是不是正好被打了 tag，
+     是的话退一格问「上一个 tag 是谁」。 */
+  if (git(['describe', '--tags', '--exact-match'])) {
+    return git(['describe', '--tags', '--abbrev=0', 'HEAD^']) || '';
+  }
+  return git(['describe', '--tags', '--abbrev=0']) || '';
 }
 
 function commits(since) {
@@ -89,7 +95,7 @@ function render() {
   out.push('## 这一版变了什么');
   out.push('');
   if (!list.length) {
-    out.push('（没有取到提交记录 —— CI 里 checkout 需要 `fetch-depth: 0`）');
+    out.push('（没有取到提交记录：要么这个 tag 就是仓库的第一个提交，要么 CI 里 checkout 少了 `fetch-depth: 0`）');
   } else {
     const order = Array.from(groups.keys()).sort(function (a, b) {
       if (a === '其它') return 1;
