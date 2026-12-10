@@ -1,6 +1,6 @@
 {
   "name": "fin-workbench",
-  "version": "92.0.0",
+  "version": "93.0.0",
   "private": true,
   "description": "单文件离线财务工作台（小工厂/小公司记账、对账、报表、税负参考）",
   "license": "MIT",

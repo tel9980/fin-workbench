@@ -5078,6 +5078,56 @@ function loadPlaywright() {
     ok('v92 利润表金额列带千分位格式', anyFmt === true, cells.slice(0, 3).map(a => a + ':' + ws[a].z).join(' '));
   } catch (e) { rptSheets = ['读取失败：' + e.message]; }
   ok('v92 三大报表带封面与目录', rptSheets[0] === '封面' && rptSheets[1] === '目录' && rptSheets.length === 5, rptSheets.join('|'));
+
+  /* v93：冻结窗格 / 横向一页宽 / 每页重复表头 —— 这三样 SheetJS 读不回来（它不解析 <pane>、
+     pageSetup、Print_Titles），必须自己摊平 zip 看原始 XML。 */
+  console.log('\n— 19z. v93 导出后处理：冻结窗格 / 横向打印 / 重复表头');
+  const zlib = require('zlib');
+  function unzipStore(u8) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let e = -1;
+    for (let i = u8.length - 22; i >= 0; i--) { if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; } }
+    if (e < 0) throw new Error('不是 zip');
+    const cnt = dv.getUint16(e + 10, true), off = dv.getUint32(e + 16, true);
+    const dec = new TextDecoder();
+    const out = {}; let p = off;
+    for (let n = 0; n < cnt; n++) {
+      const method = dv.getUint16(p + 10, true), cs = dv.getUint32(p + 20, true);
+      const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+      const lo = dv.getUint32(p + 42, true);
+      const nm = dec.decode(u8.subarray(p + 46, p + 46 + nl));
+      const lnl = dv.getUint16(lo + 26, true), lel = dv.getUint16(lo + 28, true);
+      let d = u8.subarray(lo + 30 + lnl + lel, lo + 30 + lnl + lel + cs);
+      if (method === 8) d = zlib.inflateRawSync(Buffer.from(d));
+      out[nm] = Buffer.from(d).toString('utf8');
+      p += 46 + nl + el + cl;
+    }
+    return out;
+  }
+  let v93 = { ok: false };
+  try {
+    const z = unzipStore(new Uint8Array(fs.readFileSync(rptPath)));
+    const s1 = z['xl/worksheets/sheet1.xml'] || '';   // 封面：不该冻结
+    const s3 = z['xl/worksheets/sheet3.xml'] || '';   // 利润表：该冻结 + 横向
+    const wbx = z['xl/workbook.xml'] || '';
+    v93 = {
+      ok: true,
+      coverNoPane: s1.indexOf('<pane ') < 0,
+      profitPane: /<pane ySplit="2" topLeftCell="A3"[^>]*state="frozen"/.test(s3),
+      profitLandscape: /orientation="landscape"/.test(s3),
+      profitFitWidth: /fitToWidth="1"/.test(s3),
+      profitFitPage: /fitToPage="1"/.test(s3),
+      printTitles: /_xlnm\.Print_Titles/.test(wbx),
+      printTitlesSheet: /localSheetId="2"[^>]*>\s*'利润表'!\$1:\$2/.test(wbx) || /'利润表'!\$1:\$2/.test(wbx)
+    };
+  } catch (e) { v93 = { ok: false, err: e.message }; }
+  ok('v93 能解包导出的 xlsx', v93.ok === true, v93.err);
+  ok('v93 封面不冻结（短表不该冻）', v93.coverNoPane === true);
+  ok('v93 利润表冻结前两行（A3）', v93.profitPane === true);
+  ok('v93 利润表打印是横向', v93.profitLandscape === true);
+  ok('v93 利润表缩成一页宽', v93.profitFitWidth === true && v93.profitFitPage === true);
+  ok('v93 工作簿写了打印标题（每页重复表头）', v93.printTitles === true);
+  ok('v93 打印标题指到利润表第 1–2 行', v93.printTitlesSheet === true);
   try { fs.unlinkSync(rptPath); } catch (e) { }
   await page.keyboard.press('Escape');
 

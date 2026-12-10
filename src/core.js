@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 92;  // v92：报表导出与归档 —— 封面/目录/冻结/筛选/数字格式，归档带指纹与缺口清单
+  var VERSION = 93;  // v93：导出的冻结窗格 + 横向一页宽 + 每页重复表头（SheetJS 写不进去，自己后处理 XML）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

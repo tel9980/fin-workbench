@@ -4740,7 +4740,7 @@
         X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(a3), '申报汇总');
         X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(a1), '销项明细');
         X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(a2), '进项明细');
-        X.writeFile(wb, '申报底稿_' + m + '.xlsx');
+        writeXlsx(wb, '申报底稿_' + m + '.xlsx');
         toast('申报底稿已导出', 'ok');
       } catch (e) { toast('导出失败：' + e.message, 'err'); }
     });
@@ -7156,7 +7156,7 @@
           { name: '现金流量表', aoa: a.cas, desc: '本期经营/投资/筹资现金进出与期末余额', cols: [{ wch: 30 }, { wch: 16 }] }
         ]
       });
-      XL().writeFile(wb, '三大报表_' + rptFileTag(a.p) + '.xlsx');
+      writeXlsx(wb, '三大报表_' + rptFileTag(a.p) + '.xlsx');
       toast('已导出三大报表（' + a.p.label + '，封面 + 目录 + 3 张表）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
@@ -7233,7 +7233,7 @@
         note: '这套表是同一个月的账：经营摘要到超支预警口径一致，明细是原始记录。金额单位：元。',
         sheets: S
       });
-      XL().writeFile(wb, '月度报表包_' + rptFileTag(p) + '.xlsx');
+      writeXlsx(wb, '月度报表包_' + rptFileTag(p) + '.xlsx');
       toast('已导出完整月报包（封面 + 目录 + 9 张数据表，共 11 个工作表）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
@@ -8235,7 +8235,7 @@
         var ws = XL().utils.aoa_to_sheet(rows);
         ws['!cols'] = [{ wch: 18 }, { wch: 16 }, { wch: 46 }];
         XL().utils.book_append_sheet(wb, ws, '期初对账表');
-        XL().writeFile(wb, '期初余额对账表_' + ST.month + '.xlsx');
+        writeXlsx(wb, '期初余额对账表_' + ST.month + '.xlsx');
         toast('已导出期初对账表，改完数字再导回来');
       } catch (e) { toast('导出失败：' + e.message, 'err'); }
     });
@@ -10104,7 +10104,7 @@
     });
     var fn = '财务工作台_' + y + '年_账册_' + archiveStamp() + '.xlsx';
     try {
-      XL().writeFile(wb, fn);
+      writeXlsx(wb, fn);
       FB.archiveAdd({ year: y, at: new Date().toISOString(), kind: 'xlsx', file: fn, count: sl.count, fp: sl.fp, files: sl.filesTotal, months: Object.keys(sl.months || {}).length });
       toast('已导出 ' + y + ' 年账册（封面 + 目录 + ' + S.length + ' 张表）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
@@ -10492,7 +10492,7 @@
     try {
       var wb = buildWorkbook('one', true, true);
       var name = FB.moduleName(ST.mod);
-      XL().writeFile(wb, name + '_' + ST.month + '.xlsx');
+      writeXlsx(wb, name + '_' + ST.month + '.xlsx');
       toast('已导出「' + name + '」' + U.mLabel(ST.month) + ' 数据（带封面与字段说明）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
@@ -10518,14 +10518,14 @@
     autoNumFmt(ws, aoa);
     XL().utils.book_append_sheet(wb, ws, sheetName(FB.moduleName(k) + '明细', []));
     try {
-      XL().writeFile(wb, FB.moduleName(k) + '_明细_' + ST.month + '.xlsx');
+      writeXlsx(wb, FB.moduleName(k) + '_明细_' + ST.month + '.xlsx');
       toast('已导出 ' + rows.length + ' 条明细');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
   function exportAll() {
     try {
       var wb = buildWorkbook('all', false, true);
-      XL().writeFile(wb, '财务工作台_全量数据_' + ST.month + '.xlsx');
+      writeXlsx(wb, '财务工作台_全量数据_' + ST.month + '.xlsx');
       toast('已导出全部模块（封面 + 目录 + 15 张数据表）');
     } catch (e) { toast('导出失败：' + e.message, 'err'); }
   }
@@ -11171,6 +11171,157 @@
     return s2;
   }
 
+  /* ===== v93：SheetJS 写不进去的三样，自己后处理 XML 补上 =====
+     SheetJS 的写路径只认 !cols / !rows / !merges / !margins / !autofilter，
+     下面这三样在社区版里「读了能认出、写了当没看见」：
+       !freeze      冻结窗格 —— 实测写出的 sheet1.xml 里根本没有 <pane>
+       !pageSetup   横向 / 纸张 / 缩放成一页宽 —— 完全没写
+       !printHeader 每页重复的表头行 —— 完全没写
+     做法：先让 SheetJS 生成完整 xlsx（全部条目都是 store 不压缩），
+     再用我们自己的 unzipStore() 摊平、逐个改 sheet XML / workbook.xml、最后用 PPTX._zip 重打包。
+     代价：SheetJS 升级后要重验一次；收益：几千行的明细表往下滚时表头不跑，打印直接是横向一页宽。
+
+     每个工作表的「冻结几行 / 表头哪几行」由 buildFreezePlan() 按表结构推出来：
+     - 封面 / 目录 / 一页纸：不冻结（本身短，冻结反而怪）
+     - 明细表（第 1 行是 #字段键、第 2 行是中文表头）：冻结到 A3，打印重复第 1–2 行
+     - 三张报表 / 月报包里的表（第 1 行是标题、第 2 行是表头）：冻结到 A3，打印重复第 1–2 行
+     - 只有一行表头的简单清单：冻结到 A2，打印重复第 1 行 */
+  function freezeRowsOf(aoa) {
+    var rows = aoa || [];
+    if (!rows.length) return 0;
+    // 第 1 行是「表名 + 期间 + 单位」这种标题行（只有 1–3 个非空格、且含"表"字或"·"或"单位"）
+    var r0 = (rows[0] || []).filter(function (v) { return v !== '' && v != null; });
+    var looksTitle = r0.length <= 3 && r0.some(function (v) {
+      return typeof v === 'string' && (v.indexOf('单位') >= 0 || v.indexOf('·') >= 0 || /表$/.test(v));
+    });
+    if (looksTitle) {
+      // 标题 + 表头 → 冻到第 3 行（往下数 2 行）
+      // 但标题下面若还有一行空行，也要一起算进去
+      if (rows.length > 1 && (rows[1] || []).every(function (v) { return v === '' || v == null; })) return 2;
+      return 2;
+    }
+    // 第 1 行是 #字段键行（明细导出）
+    if (typeof (rows[0] || [])[0] === 'string' && String(rows[0][0]).charAt(0) === '#') return 2;
+    return 1;
+  }
+  // 给每个 sheet 算「冻结几行、打印标题哪几行」；返回与 sheets 等长的数组
+  function buildFreezePlan(sheets) {
+    return (sheets || []).map(function (sh) {
+      var name = String(sh.name || '');
+      if (/^封面$|^目录$|一页纸|股东版|说明|模板/.test(name)) return { freeze: 0, titles: 0 };
+      var n = freezeRowsOf(sh.aoa);
+      return { freeze: n, titles: n };
+    });
+  }
+  /* 重打包一个 SheetJS 工作簿：补 <pane> 冻结、<pageSetup> 横向一页宽、Print_Titles 重复表头。
+     plan = [{freeze:N, titles:N}]，与 wb.SheetNames 顺序一一对应（缺省则按表名自动推）。 */
+  function packXlsx(wb, plan) {
+    var X = XL();
+    var u8 = new Uint8Array(X.write(wb, { bookType: 'xlsx', type: 'array' }));
+    if (!window.PPTX || typeof PPTX._zip !== 'function') return u8;   // 环境缺 zip 能力，退回原样
+    var entries;
+    try { entries = unzipStore(u8); } catch (e) { return u8; }
+    // workbook.xml 里 <sheet> 的顺序 = 工作表顺序，用来算 localSheetId
+    var names = wb.SheetNames || [];
+    var byName = {};
+    for (var i = 0; i < names.length; i++) byName[names[i]] = i;
+    // 工作表名 → sheetN.xml（按 rels 顺序；SheetJS 永远是 sheet1..sheetN 按顺序）
+    var sheetXmlNo = {};
+    names.forEach(function (nm, idx) { sheetXmlNo[nm] = idx + 1; });
+    // 各 sheet 的冻结/标题计划
+    var plans = plan || buildFreezePlan(names.map(function (nm) {
+      return { name: nm, aoa: worksheetAoaOf(wb.Sheets[nm]) };
+    }));
+    var printTitles = [];
+    entries.forEach(function (ent) {
+      var m = /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(ent.name);
+      if (!m) return;
+      var idx = (+m[1]) - 1;
+      var pl = plans[idx] || { freeze: 0, titles: 0 };
+      var xml = (typeof ent.data === 'string') ? ent.data : utf8dec(ent.data);
+      if (pl.freeze > 0) {
+        var top = 'A' + (pl.freeze + 1);
+        var pane = '<pane ySplit="' + pl.freeze + '" topLeftCell="' + top + '" activePane="bottomLeft" state="frozen"/>' +
+          '<selection pane="bottomLeft" activeCell="' + top + '" sqref="' + top + '"/>';
+        if (/<sheetView[^>]*\/>/.test(xml)) {
+          xml = xml.replace(/<sheetView([^>]*)\/>/, '<sheetView$1>' + pane + '</sheetView>');
+        } else {
+          xml = xml.replace(/<sheetView([^>]*)>/, '<sheetView$1>' + pane);
+        }
+      }
+      // 横向 + A4 + 缩放成一页宽（fitToWidth），行不限制
+      var needFit = pl.freeze > 0;
+      if (needFit) {
+        if (!/<sheetPr[\s\S]*?<\/sheetPr>/.test(xml)) {
+          xml = xml.replace(/(<worksheet[^>]*>)/, '$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
+        }
+        xml = xml.replace(/<\/worksheet>/, '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>');
+      }
+      ent.data = utf8enc(xml);
+      if (pl.titles > 0) printTitles.push({ idx: idx, rows: pl.titles, name: names[idx] });
+    });
+    // Print_Titles 进 workbook.xml
+    if (printTitles.length) {
+      var wbEnt = null;
+      entries.forEach(function (e) { if (e.name === 'xl/workbook.xml') wbEnt = e; });
+      if (wbEnt) {
+        var wx = (typeof wbEnt.data === 'string') ? wbEnt.data : utf8dec(wbEnt.data);
+        var dn = printTitles.map(function (t) {
+          var esc = String(t.name).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          var rng = t.rows === 1 ? '$1:$1' : ('$1:$' + t.rows);
+          return '<definedName name="_xlnm.Print_Titles" localSheetId="' + t.idx + '">\'' + esc + '\'!' + rng + '</definedName>';
+        }).join('');
+        var block = '<definedNames>' + dn + '</definedNames>';
+        if (/<definedNames>[\s\S]*?<\/definedNames>/.test(wx)) {
+          wx = wx.replace(/<definedNames>[\s\S]*?<\/definedNames>/, block);
+        } else if (wx.indexOf('</sheets>') >= 0) {
+          wx = wx.replace('</sheets>', '</sheets>' + block);
+        }
+        wbEnt.data = utf8enc(wx);
+      }
+    }
+    try { return new Uint8Array(PPTX._zip(entries)); } catch (e) { return u8; }
+  }
+  // 从 SheetJS 的 ws 反推二维数组（只为判断「第 1 行是不是标题行」，宽松即可）
+  function worksheetAoaOf(ws) {
+    if (!ws || !ws['!ref']) return [];
+    var rg;
+    try { rg = XLSXRange(ws); } catch (e) { return []; }
+    if (!rg) return [];
+    var out = [];
+    var cap = Math.min(rg.e.r, 2);   // 只看前两行就够判断
+    for (var r = 0; r <= cap; r++) {
+      var row = [];
+      for (var c = 0; c <= rg.e.c; c++) {
+        var cell = ws[XLSXEncodeCol(c) + (r + 1)];
+        row.push(cell ? cell.v : '');
+      }
+      out.push(row);
+    }
+    return out;
+  }
+  function utf8dec(u8) {
+    if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8').decode(u8);
+    return String.fromCharCode.apply(null, u8);
+  }
+  function utf8enc(s) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s);
+    var out = [];
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 63));
+      else out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    }
+    return new Uint8Array(out);
+  }
+  // 统一出口：先 packXlsx 补冻结/打印，再走 SheetJS 的 writeFile 语义（自己拼 blob 下载）
+  function writeXlsx(wb, fileName, plan) {
+    var u8 = packXlsx(wb, plan);
+    var blob = new Blob([u8], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    download(blob, fileName);
+  }
+
   /* v92：报表导出统一三件套 —— 封面 / 目录 / 数据表。
      老板拿到一个几十页的工作簿，第一眼得看见「这是谁的账、哪个月、什么时候导的」。 */
   function coverAoa(o) {
@@ -11247,7 +11398,7 @@
       if (sh.numFmt) autoNumFmt(ws, sh.aoa);
       X.utils.book_append_sheet(wb, ws, sh.name);
     });
-    X.writeFile(wb, fileName);
+    writeXlsx(wb, fileName);
   }
 
   function saveTemplate(fileName, sheetName, aoa, cols, notes) {
@@ -11261,7 +11412,7 @@
       ws2['!cols'] = [{ wch: 92 }];
       X.utils.book_append_sheet(wb, ws2, '填写说明');
     }
-    X.writeFile(wb, fileName);
+    writeXlsx(wb, fileName);
     toast('模板已下载：' + fileName, 'ok');
   }
   var COMPUTED_FIELDS = { linkedPnl: 1, ageDays: 1 };
@@ -12736,7 +12887,7 @@
         var ws = XL().utils.aoa_to_sheet(rows);
         ws['!cols'] = [{ wch: 18 }, { wch: 12 }, { wch: 24 }, { wch: 13 }, { wch: 13 }, { wch: 15 }, { wch: 12 }, { wch: 22 }];
         XL().utils.book_append_sheet(wb, ws, isPay ? '应付对账' : '应收对账');
-        XL().writeFile(wb, (isPay ? '应付' : '应收') + '对账表_' + ST.month + '.xlsx');
+        writeXlsx(wb, (isPay ? '应付' : '应收') + '对账表_' + ST.month + '.xlsx');
         toast('已导出 ' + (rows.length - 1) + ' 行对账表');
       } catch (e) { toast('导出失败：' + e.message, 'err'); }
     });
@@ -13581,7 +13732,7 @@
             mig.rows.map(function (r) { return [r.label].concat(r.cells).concat([r.total]); })
           ).concat([['合计'].concat(mig.totals).concat([mig.total])])
         ), '账龄迁徙');
-        XL().writeFile(wb, '账龄分析_' + m + '.xlsx');
+        writeXlsx(wb, '账龄分析_' + m + '.xlsx');
         toast('已导出账龄分析（4 个工作表）');
       } catch (e) { toast('导出失败：' + e.message, 'err'); }
     });
@@ -13625,7 +13776,7 @@
           .concat(st.rows.map(function (r) { return [r.date, r.kind, r.title + (r.note ? '（' + r.note + '）' : ''), r.dir > 0 ? r.amount : '', r.dir < 0 ? r.amount : '', r.balance]; }))
           .concat([[], ['本期应收合计', st.sales], ['本期收回合计', st.collected], ['期末余额', st.closing]]);
         XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(aoa), '对账单');
-        XL().writeFile(wb, '对账单_' + name + '_' + to + '.xlsx');
+        writeXlsx(wb, '对账单_' + name + '_' + to + '.xlsx');
         toast('已导出对账单');
       } catch (e) { toast('导出失败：' + e.message, 'err'); }
     });
