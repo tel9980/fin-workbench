@@ -2494,6 +2494,16 @@ html.night .ln-title, html.night .ln-sum b { color: #e5e7eb; }
 .vs-booked { color: var(--ink-4); }
 html[data-theme="night"] .vs-unbooked, html[data-theme="night"] .vs-unbooked b { color: #e0c48c; }
 
+/* ---------- v94：不开票收入计销项 ---------- */
+/* 跟「还没入账」同一个视觉层级：都是「算出来的税跟报出去的税对不上」的提示 */
+.vs-nobill { color: #6b4a9e; font-weight: 600; }
+.vs-nobill b { color: #6b4a9e; }
+.vs-nobill i { color: var(--ink-4); font-weight: 400; font-style: normal; }
+html[data-theme="night"] .vs-nobill, html[data-theme="night"] .vs-nobill b { color: #b9a2e8; }
+/* 影响预览里「税率待定」那列要跳出来，否则会被当成普通数字划过去 */
+.warn-cell { color: #8a5a12; font-weight: 600; }
+html[data-theme="night"] .warn-cell { color: #e0c48c; }
+
 /* 待认证进项弹窗 */
 .cz-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
 .cz-sum > div { padding: 10px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 8px; background: var(--surface-2, #fafafa); }
@@ -2750,3 +2760,66 @@ html.night .gs-row mark { background: #6b5a1f; color: #f5e7b8; }
 .nt-log{margin-top:12px}
 .nt-log h4{margin:0 0 6px;font-size:12.5px;color:var(--tx2);font-weight:600}
 .nt-tbl tr.voided{opacity:.55;text-decoration:line-through}
+
+/* ---------- v94：批量粘贴预览三档视图 ---------- */
+.pv-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 7px 10px; margin-bottom: 8px; border-radius: 8px; background: var(--surface-2, #f7f8fa);
+  font-size: 12px; color: var(--ink-3, #4b5563); }
+.pv-bar b { color: var(--ink, #111827); font-weight: 600; }
+.pv-bad { color: #b42318; }
+.pv-modes { display: inline-flex; gap: 4px; }
+.pv-m { padding: 2px 9px; font-size: 11.5px; line-height: 19px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line, #e5e7eb); background: #fff; color: var(--ink-3, #4b5563); }
+.pv-m:hover { border-color: var(--brand, #2563eb); color: var(--brand, #2563eb); }
+.pv-m.on { background: var(--brand, #2563eb); border-color: var(--brand, #2563eb); color: #fff; }
+.pv-m[disabled] { opacity: .45; cursor: not-allowed; }
+/* 预览区自己滚，不要顶得整页跟着跑 */
+.pv-scroll { max-height: 46vh; overflow: auto; border: 1px solid var(--line, #eceff3); border-radius: 8px; }
+.pv-scroll table { margin: 0; }
+.pv-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-2, #f7f8fa); }
+html[data-theme="night"] .pv-bar { background: #1d2129; }
+html[data-theme="night"] .pv-m { background: #22262e; border-color: #333a45; color: #9aa3af; }
+html[data-theme="night"] .pv-m.on { background: var(--brand, #3b82f6); color: #fff; }
+html[data-theme="night"] .pv-scroll { border-color: #2a3038; }
+html[data-theme="night"] .pv-scroll thead th { background: #1d2129; }
+
+/* v94 P1-3：银行余额调节表 */
+.br-verdict { padding: 8px 12px; border-radius: 8px; font-weight: 600; margin-bottom: 10px; }
+.br-verdict.br-ok { background: var(--ok-bg, #e8f7ee); color: var(--ok-fg, #157347); }
+.br-verdict.br-bad { background: var(--bad-bg, #fdecec); color: var(--bad-fg, #b42318); }
+.br-verdict.br-flat { background: var(--flat-bg, #f1f3f5); color: var(--text-2, #495057); }
+.br-tbl { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+.br-tbl th, .br-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--line, #e9ecef); font-size: 13px; text-align: left; }
+.br-tbl th { font-weight: 500; color: var(--text-2, #495057); }
+.br-tbl .br-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.br-tbl .br-hint { color: var(--text-3, #868e96); font-size: 12px; }
+.br-tbl tr.br-sum th, .br-tbl tr.br-sum td { background: var(--flat-bg, #f8f9fa); font-weight: 600; }
+.br-tbl tr.br-diff.br-ok th, .br-tbl tr.br-diff.br-ok td { background: var(--ok-bg, #e8f7ee); }
+.br-tbl tr.br-diff.br-bad th, .br-tbl tr.br-diff.br-bad td { background: var(--bad-bg, #fdecec); }
+.br-list td, .br-list th { padding: 5px 8px; }
+.br-h { font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+.br-empty { font-size: 13px; color: var(--text-2, #495057); padding: 8px 0; }
+body.theme-dark .br-verdict.br-ok { background: #12321f; color: #7ee2a8; }
+body.theme-dark .br-verdict.br-bad { background: #3a1d1c; color: #ff9b93; }
+body.theme-dark .br-verdict.br-flat { background: #23262b; color: #adb5bd; }
+body.theme-dark .br-tbl th, body.theme-dark .br-tbl td { border-color: #2f3339; }
+body.theme-dark .br-tbl tr.br-sum th, body.theme-dark .br-tbl tr.br-sum td { background: #23262b; }
+body.theme-dark .br-tbl tr.br-diff.br-ok th, body.theme-dark .br-tbl tr.br-diff.br-ok td { background: #12321f; }
+body.theme-dark .br-tbl tr.br-diff.br-bad th, body.theme-dark .br-tbl tr.br-diff.br-bad td { background: #3a1d1c; }
+
+/* v94 P1-2：待开票清单 */
+.un-sum { padding: 10px 14px; border-radius: 10px; background: var(--flat-bg, #f8f9fa); margin-bottom: 10px; }
+.un-k { font-size: 12px; color: var(--text-2, #495057); }
+.un-v { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.un-s { font-size: 12px; color: var(--text-3, #868e96); }
+.un-chk { font-size: 12px; padding: 6px 10px; border-radius: 8px; margin: 0 0 10px; }
+.un-chk.ok { background: var(--ok-bg, #e8f7ee); color: var(--ok-fg, #157347); }
+.un-chk.bad { background: var(--bad-bg, #fdecec); color: var(--bad-fg, #b42318); }
+.un-tbl { width: 100%; }
+.un-tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+.un-over { color: var(--bad-fg, #b42318); font-weight: 600; }
+.un-ops { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.un-tip, .un-empty { font-size: 12px; color: var(--text-3, #868e96); }
+body.theme-dark .un-sum { background: #23262b; }
+body.theme-dark .un-chk.ok { background: #12321f; color: #7ee2a8; }
+body.theme-dark .un-chk.bad { background: #3a1d1c; color: #ff9b93; }

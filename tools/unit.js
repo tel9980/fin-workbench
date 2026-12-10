@@ -49,6 +49,19 @@ FB.init();
 const db = FB.db;
 const recCount = () => Object.keys(db.records).reduce((n, k) => n + db.records[k].length, 0);
 // 演示账套一加载就快照一份：后面的用例会切到自建账套，演示数据就不再存在了。
+// v94：应收/应付余额序列改用增量算法，这里留一个「与老实现逐月逐位比」的对照器
+function cmpSeries(label) {
+  const r = FB._seriesCompare();
+  const bad = [];
+  r.fast.months.forEach(m => {
+    if (r.fast.recv[m] !== r.slow.recv[m]) bad.push(m + ' 应收 ' + r.fast.recv[m] + '≠' + r.slow.recv[m]);
+    if (r.fast.pay[m] !== r.slow.pay[m]) bad.push(m + ' 应付 ' + r.fast.pay[m] + '≠' + r.slow.pay[m]);
+  });
+  ok(label + '：新算法与老实现逐月一致', bad.length === 0, bad.slice(0, 3).join(' | '));
+  return r;
+}
+const demoSeriesCmp94 = cmpSeries('演示账套');
+
 const demoAssetRows = (FB.records('asset') || []).map(r => ({ id: r.id, source: r.source, original: r.original, dep: r.dep, depMonth: r.depMonth }));
 const demoDepIds = demoAssetRows.filter(r => r.source === 'depreciation').map(r => r.id);
 const demoSchedIds = FB.depreciationSchedule('2026-08').map(x => x.assetId);
@@ -6318,6 +6331,416 @@ group('v92 · 归档：指纹 / 台账 / 核对 / 缺口 / 多年合并');
   eq('多年件装回后 2027 年有 1 条', FB.yearCount('2027'), 1);
   eq('多年件装回后 2026 年有 3 条', FB.yearCount('2026'), 3);
   eq('多年件装回后 2025 年有 1 条', FB.yearCount('2025'), 1);
+})();
+
+
+/* ============ v94：分片列式落盘（字段名只在分片头出现一次） ============ */
+group('v94 · 落盘改列式：体积降一半，读回来一模一样');
+FB.initBook({ mode: 'blank', start: '2026-03', name: 'v94 列式' });
+for (var v94i = 0; v94i < 6; v94i++) {
+  FB.addRecord('income', {
+    date: '2026-03-' + (10 + v94i), title: '经营收入', party: '客户' + v94i,
+    dim: '加工服务', amount: 1000 * (v94i + 1), status: '已完成',
+    collected: 0, invoiced: 0, contract: ''
+  });
+}
+FB.save(true);
+// 当前账套的收入分片键：直接问核心要（别自己猜前缀，多账套时猜不准）
+var key94 = FB.bookKey() + '::rec::income';
+ok('拿得到当前账套的分片键', localStorage.getItem(key94) !== null, key94);
+var raw94 = localStorage.getItem(key94) || '';
+var parsed94 = JSON.parse(raw94);
+ok('落盘是列式（带 __s 与 f）', parsed94 && parsed94.__s === 1 && parsed94.f instanceof Array, raw94.slice(0, 40));
+ok('字段名只在分片头出现一次', raw94.indexOf('"party"') === raw94.lastIndexOf('"party"'), '出现 ' + (raw94.split('"party"').length - 1) + ' 次');
+eq('行数等于记录数', parsed94.r.length, 6);
+eq('每行列数与字段数一致', parsed94.r[0].length, parsed94.f.length);
+
+/* 体积对比：同一批数据用老的 JSON.stringify 存要多少字节 */
+var oldBody = JSON.stringify(FB.records('income'));
+ok('列式比老格式小（至少 30%）', raw94.length < oldBody.length * 0.7,
+  '列式 ' + raw94.length + ' vs 老格式 ' + oldBody.length + '（省 ' + Math.round((1 - raw94.length / oldBody.length) * 100) + '%）');
+
+/* 读回来逐字段一致 */
+var before94 = JSON.parse(JSON.stringify(FB.records('income')));
+FB.reload();
+var after94 = JSON.parse(JSON.stringify(FB.records('income')));
+eq('重新载入后条数不变', after94.length, before94.length);
+var same94 = true, diff94 = '';
+for (var v94j = 0; v94j < before94.length; v94j++) {
+  var a = before94[v94j], b = after94[v94j];
+  var ka = Object.keys(a).sort().join(','), kb = Object.keys(b).sort().join(',');
+  if (ka !== kb) { same94 = false; diff94 = '第 ' + v94j + ' 条字段不同：' + ka + ' vs ' + kb; break; }
+  for (var v94k in a) {
+    if (a[v94k] === null || a[v94k] === undefined) continue;
+    if (String(a[v94k]) !== String(b[v94k])) { same94 = false; diff94 = '第 ' + v94j + ' 条 ' + v94k + '：' + a[v94k] + ' vs ' + b[v94k]; break; }
+  }
+  if (!same94) break;
+}
+ok('逐字段还原一致', same94 === true, diff94);
+
+/* 空值字段：原来没有的键，读回来还是「没有」（不是 null） */
+FB.addRecord('income', { date: '2026-03-20', title: '只有必填', amount: 100 });
+FB.save(true);
+FB.reload();
+var sparse94 = FB.records('income').filter(function (r) { return r.title === '只有必填'; })[0];
+ok('缺省字段读回来是 undefined 而不是 null', sparse94 && sparse94.party === undefined, String(sparse94 && sparse94.party));
+eq('缺省字段不占 key', sparse94 && Object.prototype.hasOwnProperty.call(sparse94, 'party'), false);
+
+/* 老格式（纯数组）还能读 —— 用户升级后第一次打开走的就是这条路。
+   注意：不能靠「改 localStorage 再 reload」测，reload() 会先 save(true) 把内存写回盘上覆盖掉。
+   所以直接喂解码器。 */
+var SC = FB.__shard;
+ok('分片编解码器暴露给测试', SC && typeof SC.enc === 'function' && typeof SC.dec === 'function');
+var legacyArr = [{ id: 'a1', date: '2026-03-01', amount: 100 }, { id: 'a2', date: '2026-03-02', amount: 200 }];
+eq('老格式（纯数组）读出来条数不变', SC.dec(JSON.stringify(legacyArr)).length, 2);
+eq('老格式读出来金额不变', SC.dec(JSON.stringify(legacyArr))[1].amount, 200);
+eq('老格式读出来字段不变', SC.dec(JSON.stringify(legacyArr))[0].id, 'a1');
+
+/* 空分片 / 坏分片不炸 */
+eq('空列式分片读成空数组', SC.dec('{"__s":1,"f":[],"r":[]}').length, 0);
+eq('坏分片读成空数组而不是抛错', SC.dec('不是 JSON').length, 0);
+eq('null 读成空数组', SC.dec(null).length, 0);
+eq('空字符串读成空数组', SC.dec('').length, 0);
+eq('不认识的版本读成空数组', SC.dec('{"__s":9,"f":["a"],"r":[[1]]}').length, 0);
+
+/* 编解码往返：稀疏字段不变成 null */
+var sparseIn = [{ a: 1, b: 'x' }, { a: 2, c: true }];
+var sparseOut = SC.dec(SC.enc(sparseIn));
+eq('往返后条数不变', sparseOut.length, 2);
+eq('往返后第一个值不变', sparseOut[0].b, 'x');
+ok('第二条没有的键，读回来还是没有', sparseOut[1].b === undefined);
+ok('布尔值原样', sparseOut[1].c === true);
+eq('零值不被当成缺失', SC.dec(SC.enc([{ a: 0, b: '' }]))[0].a, 0);
+eq('空串不被当成缺失', SC.dec(SC.enc([{ a: 0, b: '' }]))[0].b, '');
+eq('false 不被当成缺失', SC.dec(SC.enc([{ z: false }]))[0].z, false);
+ok('null 值读回来是 undefined（全库判断都用 == null）', SC.dec(SC.enc([{ q: null }]))[0].q == null);
+eq('空数组编码后还能解', SC.dec(SC.enc([])).length, 0);
+
+/* 真实账套：save → reload 一轮，三表数字逐位不变 */
+/* 一本「像真的」的账：造几张单 → save → reload → 勾稽与三表逐位不变 */
+localStorage.setItem(key94, JSON.stringify(FB.records('income')));
+FB.reload();
+FB.addRecord('receivable', { date: '2026-03-05', customer: '甲客户', amount: 50000, dueDate: '2026-04-05' });
+FB.addRecord('payable', { date: '2026-03-06', supplier: '乙供应商', amount: 30000, dueDate: '2026-04-06' });
+FB.addRecord('fund', { date: '2026-03-08', title: '经营回款', amount: 20000, total: 20000, account: '工行' });
+var rp94a = FB.reconcile(), bs94a = FB.balanceSheet('2026-03'), is94a = FB.incomeStatement('2026-03');
+FB.save(true);
+FB.reload();
+var rp94b = FB.reconcile(), bs94b = FB.balanceSheet('2026-03'), is94b = FB.incomeStatement('2026-03');
+eq('整库重载后勾稽条数不变', rp94b.items.length, rp94a.items.length);
+eq('整库重载后勾稽失败数不变', rp94b.fail, rp94a.fail);
+eq('整库重载后资产合计逐位不变', Math.round(bs94b.totalAssets * 100), Math.round(bs94a.totalAssets * 100));
+eq('整库重载后负债合计逐位不变', Math.round((bs94b.totalLiab || 0) * 100), Math.round((bs94a.totalLiab || 0) * 100));
+eq('整库重载后收入逐位不变', Math.round((is94b.rev || 0) * 100), Math.round((is94a.rev || 0) * 100));
+eq('整库重载后应收条数不变', FB.records('receivable').length, 1);
+eq('整库重载后应付条数不变', FB.records('payable').length, 1);
+
+
+/* ============ v94：不开票收入的销项 ============ */
+group('v94 · 不开票收入也产生销项（用户：有的是开票、有的是不开票）');
+FB.initBook({ mode: 'blank', start: '2026-06', name: 'v94 不开票' });
+
+// 一张开票收入、一张不开票收入（客户张三小店是现金客户，不要票）
+FB.addRecord('income', { date: '2026-06-05', title: '产品销售', party: '华东商贸', amount: 50000, status: '已完成' });
+FB.addRecord('income', { date: '2026-06-06', title: '加工费', party: '张三小店', amount: 10600, status: '已完成', noBill: true });
+FB.addRecord('invoice', {
+  date: '2026-06-05', invoiceNo: '001', party: '华东商贸', ivDir: 'out',
+  amount: 50000, taxRate: '13%', taxAmt: 6500, status: '已开具'
+});
+
+var nbv0 = FB.vatSummary('2026-06');
+eq('开关默认关', nbv0.noBillOn, false);
+eq('关着：不开票销项为 0', nbv0.noBillTax, 0);
+eq('关着：应交只有开票那一块', nbv0.outTax, 6500);
+eq('关着：但基数照样算出来（界面要提示）', nbv0.noBillBaseRaw, 10600);
+eq('关着：税率没填时整笔待定', nbv0.noBillPendingRaw, 10600);
+
+var im0 = FB.vatNoBillImpact('2026-06', '2026-06');
+eq('影响预览：基数', im0.base, 10600);
+eq('影响预览：还没填税率时税额 0', im0.tax, 0);
+eq('影响预览：标出税率缺失', im0.rateMissing, true);
+eq('影响预览：逐月只列有数据的月', im0.months.length, 1);
+eq('影响预览：开启前应交', im0.months[0].payableBefore, 6500);
+
+// 逐户填税率 6%
+var sr = FB.setNoBillRate('张三小店', '6%');
+ok('填税率成功', sr.ok === true);
+eq('填完税率，税额就出来了（10600 × 6%）', FB.noBillIncomeOf('2026-06').tax, 636);
+eq('填完税率，待定金额归零', FB.vatNoBillImpact('2026-06', '2026-06').pendingBase, 0);
+eq('填完税率，影响预览不再报缺税率', FB.vatNoBillImpact('2026-06', '2026-06').rateMissing, false);
+
+// 开启
+FB.setNoBillOn(true);
+var nbv1 = FB.vatSummary('2026-06');
+eq('开启后：不开票销项 636', nbv1.noBillTax, 636);
+eq('开启后：销项合计 = 6500 + 636', nbv1.outTax, 7136);
+eq('开启后：应交跟着涨', nbv1.payable, 7136);
+eq('开启后：附加税按新的应交计提', Math.round(nbv1.surtax * 100), Math.round(7136 * nbv1.surtaxRate * 100));
+eq('开启后：不改发票张数', nbv1.outCnt, 1);
+eq('开启后：只是多出一块，块本身对得上', Math.round((nbv1.outTax - nbv1.noBillTax) * 100), 650000);
+
+// 关闭 → 逐位回到没开的样子
+FB.setNoBillOn(false);
+var nbv2 = FB.vatSummary('2026-06');
+eq('关回去：销项回到 6500', nbv2.outTax, 6500);
+eq('关回去：应交回到 6500', nbv2.payable, 6500);
+eq('关回去：不影响开票部分', nbv2.outBase, 50000);
+
+// 重复开关不重复记账
+FB.setNoBillOn(true); FB.setNoBillOn(true); FB.setNoBillOn(true);
+eq('连点三次开启，销项不会翻倍', FB.vatSummary('2026-06').outTax, 7136);
+
+// 已开票部分不重复计税：不开票单子后来开了 4,000 的票
+var incNB = FB.records('income').filter(function (r) { return r.party === '张三小店'; })[0];
+FB.updateRecord('income', incNB.id, { invoiced: 4000 });
+var nbv3 = FB.vatSummary('2026-06');
+eq('已开票的 4,000 被扣掉，只按 6,600 算', Math.round(nbv3.noBillTax * 100), Math.round(6600 * 0.06 * 100));
+eq('扣掉后待定也为 0', nbv3.noBillPendingBase, 0);
+
+// 全开票 → 一分不算
+FB.updateRecord('income', incNB.id, { invoiced: 10600 });
+eq('整笔都开票了，不开票销项归零', FB.vatSummary('2026-06').noBillTax, 0);
+FB.updateRecord('income', incNB.id, { invoiced: 0 });
+
+// 作废单不计
+FB.updateRecord('income', incNB.id, { status: '已作废' });
+eq('作废的不开票收入不计销项', FB.vatSummary('2026-06').noBillTax, 0);
+FB.updateRecord('income', incNB.id, { status: '已完成' });
+eq('恢复后又能算', FB.vatSummary('2026-06').noBillTax, 636);
+
+// 整户标「不开票」：单据上没标，客户档案里标了
+FB.addRecord('income', { date: '2026-06-08', title: '零星加工', party: '李四五金', amount: 2000, status: '已完成' });
+FB.setNoBill('李四五金', true);
+var nbList = FB.noBillIncomeOf('2026-06');
+eq('整户标不开票的也算进来', Math.round(nbList.base * 100), Math.round(12600 * 100));
+ok('清单里能看到这一户', nbList.parties.some(function (p) { return p.party === '李四五金'; }));
+ok('没填税率的户进「待定」', nbList.pending.some(function (p) { return p.party === '李四五金'; }));
+eq('待定金额 = 2,000', nbList.pendingBase, 2000);
+eq('待定的不计税，销项还是 636', FB.vatSummary('2026-06').noBillTax, 636);
+
+// 兜底税率：不逐户填也能算
+FB.setNoBillRateDefault('3%');
+var nbList2 = FB.noBillIncomeOf('2026-06');
+eq('兜底税率补上 2,000 × 3% = 60', Math.round(nbList2.tax * 100), Math.round((636 + 60) * 100));
+eq('兜底之后没有待定的了', nbList2.pendingBase, 0);
+FB.setNoBillRateDefault('');
+eq('清掉兜底，又回到待定', FB.noBillIncomeOf('2026-06').pendingBase, 2000);
+
+// 税率看不懂要拦住，不能默默算成 0
+ok('乱填税率被拒', FB.setNoBillRate('李四五金', 'abc').ok === false);
+eq('被拒之后税率还是没填', FB.noBillRateOf('李四五金'), null);
+ok('「免税」认得', FB.setNoBillRate('李四五金', '免税').ok === true);
+eq('免税的税额是 0', FB.noBillIncomeOf('2026-06').tax, 636);
+eq('免税的不算进待定', FB.noBillIncomeOf('2026-06').pendingBase, 0);
+FB.setNoBillRate('李四五金', '');
+eq('清掉逐户税率，回到待定', FB.noBillIncomeOf('2026-06').pendingBase, 2000);
+
+// 落盘往返：开关与税率都要记住
+FB.setNoBillRate('李四五金', '3%');
+FB.save(true); FB.reload();
+eq('重载后开关还在', FB.vatSummary('2026-06').noBillOn, true);
+eq('重载后税率还在', (FB.noBillRateOf('李四五金') || {}).rate, 0.03);
+eq('重载后销项一致（6500 + 636 + 60）', Math.round(FB.vatSummary('2026-06').outTax * 100), Math.round(7196 * 100));
+
+// 默认账套（有票、没标不开票）开关一开一关，数字必须逐位不变
+FB.init();
+var a94 = FB.vatSummary('2026-08');
+FB.setNoBillOn(true);
+var b94 = FB.vatSummary('2026-08');
+FB.setNoBillOn(false);
+var c94 = FB.vatSummary('2026-08');
+eq('演示账套：开启后若没有不开票收入，销项不变', Math.round(b94.outTax * 100), Math.round(a94.outTax * 100));
+eq('演示账套：关掉后销项也不变', Math.round(c94.outTax * 100), Math.round(a94.outTax * 100));
+eq('演示账套：开关关着时 noBillTax 为 0', c94.noBillTax, 0);
+
+
+/* ============ v94：审计日志不再静默丢最早的 ============ */
+group('v94 · 审计日志：留 2000 条，超出的不丢、排队等归档');
+FB.initBook({ mode: 'blank', start: '2026-07', name: 'v94 日志' });
+var aki = FB.auditKeepInfo();
+eq('默认保留 2000 条', aki.keep, 2000);
+ok('上限可调（最高 20000）', aki.maxKeep === 20000);
+
+// 保留条数临时调小，方便测「超了会怎样」
+eq('能改保留条数', FB.setAuditKeep(10).ok, true);
+eq('改完读回来', FB.auditKeepInfo().keep, 10);
+ok('少于 5 条被拒', FB.setAuditKeep(2).ok === false);
+ok('多于 20000 被拒', FB.setAuditKeep(999999).ok === false);
+
+FB.takeAuditOverflow();          // 清掉前面用例攒的
+for (var ai = 0; ai < 25; ai++) {
+  FB.addRecord('income', { date: '2026-07-10', title: '日志测试 ' + ai, party: '甲', amount: 100 + ai });
+}
+var have = FB.auditKeepInfo().have;
+ok('盘上只留 10 条（含调条数那条设置日志，可能 10~11）', have >= 10 && have <= 11, String(have));
+var over = FB.takeAuditOverflow();
+ok('超出的进了待归档队列', over.length > 0, String(over.length));
+ok('待归档里是最早的那些（不是最新的）', over[0] && String(over[0].t) <= String(over[over.length - 1].t));
+eq('取走一次就清空', FB.takeAuditOverflow().length, 0);
+ok('最新的那条还在盘上', (FB.auditLog(1)[0] || {}).title === '日志测试 24', JSON.stringify(FB.auditLog(1)[0] || {}));
+
+// 恢复默认，别影响后面的用例
+FB.setAuditKeep(2000);
+eq('恢复默认 2000', FB.auditKeepInfo().keep, 2000);
+FB.takeAuditOverflow();
+
+
+/* ============ v94：应收/应付余额序列改增量算法 ============ */
+group('v94 · 余额序列增量算法（含收付/核销/对账差额/现金制）');
+const rc94 = FB.reconcile();
+ok('演示账套勾稽仍无失败（余额序列没被算歪）', (rc94.fails || []).length === 0,
+  JSON.stringify((rc94.fails || []).slice(0, 2)));
+
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v94 序列' });
+FB.addRecord('receivable', { date: '2026-01-05', title: '全款', customer: '甲', amount: 10000, openAmt: 10000, status: '处理中' });
+FB.addRecord('receivable', { date: '2026-01-20', title: '分期', customer: '乙', amount: 8000, openAmt: 8000, status: '处理中' });
+FB.addRecord('payable', { date: '2026-02-10', title: '采购', party: '丙', amount: 5000, openAmt: 5000, status: '处理中' });
+// 乙：2 月收 3000、4 月收 2000（跨月分次收，序列要跟着降）
+const recvYi = FB.records('receivable').filter(r => r.title === '分期')[0];
+recvYi.openAmt = 3000;
+recvYi.settledBy = [{ at: '2026-02', amt: 3000, collect: 'c1' }, { at: '2026-04', amt: 2000, collect: 'c2' }];
+// 甲：3 月全收清
+const recvJia = FB.records('receivable').filter(r => r.title === '全款')[0];
+recvJia.openAmt = 0; recvJia.status = '已完成';
+recvJia.settledBy = [{ at: '2026-03', amt: 10000, collect: 'c3' }];
+// 丙：核销 1000（不收款、余额直接降；差额按单据月扣，这是既有口径）
+const payBing = FB.records('payable').filter(r => r.title === '采购')[0];
+FB.writeOff('payable', payBing.id, 1000, '对方豁免', '2026-05-09');
+// 6 月新增一张
+FB.addRecord('receivable', { date: '2026-06-01', title: '新单', customer: '丁', amount: 700, openAmt: 700, status: '处理中' });
+FB.rebuildRecvPaySeries();
+const cmp1 = cmpSeries('收付+核销+新单');
+
+const ser = FB.db.series;
+eq('1 月末应收 = 10000 + 8000', ser.receivable['2026-01'], 18000);
+eq('2 月末应收 = 18000 − 3000', ser.receivable['2026-02'], 15000);
+eq('3 月末应收 = 15000 − 10000', ser.receivable['2026-03'], 5000);
+eq('4 月末应收 = 5000 − 2000', ser.receivable['2026-04'], 3000);
+eq('2 月末应付 = 5000 − 1000（核销差额落在单据月）', ser.payable['2026-02'], 4000);
+eq('6 月末应收 = 3000 + 700', ser.receivable['2026-06'], 3700);
+
+// 对账差额走 settleAt：不在单据月扣，要扣在差额生效的那个月
+FB.addRecord('receivable', { date: '2026-03-02', title: '有差额', customer: '戊', amount: 9000, openAmt: 6000, status: '处理中' });
+const recW = FB.records('receivable').filter(r => r.title === '有差额')[0];
+recW.settleAt = '2026-07-05';
+recW.settledBy = [{ at: '2026-07', amt: 3000, note: '对账差额' }];
+// 再加一张 8 月的单，把序列拉到 8 月 —— settleAt 差额只有「到了那个月」才该扣
+FB.addRecord('receivable', { date: '2026-08-01', title: '八月单', customer: '己', amount: 100, openAmt: 100, status: '处理中' });
+FB.rebuildRecvPaySeries();
+cmpSeries('settleAt 差额');
+eq('6 月末差额还没扣（9000 全额挂着）', FB.db.series.receivable['2026-06'], 3700 + 9000);
+eq('7 月末差额扣掉（分期 3000 还在）', FB.db.series.receivable['2026-07'], 3000 + 700 + 6000);
+eq('8 月末加上新单', FB.db.series.receivable['2026-08'], 3000 + 700 + 6000 + 100);
+
+// 现金制 + memo 台账不进资产负债表
+FB.initBook({ mode: 'basic', start: '2026-01', name: 'v94 现金制' });
+// initBook 的 mode 只影响清不清空演示数据，现金制要看 settings.mode —— 这里显式切一下
+FB.setMode('basic');
+FB.rebuildRecvPaySeries();
+const baseCash = FB.db.series.receivable['2026-01'] || 0;   // 基础模式建账时自带的期初，不跟它较劲
+FB.addRecord('receivable', { date: '2026-01-05', title: '台账备忘', customer: '甲', amount: 5000, openAmt: 5000, status: '处理中', memo: true });
+FB.addRecord('receivable', { date: '2026-01-09', title: '真单据', customer: '乙', amount: 1234.56, openAmt: 1234.56, status: '处理中' });
+const cmp3 = cmpSeries('现金制+memo');
+eq('现金制下 memo 不进应收余额', FB.db.series.receivable['2026-01'], baseCash + 1234.56);
+
+// 作废单不进序列
+FB.addRecord('payable', { date: '2026-01-11', title: '作废的', party: '丙', amount: 999, openAmt: 999, status: '已作废' });
+FB.rebuildRecvPaySeries();
+const cmp4 = cmpSeries('作废单');
+eq('作废单不计应付', FB.db.series.payable['2026-01'] || 0, 0);
+
+// ===== v94 P1-2：待开票清单 =====
+console.log('\n— v94 待开票清单（卡片上的数字拆到单）');
+(function () {
+  const before = FB.db.records.income.slice();
+  const mk = (o) => { FB.db.records.income.push(Object.assign({ status: '已完成', account: '基本户' }, o)); return FB.db.records.income[FB.db.records.income.length - 1]; };
+  mk({ id: 'uni1', date: '2026-08-02', title: '单A', customer: '清单客户', party: '清单客户', amount: 10000 });
+  mk({ id: 'uni2', date: '2026-08-09', title: '单B', customer: '清单客户', party: '清单客户', amount: 20000 });
+  mk({ id: 'uni3', date: '2026-08-20', title: '单C', customer: '清单客户', party: '清单客户', amount: 30000 });
+  // 已经开掉 15000 → 先进的 A 先被冲掉，剩 A5000 + B20000 + C30000
+  FB.db.records.invoice.push({ id: 'uni-inv1', date: '2026-08-28', title: '销项票', party: '清单客户', amount: 15000, direction: '销项', status: '已完成' });
+
+  let u = FB.uninvoicedList('2026-08');
+  const mine = u.rows.filter(r => /清单客户/.test(r.party));
+  near('清单客户还该开票 45000', mine.reduce((n, r) => n + r.remain, 0), 45000);
+  eq('A 全额被冲掉，不在清单里', mine.filter(r => r.id === 'uni1').length, 0);
+  near('B 只剩 15000 没开（票冲了它 5000）', mine.filter(r => r.id === 'uni2')[0].remain, 15000);
+  near('C 一分没开', mine.filter(r => r.id === 'uni3')[0].remain, 30000);
+  ok('清单里 2 笔（B 半张 + C 整张）', mine.filter(r => r.id).length === 2);
+  ok('清单合计 = 卡片数字', u.matched === true, 'total ' + u.total + ' card ' + u.card);
+  eq('差额 0', u.gap, 0);
+
+  // 开票期：8-02 的单到 30 天后就过期了
+  ok('有标出已过开票期的单', u.overdueCnt >= 1, String(u.overdueCnt));
+
+  // 不开票的收入不进这个清单
+  FB.db.records.income.push({ id: 'uni4', date: '2026-08-21', title: '不开票的', customer: '不开票户', party: '不开票户', amount: 8000, noBill: true, status: '已完成' });
+  u = FB.uninvoicedList('2026-08');
+  eq('不开票的客户不在清单里', u.rows.filter(r => /不开票户/.test(r.party)).length, 0);
+
+  // 作废的单不占清单
+  mk({ id: 'uni5', date: '2026-08-22', title: '作废单', customer: '清单客户', party: '清单客户', amount: 9999 });
+  FB.db.records.income.filter(r => r.id === 'uni5')[0].status = '已作废';
+  u = FB.uninvoicedList('2026-08');
+  near('作废单不算待开票', u.rows.filter(r => /清单客户/.test(r.party)).reduce((n, r) => n + r.remain, 0), 45000);
+
+  FB.db.records.income = before;
+  FB.db.records.invoice = FB.db.records.invoice.filter(r => r.id !== 'uni-inv1');
+})();
+
+// ===== v94 P1-3：银行余额调节表 =====
+console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已付未付 = 账面）');
+(function () {
+  const ACC = '测试户';
+  const push = (o) => db.records.fund.push(Object.assign({ status: '已完成', account: ACC, date: '2026-08-10' }, o));
+  push({ id: 'brt1', title: '收A', direction: '流入', amount: 10000 });
+  push({ id: 'brt2', title: '收B', direction: '流入', amount: 5000 });
+  push({ id: 'brt3', title: '付C', direction: '流出', amount: 2000 });
+  push({ id: 'brt4', title: '上月收', direction: '流入', amount: 999, date: '2026-07-10' });
+  push({ id: 'brt5', title: '作废收', direction: '流入', amount: 777, status: '已作废' });
+  push({ id: 'brt6', title: '别家的', direction: '流入', amount: 4321, account: '另一个户' });
+  FB.setAccountOpening(db, ACC, 3000);
+  FB.setBankStmt(db, ACC, '2026-08', 3999);   // 3999 + 15000 − 2000 = 16999
+
+  let r = FB.bankReconSheet(db, { account: ACC, month: '2026-08' });
+  eq('账面余额 = 期初 + 累计收付', r.book, 16999);
+  eq('已收银行未收 = 本月未勾的流入', r.inUncleared, 15000);
+  eq('已付银行未付 = 本月未勾的流出', r.outUncleared, 2000);
+  eq('上月流水不算本月未达', r.items.filter(x => x.id === 'brt4').length, 0);
+  eq('作废的不算未达', r.items.filter(x => x.id === 'brt5').length, 0);
+  eq('别家账户的不混进来', r.items.filter(x => x.id === 'brt6').length, 0);
+  eq('未达清单 3 笔', r.items.length, 3);
+  eq('调整后银行侧 = 账面', r.adjusted, 16999);
+  eq('差额 0', r.diff, 0);
+  ok('判为已对平', r.ok === true);
+
+  // 对账单没填 → 不算对平，也不算不平
+  FB.setBankStmt(db, ACC, '2026-08', '');
+  r = FB.bankReconSheet(db, { account: ACC, month: '2026-08' });
+  ok('对账单没填时差额未知', r.diff === null && r.ok === null);
+
+  // 勾掉一笔收 10000 → 银行侧少 10000，差额正好 = −10000
+  FB.setBankStmt(db, ACC, '2026-08', 3999);
+  FB.markCleared(db, 'brt1', true);
+  r = FB.bankReconSheet(db, { account: ACC, month: '2026-08' });
+  eq('勾掉那一笔后已收未收降到 5000', r.inUncleared, 5000);
+  eq('差额正好等于勾掉那笔', r.diff, -10000);
+  ok('判为没对平', r.ok === false);
+  eq('勾掉后未达只剩 2 笔', r.items.length, 2);
+
+  // 撤销勾选 → 回到对平
+  FB.markCleared(db, 'brt1', false);
+  r = FB.bankReconSheet(db, { account: ACC, month: '2026-08' });
+  eq('撤销后差额回到 0', r.diff, 0);
+  ok('撤销后又有 3 笔未达', r.items.length === 3);
+
+  // 账户列表至少能选到这几个户
+  ok('账户下拉里有测试户', r.accounts.indexOf(ACC) >= 0);
+  ok('账户下拉里有基本户', r.accounts.indexOf('基本户') >= 0);
+
+  db.records.fund = db.records.fund.filter(x => !/^brt\d$/.test(String(x.id)));
+  FB.setAccountOpening(db, ACC, '');
+  FB.setBankStmt(db, ACC, '2026-08', '');
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

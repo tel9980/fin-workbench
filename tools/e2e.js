@@ -194,6 +194,54 @@ function loadPlaywright() {
     await page.waitForTimeout(250);
     const bcHead = await page.evaluate(() => document.getElementById('bcText').value.split('\n')[0]);
     ok('批量导入示例含「现金流项目」列', bcHead.indexOf('现金流项目') >= 0, bcHead);
+
+    // v94：400 行粘贴不能只看得见前 8 行 —— 三档视图 + 第 250 行写错要一眼找到
+    const big = ['类型\t日期\t事项\t往来单位\t金额\t现金流项目'].concat(
+      Array.from({ length: 400 }, (_, i) => (i === 249
+        ? '收款\t2026-08-15\t第250行故意写错\t测试客\t这不是数字\t'
+        : '收款\t2026-08-15\t第' + (i + 1) + '行\t测试客\t100\t'))
+    ).join('\n');
+    await page.fill('#bcText', big);
+    await page.waitForTimeout(320);
+    const pv1 = await page.evaluate(() => {
+      const box = document.getElementById('bcPreview');
+      return {
+        rows: box.querySelectorAll('tbody tr').length,
+        barTxt: (box.querySelector('.pv-bar') || {}).textContent || '',
+        modes: [].slice.call(box.querySelectorAll('[data-pvm]')).map((b) => b.dataset.pvm),
+        scrollable: !!box.querySelector('.pv-scroll')
+      };
+    });
+    ok('v94 400 行时默认显示前 50 行', pv1.rows === 50, String(pv1.rows));
+    ok('v94 预览条写明「读到 400 行」', /400/.test(pv1.barTxt), pv1.barTxt.slice(0, 80));
+    ok('v94 条上写明有 1 行有问题', /1/.test(pv1.barTxt) && /问题/.test(pv1.barTxt), pv1.barTxt.slice(0, 80));
+    ok('v94 三档按钮都在', pv1.modes.join(',') === 'head,all,bad', pv1.modes.join(','));
+    ok('v94 预览区自己能滚', pv1.scrollable === true);
+
+    await page.click('#bcPreview [data-pvm="all"]');
+    await page.waitForTimeout(220);
+    const pv2 = await page.evaluate(() => ({
+      rows: document.querySelectorAll('#bcPreview tbody tr').length,
+      on: (document.querySelector('#bcPreview .pv-m.on') || {}).dataset.pvm
+    }));
+    ok('v94 展开全部能看到 400 行', pv2.rows === 400, String(pv2.rows));
+    ok('v94 展开后按钮高亮切过去', pv2.on === 'all', pv2.on);
+
+    await page.click('#bcPreview [data-pvm="bad"]');
+    await page.waitForTimeout(220);
+    const pv3 = await page.evaluate(() => {
+      const tr = [].slice.call(document.querySelectorAll('#bcPreview tbody tr'));
+      return { rows: tr.length, txt: tr.map((t) => t.textContent).join(' | '), bad: tr.every((t) => t.classList.contains('bad')) };
+    });
+    ok('v94 只看有问题的只剩 1 行', pv3.rows === 1, String(pv3.rows));
+    ok('v94 那一行就是第 250 行', /第250行故意写错/.test(pv3.txt), pv3.txt.slice(0, 60));
+    ok('v94 问题行带着行号 250', /\b250\b/.test(pv3.txt), pv3.txt.slice(0, 40));
+    ok('v94 这一行被标红', pv3.bad === true);
+
+    // 改回正常内容，别影响后面的用例
+    await page.click('#bcPreview [data-pvm="head"]');
+    await page.click('#bcDemo');
+    await page.waitForTimeout(200);
     await page.keyboard.press('Escape');
 
     console.log('\n— 8. 导入模板（模块模板 / 批量模板）');
@@ -5130,6 +5178,288 @@ function loadPlaywright() {
   ok('v93 打印标题指到利润表第 1–2 行', v93.printTitlesSheet === true);
   try { fs.unlinkSync(rptPath); } catch (e) { }
   await page.keyboard.press('Escape');
+
+  /* v94：不开票收入的销项 —— 从「看不见漏了」到「一键开着看差多少」 */
+  console.log('\n— 19w. v94 不开票收入计销项');
+  await page.evaluate(() => {
+    // 造一笔不开票收入：现金客户、单据上标了不开票
+    if (!FB.records('income').some(r => r.title === 'v94 现金散户加工费')) {
+      FB.addRecord('income', { date: '2026-08-09', title: 'v94 现金散户加工费', party: '现金散户',
+        dim: '加工服务', amount: 10600, status: '已完成', noBill: true, collected: 10600 });
+    }
+    window.FBApp.state.month = '2026-08';
+    window.FBApp.go('invoice');
+  });
+  await page.waitForTimeout(600);
+
+  const v94a = await page.evaluate(() => {
+    const v = FB.vatSummary('2026-08');
+    const strip = document.querySelector('.vat-strip');
+    return {
+      on: v.noBillOn, tax: v.noBillTax, outTax: v.outTax,
+      raw: v.noBillBaseRaw, pend: v.noBillPendingRaw,
+      hasSeg: !!document.querySelector('.vs-nobill'),
+      btn: !!document.querySelector('[data-act="nobill"]'),
+      txt: (strip ? strip.textContent : '').replace(/\s+/g, ' ').slice(0, 300)
+    };
+  });
+  ok('v94 不开票开关默认关', v94a.on === false);
+  ok('v94 关着时销项不含不开票那块', v94a.tax === 0, String(v94a.tax));
+  ok('v94 关着也把基数算出来', v94a.raw === 10600, String(v94a.raw));
+  ok('v94 税率没填时整笔待定', v94a.pend === 10600, String(v94a.pend));
+  ok('v94 口径条出现「不开票收入」', v94a.hasSeg === true);
+  ok('v94 口径条有「计销项」按钮', v94a.btn === true);
+  ok('v94 条上写明没计销项', /没计销项/.test(v94a.txt), v94a.txt);
+
+  // 点开：先看会多出多少税 + 税率没填完时不给开
+  await page.click('[data-act="nobill"]');
+  await page.waitForTimeout(500);
+  const v94b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return {};
+    const go = mk.querySelector('[data-go]');
+    return {
+      open: true,
+      txt: mk.textContent.replace(/\s+/g, ' '),
+      rateBtn: !!mk.querySelector('[data-rate]'),
+      goDisabled: !!(go && go.disabled),
+      hasTable: !!mk.querySelector('.preview-table')
+    };
+  });
+  ok('v94 影响预览能打开', v94b.open === true);
+  ok('v94 预览里讲清「会多出销项」', /会多出销项/.test(v94b.txt || ''), (v94b.txt || '').slice(0, 120));
+  ok('v94 预览有逐月表', v94b.hasTable === true);
+  ok('v94 预览里有「填客户税率」入口', v94b.rateBtn === true);
+  ok('v94 税率没填完时不让开启', v94b.goDisabled === true);
+
+  // 去填税率
+  await page.click('.modal [data-rate]');
+  await page.waitForTimeout(500);
+  const v94c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return {};
+    const inp = mk.querySelector('.rate-inp');
+    return { open: true, hasInp: !!inp, party: inp ? inp.getAttribute('data-party') : '',
+      save: !!mk.querySelector('[data-save]'), def: !!mk.querySelector('#nbrDef') };
+  });
+  ok('v94 税率弹窗能打开', v94c.open === true);
+  ok('v94 税率弹窗列出待填的客户', v94c.hasInp === true && v94c.party === '现金散户', v94c.party);
+  ok('v94 税率弹窗有兜底税率输入', v94c.def === true);
+  await page.fill('.modal .rate-inp', '6%');
+  await page.click('.modal [data-save]');
+  await page.waitForTimeout(700);
+  const v94d = await page.evaluate(() => {
+    const v = FB.vatSummary('2026-08');
+    return { rate: (FB.noBillRateOf('现金散户') || {}).rate, pend: v.noBillPendingRaw, tax: v.noBillTax, on: v.noBillOn };
+  });
+  ok('v94 填完税率存住了', v94d.rate === 0.06, String(v94d.rate));
+  ok('v94 填完税率待定归零', v94d.pend === 0, String(v94d.pend));
+  ok('v94 开关还关着时仍不计税', v94d.tax === 0, String(v94d.tax));
+
+  // 再点开 → 这次可以开启
+  await page.click('[data-act="nobill"]');
+  await page.waitForTimeout(500);
+  const v94e = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const go = mk && mk.querySelector('[data-go]');
+    return { canGo: !!(go && !go.disabled), label: go ? go.textContent.trim() : '' };
+  });
+  ok('v94 税率填完后可以开启', v94e.canGo === true, v94e.label);
+  await page.click('.modal [data-go]');
+  await page.waitForTimeout(800);
+  const v94f = await page.evaluate(() => {
+    const v = FB.vatSummary('2026-08');
+    const strip = document.querySelector('.vat-strip');
+    return { on: v.noBillOn, tax: v.noBillTax, outTax: v.outTax, base: v.noBillBase,
+      txt: (strip ? strip.textContent : '').replace(/\s+/g, ' ').slice(0, 300) };
+  });
+  ok('v94 开启成功', v94f.on === true);
+  ok('v94 销项多出 10600 × 6% = 636', Math.round(v94f.tax * 100) === 63600, String(v94f.tax));
+  ok('v94 销项合计 = 原销项 + 636', Math.round(v94f.outTax * 100) === Math.round((v94a.outTax + 636) * 100),
+    v94f.outTax + ' vs ' + (v94a.outTax + 636));
+  ok('v94 开启后条上写销项税额', /不开票 销项/.test(v94f.txt), v94f.txt);
+
+  // 关回去，数字逐位还原
+  await page.click('[data-act="nobill"]');
+  await page.waitForTimeout(500);
+  await page.click('.modal [data-go]');
+  await page.waitForTimeout(800);
+  const v94g = await page.evaluate(() => {
+    const v = FB.vatSummary('2026-08');
+    return { on: v.noBillOn, outTax: v.outTax, tax: v.noBillTax };
+  });
+  ok('v94 能关回去', v94g.on === false);
+  ok('v94 关回去销项逐位还原', Math.round(v94g.outTax * 100) === Math.round(v94a.outTax * 100),
+    v94g.outTax + ' vs ' + v94a.outTax);
+  ok('v94 关回去那块归零', v94g.tax === 0, String(v94g.tax));
+
+  console.log('\n— 18x. v94 银行余额调节表（四栏 + 未达勾选）');
+  // 不靠演示数据：自己造 3 笔本月流水，账才对得起来
+  const brIds = await page.evaluate(() => {
+    window.FBApp.state.month = '2026-08';
+    const mk = (o) => {
+      window.FB.addRecord('fund', Object.assign({ date: '2026-08-12', account: '对账户', status: '已完成' }, o));
+      return window.FB.db.records.fund[window.FB.db.records.fund.length - 1].id;
+    };
+    return [
+      mk({ title: 'E2E收A', direction: '流入', amount: 10000, party: '甲' }),
+      mk({ title: 'E2E收B', direction: '流入', amount: 5000, party: '乙' }),
+      mk({ title: 'E2E付C', direction: '流出', amount: 2000, party: '丙' })
+    ];
+  });
+  await page.evaluate(() => window.FBApp.go('bankrec'));
+  await page.waitForTimeout(500);
+  ok('v94 银行对账工具栏有「余额调节表」', await page.evaluate(() => !!document.querySelector('[data-act="bankRecon"]')) === true);
+  await page.click('[data-act="bankRecon"]');
+  await page.waitForSelector('.modal #brAcct', { timeout: 8000 });
+  await page.evaluate(() => {
+    const sel = document.getElementById('brAcct');
+    sel.value = '对账户';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForTimeout(400);
+
+  const br0 = await page.evaluate(() => {
+    const m = document.querySelector('.modal');
+    const rows = [].slice.call(m.querySelectorAll('.br-tbl tr')).map((t) => ({
+      k: (t.querySelector('th') || {}).textContent || '',
+      v: (t.querySelector('.br-num') || {}).textContent || ''
+    }));
+    const pick = (kw) => (rows.filter((r) => r.k.indexOf(kw) >= 0)[0] || {}).v || '';
+    return {
+      accts: [].slice.call(document.querySelectorAll('#brAcct option')).map((o) => o.value),
+      rowCount: rows.length,
+      stmt: pick('银行对账单余额'), inU: pick('已收'), outU: pick('已付'), book: pick('企业账面余额'),
+      verdict: (m.querySelector('.br-verdict') || {}).textContent || '',
+      items: m.querySelectorAll('[data-cleared]').length
+    };
+  });
+  ok('v94 调节表能选账户', br0.accts.indexOf('对账户') >= 0, br0.accts.join(','));
+  ok('v94 四栏都在（对账单/已收未收/已付未付/调整后/账面/差额）', br0.rowCount >= 6, String(br0.rowCount));
+  ok('v94 没填对账单时说「还没填」', /还没填/.test(br0.verdict), br0.verdict);
+  ok('v94 未达清单列出了本月流水', br0.items >= 3, String(br0.items));
+  ok('v94 已收未收读到 15000', /15,000|15000/.test(br0.inU), br0.inU);
+  ok('v94 已付未付读到 2000', /2,000|2000/.test(br0.outU), br0.outU);
+
+  // 让对平的那个数：账面 − 已收未收 + 已付未付
+  const bal = await page.evaluate(() => {
+    const r = window.FB.bankReconSheet(window.FB.db, { month: '2026-08', account: '对账户' });
+    return { stmt: r.book - r.inUncleared + r.outUncleared };
+  });
+  await page.fill('#brStmt', String(bal.stmt));
+  await page.evaluate(() => document.getElementById('brStmt').dispatchEvent(new Event('change', { bubbles: true })));
+  await page.waitForTimeout(400);
+  const br1 = await page.evaluate(() => {
+    const m = document.querySelector('.modal');
+    return { verdict: (m.querySelector('.br-verdict') || {}).textContent || '', cls: (m.querySelector('.br-verdict') || {}).className || '' };
+  });
+  ok('v94 按算出来的数填完就判对平', /对平/.test(br1.verdict), br1.verdict);
+  ok('v94 对平时是绿色态', /br-ok/.test(br1.cls), br1.cls);
+
+  await page.evaluate(() => {
+    const cb = document.querySelector('.modal .br-list tbody tr [data-cleared]');
+    cb.checked = true;
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForTimeout(400);
+  const br2 = await page.evaluate(() => {
+    const m = document.querySelector('.modal');
+    return { verdict: (m.querySelector('.br-verdict') || {}).textContent || '', items: m.querySelectorAll('[data-cleared]').length };
+  });
+  ok('v94 勾掉一笔后就不再对平', /差/.test(br2.verdict), br2.verdict);
+  ok('v94 未达清单少了一条', br2.items === br0.items - 1, String(br2.items));
+
+  await page.evaluate(() => {
+    const cb = document.querySelector('.modal .br-list tbody tr [data-cleared]');
+    if (cb) { cb.checked = false; cb.dispatchEvent(new Event('change', { bubbles: true })); }
+  });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const el = document.getElementById('brStmt');
+    el.value = '';
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForTimeout(250);
+  await page.keyboard.press('Escape');
+  // 收尾：把这三笔测试流水删掉，别影响后面的勾稽
+  await page.evaluate((ids) => {
+    ids.forEach((id) => { try { window.FB.deleteRecord('fund', id, true); } catch (e) { } });
+  }, brIds);
+  await page.waitForTimeout(300);
+
+  console.log('\n— 19a. v94 待开票清单（卡片数字能点开看是哪几笔）');
+  await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('invoice'); });
+  await page.waitForTimeout(600);
+  // 造两笔记账口径的收入，保证清单里有东西
+  const unIds = await page.evaluate(() => {
+    const mk = (o) => {
+      window.FB.addRecord('income', Object.assign({ status: '已完成', account: '基本户', date: '2026-08-05' }, o));
+      return window.FB.db.records.income[window.FB.db.records.income.length - 1].id;
+    };
+    return [
+      mk({ title: 'E2E待开票A', customer: 'E2E清单客', party: 'E2E清单客', amount: 10000 }),
+      mk({ title: 'E2E待开票B', customer: 'E2E清单客', party: 'E2E清单客', amount: 20000, date: '2026-08-18' })
+    ];
+  });
+  await page.click('[data-act="billcmp"]');
+  await page.waitForSelector('.modal [data-uninv]', { timeout: 8000 });
+  ok('v94 收入×开票对照里有「待开票清单」入口', true);
+  await page.click('.modal [data-uninv]');
+  await page.waitForTimeout(600);
+  const ul = await page.evaluate(() => {
+    const m = document.querySelector('.modal');
+    const rows = [].slice.call(m.querySelectorAll('.un-tbl tbody tr')).map((t) => t.textContent.replace(/\s+/g, ' ').trim());
+    return {
+      title: (m.querySelector('.modal-title, .md-title, h2') || {}).textContent || '',
+      sum: (m.querySelector('.un-v') || {}).textContent || '',
+      chk: (m.querySelector('.un-chk') || {}).textContent || '',
+      chkOk: /ok/.test((m.querySelector('.un-chk') || {}).className || ''),
+      rows: rows, hasCopy: !!m.querySelector('#unCopy'),
+      over: m.querySelectorAll('.un-over').length
+    };
+  });
+  ok('v94 清单弹窗打开了', /待开票清单/.test(ul.title) || ul.rows.length > 0, ul.title);
+  ok('v94 清单列出到单据级', ul.rows.length >= 1, String(ul.rows.length));
+  ok('v94 清单里有这家的单', ul.rows.some((t) => /E2E清单客/.test(t)), ul.rows.slice(0, 2).join(' / '));
+  ok('v94 自检「清单合计 = 卡片」为通过', ul.chkOk === true && /对上了/.test(ul.chk), ul.chk.slice(0, 60));
+  ok('v94 合计不是 0', /\d/.test(ul.sum) && !/^¥0/.test(ul.sum), ul.sum);
+  ok('v94 有「复制成清单文字」按钮', ul.hasCopy === true);
+  ok('v94 过期的那几笔被标出来', ul.over >= 1, String(ul.over));
+  await page.keyboard.press('Escape');
+  await page.evaluate((ids) => {
+    ids.forEach((id) => { try { window.FB.deleteRecord('income', id, true); } catch (e) { } });
+  }, unIds);
+  await page.waitForTimeout(300);
+
+  console.log('\n— 19x. v94 打印本月全套（三表 + 明细）');
+  // 打印会弹系统对话框，e2e 里把它换成空函数，只看 printArea 里排了什么
+  await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+  await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('overview'); });
+  await page.waitForTimeout(500);
+  const hasFullBtn = await page.evaluate(() => !!document.querySelector('[data-act="printFull"]'));
+  ok('v94 总览工具栏有「打印本月全套」', hasFullBtn === true);
+  await page.click('[data-act="printFull"]');
+  await page.waitForTimeout(700);
+  const pf = await page.evaluate(() => {
+    const pa = document.getElementById('printArea');
+    const txt = (pa ? pa.textContent : '').replace(/\s+/g, ' ');
+    return {
+      printed: window.__printed,
+      pages: pa ? pa.querySelectorAll('.pa-page').length : 0,
+      hasBS: /资产负债表/.test(txt), hasPL: /利润表/.test(txt), hasCF: /现金流量表/.test(txt),
+      hasIncome: /收入明细/.test(txt), hasExpense: /支出明细/.test(txt), hasFund: /资金收付明细/.test(txt),
+      len: txt.length
+    };
+  });
+  ok('v94 点了会真的调 print', pf.printed === 1, String(pf.printed));
+  ok('v94 打印区有分页', pf.pages >= 1, String(pf.pages));
+  ok('v94 全套里有资产负债表', pf.hasBS === true);
+  ok('v94 全套里有利润表', pf.hasPL === true);
+  ok('v94 全套里有现金流量表', pf.hasCF === true);
+  ok('v94 全套里有收入明细', pf.hasIncome === true);
+  ok('v94 全套里有支出明细', pf.hasExpense === true);
+  ok('v94 全套里有资金收付明细', pf.hasFund === true);
+  ok('v94 全套内容不是空的', pf.len > 2000, String(pf.len));
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

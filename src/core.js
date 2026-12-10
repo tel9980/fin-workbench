@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 93;  // v93：导出的冻结窗格 + 横向一页宽 + 每页重复表头（SheetJS 写不进去，自己后处理 XML）
+  var VERSION = 94;  // v94：余额序列增量算法 / 审计日志溢出归档 / 不开票隔离 / 银行余额调节表 / 待开票清单 / 批量预览三档 / 打印本月全套
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -2293,6 +2293,67 @@ window.FB = (function () {
   var shardCache = {};
   var saveInterrupted = false;          // 上次写盘是否被中途打断（配额满 / 关标签页）
   function dirtyKey() { return bookKey() + '::dirty'; }
+  /* ===== v94：分片「列式」落盘 =====
+     原来每条记录都是 {"id":"income-…","date":"2025-01-10","title":…}，
+     字段名在每一条里重复一遍。实测一条收入记录 184 字节，其中约一半是字段名和标点。
+     改成列式：字段名只在分片头出现一次，每行只存值 —— 同一条记录 98 字节（−47%）。
+
+       {"__s":1,"f":["id","date","title",…],"r":[["income-…","2025-01-10",…],…]}
+
+     为什么值得动：storageInfo() 的上限是 5MB，实测 20,000 条要写 8.75MB（约 418 字节/条），
+     折算下来 ~12,500 条就撞墙，而撞墙之后账套是「进得去、存不进去」。
+     −47% 把天花板推到 ~23,000 条。
+
+     兼容：读的时候两种格式都认（老的纯数组、新的带 __s）。写永远写新的。
+     缺失字段在行里是 null，还原时跳过 —— 全库判断都用 `== null`，null 和 undefined 等价。 */
+  var SHARD_S = 1;
+  function encShard(arr) {
+    var list = arr || [];
+    var f = [], idx = {}, i, k, r;
+    for (i = 0; i < list.length; i++) {
+      r = list[i];
+      if (!r || typeof r !== 'object') continue;
+      for (k in r) {
+        if (!Object.prototype.hasOwnProperty.call(r, k)) continue;
+        if (r[k] === undefined) continue;          // undefined 本来就会被 JSON 丢掉
+        if (idx[k] === undefined) { idx[k] = f.length; f.push(k); }
+      }
+    }
+    var rows = new Array(list.length);
+    for (i = 0; i < list.length; i++) {
+      r = list[i];
+      if (!r || typeof r !== 'object') { rows[i] = null; continue; }
+      var row = new Array(f.length);
+      for (var j = 0; j < f.length; j++) {
+        var v = r[f[j]];
+        row[j] = v === undefined ? null : v;
+      }
+      rows[i] = row;
+    }
+    return JSON.stringify({ __s: SHARD_S, f: f, r: rows });
+  }
+  function decShard(raw) {
+    var d;
+    try { d = JSON.parse(raw || '[]'); } catch (e) { return []; }
+    if (!d) return [];
+    if (Object.prototype.toString.call(d) === '[object Array]') return d;   // v93 及更早的格式
+    // 版本号要**严格相等**：将来真出 format 2，老代码宁可读成空也不能按 format 1 硬解，
+    // 硬解出来的错位数据比没数据更糟（会静默写坏账）。
+    if (d.__s !== SHARD_S || !d.f) return [];
+    var f = d.f, rows = d.r || [], out = new Array(rows.length);
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (!row) { out[i] = {}; continue; }
+      var o = {};
+      for (var j = 0; j < f.length; j++) {
+        var v = row[j];
+        if (v !== null && v !== undefined) o[f[j]] = v;
+      }
+      out[i] = o;
+    }
+    return out;
+  }
+
   function readSharded() {
     var meta = null;
     try { meta = JSON.parse(localStorage.getItem(metaKey()) || 'null'); } catch (e) { meta = null; }
@@ -2303,8 +2364,9 @@ window.FB = (function () {
         var key = localStorage.key(i);
         if (key && key.indexOf(recPrefix()) === 0) {
           var k = key.slice(recPrefix().length);
-          recs[k] = JSON.parse(localStorage.getItem(key) || '[]');
-          shardCache['__wbShard_' + k] = localStorage.getItem(key) || '[]';
+          var raw = localStorage.getItem(key) || '[]';
+          recs[k] = decShard(raw);
+          shardCache['__wbShard_' + k] = raw;
         }
       }
     } catch (e) { console.error('分片读取失败', e); }
@@ -2332,7 +2394,7 @@ window.FB = (function () {
         var recs = db.records || {};
         for (var rk in recs) {
           var arr = recs[rk] || [];
-          var body = JSON.stringify(arr);
+          var body = encShard(arr);
           var cacheKey = '__wbShard_' + rk;
           if (shardCache[cacheKey] !== body) {
             localStorage.setItem(recPrefix() + rk, body);
@@ -3085,7 +3147,20 @@ window.FB = (function () {
   var seq = 0;
   function newId(k) { seq++; return k + '-' + Date.now().toString(36) + '-' + seq; }
 
-  /* 审计日志：只记「谁/何时/对哪条/改了什么」，保留最近 500 条，随 db 一起持久化 */
+  /* 审计日志：只记「谁/何时/对哪条/改了什么」，随 db 一起持久化。
+     v94：原来超过 500 条**静默丢弃**最早的 —— 查「上个月谁把这笔金额改了」查不到，
+     税务/审计要留痕时给不出。现在：
+       · 保留条数提到 2000（`settings.auditKeep` 可调，5~20000）
+       · 超出的不丢，进内存队列等外面（app.js）搬到 IndexedDB 归档，
+         由 takeAuditOverflow() 取走；没搬走的也不影响业务，只是在盘上多占一点 */
+  var AUDIT_KEEP = 2000, AUDIT_MAX_KEEP = 20000;
+  var auditOverflow = [];
+  function auditKeep() {
+    var v = db.settings && +db.settings.auditKeep;
+    if (!isFinite(v) || v < 5) v = AUDIT_KEEP;
+    if (v > AUDIT_MAX_KEEP) v = AUDIT_MAX_KEEP;
+    return Math.round(v);
+  }
   function logAudit(action, k, rec, extra) {
     if (!db.audit) db.audit = [];
     db.audit.push(Object.assign({
@@ -3098,11 +3173,38 @@ window.FB = (function () {
       title: rec && (rec.title || rec.id),
       date: rec && rec.date
     }, extra || {}));
-    if (db.audit.length > 500) db.audit = db.audit.slice(db.audit.length - 500);
+    var keep = auditKeep();
+    if (db.audit.length > keep) {
+      var cut = db.audit.length - keep;
+      var gone = db.audit.slice(0, cut);
+      // 只留最近 5000 条待归档，避免「IndexedDB 一直没搬」时内存无限涨
+      auditOverflow = auditOverflow.concat(gone);
+      if (auditOverflow.length > 5000) auditOverflow = auditOverflow.slice(auditOverflow.length - 5000);
+      db.audit = db.audit.slice(cut);
+      db.auditArchivedAt = new Date().toISOString();
+    }
   }
   function auditLog(limit) {
     var a = (db.audit || []).slice().reverse();
     return limit ? a.slice(0, limit) : a;
+  }
+  function takeAuditOverflow() {
+    var out = auditOverflow;
+    auditOverflow = [];
+    return out;
+  }
+  function auditKeepInfo() {
+    return { keep: auditKeep(), have: (db.audit || []).length, maxKeep: AUDIT_MAX_KEEP, defaultKeep: AUDIT_KEEP };
+  }
+  function setAuditKeep(n) {
+    if (!db.settings) db.settings = {};
+    var v = Math.round(+n);
+    if (!isFinite(v) || v < 5) return { ok: false, msg: '至少留 5 条' };
+    if (v > AUDIT_MAX_KEEP) return { ok: false, msg: '最多留 ' + AUDIT_MAX_KEEP + ' 条' };
+    db.settings.auditKeep = v;
+    logAudit('settings', '审计日志保留条数', null, { note: '改为 ' + v });
+    save(true);
+    return { ok: true, keep: v };
   }
 
   // 撤销栈：内存 + 落盘（刷新/关页后仍可撤销最近 8 步）
@@ -3629,9 +3731,17 @@ window.FB = (function () {
     if (s.basis === 'cash' || s.basis === 'accrual') return s.basis === 'cash';
     return s.mode === 'basic';
   }
-  function computeRecvPaySeries(d) {
+  /* v94：把「每月 × 每张单」的二维扫描换成一次增量扫描。
+     原来对每个月都要把所有应收/应付单重算一遍余额（20,000 条 × 24 个月 ≈ 48 万次 openAtMonth，
+     实测 57ms）；单条录入还会连带整表重算，于是「连录 20 笔」卡到 400ms。
+
+     新写法：每张单只在它自己出现的那一月「入场」，之后只有收付/核销发生时才动一次余额，
+     逐月推进时维护一个滚动合计 —— 复杂度从 O(月×单) 降到 O(单 + 事件 + 月)。
+     口径与 openAtMonth 逐条对齐（含 settleAt 残差、按 0 兜底、两位小数），
+     unit 里用老实现做对照，逐月逐位比。 */
+  function computeRecvPaySeriesSlow(d) {
     var months = seriesMonthsOf(d);
-    var skipMemo = cashBasisOf(d);   // 现金制：对账单台账(memo)不进资产负债表，否则资产虚增、权益被倒挤灌水
+    var skipMemo = cashBasisOf(d);
     var idx = {};
     (d.records.collect || []).forEach(function (c) { idx[c.id] = String(c.date || '').slice(0, 7); });
     function prep(arr) {
@@ -3649,6 +3759,77 @@ window.FB = (function () {
       recv[m] = round2(a);
       pay[m] = round2(b);
     });
+    return { recv: recv, pay: pay, months: months };
+  }
+  /* 把一张单压成「入场月 + 之后的扣减事件」，与 openAtMonth 的算法一一对应 */
+  function openCurveOf(r, idx) {
+    var amt = +r.amount || 0;
+    var open = (r.openAmt == null) ? amt : (+r.openAmt || 0);
+    var settled = Math.max(0, amt - open);
+    var ev = {};
+    (r.settledBy || []).forEach(function (s) {
+      var cm = s.at || idx[s.collect] || String(r.date || '').slice(0, 7);
+      var a = +s.amt || 0;
+      if (a <= 0) return;
+      ev[cm] = (ev[cm] || 0) + a;
+      settled -= a;
+    });
+    if (settled > 0.005) {
+      var rm = String(r.settleAt || r.date || '').slice(0, 7);
+      ev[rm] = (ev[rm] || 0) + settled;
+    }
+    return { amount: amt, ev: ev };
+  }
+  function seriesOf(kind, d, months, skipMemo, idx) {
+    var list = (d.records[kind] || []).filter(function (r) { return r.status !== '已作废' && !(skipMemo && r.memo); });
+    var enterAt = {}, evAt = {}, open = 0, out = {};
+    function addAt(c, upto) {
+      var st = { c: c, v: 0 };
+      var sub = 0;
+      Object.keys(c.ev).forEach(function (cm) {
+        if (!cm) return;
+        if (cm <= upto) { sub += c.ev[cm]; return; }
+        (evAt[cm] || (evAt[cm] = [])).push({ st: st, amt: c.ev[cm] });
+      });
+      var v = round2(c.amount - sub);
+      st.v = v < 0 ? 0 : v;
+      open = round2(open + st.v);
+    }
+    list.forEach(function (r) {
+      var mk = String(r.date || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mk)) return;
+      var c = openCurveOf(r, idx);
+      c.mk = mk;
+      (enterAt[mk] || (enterAt[mk] = [])).push(c);
+    });
+    // 早于序列起点的单，先进场（它们的扣减事件一律按「已发生」计入）
+    Object.keys(enterAt).forEach(function (mk) {
+      if (mk < months[0]) enterAt[mk].forEach(function (c) { addAt(c, months[0]); });
+    });
+    months.forEach(function (m) {
+      var ins = enterAt[m];
+      if (ins) ins.forEach(function (c) { addAt(c, m); });
+      var evs = evAt[m];
+      if (evs) {
+        // 先按记录归并，再一次扣完，避免同一张单当月有收付+核销时多减
+        evs.forEach(function (e) {
+          var d0 = Math.min(e.amt, e.st.v);
+          if (d0 < 0) d0 = 0;
+          e.st.v = round2(e.st.v - d0);
+          open = round2(open - d0);
+        });
+      }
+      out[m] = round2(open);
+    });
+    return out;
+  }
+  function computeRecvPaySeries(d) {
+    var months = seriesMonthsOf(d);
+    var skipMemo = cashBasisOf(d);   // 现金制：对账单台账(memo)不进资产负债表，否则资产虚增、权益被倒挤灌水
+    var idx = {};
+    (d.records.collect || []).forEach(function (c) { idx[c.id] = String(c.date || '').slice(0, 7); });
+    var recv = seriesOf('receivable', d, months, skipMemo, idx);
+    var pay = seriesOf('payable', d, months, skipMemo, idx);
     return { recv: recv, pay: pay, months: months };
   }
 
@@ -4395,6 +4576,101 @@ window.FB = (function () {
     var l = accountList();
     return (kind ? l.filter(function (a) { return a.kind === kind; }) : l).map(function (a) { return a.name; });
   }
+  /* ================= v94 P1-3：银行余额调节表 =================
+     以前只有「未达账项几笔」这个数（其实是 status !== '已完成' 数出来的，不是真未达）。
+     现在做成真表：银行对账单余额（手填）+ 企业已收银行未收 − 企业已付银行未付 = 企业账面余额。
+     未达 = 资金收付里没标「已对账」的那些 —— 起点是"全都还没勾"，勾一笔少一笔。 */
+  function accountOpening(d, account) {
+    var map = (d.settings && d.settings.accountOpening) || {};
+    return round2(+map[account] || 0);
+  }
+  function setAccountOpening(d, account, amt) {
+    d.settings = d.settings || {};
+    d.settings.accountOpening = d.settings.accountOpening || {};
+    if (amt == null || amt === '') delete d.settings.accountOpening[account];
+    else d.settings.accountOpening[account] = round2(+amt || 0);
+    return d.settings.accountOpening[account];
+  }
+  function bankStmtBalance(d, account, month) {
+    var key = account + '@' + month;
+    var v = d.settings && d.settings.bankStmt && d.settings.bankStmt[key];
+    return v == null || v === '' ? null : round2(+v || 0);
+  }
+  function setBankStmt(d, account, month, amt) {
+    d.settings = d.settings || {};
+    d.settings.bankStmt = d.settings.bankStmt || {};
+    var key = account + '@' + month;
+    if (amt == null || amt === '') delete d.settings.bankStmt[key];
+    else d.settings.bankStmt[key] = round2(+amt || 0);
+    return d.settings.bankStmt[key];
+  }
+  function markCleared(d, id, on) {
+    var r = (d.records.fund || []).filter(function (x) { return x.id === id; })[0];
+    if (!r) return false;
+    if (on) r.clearOn = normDate(new Date().toISOString().slice(0, 10));
+    else delete r.clearOn;
+    return true;
+  }
+  function bookBalanceOfAccount(d, account, month) {
+    var bal = accountOpening(d, account);
+    (d.records.fund || []).forEach(function (r) {
+      if (r.status === '已作废') return;
+      if ((r.account || '基本户') !== account) return;
+      if (String(r.date || '').slice(0, 7) > month) return;
+      var a = Math.abs(+r.amount || 0);
+      bal += (r.direction === '流入' ? a : -a);
+    });
+    return round2(bal);
+  }
+  function bankReconSheet(d, opts) {
+    opts = opts || {};
+    var month = opts.month || thisMonth();
+    var used = [];
+    (d.records.fund || []).forEach(function (r) {
+      var a = r.account || '基本户';
+      if (used.indexOf(a) < 0) used.push(a);
+    });
+    var all = accountNames();
+    all.forEach(function (a) { if (used.indexOf(a) < 0) used.push(a); });
+    // 默认落在这个月「没勾的流水最多」那个户上 —— 打开就想看最该对的那个
+    var pick = '基本户', pickN = -1;
+    used.forEach(function (a) {
+      var n = 0;
+      (d.records.fund || []).forEach(function (r) {
+        if (r.status === '已作废' || r.clearOn) return;
+        if ((r.account || '基本户') !== a) return;
+        if (String(r.date || '').slice(0, 7) !== month) return;
+        n++;
+      });
+      if (n > pickN) { pickN = n; pick = a; }
+    });
+    var account = opts.account || pick;
+    var items = [], inUnclear = 0, outUnclear = 0;
+    (d.records.fund || []).forEach(function (r) {
+      if (r.status === '已作废') return;
+      if ((r.account || '基本户') !== account) return;
+      if (String(r.date || '').slice(0, 7) !== month) return;
+      if (r.clearOn) return;      // 已勾掉的 = 对账单上有，不是未达
+      var amt = Math.abs(+r.amount || 0);
+      var isIn = r.direction === '流入';
+      items.push({ id: r.id, date: r.date, title: r.title || '', party: r.party || '', amount: amt, dir: isIn ? '流入' : '流出' });
+      if (isIn) inUnclear += amt; else outUnclear += amt;
+    });
+    var stmt = bankStmtBalance(d, account, month);
+    var book = bookBalanceOfAccount(d, account, month);
+    var adjusted = stmt == null ? null : round2(stmt + round2(inUnclear) - round2(outUnclear));
+    return {
+      month: month, account: account,
+      opening: accountOpening(d, account), book: book,
+      stmt: stmt,
+      inUncleared: round2(inUnclear), outUncleared: round2(outUnclear),
+      adjusted: adjusted,
+      diff: adjusted == null ? null : round2(adjusted - book),
+      ok: adjusted == null ? null : Math.abs(round2(adjusted - book)) <= 0.005,
+      items: items, accounts: used
+    };
+  }
+
   function accountKindOf(name) {
     var n = String(name || '').trim();
     var hit = null;
@@ -5205,6 +5481,142 @@ window.FB = (function () {
     return { sur: r2(sur), cit: r2(cit), vat: r2(vat), iit: r2(iit), other: r2(other), unknown: unknown };
   }
 
+  /* ===== v94：不开票收入的销项 =====
+     用户原话：「应收、应付有的是开票、有的是不开票的，税率不是固定的」。
+     以前 vatSummary 的销项**只从发票模块累加** —— 不开票收入一分钱销项都不算，
+     一般纳税人这么报，税局「开票数据 vs 申报数据」一比就跳。
+
+     口径（与 billVsRevenue 同一套，这样发票页和收入页的数不会打架）：
+       单据上标了「不开票」→ 不开票；否则客户档案里整户标了不开票 → 不开票；其余 → 开票。
+       不开票收入里「已开出去的那部分」（单据的 invoiced 字段）要扣掉，否则会跟发票重复计税。
+
+     税率**不猜**：逐户填过就用逐户的，没填就用兜底税率，都没有 → 进「税率待定」清单，
+     金额照列、税额记 0，界面上提示去填。开关默认关，关着时 vatSummary 输出与 v93 逐位一致。 */
+  function noBillRateMap() {
+    if (!db.settings) db.settings = {};
+    if (!db.settings.noBillRates || typeof db.settings.noBillRates !== 'object') db.settings.noBillRates = {};
+    return db.settings.noBillRates;
+  }
+  function noBillOn() { return !!(db.settings && db.settings.vatOnNoBill === true); }
+  function noBillRateOf(party) {
+    var n = normParty(party);
+    var m = noBillRateMap();
+    var raw = n && m[n] != null ? m[n] : (db.settings && db.settings.noBillRateDefault);
+    if (raw == null || String(raw).trim() === '') return null;
+    var pr = parseRate(raw);
+    if (pr.kind === 'none') return null;
+    return pr;
+  }
+  function noBillIncomeOf(month) {
+    var rows = [], byParty = {};
+    liveRows('income', month).forEach(function (r) {
+      if (!r) return;
+      if (r.status === '已作废') return;
+      var nob = isNoBillDoc(r) || isNoBill(r.party);
+      if (!nob) return;
+      var amt = +r.amount || 0;
+      var billed = +r.invoiced || 0;
+      var untaxed = r2(Math.max(0, amt - Math.abs(billed)));
+      if (untaxed <= 0.005) return;                 // 已经全开票了，不重复计
+      var pr = noBillRateOf(r.party);
+      var tax = pr && pr.kind === 'normal' ? r2(untaxed * pr.rate) : 0;
+      var kind = !pr ? 'pending' : (pr.kind === 'normal' ? 'rate' : pr.kind);
+      var k = normParty(r.party) || '（未填客户）';
+      var o = byParty[k] || (byParty[k] = { party: k, base: 0, tax: 0, cnt: 0, kind: kind });
+      o.base = r2(o.base + untaxed);
+      o.tax = r2(o.tax + tax);
+      o.cnt++;
+      if (kind === 'pending') o.kind = 'pending';
+      rows.push({ id: r.id, date: r.date, party: k, amount: r2(amt), untaxed: untaxed, tax: tax, kind: kind });
+    });
+    var base = 0, tax = 0, pendingBase = 0;
+    rows.forEach(function (x) {
+      base = r2(base + x.untaxed);
+      tax = r2(tax + x.tax);
+      if (x.kind === 'pending') pendingBase = r2(pendingBase + x.untaxed);
+    });
+    var parties = Object.keys(byParty).map(function (k) { return byParty[k]; })
+      .sort(function (a, b) { return b.base - a.base; });
+    return {
+      month: month, rows: rows, parties: parties,
+      base: base, tax: tax, pendingBase: pendingBase,
+      pending: parties.filter(function (x) { return x.kind === 'pending'; }),
+      rateMissing: pendingBase > 0.005
+    };
+  }
+  function setNoBillRateDefault(rate) {
+    if (!db.settings) db.settings = {};
+    var t = rate == null ? '' : String(rate).trim();
+    if (!t) { delete db.settings.noBillRateDefault; }
+    else {
+      var pr = parseRate(t);
+      if (pr.kind === 'none') return { ok: false, msg: '税率看不懂：' + t };
+      db.settings.noBillRateDefault = t;
+    }
+    logAudit('vat', '不开票兜底税率', t || '清除');
+    save(true);
+    return { ok: true, rate: t };
+  }
+  function setNoBillOn(on) {
+    if (!db.settings) db.settings = {};
+    var v = !!on;
+    if (db.settings.vatOnNoBill === v) return { ok: true, on: v, changed: false };
+    db.settings.vatOnNoBill = v;
+    logAudit('vat', '不开票收入计销项', v ? '开启' : '关闭');
+    save(true);
+    return { ok: true, on: v, changed: true };
+  }
+  function setNoBillRate(party, rate) {
+    var n = normParty(party);
+    if (!n) return { ok: false, msg: '没填客户' };
+    var m = noBillRateMap();
+    var t = rate == null ? '' : String(rate).trim();
+    if (!t) { delete m[n]; }
+    else {
+      var pr = parseRate(t);
+      if (pr.kind === 'none') return { ok: false, msg: '税率看不懂：' + t };
+      m[n] = t;
+    }
+    logAudit('vat', '不开票收入税率', n + ' → ' + (t || '清除'));
+    save(true);
+    return { ok: true, party: n, rate: t };
+  }
+  /* 开这个开关之前，先让人看清「会多出多少税」：逐月列，不落账、不改任何数 */
+  function vatNoBillImpact(from, to) {
+    var lo = String(from || '').slice(0, 7) || MONTHS[0] || '';
+    var hi = String(to || '').slice(0, 7) || lo;
+    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    var list = [], months = (db.months && db.months.length ? db.months.slice() : MONTHS.slice())
+      .filter(function (m) { return m >= lo && m <= hi; });
+    var sumBase = 0, sumTax = 0, sumPending = 0;
+    months.forEach(function (m) {
+      var nb = noBillIncomeOf(m);
+      if (nb.base <= 0.005 && nb.pendingBase <= 0.005) return;
+      var v = vatSummary(m);                       // 注意：这里开关若已开，v 已含不开票，下面另行算差额
+      var onTax = noBillOn() ? v.noBillTax : 0;
+      var billed = r2(v.outTax - onTax);           // 纯开票部分的销项
+      var addTax = nb.tax;
+      sumBase = r2(sumBase + nb.base);
+      sumTax = r2(sumTax + addTax);
+      sumPending = r2(sumPending + nb.pendingBase);
+      list.push({
+        month: m, base: nb.base, tax: addTax, pendingBase: nb.pendingBase,
+        payableBefore: r2(billed - v.inTax),
+        payableAfter: r2(billed + addTax - v.inTax),
+        delta: addTax
+      });
+    });
+    var rate = (db.reports && +db.reports.taxRate) || 0.25;
+    var surRate = (db.settings && +db.settings.surtaxRate); if (!isFinite(surRate) || surRate <= 0) surRate = 0.12;
+    return {
+      from: lo, to: hi, months: list,
+      base: sumBase, tax: sumTax, pendingBase: sumPending,
+      surtaxDelta: r2(sumTax * surRate),
+      rateMissing: sumPending > 0.005,
+      on: noBillOn()
+    };
+  }
+
   /* v66：增值税进销项汇总 —— 原来「开票」和「税额」是两套互不相干的数，
      用户在发票模块录了销项票，税务模块照旧只显示手工录的税单，
      于是永远算不出「销项 − 进项」到底该交多少。这里把发票模块的税额算成一张申报口径表。 */
@@ -5250,6 +5662,15 @@ window.FB = (function () {
         if (red) outRed++; else outCnt++;
       }
     });
+    /* v94：不开票收入也产生销项 —— 开关关着时 nbOn 为 false，下面四行全是 0，
+       输出与 v93 逐位一致（单元测试盯着这一点）。税率不明的那部分只统计、不计税。 */
+    var nb = noBillIncomeOf(month);
+    var nbOn = noBillOn();
+    var nbBase = 0, nbTax = 0, nbPendingBase = 0;
+    if (nbOn) {
+      nbBase = nb.base; nbTax = nb.tax; nbPendingBase = nb.pendingBase;
+      if (nbTax) { outTax = r2(outTax + nbTax); outBase = r2(outBase + nbBase); }
+    }
     monthly('verify', month).forEach(function (r) {
       if (!live(r) || r.status === '已作废') return;
       // 认证模块记的是「可抵扣进项」，没认证的不能抵，只算已认证部分
@@ -5289,7 +5710,14 @@ window.FB = (function () {
       booked: booked, unbooked: r2(Math.max(0, pay - booked)),
       surtax: surtax, surtaxRate: surRate,
       exemptBase: exemptBase, zeroBase: zeroBase, noTaxBase: noTaxBase,
-      hasInvoice: (outCnt + inCnt + outRed + inRed) > 0
+      hasInvoice: (outCnt + inCnt + outRed + inRed) > 0,
+      // v94：不开票收入这一块（开关关着时全 0）
+      noBillOn: nbOn, noBillBase: r2(nbBase), noBillTax: r2(nbTax),
+      noBillPendingBase: r2(nbPendingBase),
+      noBillPending: nbOn ? nb.pending : [],
+      noBillParties: nbOn ? nb.parties : [],
+      // 开关关着时也要让人知道「本月有这么多不开票收入没算销项」，否则永远想不起来去开
+      noBillBaseRaw: r2(nb.base), noBillTaxRaw: r2(nb.tax), noBillPendingRaw: r2(nb.pendingBase)
     };
   }
 
@@ -5446,6 +5874,62 @@ window.FB = (function () {
       // v69：只统计「应开票但还没开」的部分；不开票的收入单独汇总成 noBillAmt
       uninvoiced: r2(un), noBillAmt: revNoBillAll, noBillCnt: noBillCnt,
       noBillList: noBillAll()
+    };
+  }
+
+  /* v94 P1-2：待开票清单 —— 把「应开票还没开」那个数字拆成「哪家、哪一笔、哪个月、过没过开票期」。
+     拆法：同一个月里按单据日期先进先出，票先冲最早的单 —— 剩下的就是还该开票的。
+     合计必须等于 billVsRevenue(month).uninvoiced，不相等就是拆漏了（自检会写出来）。 */
+  function uninvoicedList(month) {
+    month = month || thisMonth();
+    var b = billVsRevenue(month);
+    var dueDays = +((db.settings && db.settings.invoiceDueDays) || 30) || 30;
+    var today = new Date().toISOString().slice(0, 10);
+    var out = [];
+    b.rows.forEach(function (o) {
+      var need = r2(o.rev - o.billOut);
+      if (need <= 0.005) { return; }
+      var docs = liveRows('income', month).filter(function (r) {
+        if (r.status === '已作废') { return false; }
+        if (isNoBillDoc(r)) { return false; }
+        return (normParty(r.party) || '（未填客户）') === o.party;
+      }).sort(function (x, y) { return String(x.date).localeCompare(String(y.date)); });
+      // 已经开掉的票，先冲最早的几单（先进先出）；剩下的单才是还该开票的
+      var left = r2(o.billOut);
+      docs.forEach(function (r) {
+        var amt = Math.abs(+r.amount || 0);
+        if (amt <= 0.005) { return; }
+        // 票冲完了的月份，后面的单照样全额挂清单 —— 不能因为「已经冲够」就跳过
+        var used = left > 0.005 ? Math.min(amt, left) : 0;
+        left = r2(left - used);
+        var remain = r2(amt - used);
+        if (remain <= 0.005) { return; }
+        var days = Math.floor((new Date(today) - new Date(r.date || today)) / 86400000);
+        out.push({
+          id: r.id, party: o.party, date: r.date, title: r.title || '',
+          amount: amt, remain: remain, month: String(r.date || '').slice(0, 7),
+          days: days, overdue: days > dueDays
+        });
+      });
+      // 单据加起来不够（老数据 / 只从对账单台账算出来的）→ 补一条无单据的行，别把数丢了
+      var got = 0;
+      out.forEach(function (x) { if (x.party === o.party) { got = r2(got + x.remain); } });
+      if (r2(need - got) > 0.005) {
+        out.push({ id: '', party: o.party, date: '', title: '（这家只有对账单口径的收入、没有逐笔单据）', amount: r2(need - got), remain: r2(need - got), month: month, days: null, overdue: false });
+      }
+    });
+    out.sort(function (x, y) {
+      if (x.overdue !== y.overdue) { return x.overdue ? -1 : 1; }
+      return y.remain - x.remain;
+    });
+    var total = 0;
+    out.forEach(function (r) { total = r2(total + r.remain); });
+    return {
+      month: month, rows: out, total: total,
+      card: b.uninvoiced, gap: r2(total - b.uninvoiced),
+      matched: Math.abs(r2(total - b.uninvoiced)) <= 0.01,
+      dueDays: dueDays, overdueCnt: out.filter(function (r) { return r.overdue; }).length,
+      overdueAmt: r2(out.reduce(function (n, r) { return n + (r.overdue ? r.remain : 0); }, 0))
     };
   }
 
@@ -14628,6 +15112,10 @@ window.FB = (function () {
     dataFingerprint: dataFingerprint, yearFacts: yearFacts, archiveList: archiveList, archiveOfYear: archiveOfYear, archiveAdd: archiveAdd, archiveLog: archiveLog, archiveGaps: archiveGaps, archiveVerify: archiveVerify, multiYearSlice: multiYearSlice, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, lastPurgeInfo: lastPurgeInfo, dropIndex: dropIndex,
     books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
     saveInterrupted: function () { return saveInterrupted; },
+    // 只给测试用：分片编解码器。reload() 会先 save(true) 把内存写回盘上，
+    // 所以「老格式 / 坏分片 / 空分片」这三类读路径没法靠改 localStorage 再 reload 来测，
+    // 只能直接喂给解码器。（v94 加，业务代码不用它）
+    __shard: { enc: encShard, dec: decShard, ver: SHARD_S },
     cashForecast: cashForecast, applyForecast: applyForecast,
     ageDays: ageDays, overdueDays: overdueDays, computeRecvPaySeries: computeRecvPaySeries,
     momYoY: momYoY, prevMonth: prevMonth, sameMonthLastYear: sameMonthLastYear, change: change,
@@ -14645,11 +15133,20 @@ window.FB = (function () {
     // v3 新增
     reload: reload, rebuildMonths: rebuildMonths, round2: round2,
     version: VERSION, migratedFromNewer: function () { return migratedFromNewer; },
-    auditLog: auditLog, undo: undo, canUndo: canUndo, undoLabel: undoLabel,
+    // 内部对账用：新老两版余额序列算法并排跑，unit 里逐月逐位比（正式功能不调用）
+    _seriesSlow: function (d) { return computeRecvPaySeriesSlow(d || db); },
+    _seriesCompare: function (d) {
+      var fast = computeRecvPaySeries(d || db);
+      var slow = computeRecvPaySeriesSlow(d || db);
+      return { fast: fast, slow: slow };
+    },
+    auditLog: auditLog, takeAuditOverflow: takeAuditOverflow, auditKeepInfo: auditKeepInfo, setAuditKeep: setAuditKeep, undo: undo, canUndo: canUndo, undoLabel: undoLabel,
     undoHistory: undoHistory, clearUndo: function () { undoStack.length = 0; },
     incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
     incomeStatementRange: incomeStatementRange,
     taxSplit: taxSplit, vatSummary: vatSummary, billVsPurchase: billVsPurchase,
+    noBillIncomeOf: noBillIncomeOf, noBillRateOf: noBillRateOf, setNoBillRate: setNoBillRate, setNoBillRateDefault: setNoBillRateDefault,
+    noBillOn: noBillOn, setNoBillOn: setNoBillOn, noBillRateMap: noBillRateMap, vatNoBillImpact: vatNoBillImpact,
     genVatTax: genVatTax, certifyList: certifyList, certifyInvoice: certifyInvoice, certDaysLeft: certDaysLeft,
     parseRate: parseRate, rateText: rateText, splitGross: splitGross, priceBasis: priceBasis,
     rateSettings: rateSettings, setRateSettings: setRateSettings, partyTaxRate: partyTaxRate,
@@ -14769,6 +15266,10 @@ window.FB = (function () {
     netting: netting, nettingPreview: nettingPreview, nettingPool: nettingPool, nettingLog: nettingLog, unNetting: unNetting,
     accountList: accountList, accountNames: accountNames, accountKindOf: accountKindOf,
     setAccount: setAccount, delAccount: delAccount, accountBalanceByKind: accountBalanceByKind,
+    uninvoicedList: uninvoicedList,
+    accountOpening: accountOpening, setAccountOpening: setAccountOpening,
+    bankStmtBalance: bankStmtBalance, setBankStmt: setBankStmt, bankReconSheet: bankReconSheet,
+    markCleared: markCleared, bookBalanceOfAccount: bookBalanceOfAccount,
     revertSettlement: revertSettlement, rebuildRecvPaySeries: rebuildRecvPaySeries,
     rebuildAllSeries: rebuildAllSeries, rebaseCashSeries: rebaseCashSeries,
     receivablePool: openReceivablePool,
