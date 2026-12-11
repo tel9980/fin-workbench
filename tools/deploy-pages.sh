@@ -52,9 +52,14 @@ BRANCH="${1:-master}"
 echo "==> 1/3 构建单文件"
 node build.js
 
+# v100.6.1：线上发压缩版（esbuild 压 script，HTML/CSS 不动），本地 财务系统.html 保持可读。
+# 体积超预算或压缩版起不来会直接失败，不推半成品。
+echo "==> 1.5/3 压缩发布产物"
+node tools/minify.js --check
+
 echo "==> 2/3 准备发布目录"
 rm -rf deploy/public && mkdir -p deploy/public
-cp 财务系统.html deploy/public/index.html
+cp dist/财务系统.min.html deploy/public/index.html
 cp 使用说明.md deploy/public/使用说明.md 2>/dev/null || true
 cp deploy/static/manifest.webmanifest deploy/static/sw.js deploy/static/icon.svg deploy/public/
 cp deploy/static/_headers deploy/public/_headers   # Pages 认这个文件；Worker 会忽略

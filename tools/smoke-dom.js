@@ -18,7 +18,14 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const HTML = path.join(ROOT, '财务系统.html');
+const HTML = (() => {
+  /* v100.6.1：以前这里写死 财务系统.html —— 于是「压缩版跑一遍 e2e」实际跑的是原版，
+     是一条会撒谎的通过。现在认两种输入：显式路径参数、FB_HTML 环境变量。 */
+  const arg = process.argv.slice(2).find((x) => /\.html$/i.test(x));
+  if (arg) return path.resolve(arg);
+  if (process.env.FB_HTML) return path.resolve(process.env.FB_HTML);
+  return path.join(ROOT, '财务系统.html');
+})();
 
 let pass = 0, fail = 0;
 const fails = [];

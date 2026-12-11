@@ -46,12 +46,17 @@ jobs:
         if: env.CF_TOKEN != ''
         run: node tools/smoke-dom.js
 
+      # v100.6.1：线上发压缩版。这一步同时守体积与「压缩后能起来」。
+      - name: 压缩发布产物
+        if: env.CF_TOKEN != ''
+        run: node tools/minify.js --check
+
       - name: 准备发布目录
         if: env.CF_TOKEN != ''
         run: |
           rm -rf deploy/public
           mkdir -p deploy/public
-          cp 财务系统.html deploy/public/index.html
+          cp dist/财务系统.min.html deploy/public/index.html
           cp 使用说明.md deploy/public/使用说明.md 2>/dev/null || true
           cp deploy/static/manifest.webmanifest deploy/static/sw.js deploy/static/icon.svg deploy/public/
           cp deploy/static/_headers deploy/public/_headers
@@ -99,6 +104,10 @@ jobs:
       # 抓的是「谁把侧栏挤没了 / 表格列多了把页面撑歪」这类只有眼睛能发现的问题。
       - name: 布局快照
         run: node tools/layout-snapshot.js
+
+      # v100.6.1：压缩版行为一致性（真浏览器 97 个动作跑在压缩产物上）—— 真浏览器只有这里装了
+      - name: 压缩版行为一致性
+        run: node tools/minify.js --check --acts
 
       # v100.6：线上 Pages 发的是**压缩版**，所以压缩版必须行为一致。
       # 放在这个 job 而不是 package：真浏览器只有这里有（上面装了 Chromium）。

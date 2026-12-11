@@ -37,6 +37,8 @@ const STEPS = [
   { name: '切模块体感', cmd: 'node', args: ['tools/perf-switch.js'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '产物冒烟', cmd: 'node', args: ['tools/smoke-dom.js'] },
+  // 线上发的是压缩版：这里守体积（≤90%）与「压缩后还起得来」。行为一致性（真浏览器 97 个动作）在 CI 里跑。
+  { name: '发布产物压缩', cmd: 'node', args: ['tools/minify.js', '--check'], needsBuild: true },
   { name: '股东借钱专项', cmd: 'node', args: ['tools/shareholder-test.js'] },
   { name: '勾稽对账', cmd: 'node', args: ['tools/demo-recon.js'] },
   { name: '六场景乱账', cmd: 'node', args: ['tools/demo-scene.js'] },
