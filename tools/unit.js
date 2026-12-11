@@ -7259,6 +7259,46 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
   FB.importData(single);
   ok('单本备份装回来了', FB.records('receivable').some(r => r.title === '老备份'));
 
+  // 7) 注册表丢了也不能把账套弄丢：盘上有数据、注册表里没有 → 导出来时也要捞进来
+  const orphanId = 'orphan97';
+  FB.writeBookData(orphanId, {
+    version: FB.version, settings: { bookName: '孤儿账套' },
+    records: { receivable: [{ id: 'o1', date: '2026-12-03', title: '孤儿账套的账', party: '丁', amount: 9, openAmt: 9, status: '已完成' }] }
+  });
+  const regKey = 'FIN_WORKBENCH_V2::books';
+  const regBefore = JSON.parse(localStorage.getItem(regKey) || '{"list":[]}');
+  ok('写入后注册表里有它', regBefore.list.some(x => x.id === orphanId));
+  // 手工把注册表里的这条抹掉，模拟注册表损坏/被旧版覆盖
+  localStorage.setItem(regKey, JSON.stringify({ list: regBefore.list.filter(x => x.id !== orphanId) }));
+  // books() 本来就会扫盘把丢了注册表的账套找回来（名字退化成「账套 id」），这里确认这条兜底还在
+  const recovered = FB.books().filter(b => b.id === orphanId)[0];
+  ok('books() 把丢了注册表的账套找回来了', !!recovered);
+  ok('找回来的名字是通用名（没有注册表里的名字）', /账套/.test(recovered.name) && recovered.name.indexOf('孤儿账套') < 0, recovered.name);
+  const bags2 = FB.exportAllBooks();
+  ok('孤儿账套也被导出（备份是最后的救命绳）', bags2.some(b => b.id === orphanId),
+    '导出 ' + bags2.length + ' 本：' + bags2.map(b => b.id).join(','));
+  const orphanBag = bags2.filter(b => b.id === orphanId)[0];
+  ok('孤儿账套的数据完整', !!(orphanBag && (orphanBag.data.records.receivable || []).some(r => r.title === '孤儿账套的账')));
+  // 恢复时它会被重新登记回注册表
+  FB.importData({ app: '财务工作台', version: FB.version, multi: true, exportedAt: new Date().toISOString(), books: [orphanBag] });
+  ok('恢复后重新登记回注册表', FB.books().some(b => b.id === orphanId));
+  FB.deleteBook(orphanId);
+
+  // 8) 更老的一类：分片之前的账套主键就是 `::b::<id>`（没有 ::meta / ::rec:: 后缀）。
+  //    books() 的扫盘正则只认 `::b::<id>::`，看不见它 —— 导出侧得能兜住，否则这本账永远备份不到
+  const legacyId = 'legacy97';
+  localStorage.setItem('FIN_WORKBENCH_V2::b::' + legacyId, JSON.stringify({
+    version: FB.version, settings: { bookName: '老格式账套' },
+    records: { receivable: [{ id: 'L1', date: '2026-12-04', title: '老格式的账', party: '戊', amount: 3, openAmt: 3, status: '已完成' }] }
+  }));
+  ok('books() 看不见这种老账套（正则只认带后缀的）', !FB.books().some(b => b.id === legacyId));
+  const bags3 = FB.exportAllBooks();
+  const legacyBag = bags3.filter(b => b.id === legacyId)[0];
+  ok('非分片的老格式账套也被导出', !!legacyBag, '导出 ' + bags3.length + ' 本：' + bags3.map(b => b.id).join(','));
+  ok('老格式账套的名字与数据都在', !!(legacyBag && legacyBag.name === '老格式账套' &&
+    (legacyBag.data.records.receivable || []).some(r => r.title === '老格式的账')));
+  localStorage.removeItem('FIN_WORKBENCH_V2::b::' + legacyId);
+
   // 收尾：删掉测试账套，恢复原来的账套
   try { FB.deleteBook(id2); } catch (e) { }
   FB.switchBook(startBook === 'main' ? 'main' : startBook);

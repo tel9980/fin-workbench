@@ -7,7 +7,23 @@
      返回 [{id, name, data}]，顺序跟 books() 一致。 */
   function exportAllBooks() {
     var bags = [];
-    books().forEach(function (b) {
+    // 先按 books() 走（它自己会扫盘把丢了注册表的分片账套找回来）；
+    // 再补一类它看不见的：分片改造之前的老账套，主键就是 `::b::<id>`，没有 ::meta/::rec:: 后缀，
+    // books() 的扫盘正则 `::b::<id>::` 匹配不上 —— 不单独兜一下，这种账套永远进不了备份
+    var listed = books().slice();
+    try {
+      var pb = bookPrefix('main');
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i) || '';
+        if (k.indexOf(pb + '::b::') !== 0) continue;
+        var rest = k.slice((pb + '::b::').length);
+        if (!rest || rest.indexOf('::') >= 0) continue;        // 只要账套主键本身，跳过 ::rec:: / ::meta
+        if (rest === 'main') continue;
+        var known = listed.some(function (x) { return x.id === rest; });
+        if (!known) listed.push({ id: rest, name: '未登记账套 ' + rest, records: 0, _orphan: true });
+      }
+    } catch (e) { }
+    listed.forEach(function (b) {
       if (!bookHasData(b.id)) return;                       // 注册表里有、盘上没数据的空壳，跳过
       if (b.id === curBook) {
         bags.push({ id: b.id, name: (db.settings && db.settings.bookName) || b.name || b.id, data: db });
