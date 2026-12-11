@@ -1,6 +1,6 @@
 {
   "name": "fin-workbench",
-  "version": "100.2.0",
+  "version": "100.3.0",
   "private": true,
   "description": "单文件离线财务工作台（小工厂/小公司记账、对账、报表、税负参考）",
   "license": "MIT",
@@ -20,7 +20,8 @@
     "docker:run": "docker run --rm -p 8080:80 fin-workbench",
     "perf": "node tools/perf-gate.js",
     "layout": "node tools/layout-snapshot.js",
-    "notes": "node tools/release-notes.js --out dist/RELEASE-NOTES.md"
+    "notes": "node tools/release-notes.js --out dist/RELEASE-NOTES.md",
+    "cov:e2e": "node tools/cov-app.js --from-e2e"
   },
   "engines": {
     "node": ">=18"

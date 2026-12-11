@@ -14,3 +14,4 @@ deploy/public/
 /packaging/exe/index.html
 /packaging/exe/version.go
 /packaging/exe/rsrc*.syso
+/build/

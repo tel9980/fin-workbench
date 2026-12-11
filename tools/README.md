@@ -38,3 +38,6 @@
 | `perf-verify-monthfig.js` | 月度数据正确性抽查 |
 
 > 压测脚本用 `path.resolve(__dirname, '..', '..')` 定位项目根 —— 挪动目录时记得改这一行。
+
+| `cov-app.js` | 界面层（`src/app`）覆盖率。默认 `--from-e2e` 读 e2e 采集的 `build/cov-e2e.json`（CI 用这条）；不带参数则自己跑一条导览路线（本地快看）。`--json` 出机器可读 |
+| `cov-map.js` | 上一条的映射层：V8 函数偏移 → `src/app/*.js` 哪个文件。导览和 e2e 共用一份实现，别在别处再写一遍 |

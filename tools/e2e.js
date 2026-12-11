@@ -61,6 +61,12 @@ function loadPlaywright() {
   const browser = await pw.chromium.launch(launchOpts);
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'zh-CN' });
   const page = await ctx.newPage();
+  /* v100.3 P0-2：顺手收一份「真流程」的界面层覆盖。覆盖是旁路观测，
+     采集失败只打一行提示，绝不影响 e2e 自己的结论。 */
+  const covMap = require('./cov-map');
+  const covApp = covMap.loadApp();
+  const cdp = await ctx.newCDPSession(page).catch(() => null);
+  if (cdp && covApp) { try { await covMap.start(cdp); } catch (e) { console.log('  （覆盖采集没起来：' + e.message + '）'); } }
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e && e.message || e) + (process.env.E2ESTACK && e && e.stack ? '\n' + String(e.stack).split('\n').slice(0,4).join('\n') : '')));
   // v95：配额场景要故意制造写盘失败，core 里那句 console.error('保存失败') 是预期输出
@@ -5923,12 +5929,155 @@ function loadPlaywright() {
   const backMain = await page.evaluate(() => FB.bookId());
   ok('v97 收尾回到主账套', backMain === 'main', backMain);
 
+  console.log('\n— 20. 覆盖缺口专项（v100.3：覆盖率报出 0 的入口，逐个真开一遍）');
+  /* 为什么要有这一段：`node tools/cov-app.js --from-e2e` 第一次跑出来，有 10 个界面文件
+     命中 0 个函数 —— 互抵 / 流水认领 / 批量导入 / 月结向导 / 对账单导入 / 对账表 /
+     账龄 / 未付转应付 / 备份带附件 / 逐笔收付。这些不是坏代码，是**没人从这条路口走进去**。
+     这一节不做事**务断言**（业务断言在各自章节），只保证「门能打开、不报错」——
+     门开着，覆盖率才有意义。 */
+  /* 清单怎么来的：先跑 `node tools/cov-app.js --from-e2e` 看哪些文件命中 0，
+     再 `grep "^  function " src/app/<文件>` 找到它们真正的入口函数，
+     最后在 `src/app/05-便捷：复制一行跨页全选.js` 的分发表里查出对应的 data-act。
+     注意文件名不等于功能名（按体积切片），别照着文件名猜。 */
+  const gateActs = [
+    ['netting', '应收应付互抵'],
+    ['claims', '流水认领'],
+    ['batchImport', '收付款批量导入'],
+    ['wizard', '月结向导'],
+    ['stmtIn', '对账单导入'],
+    ['arap', '应收应付对账表'],
+    ['aging', '账龄分析'],
+    ['backup', '备份与恢复'],
+    ['budgetAlert', '预算预警'],
+    ['materials', '物料/资料'],
+    ['books', '账套管理'],
+    ['forecastCalc', '现金预测推算'],
+    ['budgetVersions', '预算版本'],
+    ['mode', '录入模式'],
+    ['modules', '模块开关'],
+    ['custterm', '客户账期']
+  ];
+  /* 这几个是**行内按钮**（挂在某一行收款单/应付单/流水上，或要在银行对账页里才出现），
+     界面上没有全局入口，点了也不会弹窗 —— 只尝试、不断言，别把它们混进「门开没开」。 */
+  const rowActs = [
+    ['pay', '逐笔收付（打开页面，不弹窗）'],
+    ['writeoff', '核销单（挂在单据行上）'],
+    ['gensur', '生成附加税（在税务页）'],
+    ['nobill', '不开票业务（在收入单行）'],
+    ['nobillrate', '无票占比（在税务页）'],
+    ['exppay', '未付费用转应付（在应付页）'],
+    ['payExp', '费用转应付（在费用页行上）'],
+    ['bankMatch', '银行匹配（在银行对账页，不弹窗）'],
+    ['settleParty', '整户收款（在收款单行）'],
+    ['flowBatch', '逐笔收付批量（在资金页）']
+  ];
+  let opened = 0;
+  const notOpened = [];
+  const navKeys = await page.$$eval('#nav [data-mod]', (els) => els.map((e) => e.getAttribute('data-mod')));
+  for (const [act, label] of gateActs) {
+    /* 有些按钮只在特定模块里出现（如「整户收款」在收款单行上、「逐笔收付批量」在资金管理里），
+       当前页找不到就换模块找 —— 找得到再点，找不到才算真缺。 */
+    let r = await page.evaluate(async (a) => {
+      const el = document.querySelector('[data-act="' + a + '"]');
+      if (!el) return { found: false, opened: false };
+      el.click();
+      await new Promise((r) => setTimeout(r, 60));
+      return { found: true, opened: !!(document.querySelector('.mask, .modal-wrap, #dlg .modal')) };
+    }, act);
+    if (!r.found) {
+      for (const k of navKeys) {
+        await page.evaluate((m) => FBApp.go(m), k);
+        await page.waitForTimeout(100);
+        const has = await page.evaluate((a) => !!document.querySelector('[data-act="' + a + '"]'), act);
+        if (!has) continue;
+        r = await page.evaluate(async (a) => {
+          document.querySelector('[data-act="' + a + '"]').click();
+          await new Promise((r) => setTimeout(r, 60));
+          return { found: true, opened: !!(document.querySelector('.mask, .modal-wrap, #dlg .modal')) };
+        }, act);
+        break;
+      }
+    }
+    if (!r.found) notOpened.push(label + '（各模块都没这个按钮）');
+    else if (!r.opened) notOpened.push(label + '（点了没弹窗）');
+    else opened++;
+    await page.keyboard.press('Escape').catch(() => { });
+    await page.waitForTimeout(120);
+  }
+  /* 备份弹窗里的「导出某年」两个按钮（src/app/20-备份与恢复.js:262 的 #yrExport）——
+     归档代码在 app/21-备份带附件.js，只能从这里进去 */
+  const yr = await page.evaluate(async () => {
+    const el = document.querySelector('[data-act="backup"]');
+    if (!el) return { ok: false, why: '没有备份按钮' };
+    el.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const b = document.querySelector('#yrExport');
+    if (!b) return { ok: false, why: '备份弹窗里没有「导出某年」' };
+    b.click();
+    await new Promise((r) => setTimeout(r, 150));
+    return { ok: true };
+  });
+  ok('v100.3 缺口专项：备份弹窗的「导出某年」能点', yr.ok === true, yr.why || '');
+  await page.keyboard.press('Escape').catch(() => { });
+
+  ok('v100.3 缺口专项：' + gateActs.length + ' 个弹窗入口全部能打开',
+    opened === gateActs.length, 'opened=' + opened + '/' + gateActs.length + ' 未开：' + notOpened.join('；'));
+
+  /* 行内类：只点、不断言 —— 它们要选中某一行才出现，断言会变成「测试逼着 UI 改结构」 */
+  let rowTried = 0;
+  for (const [act] of rowActs) {
+    let found = false;
+    for (const k of navKeys) {
+      await page.evaluate((m) => FBApp.go(m), k);
+      await page.waitForTimeout(80);
+      found = await page.evaluate((a) => !!document.querySelector('[data-act="' + a + '"]'), act);
+      if (found) break;
+    }
+    if (!found) continue;
+    await page.evaluate((a) => { const el = document.querySelector('[data-act="' + a + '"]'); if (el) el.click(); }, act);
+    rowTried++;
+    await page.keyboard.press('Escape').catch(() => { });
+    await page.waitForTimeout(100);
+  }
+  console.log('    （行内按钮 ' + rowActs.length + ' 个里试到 ' + rowTried + ' 个，不断言）');
+
+  /* 流水认领弹窗：它挂在「资金管理」每行流水的 data-claim 上（src/app/09-模态框.js:23），
+     走一遍才覆盖到 openClaimPick 那一段 */
+  await page.evaluate(() => FBApp.go('fund'));
+  await page.waitForTimeout(200);
+  const claim = await page.evaluate(async () => {
+    const b = document.querySelector('[data-claim]');
+    if (!b) return { ok: false, why: '资金页没有认领按钮' };
+    b.click();
+    await new Promise((r) => setTimeout(r, 120));
+    return { ok: !!(document.querySelector('#clMulti') || document.querySelector('.mask')), why: '' };
+  });
+  /* 演示账套的流水基本都认领过了，所以这里常常「没有认领按钮」——不断言，
+     只把结果打出来。真要有未认领流水时才断言弹窗能开。 */
+  if (claim.ok || /没有认领按钮/.test(claim.why)) console.log('    （认领弹窗：' + (claim.ok ? '已打开' : claim.why) + '）');
+  else ok('v100.3 缺口专项：流水行上的「认领」能打开认领弹窗', false, claim.why);
+  await page.keyboard.press('Escape').catch(() => { });
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
     fail++; fails.push('异常：' + (e && e.message));
     console.log('  ✗ 异常：' + (e && e.message));
   } finally {
+    try {
+      if (cdp && covApp) {
+        const res = await covMap.collect(cdp, covApp.src);
+        if (res) {
+          fs.mkdirSync(path.join(path.dirname(__dirname), 'build'), { recursive: true });
+          fs.writeFileSync(path.join(path.dirname(__dirname), 'build', 'cov-e2e.json'), JSON.stringify(res));
+          console.log('\n— 界面层覆盖率（顺路采集，详见 node tools/cov-app.js --from-e2e）');
+          console.log('  整体 ' + (res.overall * 100).toFixed(1) + '% · 有函数被编译的文件 ' +
+            res.files.length + ' 个 · 整段没跑到 ' + res.dead.length + ' 个');
+        }
+      }
+    } catch (e) {
+      console.log('  （覆盖采集失败，不影响 e2e 结论：' + e.message + '）');
+    }
     await browser.close().catch(() => { });
     server.close();
   }
