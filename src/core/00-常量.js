@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-  var VERSION = 95;  // v95：余额序列增量 / 真业务函数补测 / 覆盖率与性能闸门 / 源码按章节切片 / 布局快照 / GBK 回退 / 对账单打印与催款函 / 备份轮换
+    var VERSION = 96;  // v96：本地同步（文件夹自动备份）/ 真实配额 / 待开票提速 85× / 发票号判重 / 软失败留痕 / 性能闸门扩容
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

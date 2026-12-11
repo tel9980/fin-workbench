@@ -195,10 +195,11 @@
         var years = [];
         FB.MONTHS.forEach(function (m) { var y = m.slice(0, 4); if (years.indexOf(y) < 0) years.push(y); });
         var other = Math.max(0, (u.siteKb || u.kb) - u.kb);
+        var limTxt = (u.limitKb || 5120) >= 1024 ? ((u.limitKb / 1024).toFixed((u.limitKb % 1024 === 0) ? 0 : 1) + ' MB') : (u.limitKb + ' KB');
         return '<div class="bk-card"><div class="bk-title">存储用量</div>' +
-          '<p class="modal-text">浏览器给本站一共约 5 MB，<b>所有账套、所有数据一起用这一份</b>。</p>' +
+          '<p class="modal-text">浏览器给本站一共约 ' + limTxt + (u.real ? '（本机实测）' : '（按常见值估）') + '，<b>所有账套、所有数据一起用这一份</b>。</p>' +
           '<div class="st-bar ' + cls + '"><i style="width:' + Math.max(2, Math.round(pct * 100)) + '%"></i></div>' +
-          '<div class="bk-meta">整站已用 ' + (u.siteKb || u.kb) + ' KB / 约 5 MB（' + Math.round(pct * 100) + '%）· 还能记约 ' + (u.siteLeftKb != null ? u.siteLeftKb : '?') + ' KB</div>' +
+          '<div class="bk-meta">整站已用 ' + (u.siteKb || u.kb) + ' KB / 约 ' + limTxt + '（' + Math.round(pct * 100) + '%）· 还能记约 ' + (u.siteLeftKb != null ? u.siteLeftKb : '?') + ' KB</div>' +
           '<div class="bk-meta">其中当前账套 ' + u.kb + ' KB（' + Math.round(u.pct * 100) + '%）· ' + u.records + ' 条记录 · ' + u.keys + ' 个存储分片' +
           (other > 0 ? '；其他账套合计 ' + other + ' KB' : '') + '</div>' +
           '<div class="bk-meta" id="idbUsage">附件：统计中…</div>' +
@@ -224,6 +225,11 @@
           '<button class="btn ghost sm" id="yrGap">看缺口清单</button>' +
           '<button class="btn ghost sm" id="yrLog">归档台账</button></div></div>';
       })() +
+      '<div class="bk-card"><div class="bk-title">本地同步 · 自动备份到文件夹</div>' +
+      '<p class="modal-text">选一个文件夹（建议放网盘同步目录），之后每次保存都会自动写一份 JSON 备份进去 —— ' +
+      '<b>数据在你自己的电脑上，不经服务器</b>，网盘再把副本同步到云端，等于多一份异地备份。</p>' +
+      '<div class="bk-meta" id="lsLine">' + esc(FB.syncStatusText()) + '</div>' +
+      '<div class="bk-btn-row"><button class="btn ghost" id="doLocalSync">打开本地同步…</button></div></div>' +
       '<div class="bk-card"><div class="bk-title">自动快照</div>' +
       '<p class="modal-text">恢复备份、清理某一年、重置数据这些「一按就变」的操作，点下去之前会自动给当前账套存一份快照。' +
       '快照存在浏览器的文件库里，<b>不占上面 5 MB 配额</b>；每个账套只留最近 ' + SNAP_KEEP + ' 份，旧的自动淘汰。</p>' +
@@ -350,6 +356,8 @@
     });
 
     mask.querySelector('#doExportJson').addEventListener('click', function () { backupJson(true); });
+    var lsb = mask.querySelector('#doLocalSync');
+    if (lsb) lsb.addEventListener('click', function () { openLocalSyncFromBackup(mask); });
     var zb = mask.querySelector('#doExportZip');
     if (zb) zb.addEventListener('click', function () { backupZip(); });
     mask.querySelector('#doImportJson').addEventListener('click', function () {

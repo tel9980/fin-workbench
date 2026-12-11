@@ -5762,6 +5762,75 @@ function loadPlaywright() {
   ok('v95 删掉的那笔确实没了', restore.mid === 0, String(restore.mid));
   ok('v95 恢复快照把那笔带回来了', restore.after === 1, String(restore.after));
 
+  console.log('\n— 19t. v96 本地同步：备份页入口 + 面板 + 设置');
+
+  await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
+  await page.waitForTimeout(200);
+  await page.evaluate(() => { const b = document.querySelector('[data-act="backup"]'); if (b) b.click(); });
+  await page.waitForTimeout(400);
+  const lsCard = await page.evaluate(() => {
+    const line = document.querySelector('#lsLine');
+    const btn = document.querySelector('#doLocalSync');
+    return { hasLine: !!line, txt: line ? line.textContent : '', hasBtn: !!btn };
+  });
+  ok('v96 备份页有「本地同步」卡片', lsCard.hasLine === true);
+  ok('v96 卡片上有状态一句话', /本地同步/.test(lsCard.txt), lsCard.txt);
+  ok('v96 卡片上有「打开本地同步」按钮', lsCard.hasBtn === true);
+
+  await page.evaluate(() => { document.querySelector('#doLocalSync').click(); });
+  await page.waitForTimeout(500);
+  const lsPanel = await page.evaluate(() => {
+    const pick = document.querySelector('#lsPick');
+    const iv = document.querySelector('#lsInterval');
+    const kp = document.querySelector('#lsKeep');
+    const body = document.querySelector('.modal-body');
+    return {
+      hasPick: !!pick, pickDisabled: pick ? pick.disabled : null,
+      hasIv: !!iv, hasKeep: !!kp,
+      supported: typeof window.showDirectoryPicker === 'function',
+      txt: body ? body.textContent : ''
+    };
+  });
+  ok('v96 本地同步面板能打开（选文件夹按钮在）', lsPanel.hasPick === true);
+  ok('v96 面板有「自动备份间隔」下拉', lsPanel.hasIv === true);
+  ok('v96 面板有「保留最近」输入', lsPanel.hasKeep === true);
+  ok('v96 面板写明「数据在你自己的电脑上」', /不经过任何服务器|不经服务器/.test(lsPanel.txt));
+  if (!lsPanel.supported) {
+    ok('v96 浏览器不支持时按钮置灰（不假装能用）', lsPanel.pickDisabled === true);
+    ok('v96 不支持时给出替代建议（用导出备份）', /不支持/.test(lsPanel.txt) && /导出备份/.test(lsPanel.txt));
+  } else {
+    ok('v96 支持时按钮可用', lsPanel.pickDisabled === false);
+  }
+
+  // 设置改动真的落进配置
+  const cfg = await page.evaluate(() => {
+    const iv = document.querySelector('#lsInterval');
+    iv.value = '15';
+    iv.dispatchEvent(new Event('change'));
+    const kp = document.querySelector('#lsKeep');
+    kp.value = '12';
+    kp.dispatchEvent(new Event('change'));
+    const c = FB.syncConfig();
+    // 复位
+    FB.setSyncConfig({ intervalMin: 5, keep: 30 });
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    return { iv: c.intervalMin, keep: c.keep };
+  });
+  ok('v96 改间隔写进配置', cfg.iv === 15, String(cfg.iv));
+  ok('v96 改保留份数写进配置', cfg.keep === 12, String(cfg.keep));
+
+  // 没选文件夹时手动备份要老老实实说「还没选择文件夹」，而不是假装成功
+  const bareBackup = await page.evaluate(async () => {
+    FB.setSyncConfig({ enabled: true, dirName: '' });
+    // 直接看 syncDue 与状态文案，不触发真实写盘
+    const due = FB.syncDue();
+    const txt = FB.syncStatusText();
+    FB.setSyncConfig({ enabled: false, dirName: '', intervalMin: 5, keep: 30, lastAt: '', lastFile: '', lastErr: '', total: 0 });
+    return { due: due.due, txt };
+  });
+  ok('v96 开启后首次判定为「该备份」', bareBackup.due === true);
+  ok('v96 没绑文件夹时状态文案不谎报已同步', !/已同步到/.test(bareBackup.txt), bareBackup.txt);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

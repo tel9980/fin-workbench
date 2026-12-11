@@ -67,6 +67,22 @@
       pill.title = '自动保存已关闭，请点此手动保存';
     }
   };
+  /* v96 P0-3：把浏览器真实配额探出来，别再用写死的 5MB。
+     navigator.storage.estimate() 给出的是「本站可用总额度」，Chrome 常是 10MB+ 或磁盘的 60%，
+     Safari 私有模式可能只有几百 KB。探测失败（老浏览器、权限被拒）就保持原 5MB 估算。
+     探到之后存进核心层，storageUsage() 下次调用就用真实值，面板不用改。 */
+  (function probeQuota() {
+    try {
+      if (!(navigator.storage && navigator.storage.estimate)) return;
+      navigator.storage.estimate().then(function (est) {
+        // estimate 的 quota 包含 IndexedDB 等全部存储，localStorage 的实际上限通常远小于它，
+        // 所以取「估算值」与「5MB 下限」里较大的那个做参照，避免把额度报得过宽。
+        var q = est && +est.quota || 0;
+        if (q > 0) FB.setStorageQuota(Math.max(q, 5 * 1024 * 1024));
+      }).catch(function () { /* 拿不到就沿用 5MB */ });
+    } catch (e) { /* 隐私模式直接抛，忽略 */ }
+  })();
+
   FB.onError = function (m) {
     toast(m, 'err');
     // v79：写盘失败意味着「改的东西只在内存里」，一条几秒就消失的 toast 太轻了 ——

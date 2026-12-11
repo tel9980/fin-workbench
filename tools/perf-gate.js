@@ -56,7 +56,10 @@ function buildBook() {
   FB.init();                 // 先 load 一次，newBook 里会先 save() 旧账套
   FB.newBook('性能闸门');
   const months = FB.MONTHS.slice();
-  const parties = ['甲商贸', '乙建材', '丙物流', '丁科技', '戊食品'];
+  // v96 P1-3：原来只造 5 个客户 —— 「每户扫全表再逐户累加」那种 O(n²) 在这个规模下
+  // 便宜到测不出来（v96 修的 uninvoicedList 就是这么漏过去的）。改成 60 个客户，
+  // 并另建一本「400 户 × 8 单」的专项账本单独量，专治按户循环里的平方项。
+  const parties = Array.from({ length: 60 }, (_, i) => '客户' + (1000 + i));
   const opt = { batch: true, silent: true, noUndo: true };
   (function () {
     for (let i = 0; i < N_REC; i++) {
@@ -114,21 +117,64 @@ function measure(month) {
   return out;
 }
 
+/* ---------- v96 P1-3：规模专项 —— 按户循环的热路径 + 容量基线 ---------- */
+function buildScaleBook() {
+  FB.newBook('规模闸门');
+  const opt = { batch: true, silent: true, noUndo: true };
+  // 400 户 × 8 单 = 3200 单，全在一个月里 —— 这是 uninvoicedList 当年最坏的真实形状
+  for (let c = 0; c < 400; c++) {
+    for (let j = 0; j < 8; j++) {
+      FB.addRecord('income', {
+        date: '2026-06-' + String(j + 1).padStart(2, '0'),
+        title: '货款 ' + c + '-' + j, party: '客户' + (1000 + c),
+        dim: '软件', amount: 2000 + j * 100, status: '已完成'
+      }, opt);
+    }
+  }
+  FB.save(true);
+  return '2026-06';
+}
+
+function measureScale(month) {
+  const runs = 3, out = {};
+  const bench = (name, fn) => {
+    const xs = [];
+    for (let i = 0; i < runs; i++) xs.push(timeIt(fn));
+    out[name] = { med: +median(xs).toFixed(1), min: +Math.min(...xs).toFixed(1), max: +Math.max(...xs).toFixed(1) };
+  };
+  bench('待开票清单（400户×8单）', () => FB.uninvoicedList(month));
+  bench('数据体检（3200 单）', () => FB.dataQuality());
+  return out;
+}
+
+/* 容量：按「每条约多少字节」外推到 5MB 能记多少条。有人往记录里塞大字段，这里会红。 */
+function capacity() {
+  const recs = Object.keys(FB.db.records).reduce((n, k) => n + FB.db.records[k].length, 0);
+  const bytes = JSON.stringify(FB.db).length * 2;
+  const perRec = recs ? bytes / recs : 0;
+  return { recs, kb: Math.round(bytes / 1024), perRec: Math.round(perRec), limitRecs: Math.round(5 * 1024 * 1024 / (perRec || 1)) };
+}
+
+const PER_REC_CEIL = 1200;      // 每条记录超过 1.2KB → 红（当前约 131B）
+const LIMIT_RECS_FLOOR = 12000;  // 5MB 记不满 1.2 万条 → 红（当前约 3.8 万条）
+
 function main() {
   const month = buildBook();
   const recs = Object.keys(FB.db.records).reduce((n, k) => n + FB.db.records[k].length, 0);
-  const res = measure(month);
+  const res = Object.assign(measure(month), measureScale(buildScaleBook()));
 
   console.log('性能闸门（' + recs + ' 条记录，取 3 次中位数）');
   const rows = Object.keys(res).map(k => ({ k, ...res[k] }));
   rows.forEach(r => {
     console.log('  ' + r.k.padEnd(22, ' ') + String(r.med).padStart(8) + ' ms   (最快 ' + r.min + ' / 最慢 ' + r.max + ')');
   });
-  const bytes = (JSON.stringify(FB.db).length * 2 / 1024).toFixed(0);
-  console.log('  账本大小 ' + bytes + ' KB（UTF-16 估算，配额 5MB）');
+  // v96 P1-3：容量基线 —— 换回主账本再算（规模账本数据量不同）
+  buildBook();
+  const cap = capacity();
+  console.log('  容量：' + cap.recs + ' 条 / ' + cap.kb + ' KB · 每条约 ' + cap.perRec + ' B · 5MB 约可记 ' + cap.limitRecs + ' 条');
 
   if (args.includes('--update')) {
-    const data = { at: new Date().toISOString(), records: recs, metrics: rows.reduce((a, r) => (a[r.k] = r.med, a), {}) };
+    const data = { at: new Date().toISOString(), records: recs, perRec: cap.perRec, limitRecs: cap.limitRecs, metrics: rows.reduce((a, r) => (a[r.k] = r.med, a), {}) };
     fs.writeFileSync(BASELINE, JSON.stringify(data, null, 2) + '\n');
     console.log('\n  基线已更新 → ' + path.relative(ROOT, BASELINE));
     return;
@@ -139,6 +185,8 @@ function main() {
   if (!base) { console.log('\n  没有基线（先跑一次 --update），本次只量不判'); return; }
 
   const bad = [];
+  if (cap.perRec > PER_REC_CEIL) bad.push('单条记录 ' + cap.perRec + ' B，超过上限 ' + PER_REC_CEIL + ' B（5MB 只能记 ' + cap.limitRecs + ' 条）');
+  else if (cap.limitRecs < LIMIT_RECS_FLOOR) bad.push('5MB 只能记 ' + cap.limitRecs + ' 条，低于下限 ' + LIMIT_RECS_FLOOR + ' 条');
   rows.forEach(r => {
     const b = base.metrics[r.k];
     if (r.med > ABS_CEIL) bad.push(r.k + '：' + r.med + ' ms，超过绝对上限 ' + ABS_CEIL + ' ms');

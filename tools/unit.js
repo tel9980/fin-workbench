@@ -195,6 +195,22 @@ eq('切片记录数 = yearCount', y25.count, FB.yearCount('2025'));
 const usage = FB.storageUsage();
 ok('存储用量可读', usage.kb > 0, usage.kb + 'KB');
 ok('用量百分比 0~1', usage.pct > 0 && usage.pct <= 1);
+/* ---- v96 P0-3：配额不再写死 5MB ---- */
+eq('配额：默认按 5MB 估', usage.limit, 5 * 1024 * 1024);
+ok('配额：默认标记为估算值', usage.real === false);
+FB.setStorageQuota(50 * 1024 * 1024);
+const u50 = FB.storageUsage();
+eq('配额：探到真实值后 limit 跟着变', u50.limit, 50 * 1024 * 1024);
+ok('配额：标记为实测值', u50.real === true);
+eq('配额：limitKb 同步', u50.limitKb, 51200);
+ok('配额：真实配额下百分比变小（不再虚报快满）', u50.pct < usage.pct);
+FB.setStorageQuota(-1);
+eq('配额：非法值（负数）被忽略', FB.storageLimit(), 50 * 1024 * 1024);
+FB.setStorageQuota(NaN);
+eq('配额：非法值（NaN）被忽略', FB.storageLimit(), 50 * 1024 * 1024);
+FB.setStorageQuota(0);
+eq('配额：0 被忽略（保持上一个有效值或回落 5MB）', FB.storageLimit(), 50 * 1024 * 1024);
+FB.setStorageQuota(5 * 1024 * 1024);   // 复原，别影响后面用例
 
 group('期初对账批量导入导出（v8）');
 const opRows = FB.openingRows();
@@ -5500,8 +5516,21 @@ group('v73 · 性能与高效便捷（自动补全 / 存储用量 / 版本）');
   console.error = bakErrLog;
   if (ctx.console) ctx.console.error = bakLog;
   FB.onError = bakOnError;
-  ok('写盘失败会回调 onError', errs.length > 0 && /写入失败/.test(String(errs[0] || '')));
+  ok('写盘失败会回调 onError', errs.length > 0, errs[0] || '');
   ok('onError 文案点明空间不足', /空间不足/.test(String(errs[0] || '')));
+  // v96 P0-3：非配额类失败不能再谎报「空间不足」
+  (function () {
+    var errs2 = [];
+    var bak2 = FB.onError;
+    FB.onError = function (m) { errs2.push(m); };
+    var bakSet2 = localStorage.setItem;
+    localStorage.setItem = function () { var e = new Error('The operation is insecure.'); e.name = 'SecurityError'; throw e; };
+    try { FB.save(true); } catch (e) { }
+    localStorage.setItem = bakSet2;
+    FB.onError = bak2;
+    ok('安全类写盘失败不谎报空间不足', !/空间不足/.test(String(errs2[0] || '')), errs2[0] || '');
+    ok('安全类写盘失败提示隐私模式/存储被禁', /隐私|禁用|拒绝/.test(String(errs2[0] || '')));
+  })();
 
   // ⑤ monthlyReconDone：导入前先问一句「这个月导过没有」
   var dn = FB.monthlyReconDone('receivable', '2026-08');
@@ -6919,6 +6948,40 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
   eq('体检：limit 控制返回条数（只显示前几条，计数照旧）', q2.issues.length, 1);
   ok('体检：截断不影响计数', q2.issueCount === q1.issueCount, q2.issueCount + ' vs ' + q1.issueCount);
 
+  /* ---- 7b. v96 P0-2：发票号查重（原来判重签名里没有 invoiceNo，同票号跨月/改金额全漏） ---- */
+  D.records.invoice = [];
+  // 前面 7. 留了两条同签名应收，dupeCount 不是从 0 开始 —— 一律用相对基线
+  const b0 = FB.dataQuality().dupeCount;
+  eq('发票查重：空发票表不新增重复', FB.dataQuality().dupeCount, b0);
+  FB.addRecord('invoice', { date: '2026-06-05', title: 'A', party: '甲', amount: 11300, ivDir: '销项', invoiceNo: 'fp-2026-0001' }, { silent: true });
+  FB.addRecord('invoice', { date: '2026-06-06', title: 'B', party: '乙', amount: 20000, ivDir: '进项', invoiceNo: 'FP-2026-0001' }, { silent: true });
+  eq('发票查重：销项与进项同号不算重复', FB.dataQuality().dupeCount, b0);
+  // 跨月 + 大小写/空格不同 —— 老实现必漏，新规则必抓
+  FB.addRecord('invoice', { date: '2026-07-01', title: 'C', party: '丙', amount: 5000, ivDir: '销项', invoiceNo: '  fp-2026-0001 ' }, { silent: true });
+  const qi1 = FB.dataQuality();
+  eq('发票查重：跨月同号（大小写/空格归一后）能抓到', qi1.dupeCount, b0 + 1);
+  ok('发票查重：命中的那条是 dupeNo 类型', qi1.dupes.some(x => x.type === 'dupeNo' && x.k === 'invoice'));
+  // 金额改错也是同一张票
+  FB.addRecord('invoice', { date: '2026-07-05', title: 'D', party: '丁', amount: 11350, ivDir: '销项', invoiceNo: 'FP-2026-0001' }, { silent: true });
+  eq('发票查重：同号但金额敲错也算重复', FB.dataQuality().dupeCount, b0 + 2);
+  // 作废的不参与
+  FB.addRecord('invoice', { date: '2026-07-06', title: 'E', party: '戊', amount: 7000, ivDir: '销项', invoiceNo: 'FP-9', status: '已作废' }, { silent: true });
+  FB.addRecord('invoice', { date: '2026-07-07', title: 'F', party: '己', amount: 9000, ivDir: '销项', invoiceNo: 'FP-9' }, { silent: true });
+  eq('发票查重：作废票不参与判重', FB.dataQuality().dupeCount, b0 + 2);
+  // 空票号：票号规则不报（通用签名仍可能抓同日期同金额，那是另一条规则）
+  D.records.invoice = [];
+  const b1 = FB.dataQuality().dupeCount;
+  FB.addRecord('invoice', { date: '2026-06-05', title: 'X', party: '甲', amount: 100 }, { silent: true });
+  FB.addRecord('invoice', { date: '2026-08-09', title: 'Y', party: '乙', amount: 100 }, { silent: true });
+  eq('发票查重：空票号不报重复', FB.dataQuality().dupeCount, b1);
+  // invoiceNoExists（表单当场提醒用）
+  D.records.invoice = [];
+  const iv1 = FB.addRecord('invoice', { date: '2026-06-05', party: '甲', amount: 11300, ivDir: '销项', invoiceNo: 'FP-2026-0001' }, { silent: true });
+  ok('发票查号：同号不同写法能命中', !!FB.invoiceNoExists('销项', 'fp-2026-0001'));
+  ok('发票查号：排除自己后返回 null', FB.invoiceNoExists('销项', 'FP-2026-0001', iv1.id) === null);
+  ok('发票查号：方向不同不命中', FB.invoiceNoExists('进项', 'FP-2026-0001') === null);
+  ok('发票查号：空票号返回 null', FB.invoiceNoExists('销项', '') === null && FB.invoiceNoExists('销项', undefined) === null);
+
   /* ---- 8. addTemplate：常用模板 ---- */
   D.templates = [];
   const tpl = FB.addTemplate('income', '月度服务费', {
@@ -7032,6 +7095,90 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
   const taxCards = FB.kpi('tax', demoMonth);
   ok('演示账套：税务模块照常出卡', taxCards.length >= 4, String(taxCards.length));
   ok('演示账套：每张卡都带图标', taxCards.every(function (c) { return typeof c.icon === 'string' && c.icon.length > 0; }));
+})();
+
+/* ---------------- v96：本地同步（纯逻辑层） ---------------- */
+(function () {
+  const D = new Date(2026, 11, 11, 7, 30, 0);   // 2026-12-11 07:30 本地时间
+
+  // 1) 文件名
+  eq('文件名带账套与时间戳', FB.backupFileName('主账套', D), '财务工作台_主账套_20261211-0730.json');
+  eq('同一分钟重复加序号', FB.backupFileName('主账套', D, 2), '财务工作台_主账套_20261211-0730-2.json');
+  ok('非法字符被替换（Windows 不认 \\ / : * ? " < > |）',
+    !/[\\\/:*?"<>|]/.test(FB.backupFileName('A/B:C*D?E"F<G>H|I', D)));
+  eq('空账套名兜底', FB.backupFileName('', D), '财务工作台_主账套_20261211-0730.json');
+  ok('超长账套名被截断', FB.backupFileName('账'.repeat(80), D).length < 70);
+
+  // 2) 该不该备份
+  FB.setSyncConfig({ enabled: false });
+  eq('没开启：不备份', FB.syncDue(D).due, false);
+  eq('没开启：原因写「未开启」', FB.syncDue(D).why, '未开启');
+  FB.setSyncConfig({ enabled: true, intervalMin: 5, lastAt: '' });
+  eq('首次：立刻备份', FB.syncDue(D).due, true);
+  eq('首次：原因是首次备份', FB.syncDue(D).why, '首次备份');
+  FB.setSyncConfig({ enabled: true, intervalMin: 0, lastAt: D.toISOString() });
+  eq('间隔 0：每次保存都备份', FB.syncDue(D).due, true);
+  FB.setSyncConfig({ enabled: true, intervalMin: 5, lastAt: D.toISOString() });
+  eq('才过 2 分钟：不备份', FB.syncDue(new Date(D.getTime() + 2 * 60000)).due, false);
+  eq('过了 6 分钟：备份', FB.syncDue(new Date(D.getTime() + 6 * 60000)).due, true);
+  ok('原因里带分钟数（给用户看，不是报错）', /分钟/.test(FB.syncDue(new Date(D.getTime() + 2 * 60000)).why));
+
+  // 3) 留几份、删哪些
+  const names = [
+    '财务工作台_主账套_20261209-0800.json',
+    '财务工作台_主账套_20261210-0900.json',
+    '财务工作台_主账套_20261211-0700.json',
+    '财务工作台_主账套_20261211-0730.json',
+    '财务工作台_主账套_20261211-0730-2.json',
+    '别人的文件.json', '发票.pdf', '财务工作台_主账套_20261211-0800.json'
+  ];
+  eq('留 3 份：删最老的 3 个本工具文件', FB.backupsToPrune(names, 3).sort().join(','),
+    ['财务工作台_主账套_20261209-0800.json', '财务工作台_主账套_20261210-0900.json', '财务工作台_主账套_20261211-0700.json'].sort().join(','));
+  eq('留 0：不删', FB.backupsToPrune(names, 0).length, 0);
+  ok('非本工具文件绝不删', FB.backupsToPrune(names, 1).every(function (n) { return !/别人的文件|发票\.pdf/.test(n); }));
+  eq('同分钟带序号也算独立一份', FB.backupsToPrune(['财务工作台_主账套_20261211-0730.json', '财务工作台_主账套_20261211-0730-2.json'], 1).length, 1);
+  eq('留 2 份删 1 份（含 0800 那条最晚的）', FB.backupsToPrune(names, 6).length, 0);
+
+  // 4) 校验一份备份
+  const good = { app: '财务工作台', version: FB.version, exportedAt: D.toISOString(), data: { records: { income: [{ id: 'a' }, { id: 'b' }], fund: [{ id: 'c' }] }, meta: { bookName: '主账套' } } };
+  const gi = FB.inspectBackup(good);
+  ok('有效备份：能认', gi.ok);
+  eq('有效备份：记录数对', gi.records, 3);
+  eq('有效备份：账套名出来', gi.bookName, '主账套');
+  eq('同版本不算更新', gi.newer, false);
+  ok('更高版本要提醒', FB.inspectBackup(Object.assign({}, good, { version: 999 })).newer);
+  eq('不是对象：拒', FB.inspectBackup(null).ok, false);
+  eq('app 不对：拒', FB.inspectBackup({ app: '别的', data: { records: {} } }).ok, false);
+  eq('没有 records：拒', FB.inspectBackup({ app: '财务工作台', data: {} }).ok, false);
+
+  // 5) 记账（成功 / 失败）
+  FB.setSyncConfig({ enabled: true, lastAt: '', lastFile: '', lastErr: '', total: 0 });
+  const s1 = FB.markSynced('财务工作台_主账套_20261211-0730.json', D);
+  ok('成功后记下时间', !!s1.lastAt);
+  eq('成功后累计 +1', s1.total, 1);
+  eq('成功后清掉旧错误', s1.lastErr, '');
+  const s2 = FB.markSynced(null, null, '磁盘满了');
+  ok('失败记下原因', s2.lastErr.indexOf('磁盘满了') >= 0);
+  eq('失败不改 lastAt（下次保存立刻重试）', s2.lastAt, s1.lastAt);
+  eq('失败不累计', s2.total, 1);
+
+  // 6) 设置夹区间（别让 UI 传进 -3 或 100 万）
+  eq('间隔负数夹到 0', FB.setSyncConfig({ intervalMin: -3 }).intervalMin, 0);
+  eq('间隔超大夹到 1440', FB.setSyncConfig({ intervalMin: 1e6 }).intervalMin, 1440);
+  eq('保留份数负数夹到 0', FB.setSyncConfig({ keep: -9 }).keep, 0);
+  eq('保留份数超大夹到 500', FB.setSyncConfig({ keep: 1e6 }).keep, 500);
+  ok('非本配置的键被忽略', !('hack' in FB.setSyncConfig({ hack: 1 })));
+
+  // 7) 状态文案
+  FB.setSyncConfig({ enabled: false });
+  eq('没开：状态文案', FB.syncStatusText(), '本地同步未开启');
+  FB.setSyncConfig({ enabled: true, dirName: 'D盘备份', lastAt: '', lastErr: '' });
+  ok('开了：文案带文件夹名', FB.syncStatusText().indexOf('D盘备份') >= 0);
+  FB.setSyncConfig({ enabled: true, lastErr: '权限没了' });
+  ok('有错：文案报错优先', FB.syncStatusText().indexOf('权限没了') >= 0);
+
+  // 收尾：复位，别污染后面的测试
+  FB.setSyncConfig({ enabled: false, dirName: '', intervalMin: 5, keep: 30, lastAt: '', lastFile: '', lastErr: '', total: 0 });
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

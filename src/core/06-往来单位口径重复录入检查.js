@@ -1099,6 +1099,28 @@
     // 计数照常累加，口径不变（issueCount/dupeCount/ok 与优化前完全一致）。
     var cap = limit || 60;
     var issues = [], dupes = [], checked = 0, issueCount = 0, dupeCount = 0;
+    /* v96 P0-2：发票号查重。原来判重签名里根本没有 invoiceNo —— 实测「同票号跨月」「同票号不同日期」
+       「同票号金额敲错」三种最常见的重号全都漏掉（只有「同日期+同金额」才凑巧被抓到）。
+       发票是一票一号的东西，按 (进销项, 票号) 判比按金额+标题猜可靠得多。
+       放在通用签名之前跑，命中的 id 记进 ivDupIds，通用签名不再重复计数。 */
+    var ivDupIds = {};
+    (function () {
+      var seenIv = {};
+      (db.records.invoice || []).forEach(function (r) {
+        if (r.status === '已作废') { return; }
+        var no = String(r.invoiceNo || '').replace(/\s+/g, '').toUpperCase();
+        if (!no) { return; }
+        var key = (r.ivDir || '') + '|' + no;
+        if (seenIv[key]) {
+          ivDupIds[r.id] = 1;
+          dupeCount++;
+          if (dupes.length < cap) dupes.push({
+            k: 'invoice', id: r.id, title: r.title || '', type: 'dupeNo',
+            msg: '发票号 ' + no + ' 与「' + (seenIv[key].title || '另一条') + '」重复（' + (seenIv[key].date || '?') + ' 已录）'
+          });
+        } else { seenIv[key] = r; }
+      });
+    })();
     Object.keys(db.records || {}).forEach(function (k) {
       var sig = {};
       (db.records[k] || []).forEach(function (r) {
@@ -1117,10 +1139,15 @@
           if (typeof v !== 'number' || !isFinite(v)) { push('badNum', f + ' 不是有效数字：' + v); return; }
           if (v < 0 && !SIGNED[k]) push('negative', f + ' 为负数：' + v);
         });
+        if (ivDupIds[r.id]) { return; }   // v96 P0-2：发票号重复已单独记过一条，别再用通用签名重复计一次
         var s = [mo, r.title || '', r.party || r.supplier || '', String(r.amount == null ? '' : r.amount)].join('|');
         if (sig[s]) { dupeCount++; if (dupes.length < cap) dupes.push({ k: k, id: r.id, title: r.title || '', type: 'dupe', msg: '与「' + (sig[s].title || '另一条') + '」同日期同事项同单位同金额，可能是重复录入' }); }
         else sig[s] = r;
       });
+    });
+    // v96 P1-4：把改账链路里被「软失败」吞掉的异常也一并列出来，别让它们无声无息
+    var soft = (db.softErrors || []).slice(-20).map(function (x) {
+      return { at: x.at, where: x.where, msg: x.msg };
     });
     return {
       checked: checked,
@@ -1128,8 +1155,24 @@
       issueCount: issueCount,
       dupes: dupes,
       dupeCount: dupeCount,
+      softErrors: soft,
+      softCount: (db.softErrors || []).length,
       ok: !issueCount && !dupeCount
     };
+  }
+
+  /* v96 P0-2：录入发票时当场查号 —— 返回命中的那条（没有则 null）。
+     只做提示不做拦截：红冲/重开真会撞号，替用户挡死反而误事。 */
+  function invoiceNoExists(ivDir, invoiceNo, exceptId) {
+    var no = String(invoiceNo || '').replace(/\s+/g, '').toUpperCase();
+    if (!no) { return null; }
+    var hit = null;
+    (db.records.invoice || []).forEach(function (r) {
+      if (hit || r.status === '已作废' || r.id === exceptId) { return; }
+      if ((r.ivDir || '') !== (ivDir || '')) { return; }
+      if (String(r.invoiceNo || '').replace(/\s+/g, '').toUpperCase() === no) { hit = r; }
+    });
+    return hit;
   }
 
   /* 明细一改，余额序列就得跟着重算：应收应付走明细汇总，资金走「期初 + 累计净流量」。

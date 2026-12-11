@@ -1,3 +1,21 @@
+  /* ---------- v96 P1-4：改账链路上的「静默吞错」留痕 ----------
+     这几处 catch 是刻意的：税额同步/物料标准表出点岔子，不能把整笔业务卡死。
+     但原来 catch(e){} 连日志都不打 —— 真出问题（比如税额没同步上），账上数字不对，
+     用户和排查的人两头都看不到线索。改成：控制台留完整堆栈 + 记进 db.softErrors
+     环形缓冲（最多 30 条），「数据体检」面板能列出来。不弹窗、不打断批量录入。 */
+  function softFail(where, e) {
+    try {
+      console.error('[软失败] ' + where, e);
+      db.softErrors = db.softErrors || [];
+      db.softErrors.push({
+        at: new Date().toISOString(), where: where,
+        msg: String((e && e.message) || e || '未知错误'),
+        stack: String((e && e.stack) || '').split('\n').slice(0, 3).join(' | ')
+      });
+      if (db.softErrors.length > 30) db.softErrors = db.softErrors.slice(-30);
+    } catch (e2) { /* 记录本身失败就算了，绝不能再抛 */ }
+  }
+
   /* ---------- v23：往来单位口径 / 重复录入检查 ---------- */
   var PARTY_KEYS = ['customer', 'supplier', 'party', 'vendor', 'counterparty'];
   function partyOf(r) {
@@ -459,7 +477,7 @@
       rec.openAmt = round2(Math.max(0, (+rec.amount || 0) - _pre));
     }
     // v31：成本记录按物料标准表自动带出标准单价/标准用量（用户自己填了就不动）
-    if (k === 'cost') { try { applyMaterialStd(rec); } catch (e) { } }
+    if (k === 'cost') { try { applyMaterialStd(rec); } catch (e) { softFail('成本单带出标准单价', e); } }
     if (k === 'invoice') autoInvoiceTax(rec);   // v68：金额 + 税率 → 税额
     /* v71：进项票的认证状态默认仍是「已认证」（v69 口径，不在这里改 —— 一改会把历史
        应交增值税整体抬高）。要进「待认证」提醒，在表单里把「认证状态」选成待认证；
@@ -509,7 +527,7 @@
     // 收入/支出单填了「实际到账 / 实际付款」金额时，同步生成对应资金台账流水
     if (k === 'income' || k === 'expense') syncActualFlow(k, rec, opt);
     // v88：税单标「上缴」时生成一条资金流出（只动现金、不动利润）
-    if (k === 'tax') { try { syncTaxFlow(rec, opt); } catch (e) { } }
+    if (k === 'tax') { try { syncTaxFlow(rec, opt); } catch (e) { softFail('税单同步资金流出', e); } }
     // 收款单是回款口径的唯一数据源：新增/删除后立刻把收入单的「回款金额」重算一遍
     // v78：批量写入时逐条重算是 O(N²)（每条都全表 filter 当月收入+收款单），
     // 交给调用方收尾调一次 syncCollectedAll()；单条写入仍走原路径。
@@ -583,7 +601,7 @@
         syncSeriesFor(k);
         if (k === 'income' || k === 'expense') syncActualFlow(k, arr[i]);
         // v88：税单改成「上缴」会生成/更新那条缴税流出，改回「计提」就摘掉
-        if (k === 'tax') { try { syncTaxFlow(arr[i]); } catch (e) { } }
+        if (k === 'tax') { try { syncTaxFlow(arr[i]); } catch (e) { softFail('改税单后同步资金流出', e); } }
         pushUndo({ type: 'update', mod: k, rec: before, label: '编辑「' + (arr[i].title || id) + '」' });
         logAudit('update', k, arr[i], { before: before });
         rebuildMonths();
@@ -601,7 +619,7 @@
     if (rec && k === 'collect') { revertSettlement(rec); rebuildRecvPaySeries(); }
     if (rec && (k === 'receivable' || k === 'payable')) unlinkSettlements(k, rec);
     if (rec && (k === 'income' || k === 'expense')) removeActualFlow(k, rec.id);
-    if (rec && k === 'tax') { try { removeTaxFlow(rec.id); } catch (e) { } }
+    if (rec && k === 'tax') { try { removeTaxFlow(rec.id); } catch (e) { softFail('删税单后摘除资金流出', e); } }
     db.records[k] = arr.filter(function (r) { return r.id !== id; });
     if (rec) fireFileHook(attachIdsOf([rec]));
     syncSeriesFor(k);
@@ -623,7 +641,7 @@
     if (k === 'collect') removed.forEach(function (r) { revertSettlement(r); });
     if (k === 'receivable' || k === 'payable') removed.forEach(function (r) { unlinkSettlements(k, r); });
     if (k === 'income' || k === 'expense') removed.forEach(function (r) { removeActualFlow(k, r.id); });
-    if (k === 'tax') removed.forEach(function (r) { try { removeTaxFlow(r.id); } catch (e) { } });
+    if (k === 'tax') removed.forEach(function (r) { try { removeTaxFlow(r.id); } catch (e) { softFail('批量删税单后摘除资金流出', e); } });
     db.records[k] = (db.records[k] || []).filter(function (r) { return !set[r.id]; });
     fireFileHook(attachIdsOf(removed));
     syncSeriesFor(k);

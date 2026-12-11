@@ -60,6 +60,18 @@
      「整站」= 本系统在这个浏览器里一共占多少（决定会不会写不进去的）。
      以前只报前者，面板还写着「各账套独立计算」—— 那是错的：浏览器的
      5MB 配额按 origin 共享，所有账套、所有键一起挤这一份。 */
+  /* v96 P0-3：真实配额。原来 LIMIT 写死 5MB —— Chrome 早就是「最多 10MB 或磁盘的 60%」，
+     Safari 私有模式可能只有几百 KB，Firefox 又不一样。写死一个数会让人在两个方向上被误导：
+     以为还很宽裕（其实快满了），或者以为快满了（其实还能记好几年）。
+     navigator.storage.estimate() 是异步的，所以这里同步返回「按 5MB 估的」，由 app 侧
+     拿到真实值后再覆盖（setStorageQuota），面板随之刷新。拿不到（老浏览器/隐私模式）就保持 5MB。 */
+  var realQuota = 0;   // 0 = 还没探测到，沿用 5MB
+  function setStorageQuota(bytes) {
+    if (isFinite(bytes) && bytes > 0) realQuota = bytes;
+    return realQuota;
+  }
+  function storageLimit() { return realQuota || (5 * 1024 * 1024); }
+
   function storageUsage() {
     var base = curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook;
     var bytes = 0, keys = 0, siteBytes = 0, siteKeys = 0;
@@ -77,9 +89,10 @@
         keys++; bytes += sz;
       }
     } catch (e) { }
-    var LIMIT = 5 * 1024 * 1024;
+    var LIMIT = storageLimit();
     return {
       bytes: bytes, kb: Math.round(bytes / 1024), keys: keys, limit: LIMIT,
+      limitKb: Math.round(LIMIT / 1024), real: !!realQuota,
       pct: Math.min(1, bytes / LIMIT), records: bookRecCount(),
       siteBytes: siteBytes, siteKb: Math.round(siteBytes / 1024),
       siteKeys: siteKeys, sitePct: Math.min(1, siteBytes / LIMIT),

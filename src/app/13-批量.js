@@ -2,14 +2,18 @@
   var IDB_NAME = 'finwb_files', IDB_STORE = 'files';
   // v95 P3-3：同一个库里再开一个仓放「自动快照」，老库升级到 v2 时自动建出来
   var IDB_SNAP = 'snaps', SNAP_KEEP = 5;
+  // v96：再开一个仓放「本地同步文件夹的句柄」（File System Access 的目录句柄
+  // 只有存进 IndexedDB 才能下次打开还认得，localStorage 存不了）
+  var IDB_SYNCH = 'synch';
   function idbOpen() {
     return new Promise(function (res, rej) {
       if (!window.indexedDB) { rej(new Error('浏览器不支持 IndexedDB')); return; }
-      var rq = indexedDB.open(IDB_NAME, 2);
+      var rq = indexedDB.open(IDB_NAME, 3);
       rq.onupgradeneeded = function () {
         var d = rq.result;
         if (!d.objectStoreNames.contains(IDB_STORE)) d.createObjectStore(IDB_STORE, { keyPath: 'id' });
         if (!d.objectStoreNames.contains(IDB_SNAP)) d.createObjectStore(IDB_SNAP, { keyPath: 'id' });
+        if (!d.objectStoreNames.contains(IDB_SYNCH)) d.createObjectStore(IDB_SYNCH, { keyPath: 'id' });
       };
       rq.onsuccess = function () { res(rq.result); };
       rq.onerror = function () { rej(rq.error || new Error('打不开本地文件库')); };
@@ -646,6 +650,19 @@
           var d0 = dup[0];
           if (!window.confirm('可能重复录入：' + String(data.date || '').slice(0, 10) + ' 已经有一条「' +
             (d0.title || '（无事项）') + '」' + moneyFmt(+d0.amount || 0) + '。\n确定还要再录一条吗？')) return;
+        }
+      }
+      /* v96 P0-2：发票号当场查重。同一张票跨月/隔几天再录一遍，是最常见的账错
+         （同一笔销项在账上算两遍，税金也多算一遍），而原来的通用判重要求「同日期」才抓得到。
+         只提醒不拦死：红冲、重开真会撞号。 */
+      if (k === 'invoice' && data.invoiceNo) {
+        var ivHit = null;
+        try { ivHit = FB.invoiceNoExists(data.ivDir, data.invoiceNo, id); } catch (e1) { ivHit = null; }
+        if (ivHit) {
+          if (!window.confirm('这张发票号已经录过了：\n\n' + String(ivHit.date || '').slice(0, 10) + ' · ' +
+            (ivHit.party || '（未填单位）') + ' · ' + moneyFmt(+ivHit.amount || 0) +
+            '\n票号 ' + String(data.invoiceNo) + '\n\n· 同一张票不要再录一遍（会重复计税）→ 点「取消」\n' +
+            '· 确实是红冲后重开、票号撞了 → 点「确定」继续')) return;
         }
       }
       /* v88 P0-2：收钱别记成新开单（指南 4.2.1）。

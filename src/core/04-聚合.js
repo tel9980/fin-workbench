@@ -808,7 +808,24 @@
         if (window.FB && window.FB.onSaved) window.FB.onSaved();
       } catch (e) {
         console.error('保存失败', e);
-        if (window.FB && window.FB.onError) window.FB.onError('localStorage 写入失败，可能空间不足');
+        /* v96 P0-3：以前不管什么原因都报「可能空间不足」—— 隐私模式禁用存储、单条超大、
+           浏览器策略拦截，全被说成空间不足，用户去清理数据也没用。按错误类型分开说。 */
+        var name = String((e && e.name) || '');
+        var isQuota = name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+                      /quota|exceeded/i.test(String((e && e.message) || ''));
+        var u2 = null;
+        try { u2 = storageUsage(); } catch (e2) { u2 = null; }
+        var msg;
+        if (isQuota) {
+          msg = '存储空间不足：本浏览器给本站的额度快用完了' +
+                (u2 ? '（已用 ' + (u2.siteKb || u2.kb) + ' KB / 约 ' + (u2.limitKb || 5120) + ' KB）' : '') +
+                '，请先导出备份，再按年归档清理旧数据';
+        } else if (/SecurityError|denied|not allowed/i.test(name + ' ' + String((e && e.message) || ''))) {
+          msg = '浏览器拒绝写入存储（可能是隐私/无痕模式或存储被禁用）——请换普通窗口打开，或改用导出的备份文件';
+        } else {
+          msg = '保存失败：' + (name || (e && e.message) || '未知原因');
+        }
+        if (window.FB && window.FB.onError) window.FB.onError(msg);
       }
     };
     if (immediate) { write(); return; }

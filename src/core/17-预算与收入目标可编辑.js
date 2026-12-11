@@ -122,7 +122,7 @@
     addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds,
     attachPrefix: attachPrefix, newAttachId: newAttachId, attachIdsOf: attachIdsOf, trashedAttachIds: trashedAttachIds,
     setFileHook: setFileHook, remapAttachIds: remapAttachIds, takeImportFiles: takeImportFiles,
-    storageUsage: storageUsage, yearSlice: yearSlice, yearCount: yearCount,
+    storageUsage: storageUsage, storageLimit: storageLimit, setStorageQuota: setStorageQuota, yearSlice: yearSlice, yearCount: yearCount,
     dataFingerprint: dataFingerprint, yearFacts: yearFacts, archiveList: archiveList, archiveOfYear: archiveOfYear, archiveAdd: archiveAdd, archiveLog: archiveLog, archiveGaps: archiveGaps, archiveVerify: archiveVerify, multiYearSlice: multiYearSlice, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, lastPurgeInfo: lastPurgeInfo, dropIndex: dropIndex,
     books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
     saveInterrupted: function () { return saveInterrupted; },
@@ -261,6 +261,7 @@
     openCustomers: openCustomers,
     duplicateRecord: duplicateRecord,
     dataQuality: dataQuality,
+    invoiceNoExists: invoiceNoExists,
     payExpense: payExpense, budgetAlert: budgetAlert, bankMatch: bankMatch,
     budgetActual: budgetActual, budgetActualOf: budgetActualOf, budgetAutoActual: budgetAutoActual,
     forecastAccuracy: forecastAccuracy,
@@ -286,6 +287,10 @@
     revertSettlement: revertSettlement, rebuildRecvPaySeries: rebuildRecvPaySeries,
     rebuildAllSeries: rebuildAllSeries, rebaseCashSeries: rebaseCashSeries,
     receivablePool: openReceivablePool,
+    // v96：本地同步（文件夹自动备份）
+    syncConfig: syncConfig, setSyncConfig: setSyncConfig, syncDue: syncDue,
+    markSynced: markSynced, backupFileName: backupFileName, backupsToPrune: backupsToPrune,
+    inspectBackup: inspectBackup, syncStatusText: syncStatusText,
     _internal: { generateMonth: generateMonth, freshDB: freshDB, seedInto: seedInto }
   };
 })();

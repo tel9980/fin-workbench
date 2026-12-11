@@ -10,18 +10,20 @@
 | 照着把乱账录进去（六种常见情形） | [小会计操作卡.md](小会计操作卡.md) |
 | 看每一版改了什么、为什么改 | [优化方案.md](优化方案.md) |
 | 查某一轮的详细方案 | [docs/ 索引](docs/README.md) |
-| 改代码 / 跑测试 | `npm test`（14 步体检一次跑完：构建 / 单测 2916 / 覆盖率闸门 / 性能闸门 / 产物冒烟 / 勾稽 / 六场景 / 死代码 / CSS / 对比度 / 版本号 / 代码地图 / 端到端 983）；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
-| 想知道某函数在哪 | 搜 [`docs/代码地图.md`](docs/代码地图.md)（939 个函数 → `文件:行` + 一句话说明），或直接翻 `src/core/` `src/app/` 里按章节切好的文件 |
-| 装到别人电脑上（不装环境） | `npm run pack` → `dist/财务工作台_v95_windows_x64.exe`（免安装）＋ 镜像 `ghcr.io/tel9980/fin-workbench:v95`（或 `docker build -t fin-workbench packaging/docker`），详见 [docs/方案_分发打包.md](docs/方案_分发打包.md) |
+| 改代码 / 跑测试 | `npm test`（14 步体检一次跑完：构建 / 单测 2978 / 覆盖率闸门 / 性能闸门 / 产物冒烟 / 勾稽 / 六场景 / 死代码 / CSS / 对比度 / 版本号 / 代码地图 / 端到端 1041）；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
+| 想知道某函数在哪 | 搜 [`docs/代码地图.md`](docs/代码地图.md)（962 个函数 → `文件:行` + 一句话说明），或直接翻 `src/core/` `src/app/` 里按章节切好的文件 |
+| 装到别人电脑上（不装环境） | `npm run pack` → `dist/财务工作台_v96_windows_x64.exe`（免安装）＋ 镜像 `ghcr.io/tel9980/fin-workbench:v96`（或 `docker build -t fin-workbench packaging/docker`），详见 [docs/方案_分发打包.md](docs/方案_分发打包.md) |
 | 看同类开源项目怎么做的 | [开源调研.md](开源调研.md) |
 
 **直接用**：[cw.1211.cc.cd](https://cw.1211.cc.cd/)（镜像 [fin-workbench-7pj.pages.dev](https://fin-workbench-7pj.pages.dev/)）—— 数据存在本机浏览器，不需要账号。
 
+**数据不会只锁在浏览器里**：v96 起支持「本地同步」—— 选一个文件夹（建议放网盘同步目录），每次保存自动写一份 JSON 备份进去，数据在自己电脑上、网盘再存一份异地副本，不经过任何服务器。
+
 **三种装法**（都不需要 Node、不需要数据库）：
 
 1. **在线**：[cw.1211.cc.cd](https://cw.1211.cc.cd/)，打开就用
-2. **Windows 免安装**：下载 `fin-workbench_v95_windows_x64.exe`（[Releases](../../releases/tag/v95.0.0)，或 `npm run pack` 自己打），双击运行 —— 会起一个只监听本机的服务并自动开浏览器，**别关那个黑窗口**，账套在浏览器里
-3. **容器**：`docker run -d -p 8080:80 ghcr.io/tel9980/fin-workbench:v95` → 打开 http://127.0.0.1:8080/
+2. **Windows 免安装**：下载 `fin-workbench_v96_windows_x64.exe`（[Releases](../../releases/tag/v96.0.0)，或 `npm run pack` 自己打），双击运行 —— 会起一个只监听本机的服务并自动开浏览器，**别关那个黑窗口**，账套在浏览器里
+3. **容器**：`docker run -d -p 8080:80 ghcr.io/tel9980/fin-workbench:v96` → 打开 http://127.0.0.1:8080/
 
 **想在本地离线跑**：`npm run build` 生成单文件 `财务系统.html`，双击即可（`file://` 下各浏览器本地存储行为不一，长期用建议走上面第 2/3 种）。产物**不入库**（仓库只放源码，免得每版都塞 2.4MB）；`node tools/demo-scene.js` 可看六种乱账怎么记。
 
