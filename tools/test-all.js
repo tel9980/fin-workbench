@@ -37,6 +37,9 @@ const STEPS = [
   { name: '切模块体感', cmd: 'node', args: ['tools/perf-switch.js'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '产物冒烟', cmd: 'node', args: ['tools/smoke-dom.js'] },
+  // v100.6：线上发的是压缩版，这里至少保证它「能构建、体积合规、静态检查过」。
+  // 行为一致性（真浏览器点 97 个动作）在 CI 的 `minify --check` 里跑，不塞进这条 6 分钟的快车道。
+  { name: '压缩产物冒烟', cmd: 'node', args: ['tools/minify-check.js'], needsBuild: true },
   { name: '股东借钱专项', cmd: 'node', args: ['tools/shareholder-test.js'] },
   { name: '勾稽对账', cmd: 'node', args: ['tools/demo-recon.js'] },
   { name: '六场景乱账', cmd: 'node', args: ['tools/demo-scene.js'] },

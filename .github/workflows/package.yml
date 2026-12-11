@@ -141,6 +141,11 @@ jobs:
       - name: 产物冒烟检查
         run: node tools/smoke-dom.js
 
+      # v100.6：线上 Pages 发的是压缩版，所以压缩版必须**行为一致**，不能只看体积。
+      # 这一步会：压缩 → 核体积预算 → 用压缩版跑冒烟 + 按钮级端到端（97 个动作，约 70 秒）。
+      - name: 压缩版行为一致性
+        run: node tools/minify.js --check
+
       # pack.js 会：拷 html 到镜像/exe 上下文、把 VERSION 写进 version.go、交叉编译 Windows exe
       - name: 打 exe
         run: node tools/pack.js --no-build
