@@ -199,7 +199,11 @@
   document.addEventListener('click', function (e) {
     var t = e.target.closest('[data-act]');
     if (!t) return;
-    if ($('#content') && $('#content').contains(t)) return; // 内容区已单独处理
+    /* v99 修：原来判「t 是否还在 #content 里」——但内容区自己的处理器会先 render()，
+       整张表连同按钮一起被换掉，t 变成游离节点，这个判断当场失效 → 同一个按钮被处理两次。
+       （「复制一行」一次点出两条副本就是这么来的。）
+       composedPath 是派发那一刻就固定的路径，节点被换掉也认得出。 */
+    if ($('#content') && (e.composedPath ? e.composedPath().indexOf($('#content')) >= 0 : $('#content').contains(t))) return;
     var act = t.getAttribute('data-act');
     var id = t.getAttribute('data-id');
     if (act && act.indexOf('n:') === 0) { go(act.slice(2)); return; }

@@ -47,6 +47,15 @@ const STEPS = [
   { name: '代码地图', cmd: 'node', args: ['tools/code-map.js', '--check'] },
   /* 浏览器端到端：804 项，是唯一能抓到「按钮接了但没写库」这类 bug 的一层。
      没装浏览器 / 缺系统库时跳过（不是失败）——CI 里装了依赖，会真正跑。 */
+  /* v99 P1-2：按钮级——数据类按钮断言到数据变化，其余按钮逐个点一遍看报不报错。
+     和上面那条是两种视角：那条按业务流程走，这条按按钮走。 */
+  { name: '按钮级端到端', cmd: 'node', args: ['tools/e2e-acts.js'], needsBuild: true, skipIf: 'noE2e',
+    skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
+  /* v99 P1-1：界面层（src/app）函数覆盖率。数据层有 3000 条单测，界面层以前连
+     一个数字都没有；这条把「15 个模块 × 各自按钮 + 工具」跑一遍，按字节偏移把
+     V8 的函数级命中映射回 src/app 的每个文件，低于 30% 直接红。 */
+  { name: '界面层覆盖率', cmd: 'node', args: ['tools/cov-app.js'], needsBuild: true, skipIf: 'noE2e',
+    skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '浏览器端到端', cmd: 'node', args: ['tools/e2e.js'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i }
 ].filter((s) => !((s.skipIf === 'noBuild' && noBuild) || (s.skipIf === 'noE2e' && noE2e)));

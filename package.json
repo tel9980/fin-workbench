@@ -1,6 +1,6 @@
 {
   "name": "fin-workbench",
-  "version": "98.0.0",
+  "version": "99.0.0",
   "private": true,
   "description": "单文件离线财务工作台（小工厂/小公司记账、对账、报表、税负参考）",
   "license": "MIT",
@@ -12,6 +12,8 @@
     "smoke": "node tools/smoke-dom.js",
     "demo": "node tools/demo-scene.js && node tools/demo-recon.js",
     "e2e": "node build.js && node tools/e2e.js",
+    "e2e:acts": "node build.js && node tools/e2e-acts.js",
+    "cov:app": "node build.js && node tools/cov-app.js",
     "deploy": "bash tools/deploy-pages.sh",
     "pack": "node tools/pack.js",
     "docker:build": "node tools/pack.js --no-build --skip-exe && docker build -t fin-workbench packaging/docker",

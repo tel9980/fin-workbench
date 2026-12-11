@@ -599,10 +599,16 @@
       if (!depActive(a, month)) return;
       var start = depStartMonth(a) || month;
       if (start > month) return;
-      var months = [], cur = start;
+      var months = [], cur = start, guard = 0;
       while (cur <= month) {
         if (!depreciationDone(a.id, cur) && !isClosed(cur)) months.push(cur);
-        cur = mShift(cur, 1);
+        /* v99 P2：`mShift` 会把月份钳在账套区间内，所以「传入的月份比账套最后一个还晚」
+           时 cur 永远推不动 —— 这里以前是死循环（实测 2099-01 卡 48 秒才被浏览器掐掉）。
+           推不动就收手：本账套的月份上限已经到了，再多也没有月份可提。 */
+        var nxt = mShift(cur, 1);
+        if (nxt <= cur) break;
+        cur = nxt;
+        if (++guard > 600) break;
       }
       if (!months.length) return;
       var p = depreciationPlan(a.id, months[0]);
@@ -628,8 +634,11 @@
       if (start > month) { skipped.push(a.id); return; }
       var cur = start, made = 0;
       while (cur <= month) {
-        if (isClosed(cur)) { if (cur === month) closedSkipped++; cur = mShift(cur, 1); continue; }
-        if (depreciationDone(a.id, cur)) { cur = mShift(cur, 1); continue; }
+        /* 同上：推不动就停，否则月末那个「提折旧」按钮在越界月份上会转圈 */
+        var nxt2 = mShift(cur, 1);
+        if (nxt2 <= cur) break;
+        if (isClosed(cur)) { if (cur === month) closedSkipped++; cur = nxt2; continue; }
+        if (depreciationDone(a.id, cur)) { cur = nxt2; continue; }
         var p = depreciationPlan(a.id, cur);
         if (!p) break;                       // 已提满 / 已处置，后续月份也不用再提
         var depRec = addRecord('asset', {
@@ -644,7 +653,7 @@
         done.push({ assetId: a.id, month: cur, amount: p.amount });
         created.push({ mod: 'asset', rec: depRec });
         made++;
-        cur = mShift(cur, 1);
+        cur = nxt2;
       }
       if (!made) skipped.push(a.id);
     });

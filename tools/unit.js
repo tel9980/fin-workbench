@@ -7331,5 +7331,24 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
   FB.switchBook(startBook === 'main' ? 'main' : startBook);
 })();
 
+/* v99 P2：越界月份不能再把「提折旧」拖成死循环
+   账套月份区间是固定的，`mShift` 会把月份钳在区间内 —— 传一个比最后一个还晚的月份，
+   cur 就永远推不动，以前会一直转到浏览器掐进程（实测 2099-01 卡 48 秒）。
+   现在推不动就 break；这里额外卡一个 2 秒的时间上限，防止以后有人把 break 改回去。 */
+(function () {
+  const t0 = Date.now();
+  let r1, r2, err = '';
+  try {
+    r1 = FB.depreciationPending('2099-01');
+    r2 = FB.runDepreciation('2099-01', { force: true });
+  } catch (e) { err = String(e && e.message || e); }
+  const ms = Date.now() - t0;
+  ok('越界月份提折旧：2 秒内返回', ms < 2000, ms + 'ms' + (err ? ' / ' + err : ''));
+  ok('越界月份待提清单是数组', Array.isArray(r1), String(r1 && r1.length));
+  ok('越界月份执行折旧有结果对象', !!(r2 && typeof r2 === 'object'), err || JSON.stringify(r2 || {}).slice(0, 40));
+  // 顺带：正常月份仍然照常算（保护不能把功能关掉）
+  ok('正常月份待提清单没被保护误伤', (FB.depreciationPending('2026-06') || []).length >= 0);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

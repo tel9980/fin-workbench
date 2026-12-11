@@ -220,6 +220,25 @@
     });
   }
 
+  /* v99 修：这里原来直接引用了 ACT_LABEL，但全项目**从没定义过** ——
+     点「审计日志」立刻 ReferenceError，整个弹窗打不开（只有真点一下才发现）。
+     现在给常见动作配中文名，并且选项由「已知动作 ∪ 日志里真出现过的动作」生成：
+     新加一个动作忘了配中文，最多是显示原名，不会再白屏。 */
+  var ACT_LABEL = {
+    create: '新增', update: '修改', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改',
+    'import': '导入', reset: '重置', purge: '清空', init: '初始化账套', copyMonth: '复制月份',
+    settings: '改设置', rate: '改税率', account: '改账户', opening: '改期初', modeSwitch: '切模式',
+    moduleToggle: '显隐模块', modulePreset: '模块预设', partyTag: '客户标签', partyInfo: '往来资料',
+    claim: '认款', claimBatch: '批量认款', unclaim: '撤销认款', match: '自动勾对',
+    netting: '应收应付互抵', unnetting: '撤销互抵', contra: '互抵', diff: '差额处理', undoDiff: '撤销差额',
+    pay: '付款', dispose: '资产处置', undispose: '撤销处置', depreciation: '计提折旧',
+    depreciationUndo: '撤销折旧', writeOff: '核销', unWriteOff: '撤销核销', prepaid: '预付', arap: '应收应付',
+    vat: '增值税', noBill: '不开票', dunning: '催收', forecast: '预测', budget: '预算', target: '目标',
+    template: '模板', merge: '合并', pnlLink: '损益联动', pnlUnlink: '解除联动', ownerSnap: '责任预算留痕',
+    ownerSnapDel: '删留痕', ownerHead: '部门负责人', habitForget: '忘掉习惯', autofix: '自动修复',
+    close: '关账', reopen: '反关账', yearClose: '年结', yearReopen: '反年结'
+  };
+
   /* ---------------- 审计日志与撤销 ---------------- */
   var ACT_LABOR = { seed: '初始化', init: '初始化账套', create: '新增', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改', import: '导入', reset: '重置', close: '关账', reopen: '开账', opening: '期初', pay: '付款', arp: '核销', autofix: '自动修复', batch: '批量', claim: '认领', claimBatch: '批量认领', copyMonth: '复制月度', depreciation: '折旧', depreciationUndo: '折旧撤销', dispose: '处置', dunning: '催收', forecast: '预测', habitForget: '遗忘习惯', match: '匹配', merge: '合并', modeSwitch: '模式切换', modulePreset: '模块预设', moduleToggle: '模块开关', noBill: '无单据', ownerHead: '所有者', ownerSnap: '所有者快照', ownerSnapDel: '所有者快照删除', partyInfo: '合作方信息', partyTag: '合作方标签', prepaid: '预付款', purge: '清除', rate: '费率', settings: '设置', target: '目标', template: '模板', unWriteOff: '取消核销', unclaim: '取消认领', undispose: '取消处置', update: '更新', writeOff: '核销', yearClose: '年结', yearReopen: '重新年结', '模板包导入': '模板包导入' };
   function openAudit() {
@@ -295,7 +314,13 @@
       FB.navList().map(function (m) { return '<option value="' + esc(m.k) + '">' + esc(m.name) + '</option>'; }).join('') +
       '</select>' +
       '<select class="inp sm" id="auAct"><option value="">全部动作</option>' +
-      Object.keys(ACT_LABEL).map(function (a) { return '<option value="' + esc(a) + '">' + esc(ACT_LABEL[a]) + '</option>'; }).join('') +
+      (function () {
+        var keys = Object.keys(ACT_LABEL);
+        ((FB && FB.db && FB.db.audit) || []).forEach(function (x) {
+          if (x && x.action && keys.indexOf(x.action) < 0) keys.push(x.action);
+        });
+        return keys.map(function (a) { return '<option value="' + esc(a) + '">' + esc(ACT_LABEL[a] || a) + '</option>'; }).join('');
+      })() +
       '</select>' +
       '<input class="inp sm" id="auQ" placeholder="搜对象 / 备注">' +
       '<button class="btn ghost sm" id="auCsv">导出 CSV</button>' +
