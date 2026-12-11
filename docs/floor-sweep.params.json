@@ -19,7 +19,7 @@
       "key": "B",
       "name": "扫地层",
       "question": "当前页面上每个 data-act 点下去，有没有报错、有没有反应？",
-      "cases": "运行时枚举（当前页 38 种，全模块 97 种）",
+      "cases": "运行时枚举（当前页 46 种，全模块 97 种）",
       "assert": "无 pageerror / console error，且至少一个反应信号变化"
     },
     {
@@ -50,17 +50,17 @@
     {
       "id": "G-03",
       "where": "B 层 反应信号（判定「有没有反应」）",
-      "expr": "下载 | 弹窗数 | toast 数 | mod | month | navOpen | [aria-expanded=true] 数 | body.className | 表格签名",
-      "value": "9 个信号（表格签名 = 行数 + 首行前 40 字）",
+      "expr": "下载 | 弹窗数 | toast 数 | mod | month | navOpen | [aria-expanded=true] 数 | 引导条 | body.className | 表格签名",
+      "value": "10 个信号（表格签名 = 行数 + 首行前 40 字）",
       "basis": "每一类按钮的可见后果都落在其中之一；表格签名专门为「翻页 / 切换趋势条数」这类只改内容不改外壳的动作补的",
-      "risk": "少一个信号就会有整类按钮被误报「没反应」；多加易变信号（如时钟文本）会让判定永远为真、失去意义"
+      "risk": "少一个信号就会有整类按钮被误报「没反应」；已知盲区：签名只看 tbody，翻页与图表变化看不见（实测 5 个漏判）"
     },
     {
       "id": "G-04",
       "where": "B 层 无反应上限",
       "expr": "silent.length <= 8",
-      "value": "8（实测 0–1，且逐个点名打印）",
-      "basis": "「没反应」不直接算失败——有些按钮本来没有可见副作用（如「最新月」已经是最新时）；但数量一涨，多半是新按钮接了却没接线",
+      "value": "8（实测 5 个：month-latest / trendN / page-prev / page-go / page-next）",
+      "basis": "「没反应」不直接算失败——那 5 个都是「已经是最新月份 / 第一页 / 切图表」时本来就没有外壳变化；但数量一涨，多半是新按钮接了却没接线",
       "risk": "改成 0 会有假红；改成 30 等于放弃这一层"
     },
     {
@@ -145,11 +145,51 @@
     }
   ],
   "naming": [
-    { "rule": "按钮标识 data-act", "pattern": "小驼峰短语，动词或名词语义完整", "examples": ["payExp", "toggleSettle", "rowMore", "batchCollect", "clearSearch"], "note": "历史遗留的连字符写法（rec-month、month-latest、page-go）保留不改，改名要同步改 e2e" },
-    { "rule": "A 层用例 name", "pattern": "「动作 · 后果」", "examples": ["dup · 复制一行：收入单 +1", "toggleSettle · 收款自动冲应收：设置翻转 + 按钮状态跟着变"] },
-    { "rule": "闸门常量", "pattern": "全大写 SNAKE，贴近使用处定义", "examples": ["MIN_COVER", "SILENT_MAX"] },
-    { "rule": "源文件", "pattern": "src/app/NN-模块名.js", "examples": ["00-工具.js", "29-账龄分析弹窗.js"], "note": "NN 决定拼接顺序，顺序即执行顺序，不可随意重排" },
-    { "rule": "账套数据桶", "pattern": "db.records[模块名] 是数组，records 本身是按模块名分桶的 map", "examples": ["db.records.income", "db.records.fund"] }
+    {
+      "rule": "按钮标识 data-act",
+      "pattern": "小驼峰短语，动词或名词语义完整",
+      "examples": [
+        "payExp",
+        "toggleSettle",
+        "rowMore",
+        "batchCollect",
+        "clearSearch"
+      ],
+      "note": "历史遗留的连字符写法（rec-month、month-latest、page-go）保留不改，改名要同步改 e2e"
+    },
+    {
+      "rule": "A 层用例 name",
+      "pattern": "「动作 · 后果」",
+      "examples": [
+        "dup · 复制一行：收入单 +1",
+        "toggleSettle · 收款自动冲应收：设置翻转 + 按钮状态跟着变"
+      ]
+    },
+    {
+      "rule": "闸门常量",
+      "pattern": "全大写 SNAKE，贴近使用处定义",
+      "examples": [
+        "MIN_COVER",
+        "SILENT_MAX"
+      ]
+    },
+    {
+      "rule": "源文件",
+      "pattern": "src/app/NN-模块名.js",
+      "examples": [
+        "00-工具.js",
+        "29-账龄分析弹窗.js"
+      ],
+      "note": "NN 决定拼接顺序，顺序即执行顺序，不可随意重排"
+    },
+    {
+      "rule": "账套数据桶",
+      "pattern": "db.records[模块名] 是数组，records 本身是按模块名分桶的 map",
+      "examples": [
+        "db.records.income",
+        "db.records.fund"
+      ]
+    }
   ],
   "examples": [
     {
@@ -171,5 +211,10 @@
     "不把「无可见反应」直接判失败：有些按钮本来就没有可见副作用，只卡上限并点名",
     "不把覆盖率百分比当绝对 KPI：V8 只报被编译过的函数，分母本身偏小",
     "不批量替换 e2e 里的固定等待：v99 试过两种机械替换，都失败（更慢 / 点击落到错目标），已全部回退"
+  ],
+  "knownGaps": [
+    "表格签名只覆盖 tbody：翻页、切趋势条数、空态文案变化都逃出视野（v99 实测 5 个「无反应」全部由此而来）",
+    "A 层 14 例是手写清单，新模块的按钮只靠 B 层兜底，不保证有语义断言",
+    "覆盖率分母是被 V8 编译过的函数，删掉一段死代码反而会让百分比上升"
   ]
 }
