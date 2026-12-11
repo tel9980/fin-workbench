@@ -99,3 +99,9 @@ jobs:
       # 抓的是「谁把侧栏挤没了 / 表格列多了把页面撑歪」这类只有眼睛能发现的问题。
       - name: 布局快照
         run: node tools/layout-snapshot.js
+
+      # v100.6：线上 Pages 发的是**压缩版**，所以压缩版必须行为一致。
+      # 放在这个 job 而不是 package：真浏览器只有这里有（上面装了 Chromium）。
+      # 压缩 → 核体积预算 → 用压缩版跑冒烟 + 按钮级端到端（97 个动作）。
+      - name: 压缩版行为一致性
+        run: node tools/minify.js --check
