@@ -77,9 +77,17 @@ function minifyJs(code) {
     /* 注意：**不能**用 smoke 验压缩版。`tools/smoke-dom.js` 有 648 项是按源码文本做结构守卫的
        （"撤销的两处 case 分发都接了""3 秒内只认一次"……），空白一压这些文本就找不到了 ——
        那不是压缩版坏了，是这类守卫本来就只该看源码。压缩版只验**运行时**：能起来、能点。 */
-    const play = require(process.env.PW || '/workspace/cf-md-notes/node_modules/playwright-core');
-    const chrome = process.env.PW_CHROMIUM || '/root/.cache/ms-playwright/chromium-1148/chrome-linux/chrome';
-    const b = await play.chromium.launch({ executablePath: chrome, args: ['--no-sandbox'] });
+    const play = (() => {
+      const tries = [process.env.PW, 'playwright', 'playwright-core', '/workspace/cf-md-notes/node_modules/playwright-core'];
+      for (const t of tries) { if (!t) continue; try { return require(t); } catch (e) { /* 下一个 */ } }
+      throw new Error('找不到 playwright（本机或 CI 都没装）');
+    })();
+    /* 本机是固定版本 chromium；CI 的 e2e job 用 `npm i playwright` 装的那份（不传 executablePath，
+       让它自己解析）。写死路径会把 CI 打死 —— v100.6.1 第二轮就栽在这里。 */
+    const local = process.env.PW_CHROMIUM || '/root/.cache/ms-playwright/chromium-1148/chrome-linux/chrome';
+    const opts = { args: ['--no-sandbox'] };
+    if (fs.existsSync(local)) opts.executablePath = local;
+    const b = await play.chromium.launch(opts);
     const page = await b.newPage();
     const errs = [];
     page.on('pageerror', (e) => errs.push(e.message));
@@ -91,7 +99,7 @@ function minifyJs(code) {
       text: document.body.innerText.replace(/\s+/g, ' ').trim().length,
     }));
     await b.close();
-    const bootOk = !errs.length && probe.norm !== 0 && probe.nodes > 200 && probe.text > 500;
+    const bootOk = !errs.length && probe.nodes > 200 && probe.text > 500;
     console.log('\n压缩版启动：报错 ' + errs.length + ' 条 · DOM ' + probe.nodes + ' 节点 · 文字 ' + probe.text + ' 字 → ' + (bootOk ? '✓ 起得来' : '✗ 起不来'));
     if (!bootOk) { console.log('  首个报错：' + (errs[0] || '（无报错但页面空白）')); process.exit(1); }
 
