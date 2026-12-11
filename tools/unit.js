@@ -243,7 +243,7 @@ const delta = 1000;
 arAdj[hitIdx][5] = (+arAdj[hitIdx][5] || 0) - delta;
 FB.importArAp('receivable', arAdj, { month: '2026-08' });
 eq('对账差额写入后余额减少', Math.round(FB.balanceOf('receivable', '2026-08') * 100) / 100, Math.round((sumOpenAR - delta) * 100) / 100);
-ok('对账后勾稽仍通过', FB.reconcile('2026-08').ok);
+ok('对账后勾稽仍通过', FB.reconcile('2026-08').ok, JSON.stringify(FB.reconcile('2026-08').issues.map(i=>i.hint)));
 FB.importArAp('receivable', arRows, { month: '2026-08' }); // 还原
 const apRows = FB.arApRows('payable', '2026-08');
 const sumOpenAP = Math.round(apRows.slice(1).reduce((a, r) => a + (+r[5] || 0), 0) * 100) / 100;
@@ -255,7 +255,7 @@ const fundBefore = FB.balanceOf('fund', '2026-08');
 FB.updateRecord('income', incRec.id, { actualIn: 88000 });
 eq('实际到账 → 资金余额增加', FB.balanceOf('fund', '2026-08'), Math.round((fundBefore + 88000) * 100) / 100);
 eq('生成一条资金流入', FB.actualFlowOf('income', incRec.id).length, 1);
-ok('对账后勾稽仍通过', FB.reconcile('2026-08').ok);
+ok('对账后勾稽仍通过', FB.reconcile('2026-08').ok, JSON.stringify(FB.reconcile('2026-08').issues.map(i=>i.name+'|'+i.hint).slice(0,2)));
 FB.updateRecord('income', incRec.id, { actualIn: 0 });
 eq('清零后流水删除', FB.actualFlowOf('income', incRec.id).length, 0);
 eq('资金余额复原', FB.balanceOf('fund', '2026-08'), fundBefore);
@@ -384,8 +384,8 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
   const rc = FB.reconcile('2026-08');
-  ok('勾稽项目数 = 26', rc.total === 26, rc.total);
-  eq('跨模块真核对 14 项', rc.cross.length, 14);
+  ok('勾稽项目数 = 27', rc.total === 27, rc.total);
+  eq('跨模块真核对 15 项', rc.cross.length, 15);
   eq('定义性恒等 9 项', rc.identity.length, 9);
   eq('提示项 2 项', rc.warns.length, 2);
   ok('定义性恒等全部成立', rc.identity.every((it) => it.ok));
@@ -956,14 +956,15 @@ FB.newBook('侧栏分组测试');
 FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
 
 var ng = FB.navGroups('2026-08');
-eq('模块分成 5 组', ng.length, 5);
-eq('分组顺序', ng.map(function (g) { return g.k; }).join(','), 'biz,cash,cost,tax,plan');
-eq('第一组名', ng[0].name, '收支与往来');
-eq('收支与往来 5 项', ng[0].items.length, 5);
-eq('资金 3 项', ng[1].items.length, 3);
-eq('成本与资产 3 项', ng[2].items.length, 3);
-eq('财税 3 项', ng[3].items.length, 3);
-eq('计划 1 项', ng[4].items.length, 1);
+eq('模块分成 6 组（v100 五个日常入口 + 成本与计划）', ng.length, 6);
+eq('分组顺序', ng.map(function (g) { return g.k; }).join(','), 'in,pur,exp,cash,tax,more');
+eq('第一组名', ng[0].name, '收入与对账');
+eq('收入与对账 3 项', ng[0].items.length, 3);
+eq('采购与付款 1 项', ng[1].items.length, 1);
+eq('费用与报销 1 项', ng[2].items.length, 1);
+eq('资金流水 3 项', ng[3].items.length, 3);
+eq('税务与开票 3 项', ng[4].items.length, 3);
+eq('成本与计划 4 项', ng[5].items.length, 4);
 var ngMods = [];
 ng.forEach(function (g) { g.items.forEach(function (it) { ngMods.push(it.k); }); });
 eq('15 个模块都进组', ngMods.length, 15);
@@ -999,38 +1000,39 @@ eq('月末计数 = 未补损益 + 待提折旧', nc.monthEnd,
   FB.pnlLinkStatus('2026-08').filter(function (x) { return !x.linked; }).length + FB.depreciationPending('2026-08').length);
 eq('计数带缓存', FB.navCounts('2026-08'), FB.navCounts('2026-08'));
 
-// 折叠状态：默认只展开「收支与往来」与「填报与核对」
-eq('默认展开收支组', FB.isNavOpen('biz'), true);
+// 折叠状态：默认展开「收入与对账」「资金流水」「填报与核对」
+eq('默认展开收入组', FB.isNavOpen('in'), true);
 eq('默认展开填报组', FB.isNavOpen('rpt'), true);
-eq('默认收起资金组', FB.isNavOpen('cash'), false);
+eq('默认展开资金组（v100：资金流水是日常入口）', FB.isNavOpen('cash'), true);
 eq('默认收起设置组', FB.isNavOpen('set'), false);
 eq('没有记录的组默认收起', FB.isNavOpen('nope'), false);
 FB.toggleNavGroup('cash');
-eq('切换后资金组展开', FB.isNavOpen('cash'), true);
-eq('切换后写进 settings', FB.db.settings.navOpen.cash, true);
+eq('切换后资金组收起', FB.isNavOpen('cash'), false);
+eq('切换后写进 settings', FB.db.settings.navOpen.cash, false);
 FB.toggleNavGroup('cash');
-eq('再切换收起', FB.isNavOpen('cash'), false);
+eq('再切换展开', FB.isNavOpen('cash'), true);
 FB.setNavOpen('tax', true);
 eq('setNavOpen 生效', FB.isNavOpen('tax'), true);
 FB.navOpenAll(true);
-eq('全开', ['biz', 'cash', 'cost', 'tax', 'plan', 'rpt', 'find', 'set'].every(function (k) { return FB.isNavOpen(k); }), true);
+eq('全开', ['in', 'pur', 'exp', 'cash', 'tax', 'more', 'rpt', 'find', 'set'].every(function (k) { return FB.isNavOpen(k); }), true);
 FB.navOpenAll(false);
-eq('全关', ['biz', 'cash', 'rpt', 'set'].every(function (k) { return !FB.isNavOpen(k); }), true);
+eq('全关', ['in', 'cash', 'rpt', 'set'].every(function (k) { return !FB.isNavOpen(k); }), true);
 FB.navOpenAll(true);
 
-eq('模块归组：收入 → 收支与往来', FB.navGroupOf('income'), 'biz');
-eq('模块归组：银行对账 → 资金', FB.navGroupOf('bankrec'), 'cash');
-eq('模块归组：预算 → 计划', FB.navGroupOf('budget'), 'plan');
+eq('模块归组：收入 → 收入与对账', FB.navGroupOf('income'), 'in');
+eq('模块归组：应收 → 收入与对账', FB.navGroupOf('receivable'), 'in');
+eq('模块归组：银行对账 → 资金流水', FB.navGroupOf('bankrec'), 'cash');
+eq('模块归组：预算 → 成本与计划', FB.navGroupOf('budget'), 'more');
 eq('总览不属于任何组', FB.navGroupOf('overview'), null);
 eq('未知模块返回 null', FB.navGroupOf('nope'), null);
 
 // 停用模块后整组消失，不会留空标题
 FB.setModuleEnabled('budget', false);
 var ngOff = FB.navGroups('2026-08');
-eq('停用预算后只剩 4 组', ngOff.length, 4);
-eq('计划组不再出现', ngOff.map(function (g) { return g.k; }).indexOf('plan'), -1);
+eq('停用预算后仍是 6 组（组还在，只少一项）', ngOff.length, 6);
+eq('成本与计划组还在（只少了预算一项）', ngOff.map(function (g) { return g.k; }).indexOf('more') >= 0, true);
 FB.setModuleEnabled('budget', true);
-eq('恢复后计划组回来', FB.navGroups('2026-08').length, 5);
+eq('恢复后计划组回来', FB.navGroups('2026-08').length, 6);
 FB.navOpenAll(true);
 
 // ============================================================
@@ -5636,7 +5638,7 @@ console.log('\n' + '='.repeat(46));
   eq('没设过的账户默认有票', FB.accountKindOf('没这个账户'), 'bill');
 
   FB.addRecord('fund', { date: '2026-11-10', title: '收到现金', dim: '流入', amount: 3000, account: '微信', status: '已完成' });
-  FB.addRecord('fund', { date: '2026-11-11', title: '银行进账', dim: '流入', amount: 8000, account: 'G银行', status: '已完成' });
+  FB.addRecord('fund', { date: '2026-11-11', title: '银行进账', dim: '流入', direction: '流入', amount: 8000, account: 'G银行', status: '已完成' });
   var ab = FB.accountBalanceByKind('2026-11');
   ok('按两条线小计', ab && ab.bill && ab.cash);
   near('有票线净 8000', ab.bill.net, 8000);
@@ -7348,6 +7350,143 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
   ok('越界月份执行折旧有结果对象', !!(r2 && typeof r2 === 'object'), err || JSON.stringify(r2 || {}).slice(0, 40));
   // 顺带：正常月份仍然照常算（保护不能把功能关掉）
   ok('正常月份待提清单没被保护误伤', (FB.depreciationPending('2026-06') || []).length >= 0);
+})();
+
+/* ============================================================
+ * v100：核销三层（流水 — 核销关系 — 单据）
+ * 用用户给的那套模拟数据跑一遍：这笔钱冲了哪几张单、谁付的、对冲有没有动现金。
+ * 预期值在方案文档里逐项对过（期初 107000 + 收 21000 − 付 12000 = 116000）。
+ * ============================================================ */
+(function () {
+group('v100 · 核销三层：模拟数据全流程');
+
+FB.newBook('v100 核销三层');
+FB.setOpening({ cash: 0, bank: 0, assetOrig: 0, assetDep: 0 });
+FB.setAccount('G银行', 'bill');
+FB.setAccount('N银行', 'cash');
+FB.setAccount('微信', 'cash');
+FB.setAccountOpening(FB.db, 'G银行', 100000);
+FB.setAccountOpening(FB.db, 'N银行', 5000);
+FB.setAccountOpening(FB.db, '微信', 2000);
+
+const M = '2026-08';
+const mk = (k, o) => FB.addRecord(k, Object.assign({ date: M + '-05', status: '已完成' }, o));
+const A1 = mk('receivable', { title: 'A 第一笔', party: 'A', amount: 10000 });
+const A2 = mk('receivable', { title: 'A 第二笔', party: 'A', amount: 6000 });
+const B1 = mk('receivable', { title: 'B 货款', party: 'B', amount: 8000 });
+const C1 = mk('receivable', { title: 'C 货款', party: 'C', amount: 4000 });
+const X1 = mk('payable', { title: 'X 第一批', supplier: 'X', amount: 7000 });
+const X2 = mk('payable', { title: 'X 第二批', supplier: 'X', amount: 3000 });
+const Y1 = mk('payable', { title: 'Y 货款', supplier: 'Y', amount: 5000 });
+const Z1 = mk('payable', { title: 'Z 货款', supplier: 'Z', amount: 2000 });
+
+const openOf = (id) => {
+  const r = FB.records('receivable').concat(FB.records('payable')).filter(x => x.id === id)[0];
+  return r ? +(r.openAmt == null ? r.amount : r.openAmt) : NaN;
+};
+const bal = (name) => +(FB.bookBalanceOfAccount(FB.db, name, M) || 0);
+
+eq('期初 G 100000', bal('G银行'), 100000);
+near('应收合计 28000', FB.balanceOf('receivable', M), 28000);
+near('应付合计 17000', FB.balanceOf('payable', M), 17000);
+
+/* ① A 走 G 付 12000，拆两张单 */
+const f1 = FB.addRecord('fund', { date: M + '-10', title: 'A 回款', dim: '流入', direction: '流入', amount: 12000, party: 'A', account: 'G银行', status: '已完成' });
+let pv = FB.settleFlowPreview(f1.id);
+ok('预演拿得到这笔钱', pv.ok === true, JSON.stringify(pv).slice(0, 60));
+near('预演剩余可分配 12000', pv.left, 12000);
+let r1 = FB.settle(f1.id, [{ docId: A1.id, take: 10000 }, { docId: A2.id, take: 2000 }]);
+eq('一次冲两张单', r1.ok === true && r1.count === 2, true);
+near('A 第一张结清', openOf(A1.id), 0);
+near('A 第二张剩 4000', openOf(A2.id), 4000);
+eq('主表记了两条', FB.settleByFlow(f1.id).length, 2);
+
+/* ② A 代 B 付 8000 */
+const f2 = FB.addRecord('fund', { date: M + '-11', title: '代 B 收款', dim: '流入', direction: '流入', amount: 8000, party: 'A', account: 'G银行', status: '已完成' });
+let r2 = FB.settle(f2.id, [{ docId: B1.id, take: 8000, settleParty: 'A' }]);
+eq('代付核销成功', r2.ok, true);
+near('B 单结清', openOf(B1.id), 0);
+const bsWay = FB.settleByDoc('recv', B1.id);
+eq('标记为代收代付', bsWay.length === 1 && bsWay[0].kind, 'agent');
+eq('单据往来单位仍是 B', bsWay[0].bizParty, 'B');
+eq('实际付款方是 A', bsWay[0].settleParty, 'A');
+const bDoc = FB.records('receivable').filter(x => x.id === B1.id)[0];
+near('B 单代收金额 8000', +(bDoc.agentAmt || 0), 8000);
+
+/* ③ 微信收 C 1000 */
+const f3 = FB.addRecord('fund', { date: M + '-12', title: 'C 微信付款', dim: '流入', direction: '流入', amount: 1000, party: 'C', account: '微信', status: '已完成' });
+FB.settle(f3.id, [{ docId: C1.id, take: 1000 }]);
+near('C 剩 3000', openOf(C1.id), 3000);
+near('微信 3000', bal('微信'), 3000);
+
+/* ④ G 付 X 10000，拆两张 */
+const f4 = FB.addRecord('fund', { date: M + '-15', title: '付 X 货款', dim: '流出', direction: '流出', amount: 10000, supplier: 'X', account: 'G银行', status: '已完成' });
+let r4 = FB.settle(f4.id, [{ docId: X1.id, take: 7000 }, { docId: X2.id, take: 3000 }]);
+eq('付款也能拆两张', r4.ok === true && r4.count === 2, true);
+near('X 全清', openOf(X1.id) + openOf(X2.id), 0);
+near('G 110000', bal('G银行'), 110000);
+
+/* ⑤ N 付 Y 2000 */
+const f5 = FB.addRecord('fund', { date: M + '-18', title: '付 Y 货款', dim: '流出', direction: '流出', amount: 2000, supplier: 'Y', account: 'N银行', status: '已完成' });
+FB.settle(f5.id, [{ docId: Y1.id, take: 2000 }]);
+near('Y 剩 3000', openOf(Y1.id), 3000);
+near('N 3000', bal('N银行'), 3000);
+
+/* ⑥ C 余 3000 与 Z 2000 对冲：不动一分现金 */
+const cashBefore = bal('G银行') + bal('N银行') + bal('微信');
+const nt = FB.netting(C1.id, Z1.id, 2000, M + '-20', '客商相抵');
+eq('对冲成功', nt.ok, true);
+near('C 剩 1000', openOf(C1.id), 1000);
+near('Z 清零', openOf(Z1.id), 0);
+near('对冲不动现金', bal('G银行') + bal('N银行') + bal('微信'), cashBefore);
+eq('主表里是对冲记录', FB.settleList(M).filter(s => s.kind === 'netting').length, 1);
+const netSettle = FB.settleList(M).filter(s => s.kind === 'netting')[0];
+eq('对冲记录没有资金流水', netSettle.flowId, null);
+
+/* ⑦ 期末四组数 */
+near('期末 G 110000', bal('G银行'), 110000);
+near('期末 N 3000', bal('N银行'), 3000);
+near('期末微信 3000', bal('微信'), 3000);
+near('期末现金合计 116000', bal('G银行') + bal('N银行') + bal('微信'), 116000);
+near('应收未收 5000（A 4000 + C 1000）', openOf(A1.id) + openOf(A2.id) + openOf(B1.id) + openOf(C1.id), 5000);
+near('应付未付 3000（Y）', openOf(X1.id) + openOf(X2.id) + openOf(Y1.id) + openOf(Z1.id), 3000);
+
+/* ⑧ 主表与四个镜子一致 */
+const rc1 = FB.settleRecon();
+ok('勾稽口径一致', rc1.ok === true, JSON.stringify(rc1));
+near('应收已冲销 23000（12000 + 8000 代付 + 1000 + 2000 对冲）', rc1.recvSettled, 23000);
+near('应付已冲销 12000（X 10000 + Y 2000）', rc1.paySettled, 12000);
+near('应付实际减少 14000（含对冲 2000）', rc1.paySettled + rc1.nettingSum, 14000);
+eq('代收代付合计 8000', rc1.agentSum, 8000);
+
+/* ⑨ 撤销一笔核销：钱和单一起回退 */
+const undoOne = FB.unsettle(FB.settleByFlow(f3.id)[0].id, '录错了');
+eq('撤销成功', undoOne.ok, true);
+near('C 又变回 2000（4000 − 1000收 − 2000对冲，撤销的是那 1000）', openOf(C1.id), 2000);
+eq('撤销留痕不删记录', FB.db.settles.filter(s => s.undoOf).length >= 1, true);
+const rc2 = FB.settleRecon();
+ok('撤销后仍然自洽', rc2.ok === true, JSON.stringify(rc2));
+
+/* ⑩ 微信账单：按交易单号幂等 */
+const wxText = '交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式,当前状态,交易单号,商户单号,备注\n' +
+  '2026-08-25 10:00:00,转账,老王,货款,收入,1500.00,零钱,已收钱,WX20260825001,M001,收货款\n' +
+  '2026-08-26 11:00:00,商户消费,文具店,办公用品,支出,88.00,零钱,支付成功,WX20260826002,M002,买笔\n';
+const rows = FB.wechatParse(wxText);
+eq('解析出 2 笔', rows.length, 2);
+eq('第一笔是收', rows[0].dir, 'in');
+near('金额 1500', rows[0].amt, 1500);
+const st1 = FB.wechatStatus(rows);
+eq('两笔都是新的', st1.ok, 2);
+eq('收付合计对得上', [st1.inSum, st1.outSum].join('/'), '1500/88');
+const im1 = FB.wechatImport(rows);
+eq('导入 2 笔', im1.made, 2);
+const st2 = FB.wechatStatus(rows);
+eq('再导一次全部已存在', st2.dup, 2);
+eq('可导条数为 0', st2.ok, 0);
+const im2 = FB.wechatImport(rows);
+eq('重复导入 0 笔', im2.made, 0);
+near('微信余额多 1412（1500 − 88）', bal('微信'), 3000 + 1412);
+
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

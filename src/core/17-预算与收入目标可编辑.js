@@ -306,6 +306,24 @@
     billVsRevenue: billVsRevenue,
     importStatement: importStatement, stmtCheck: stmtCheck, stmtMonthEnd: stmtMonthEnd, stmtCarryRows: stmtCarryRows,
     shareholderSheet: shareholderSheet, shareholderExtras: shareholderExtras,
+    // v100：核销关系（流水 — 核销 — 单据）+ 微信/支付宝账单
+    settle: settle, settleFlowPreview: settleFlowPreview, unsettle: unsettle,
+    settleByDoc: settleByDoc, settleByFlow: settleByFlow, settleSumByDoc: settleSumByDoc,
+    settleList: function (month) {
+      var mk = String(month || '').slice(0, 7);
+      return settleAliveOf().filter(function (s) { return !mk || String(s.date || '').slice(0, 7) === mk; })
+        .map(function (s) {
+          return {
+            id: s.id, kind: s.kind, kindLabel: SETTLE_KIND_LABEL[s.kind] || s.kind, flowId: s.flowId,
+            docType: s.docType, docId: s.docId, amount: round2(+s.amount || 0), date: s.date,
+            bizParty: s.bizParty, settleParty: s.settleParty, note: s.note,
+            agent: s.kind === 'agent', netting: s.kind === 'netting'
+          };
+        });
+    },
+    settleEnsure: settleEnsure, settlesRebuild: settlesRebuild, settleFixAgent: settleFixAgent,
+    settleRecon: settleRecon, SETTLE_KIND_LABEL: SETTLE_KIND_LABEL,
+    wechatParse: wechatParse, wechatStatus: wechatStatus, wechatImport: wechatImport,
     agentDetails: agentDetails, moneyShort: moneyShort, pctShort: pctShort,
     nextThreeThings: nextThreeThings,
     bookName: function () { return (db.settings && db.settings.bookName) || (db.meta && db.meta.bookName) || ''; },

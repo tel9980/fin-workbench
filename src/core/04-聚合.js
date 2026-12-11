@@ -301,11 +301,13 @@
         db = sd;
         rebuildMonths();
         undoStack = Array.isArray(db.undoStack) ? db.undoStack.slice(-UNDO_KEEP) : [];
+        try { if (typeof settleEnsure === 'function') settleEnsure(db); } catch (e) { softFail('核销记录补齐', e); }
         return db;
       }
     }
     if (!raw) {
       seedFresh();
+      try { if (typeof settleEnsure === 'function') settleEnsure(db); } catch (e) { softFail('核销记录补齐', e); }
       save(true);
       return db;
     }
@@ -317,6 +319,7 @@
     }
     rebuildMonths();
     undoStack = Array.isArray(db.undoStack) ? db.undoStack.slice(-UNDO_KEEP) : [];
+    try { if (typeof settleEnsure === 'function') settleEnsure(db); } catch (e) { softFail('核销记录补齐', e); }
     return db;
   }
 

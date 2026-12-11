@@ -167,12 +167,16 @@
 
   /* ---------- v20：侧栏分组 / 折叠 / 待办计数 ---------- */
   // 模块分组：顺序即业务流顺序（先收支往来，再资金、成本、财税，最后计划）
+  /* v100：侧栏按「钱发生的那一刻」重排 —— 不是删模块，是把 16 个模块收进 5 个日常入口。
+     模块 key 一个都没动（它是数据存储单位，动它等于所有账套、勾稽、测试全重来），
+     改的只是它们「挂在哪一句话下面」。小白看到的顺序就是：收钱 → 付钱 → 花钱 → 看钱 → 票税。 */
   var NAV_GROUPS = [
-    { k: 'biz', name: '收支与往来', mods: ['income', 'receivable', 'collect', 'payable', 'expense'] },
-    { k: 'cash', name: '资金', mods: ['fund', 'forecast', 'bankrec'] },
-    { k: 'cost', name: '成本与资产', mods: ['cost', 'payroll', 'asset'] },
-    { k: 'tax', name: '财税', mods: ['tax', 'invoice', 'verify'] },
-    { k: 'plan', name: '计划', mods: ['budget'] }
+    { k: 'in', name: '收入与对账', mods: ['income', 'receivable', 'collect'] },
+    { k: 'pur', name: '采购与付款', mods: ['payable'] },
+    { k: 'exp', name: '费用与报销', mods: ['expense'] },
+    { k: 'cash', name: '资金流水', mods: ['fund', 'forecast', 'bankrec'] },
+    { k: 'tax', name: '税务与开票', mods: ['tax', 'invoice', 'verify'] },
+    { k: 'more', name: '成本与计划', mods: ['cost', 'payroll', 'asset', 'budget'] }
   ];
   // 工具项：标签与徽标集中在这里，侧栏与命令面板共用同一份数据
   var NAV_TOOLS = [
@@ -205,7 +209,7 @@
     { k: 'set', name: '账套与设置' }
   ];
   // 默认展开：最常用的两组，其余收起——1366×768 下默认零滚动
-  var NAV_DEFAULT_OPEN = { biz: 1, rpt: 1 };
+  var NAV_DEFAULT_OPEN = { in: 1, cash: 1, rpt: 1 };
 
   function navOpenMap() {
     if (!db || !db.settings) return {};

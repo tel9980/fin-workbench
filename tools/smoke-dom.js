@@ -582,7 +582,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
 
   ok('v47 · 自动认领预演函数', /function claimPlan\(month, opt\)/.test(html));
   ok('v47 · 批量认领函数', /function claimApplyMany\(items, opt\)/.test(html));
-  ok('v47 · 单笔与批量共用 claimCore', /function claimCore\(f, kind, rec, take\)/.test(html) && /var status0 = claimCore\(f, kind, rec, take\);/.test(html));
+  ok('v47 · 单笔与批量共用 claimCore', /function claimCore\(f, kind, rec, take, st\)/.test(html) && /claimCore\(f, kind, rec, a\.take, \{ noSettle: true \}\)/.test(html));
   ok('v47 · 批量认领记一条撤销', /type: 'claimBatch'/.test(html) && /label: '批量认领 '/.test(html));
   ok('v47 · 撤销分支能整批退回', /e\.type === 'claimBatch'/.test(html));
   ok('v47 · 批量撤销也重建序列', /e\.type === 'claim' \|\| e\.type === 'unclaim' \|\| e\.type === 'claimBatch'\) rebuildAllSeries\(\);/.test(html));

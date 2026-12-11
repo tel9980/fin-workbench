@@ -2241,11 +2241,21 @@
   }
 
   // 认领的纯改动部分（不 pushUndo、不 save）—— 单笔和批量共用，避免两套口径
-  function claimCore(f, kind, rec, take) {
+  function claimCore(f, kind, rec, take, st) {
+    st = st || {};
     var status0 = rec.status;
     var open = rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0);
     if (!Array.isArray(f.claims)) f.claims = [];
     f.claims.push({ kind: kind, id: rec.id, amount: take, at: new Date().toISOString() });
+    /* v100：claims 只是镜子，真正的主表是 db.settles —— 老路径（单笔认领、批量认领）也要落一条，
+       否则主表会和镜子对不上，勾稽第 27 项立刻报差异。settle() 自己写的时候传 noSettle。 */
+    if (!st.noSettle && typeof settleAddRaw === 'function') {
+      settleAddRaw(db, {
+        flowId: f.id, kind: st.kind || 'normal', docType: kind === 'payable' ? 'pay' : 'recv',
+        docId: rec.id, amount: take, bizParty: partyOf(rec),
+        settleParty: st.settleParty || partyOf(rec), date: String(f.date || ''), note: st.note || ''
+      });
+    }
     f.claimedAmt = round2(flowClaims(f).sum);
     // 认领之后这笔钱就挂在单据上了，不再是「预收/预付」
     if (prepaidTagOf(f)) { f.prepaid = ''; f.prepaidNote = ''; f.prepaidAt = ''; }
@@ -2412,6 +2422,19 @@
     rec.openAmt = round2((rec.openAmt == null ? 0 : +rec.openAmt || 0) + amt);
     if (rec.openAmt > 0.005 && rec.status === '已完成') rec.status = '处理中';
     if (kind === 'payable') rec.paid = round2(Math.max(0, (+rec.paid || 0) - amt));
+    /* v100：撤销认领同样要在主表留痕（金额取反 + undoOf），不物理删 */
+    if (typeof settleAliveOf === 'function') {
+      var alive = settleAliveOf().filter(function (x) {
+        return String(x.flowId) === String(f.id) && String(x.docId) === String(rec.id) && Math.abs((+x.amount || 0) - amt) < 0.005;
+      }).pop();
+      if (alive) {
+        settleAddRaw(db, {
+          flowId: alive.flowId, kind: alive.kind, docType: alive.docType, docId: alive.docId,
+          amount: -amt, bizParty: alive.bizParty, settleParty: alive.settleParty,
+          date: new Date().toISOString().slice(0, 10), note: '撤销认领 ' + alive.id, undoOf: alive.id
+        });
+      }
+    }
 
     pushUndo({ type: 'unclaim', mod: kind, docId: rec.id, fundId: f.id, take: amt, status0: status0,
       label: '撤销认领 ' + money(amt) });
@@ -3822,6 +3845,45 @@
            '，手上压着 ' + num(tl26.holding) + (tl26.holding < -0.005 ? '（负数是自己先垫了）' : '')),
       '到「收款/应付」打开那几条记录，把「税点另收（付）」改成不超过这笔钱本身的数；' +
       '如果税点是单独付的，别填在这张单上，另开一张税单',
+      'fail');
+
+    // 27. 核销三层（v100）：主表 db.settles 必须和两边的「镜子」对得上。
+    //     镜子 = 流水上的 claims + 单据上的 settledBy/openAmt + 对冲台账。
+    //     任何一边手改了、或者老账套还没补主表，这里立刻报出来（不是猜错，是账真不齐）。
+    var badFlow = [], badDoc = [];
+    if (typeof settleByFlow === 'function') {
+      /* 勾稽前先补齐（只补缺、不改值）：老路径写到镜子上的冲销，主表里没有就补一条，
+         补不出来的才算真差异。跑一百次结果一样，不动任何余额。 */
+      if (typeof settleHeal === 'function') settleHeal(db);
+      (db.records.fund || []).forEach(function (f) {
+        if (!live(f)) return;
+        var mc = flowClaims(f).sum;
+        var ms = (settleByFlow(f.id) || []).reduce(function (a, x) { return a + (+x.amount || 0); }, 0);
+        if (Math.abs(round2(mc) - round2(ms)) > 0.01) badFlow.push(String(f.id));
+      });
+      [['receivable', 'recv'], ['payable', 'pay']].forEach(function (pr) {
+        (db.records[pr[0]] || []).forEach(function (r) {
+          if (!live(r)) return;
+          /* 单据这侧只查一件事：核销记录不能比「这张单已经清掉的钱」还多。
+             多出来就是重复核销（同一笔钱冲了两遍），这是真错。
+             反向不查 —— 对账单导入（importArAp）会直接改 openAmt 不写冲销记录，
+             那是「以对账单为准」的合法通道，不是漏记。 */
+          var amt = round2(Math.abs(+r.amount || 0));
+          var open = r.openAmt == null ? amt : round2(Math.abs(+r.openAmt || 0));
+          var cleared = round2(Math.max(0, amt - open));
+          var ms = (settleByDoc(pr[1], r.id) || []).reduce(function (a, x) { return a + (+x.amount || 0); }, 0);
+          if (round2(ms) > cleared + 0.01) badDoc.push(String(r.id));
+        });
+      });
+    }
+    add('27', '核销主表：流水认领额与核销记录一致，单据没被重复核销',
+      0, badFlow.length + badDoc.length, 0.005,
+      (badFlow.length + badDoc.length)
+        ? ('有 ' + badFlow.length + ' 笔流水的认领额对不上、' + badDoc.length + ' 张单核销得比清掉的还多' +
+           '（' + badFlow.concat(badDoc).slice(0, 3).join('、') + '）')
+        : ('核销记录 ' + settlesOf(db).length + ' 条，三方一致'),
+      '打开「数据 → 体检」，点「按单据和流水重建核销记录」；重建后仍对不上，说明单据的未结额被手改过，' +
+      '到该单上打开认领明细逐条核对',
       'fail');
 
     return {

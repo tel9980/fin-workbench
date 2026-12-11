@@ -290,8 +290,45 @@
       eyebrow: '认领', title: '这笔钱认到哪张单上',
       sub: isPay ? '付款流水 → 应付单' : '收款流水 → 应收单',
       size: 'wide', body: body,
-      footer: '<button class="btn ghost" data-close>关闭</button>'
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        /* v100：一笔钱分给好几张单，一次提交、一条撤销 */
+        (t.list.length ? '<button class="btn primary" id="clMulti" disabled>一次确认（¥0）</button>' : '')
     });
+    (function initMulti() {
+      var btn = mask.querySelector('#clMulti');
+      if (!btn) return;
+      var rows = t.list.map(function (x, i) { return { doc: x, inp: mask.querySelector('#cla_' + i) }; });
+      var refresh = function () {
+        var sum = 0, n = 0;
+        rows.forEach(function (r) {
+          if (!r.inp) return;
+          var v = numInput(r.inp.value);
+          if (v > 0.005) { sum += v; n++; }
+        });
+        sum = Math.round(sum * 100) / 100;
+        btn.disabled = !(sum > 0.005) || sum > left + 0.005;
+        btn.textContent = '一次确认' + (n ? '（¥' + moneyFmt(sum) + '／' + n + ' 张）' : '（¥0）');
+        if (sum > left + 0.005) btn.textContent = '合计超过 ¥' + moneyFmt(left) + '，改小点';
+      };
+      rows.forEach(function (r) { if (r.inp) r.inp.addEventListener('input', refresh); });
+      refresh();
+      btn.addEventListener('click', function () {
+        var allocs = [];
+        rows.forEach(function (r) {
+          if (!r.inp) return;
+          var v = numInput(r.inp.value);
+          if (v > 0.005) allocs.push({ docId: r.doc.id, take: v, settleParty: String(f.party || '') });
+        });
+        if (!allocs.length) { toast('先填要冲的金额', 'warn'); return; }
+        var res = FB.settle(flowId, allocs);
+        if (!res.ok) { toast(res.msg || '核销失败', 'err'); return; }
+        toast('已核销 ' + moneyFmt(res.total) + '，冲 ' + res.count + ' 张单' +
+          (res.agentSum > 0.005 ? '（其中代收代付 ' + moneyFmt(res.agentSum) + '）' : '') +
+          (res.left > 0.005 ? '，还剩 ' + moneyFmt(res.left) + ' 可分配' : '，这笔钱分配完了'), 'ok');
+        closeModal(mask);
+        setTimeout(function () { openClaimPick(flowId); }, 40);
+      });
+    })();
     Array.prototype.forEach.call(mask.querySelectorAll('[data-docclaim]'), function (b) {
       b.addEventListener('click', function () {
         var docId = b.getAttribute('data-docclaim');

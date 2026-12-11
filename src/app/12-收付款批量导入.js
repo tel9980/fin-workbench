@@ -180,6 +180,62 @@
       ['支出', '2026-08-19', '办公室租金', '城市服务', '12000', '管理费用', '经营', '']
     ];
   }
+  /* ---------- v100：微信 / 支付宝账单导入 ---------- */
+  function openWechatImport(pre) {
+    pre = pre || {};
+    var accounts = (FB.accountList() || []).map(function (a) { return a.name; });
+    var guess = accounts.filter(function (n) { return /微信|支付宝|现金|零钱/.test(n); })[0] || accounts[0] || '微信';
+    var body = '<div class="form-grid">' +
+      '<div class="field span2"><label>把账单导出的 CSV 整段粘在这里（带不带表头都行）</label>' +
+      '<textarea id="wxText" rows="8" spellcheck="false" placeholder="交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式&#10;2026-08-03 09:12:00,商户消费,某某材料商,货款,支出,1200.00,零钱"></textarea>' +
+      '<div class="hint">支持微信「账单 → 常见问题 → 下载账单 → 用于个人对账」导出的 CSV，也支持支付宝的账单项。<b>这里只认「已收/已付」的钱</b>，未成交的订单不会进账。</div></div>' +
+      '<div class="field"><label>记到哪个户</label><select id="wxAcct">' +
+      accounts.map(function (n) { return '<option value="' + esc(n) + '"' + (n === guess ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') +
+      '</select></div>' +
+      '<div class="field"><label>已有账单重复时</label><select id="wxDup"><option value="skip">跳过（推荐）</option><option value="keep">照样记，标成疑重</option></select></div>' +
+      '<div class="field span2"><div id="wxPrev" class="settle-hint">粘贴后自动预演：多少条能进账、多少条重复、多少条格式不对。</div></div></div>';
+    var mask = modal({
+      eyebrow: '资金流水', title: '微信 / 支付宝账单导入', size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn primary" id="wxOk" disabled>导入</button>'
+    });
+    var rows = [], prevOk = false;
+    var show = function () {
+      var txt = mask.querySelector('#wxText').value || '';
+      var box = mask.querySelector('#wxPrev');
+      var ok = mask.querySelector('#wxOk');
+      if (!txt.trim()) { box.innerHTML = '粘贴后自动预演：多少条能进账、多少条重复、多少条格式不对。'; rows = []; prevOk = false; ok.disabled = true; ok.textContent = '导入'; return; }
+      rows = FB.wechatParse(txt);
+      var st = FB.wechatStatus(rows);
+      prevOk = st.ok > 0;
+      ok.disabled = !prevOk;
+      ok.textContent = prevOk ? ('导入 ' + st.ok + ' 条') : '没有可导入的行';
+      var bad = rows.filter(function (r) { return r.status === 'bad'; }).slice(0, 3)
+        .map(function (r) { return '第 ' + r.line + ' 行：' + (r.msg || '格式不对'); }).join('<br>');
+      var dup = rows.filter(function (r) { return r.status === 'dup'; }).slice(0, 3)
+        .map(function (r) { return r.date + ' ' + (r.counterparty || '—') + ' ' + moneyFmt(r.amount); }).join('<br>');
+      box.innerHTML =
+        '共读到 <b>' + rows.length + '</b> 行：可导入 <b>' + st.ok + '</b> 条' +
+        '（收 ' + moneyFmt(st.inSum) + ' / 付 ' + moneyFmt(st.outSum) + '）' +
+        (st.dup ? '，重复 <b>' + st.dup + '</b> 条' : '') +
+        (st.bad ? '，格式不对 <b>' + st.bad + '</b> 条' : '') + '。' +
+        (dup ? '<div class="wx-more">重复的几条：<br>' + dup + '</div>' : '') +
+        (bad ? '<div class="wx-more">读不出来的：<br>' + bad + '</div>' : '');
+    };
+    mask.querySelector('#wxText').addEventListener('input', show);
+    if (pre.text) { mask.querySelector('#wxText').value = pre.text; }
+    show();
+    mask.querySelector('#wxOk').addEventListener('click', function () {
+      var acct = mask.querySelector('#wxAcct').value;
+      var dupMode = mask.querySelector('#wxDup').value;
+      var r = FB.wechatImport(rows, { account: acct, dup: dupMode });
+      closeModal(mask);
+      toast('已导入 ' + r.ok + ' 条（收 ' + moneyFmt(r.inSum) + ' / 付 ' + moneyFmt(r.outSum) + '）' +
+        (r.dup ? '，跳过重复 ' + r.dup + ' 条' : '') + (r.bad ? '，' + r.bad + ' 条格式不对没导' : ''), 'ok');
+      render();
+    });
+    return mask;
+  }
+
   // ---- v62：模板中心（四个模板一个入口）----
   function openTemplateCenter() {
     var cards = [
@@ -187,7 +243,10 @@
       { k: 'stmtR', t: '客户对账单', d: '一行一笔：期初 / 新增 / 已收 / 期末，按月导', b: '每月必录', f: function () { return openStmtImport('receivable'); } },
       { k: 'stmtP', t: '供应商对账单', d: '同上，管「我还欠谁」', b: '每月必录', f: function () { return openStmtImport('payable'); } },
       { k: 'cash', t: '收支流水', d: '八列一张表：实际收到多少、付出去多少', b: '日常', f: function () { return openCashImport(); } },
-      { k: 'pack', t: '模板包', d: '一本 Excel 三张表（流水 + 两张对账单）一起导', b: '月底', f: function () { return openPackImport(); } }
+      { k: 'pack', t: '模板包', d: '一本 Excel 三张表（流水 + 两张对账单）一起导', b: '月底', f: function () { return openPackImport(); } },
+      /* v100：微信/支付宝账单 —— 老板天天用这两个收钱，账上却只有「微信」一个户，
+         以前只能一笔笔手敲。现在把账单导出的 CSV 粘进来，方向和日期自动认。 */
+      { k: 'wechat', t: '微信/支付宝账单', d: '把账单 CSV 粘进来：自动认收支方向、判重、认到「微信」这个户', b: '每月', f: function () { return openWechatImport(); } }
     ];
     var mask = modal({
       eyebrow: '批量录入',

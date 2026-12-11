@@ -1540,6 +1540,15 @@
       partyR: partyOf(rc), partyP: partyOf(py),
       sameParty: pv.sameParty, createdAt: new Date().toISOString(), voidAt: null
     });
+    /* v100：对冲没有资金流，但它确实是「应收被冲掉」的一种 —— 主表里必须留一条，
+       否则「应收已冲销额」永远比实际少一块（勾稽第 15 项会一直报差）。 */
+    if (typeof settleAddRaw === 'function') {
+      settleAddRaw(db, {
+        flowId: null, kind: 'netting', docType: 'recv', docId: rc.id, counterDocId: py.id,
+        amount: amt, bizParty: partyOf(rc), settleParty: partyOf(rc),
+        date: String(date || rc.date || ''), note: '对冲（应付侧 ' + (partyOf(py) || py.id) + '）'
+      });
+    }
     pushUndo({ type: 'netting', label: '对冲 ' + money(amt, 0) + '（' + partyOf(rc) + ' ↔ ' + partyOf(py) + '）', id: id });
     rebuildRecvPaySeries();
     logAudit('netting', 'receivable', partyOf(rc), { note: '与 ' + partyOf(py) + ' 对冲 ' + money(amt, 0) });
@@ -1560,6 +1569,18 @@
       r.settledBy = (r.settledBy || []).filter(function (z) { return String(z.netting || '') !== String(id); });
     });
     nt.voidAt = new Date().toISOString();
+    if (typeof settleAddRaw === 'function' && typeof settleAliveOf === 'function') {
+      var alv = settleAliveOf().filter(function (x) {
+        return x.kind === 'netting' && String(x.docId) === String(nt.recvId) && Math.abs((+x.amount || 0) - (+nt.amount || 0)) < 0.005;
+      }).pop();
+      if (alv) {
+        settleAddRaw(db, {
+          flowId: null, kind: 'netting', docType: 'recv', docId: alv.docId, counterDocId: alv.counterDocId,
+          amount: -(+alv.amount || 0), bizParty: alv.bizParty, settleParty: alv.settleParty,
+          date: new Date().toISOString().slice(0, 10), note: '撤销对冲 ' + alv.id, undoOf: alv.id
+        });
+      }
+    }
     rebuildRecvPaySeries();
     logAudit('unnetting', 'receivable', nt.partyR || '', { note: '撤销对冲 ' + money(nt.amount, 0) + '（' + (nt.partyR || '') + ' ↔ ' + (nt.partyP || '') + '）' });
     save(true);

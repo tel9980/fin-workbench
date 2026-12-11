@@ -229,6 +229,51 @@
             : round2((+ur.paid || 0) + e.take);
         }
       }
+    } else if (e.type === 'settle') {
+      /* v100：一次核销可能冲了好几张单，撤销要整批一起退（一次点击就回到核销前） */
+      var sf = recOf('fund', e.flowId);
+      (e.items || []).forEach(function (it) {
+        var sr = recOf(e.mod, it.docId);
+        if (sf) {
+          var scl = Array.isArray(sf.claims) ? sf.claims : [];
+          for (var si = scl.length - 1; si >= 0; si--) {
+            if (String(scl[si].id) === String(it.docId) && Math.abs((+scl[si].amount || 0) - it.take) < 0.005) { scl.splice(si, 1); break; }
+          }
+          sf.claims = scl;
+        }
+        if (sr) {
+          var ssb = Array.isArray(sr.settledBy) ? sr.settledBy : [];
+          for (var sj = ssb.length - 1; sj >= 0; sj--) {
+            if (String(ssb[sj].fund || '') === String(e.flowId) && Math.abs((+ssb[sj].amt || 0) - it.take) < 0.005) { ssb.splice(sj, 1); break; }
+          }
+          sr.settledBy = ssb;
+          sr.openAmt = round2((sr.openAmt == null ? 0 : +sr.openAmt || 0) + it.take);
+          if (it.status0 != null) sr.status = it.status0;
+          else if (sr.openAmt > 0.005 && sr.status === '已完成') sr.status = '处理中';
+          if (e.mod === 'payable') sr.paid = round2(Math.max(0, (+sr.paid || 0) - it.take));
+        }
+        if (typeof settleAddRaw === 'function') {
+          var aliveS = settleAliveOf().filter(function (x) { return String(x.id) === String(it.settleId || ''); })[0];
+          if (aliveS) {
+            settleAddRaw(db, {
+              flowId: aliveS.flowId, kind: aliveS.kind, docType: aliveS.docType, docId: aliveS.docId,
+              amount: -(+aliveS.amount || 0), bizParty: aliveS.bizParty, settleParty: aliveS.settleParty,
+              date: new Date().toISOString().slice(0, 10), note: '撤销核销 ' + aliveS.id, undoOf: aliveS.id
+            });
+          }
+        }
+      });
+      if (sf) sf.claimedAmt = round2(flowClaims(sf).sum);
+    } else if (e.type === 'unsettle') {
+      /* 撤销「撤销」：把冲回记录再冲一次，等于恢复 */
+      var back = (db.settles || []).filter(function (x) { return String(x.id) === String(e.backId); })[0];
+      if (back) {
+        settleAddRaw(db, {
+          flowId: back.flowId, kind: back.kind, docType: back.docType, docId: back.docId,
+          amount: -(+back.amount || 0), bizParty: back.bizParty, settleParty: back.settleParty,
+          date: new Date().toISOString().slice(0, 10), note: '撤销冲回 ' + back.id, undoOf: back.id
+        });
+      }
     } else if (e.type === 'purgeYear') {
       // v28：把清理掉的那一年按模块原样放回（附件从未删除，撤销后立即可用）
       Object.keys(e.byMod || {}).forEach(function (k) {

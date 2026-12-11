@@ -199,7 +199,7 @@ console.log('─'.repeat(78));
 /* 只列「fail」类未通过项 —— warn 是提示（比如演示账套没填期初注册资本，
    权益推导自然对不上），identity 是恒真展示项，都不算账面出错。 */
 (rc.items || []).filter(x => x.kind === 'fail' && !x.ok).slice(0, 10)
-  .forEach(x => console.log('  ✗ ' + x.name + '：' + (x.note || '')));
+  .forEach(x => console.log('  ✗ ' + x.name + '：' + (x.hint || x.note || '')));
 const wn = (rc.items || []).filter(x => x.kind === 'warn' && !x.ok);
 if (wn.length) console.log('  （另有 ' + wn.length + ' 条提示项，多为演示账套期初未填，不影响业务勾稽）');
 console.log('');

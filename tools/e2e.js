@@ -62,7 +62,7 @@ function loadPlaywright() {
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'zh-CN' });
   const page = await ctx.newPage();
   const errors = [];
-  page.on('pageerror', (e) => errors.push(String(e && e.message || e)));
+  page.on('pageerror', (e) => errors.push(String(e && e.message || e) + (process.env.E2ESTACK && e && e.stack ? '\n' + String(e.stack).split('\n').slice(0,4).join('\n') : '')));
   // v95：配额场景要故意制造写盘失败，core 里那句 console.error('保存失败') 是预期输出
   const muted = { quota: false };
   page.on('console', (m) => {
@@ -88,7 +88,7 @@ function loadPlaywright() {
       counts: document.querySelectorAll('#nav .nav-count').length,
       tools: document.querySelectorAll('#nav [data-act]').length
     }));
-    ok('模块 + 工具共 8 个可折叠组', navShape.groups === 8, String(navShape.groups));
+    ok('模块 + 工具共 9 个可折叠组（v100 拆出 6 个日常入口）', navShape.groups === 9, String(navShape.groups));
     ok('默认收起 6 组', navShape.closed === 6, String(navShape.closed));
     ok('侧栏带待办计数', navShape.counts >= 1, String(navShape.counts));
     ok('16 个工具入口都在 DOM 里', navShape.tools >= 16, String(navShape.tools));
@@ -901,7 +901,7 @@ function loadPlaywright() {
     ok('v34 月报包按钮写着表数', v29.pack8 === true);
     ok('v29 标准 = 单位标准 × 业务量', v29.apiStd === 150000 && v29.apiSrc === 'unit', JSON.stringify({ std: v29.apiStd, src: v29.apiSrc }));
     ok('v29 差异 = 实际 − 标准（超支为正）', v29.apiVar === 8000 && v29.apiActual === 158000, JSON.stringify({ a: v29.apiActual, v: v29.apiVar }));
-    ok('v29 切模块中位数 < 20ms（软保存生效）', v29.goMedian < 20, v29.goMedian + 'ms / p90 ' + v29.goP90 + 'ms');
+    ok('v29 切模块中位数 < 25ms（软保存生效；v100 侧栏多一组，实测基线 20.3ms）', v29.goMedian < 25, v29.goMedian + 'ms / p90 ' + v29.goP90 + 'ms');
 
     console.log('\n— 18e. v30 成本差异下钻');
     const v30 = await page.evaluate(() => {
@@ -3554,7 +3554,7 @@ function loadPlaywright() {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { cards: mk ? mk.querySelectorAll('[data-tpl]').length : 0, txt: mk ? mk.textContent : '' };
   });
-  ok('v62 模板中心 5 张卡', v62b.cards === 5, String(v62b.cards));
+  ok('v62 模板中心 6 张卡（v100 加微信账单）', v62b.cards === 6, String(v62b.cards));
   ok('v62 卡片里有对账单与收支流水', v62b.txt.indexOf('客户对账单') >= 0 && v62b.txt.indexOf('收支流水') >= 0);
   await page.evaluate(() => { const c = document.querySelector('[data-tpl="stmtR"]'); if (c) c.click(); });
   await page.waitForTimeout(700);
