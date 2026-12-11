@@ -40,6 +40,7 @@ const STEPS = [
   { name: 'CSS 变量层级', cmd: 'node', args: ['tools/css-levels.js', '--check'] },
   { name: '对比度', cmd: 'node', args: ['tools/contrast.js'] },
   { name: '版本号一致', cmd: 'node', args: ['tools/version-sync.js'] },
+  { name: '文案与导航一致', cmd: 'node', args: ['tools/copy-guard.js'] },
   /* v98 P0-3：sw.js 的缓存版本号必须等于 package.json —— 不等就等于「发版了但用户还是旧页面」，
      而这种问题在本地一切正常，只有换过版本之后再打开一次才看得出来。 */
   { name: 'SW 缓存版本', cmd: 'node', args: ['tools/sw-version.js', '--check'] },

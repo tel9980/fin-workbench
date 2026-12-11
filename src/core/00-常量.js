@@ -185,7 +185,7 @@ window.FB = (function () {
     },
     {
       k: 'income', name: '收入管理', badge: '收',
-      sub: '合同收入、开票与回款确认，全过程经营质量分析',
+      sub: '按客户对账单录「本期新增 / 本期已收」；开票与税另在「税务与开票」',
       trendTitle: '收入管理月度趋势', trendSub: '近 6 个月金额变化',
       structTitle: '当月结构分析', structSub: '按主营业务维度汇总', structField: 'dim',
       trendMode: 'sum',
