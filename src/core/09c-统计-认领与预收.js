@@ -1,0 +1,635 @@
+  function payrollUnpaid(month) {
+    var t = 0;
+    monthly('payroll', month).forEach(function (r) {
+      if (r.status === '已作废') return;
+      if (r.paidAmt == null || r.paidAmt === '') return;   // 没填 = 按已发处理（老数据口径）
+      t += Math.max(0, (+r.amount || 0) - (+r.paidAmt || 0));
+    });
+    return round2(t);
+  }
+
+  /* ---------- v45：流水认领单据（把台账和业务单据缝起来） ----------
+     以前资金台账（fund）和应收/应付单据是两条平行的线：
+       · 钱进来了，不知道是哪张单收的
+       · 应收余额只能靠「收款单」（collect）冲，而收款单本身又跟真实流水没关系
+     结果「钱在哪」那张表的四条线索永远凑不出差额 —— 没有这层关系，本来就配不出等式。
+     v45 给 fund 记录加 claims:[{kind,id,amount,at}]，认领时：
+       · receivable/payable 的 openAmt 减少，口径与 settleInMonth 完全一致（<=0.005 归零 + 已完成）
+       · settledBy 追加 { fund: flowId, at, amt }，注意这条没有 collect/pay 字段，
+         所以 paidInMonth 的 !x.collect / !x.pay 过滤天然跳过它，不会和收款单双计
+       · 撤销时反向回滚；不调用 revertSettlement（那个按 a.at 月份匹配，会误删别的条目）
+     方向判定：先看 direction/dim，老数据没有这两个字段时才按 title 关键词猜。 */
+  function flowDirOf(r) {
+    var dir = String(r.direction || r.dim || '');
+    if (/流入|收入|收款/.test(dir)) return 'in';
+    if (/流出|支出|付款/.test(dir)) return 'out';
+    var t = String(r.title || '');
+    if (/付款|发放|缴纳|缴税|支出|购买|采购|报销|划转|还款|付/.test(t)) return 'out';
+    return 'in';
+  }
+
+  function recOf(kind, id) {
+    var arr = db.records[kind] || [];
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) return arr[i];
+    return null;
+  }
+
+  function flowClaims(f) {
+    var list = (f && Array.isArray(f.claims)) ? f.claims : [];
+    var t = 0;
+    list.forEach(function (c) { t += +c.amount || 0; });
+    return { list: list, sum: round2(t), left: round2((+f.amount || 0) - t) };
+  }
+
+  // 当月还没认完的流水；dir 不传就是全部
+  function unclaimedFlows(month, dir) {
+    var out = [];
+    monthly('fund', month).forEach(function (f) {
+      if (String(f.status || '') === '已作废') return;
+      // v66：由收入/费用单「实收/实付登记」自动生成的流水自带 source+sourceId，
+      // 它天生就不该再挂一次应收应付单 —— 原来也走进来报「没挂单」，每录一笔实收
+      // 就多一条假警报，待办里永远清不干净。这类流水直接排除。
+      if (f.source && f.sourceId) return;
+      // v68：对账单导入生成的实收/实付流水写的是 src:'statement'（老数据没有 source/sourceId），
+      // 上面那条排除条件正好落空 —— 每导一次对账单就凭空多几条「收付没挂单」，而认领会把
+      // 已经冲销过的余额再冲一次。这里把两种字段名都排除掉。
+      if (f.src === 'statement' || f.source === 'statement') return;
+      var d = flowDirOf(f);
+      if (dir && d !== dir) return;
+      var c = flowClaims(f);
+      if (c.left <= 0.005) return;
+      out.push({
+        id: f.id, date: f.date, title: f.title, party: String(f.party || ''),
+        account: String(f.account || ''), dir: d,
+        amount: round2(+f.amount || 0), claimed: c.sum, left: c.left
+      });
+    });
+    out.sort(function (a, b) { return String(a.date) < String(b.date) ? -1 : 1; });
+    return out;
+  }
+
+  // 给一笔流水找候选单据（不瞎猜：只有「流水里出现了对方名字」或「金额对得上」才给分）
+  function claimTargets(fundId) {
+    var f = recOf('fund', fundId);
+    if (!f) return { ok: false, msg: '找不到这笔流水' };
+    var dir = flowDirOf(f);
+    var kind = dir === 'out' ? 'payable' : 'receivable';
+    var amt = +f.amount || 0;
+    var fc = flowClaims(f);
+    var text = String(f.title || '') + ' ' + String(f.party || '');
+    var hb = claimHabitOf(f.title);
+    var list = [];
+    records(kind).forEach(function (r) {
+      if (String(r.status || '') === '已作废') return;
+      var open = r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0);
+      if (open <= 0.005) return;
+      var who = partyOf(r);
+      var sc = 0, why = [];
+      if (who && text.indexOf(who) >= 0) { sc += 500 + who.length; why.push('流水里出现了「' + who + '」'); }
+      if (amt > 0.005 && Math.abs(open - amt) < 0.005) { sc += 300; why.push('未结金额和这笔流水一分不差'); }
+      else if (amt > 0.005 && Math.abs(open - amt) <= amt * 0.01) { sc += 200; why.push('未结金额与流水相差不到 1%'); }
+      if (String(r.date || '').slice(0, 7) === String(f.date || '').slice(0, 7)) { sc += 20; why.push('同一个月'); }
+      // v48：上次把这类摘要认给了谁 —— 这是「你给过的证据」，权重高于金额巧合
+      if (hb && hb.party && who && who === hb.party) { sc += 250; why.unshift('上次你把「' + hb.title + '」认给了「' + hb.party + '」'); }
+      if (!sc) return;
+      list.push({
+        id: r.id, kind: kind, party: who, date: r.date, dueDate: String(r.dueDate || ''),
+        amount: round2(+r.amount || 0), open: round2(open), score: sc, why: why,
+        strong: sc >= 100
+      });
+    });
+    list.sort(function (a, b) {
+      if (b.score !== a.score) return b.score - a.score;
+      return String(a.date) < String(b.date) ? -1 : 1;
+    });
+    // 只有「名字对得上」或「金额对得上」才算强证据；剩下同月的只作参考，单独给
+    var strong = [], weak = [];
+    list.forEach(function (x) { if (x.strong) strong.push(x); else weak.push(x); });
+    return {
+      ok: true, flow: { id: f.id, date: f.date, title: f.title, amount: amt, dir: dir },
+      kind: kind, left: fc.left, list: strong, weak: weak.slice(0, 8)
+    };
+  }
+
+  /* v48：认领习惯。
+     目的：真实流水的摘要常常只有「经营回款」「服务回款」这种通用词，没有客户名 ——
+     系统没有证据说这钱是谁给的。但你手工认过一次之后，这个对应关系就是证据：
+     同一个写法，下次优先推荐同一家。
+     注意：习惯只是「排序 + 提示」，不是「自动认定」。金额、月份仍然要对得上才放进预演。 */
+  function habitKeyOf(title) {
+    var t = String(title || '').replace(/[0-9０-９]/g, '').replace(/[\s　]+/g, '');
+    t = t.replace(/[，、,。.:：;；\-—_/\\()（）\[\]【】]/g, '');
+    return t.length >= 2 ? t : '';
+  }
+  function claimHabits() {
+    var h = (db && db.claimHabits) || {};
+    var out = [];
+    Object.keys(h).forEach(function (k) {
+      var v = h[k] || {};
+      out.push({ key: k, title: v.title || k, party: v.party || '', kind: v.kind || '', count: +v.count || 1, at: v.at || '' });
+    });
+    out.sort(function (a, b) { return (b.count - a.count) || (a.title < b.title ? -1 : 1); });
+    return out;
+  }
+  function claimHabitOf(title) {
+    var k = habitKeyOf(title);
+    if (!k || k.length < 2) return null;
+    var h = (db && db.claimHabits) || {};
+    var v = h[k];
+    if (!v) return null;
+    return { key: k, title: v.title || k, party: v.party || '', kind: v.kind || '', count: +v.count || 1, at: v.at || '' };
+  }
+  function forgetHabit(key) {
+    if (!db || !db.claimHabits || !db.claimHabits[key]) return { ok: false, msg: '没有这条习惯' };
+    var old = db.claimHabits[key];
+    delete db.claimHabits[key];
+    logAudit('habitForget', 'fund', null, { note: '删除认领习惯「' + (old.title || key) + '」→ ' + (old.party || '') });
+    save(true);
+    return { ok: true, key: key, title: old.title || key, party: old.party || '' };
+  }
+  /* v49：录入端的「把名字写进摘要」提示 —— 用已学到的习惯反哺录流水。
+     只提示、不自动改：摘要里已经有这个客户名就不再提。 */
+  function flowTitleSuggest(title) {
+    var t0 = String(title || '');
+    var h = claimHabitOf(title);
+    if (!h || !h.party) {
+      // 写法不完全一样，但摘要里已经写了某个认识的客户名 —— 这也算「写好了」，只是不提示补
+      var hs = claimHabits();
+      for (var i = 0; i < hs.length; i++) {
+        var p = hs[i].party;
+        if (p && p.length >= 2 && t0.indexOf(p) >= 0) {
+          return { hit: true, party: p, key: hs[i].key, kind: hs[i].kind, count: hs[i].count, hasName: true, via: 'name', title: t0 };
+        }
+      }
+      return { hit: false };
+    }
+    var t = String(title || '');
+    return { hit: true, party: h.party, key: h.key, kind: h.kind, count: h.count, hasName: t.indexOf(h.party) >= 0, via: 'habit', title: t };
+  }
+  function flowTitleWithParty(title, party) {
+    var t = String(title || '').replace(/\s+$/, '');
+    var p = String(party || '').trim();
+    if (!p) return t;
+    if (t.indexOf(p) >= 0) return t;
+    return (t ? t + ' ' : '') + p;
+  }
+
+  // 认领成功后记一条（不改金额、不影响历史；撤销认领也不会把这条忘掉）
+  function learnHabit(f, rec) {
+    if (!db) return null;
+    var k = habitKeyOf(f && f.title);
+    if (!k || k.length < 2) return null;
+    var party = partyOf(rec) || '';
+    if (!party) return null;
+    if (!db.claimHabits) db.claimHabits = {};
+    var kind = flowDirOf(f) === 'out' ? 'out' : 'in';
+    var v = db.claimHabits[k];
+    if (v && v.party === party) {
+      v.count = (+v.count || 1) + 1;
+      v.at = new Date().toISOString();
+      v.title = String(f.title || '').slice(0, 40);
+      return v;
+    }
+    db.claimHabits[k] = { party: party, kind: kind, count: 1, at: new Date().toISOString(), title: String(f.title || '').slice(0, 40) };
+    return db.claimHabits[k];
+  }
+
+  // 认领的纯改动部分（不 pushUndo、不 save）—— 单笔和批量共用，避免两套口径
+  function claimCore(f, kind, rec, take, st) {
+    st = st || {};
+    var status0 = rec.status;
+    var open = rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0);
+    if (!Array.isArray(f.claims)) f.claims = [];
+    f.claims.push({ kind: kind, id: rec.id, amount: take, at: new Date().toISOString() });
+    /* v100：claims 只是镜子，真正的主表是 db.settles —— 老路径（单笔认领、批量认领）也要落一条，
+       否则主表会和镜子对不上，勾稽第 27 项立刻报差异。settle() 自己写的时候传 noSettle。 */
+    if (!st.noSettle && typeof settleAddRaw === 'function') {
+      settleAddRaw(db, {
+        flowId: f.id, kind: st.kind || 'normal', docType: kind === 'payable' ? 'pay' : 'recv',
+        docId: rec.id, amount: take, bizParty: partyOf(rec),
+        settleParty: st.settleParty || partyOf(rec), date: String(f.date || ''), note: st.note || ''
+      });
+    }
+    f.claimedAmt = round2(flowClaims(f).sum);
+    // 认领之后这笔钱就挂在单据上了，不再是「预收/预付」
+    if (prepaidTagOf(f)) { f.prepaid = ''; f.prepaidNote = ''; f.prepaidAt = ''; }
+    if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
+    rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
+    rec.openAmt = round2(open - take);
+    if (rec.openAmt <= 0.005) {
+      rec.openAmt = 0;
+      rec.status = '已完成';
+    }
+    if (kind === 'payable') rec.paid = round2((+rec.paid || 0) + take);
+    return status0;
+  }
+
+  function claimFlow(fundId, docKind, docId, amount) {
+    var f = recOf('fund', fundId);
+    if (!f) return { ok: false, msg: '找不到这笔流水' };
+    if (String(f.status || '') === '已作废') return { ok: false, msg: '这笔流水已作废，不能认领' };
+    // v68：对账单导入时已经按「本期已收/已付」冲过往来，这笔流水不能再认一次，否则余额被冲两遍
+    if (f.src === 'statement' || f.source === 'statement') {
+      return { ok: false, msg: '这笔流水来自对账单导入，已经冲过往来，不用再认领' };
+    }
+    var dir = flowDirOf(f);
+    var kind = dir === 'out' ? 'payable' : 'receivable';
+    if (docKind && docKind !== kind) {
+      return { ok: false, msg: dir === 'out' ? '付款流水只能认到应付单' : '收款流水只能认到应收单' };
+    }
+    var rec = recOf(kind, docId);
+    if (!rec) return { ok: false, msg: '找不到这张单据' };
+    if (String(rec.status || '') === '已作废') return { ok: false, msg: '这张单据已作废' };
+    if (!guardClosed(kind, rec.date, '认领')) {
+      return { ok: false, msg: String(rec.date || '').slice(0, 7) + ' 已关账，先解锁再认领' };
+    }
+    var fc = flowClaims(f);
+    var open = rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0);
+    var take = (amount == null) ? Math.min(fc.left, open) : Math.min(+amount || 0, fc.left, open);
+    take = round2(take);
+    if (!(take > 0.005)) {
+      return { ok: false, msg: (fc.left <= 0.005) ? '这笔流水已经认领完了' : '这张单已经结清了' };
+    }
+    // status0 一定要记：演示/老数据的应收单本来就写着「已完成」，撤销时不能一律改回「处理中」
+    var status0 = claimCore(f, kind, rec, take);
+
+    // 认领跨两张记录（流水 + 单据），用 update 型撤销只能退回一边，必须自己记一条双向的
+    pushUndo({ type: 'claim', mod: kind, docId: rec.id, fundId: f.id, take: take, status0: status0,
+      label: '认领流水 ' + money(take) + ' → ' + (partyOf(rec) || rec.id) });
+    learnHabit(f, rec);   // v48：记住「这类摘要 → 这家」，下次优先推荐
+    logAudit('claim', kind, rec, { note: '流水 ' + f.id + '（' + (f.title || '') + '）认领 ' + money(take) });
+    rebuildMonths();
+    rebuildRecvPaySeries();
+    syncCollected(String(rec.date || '').slice(0, 7));
+    save(true);
+    return { ok: true, take: take, left: flowClaims(f).left, mod: kind, id: rec.id };
+  }
+
+  // 批量认领的「预演」：只挑有硬证据的，宁可少认也不瞎猜
+  function claimPlan(month, opt) {
+    opt = opt || {};
+    var flows = unclaimedFlows(month, opt.dir || '');
+    var items = [], skipped = [];
+    flows.forEach(function (fl) {
+      var t = claimTargets(fl.id);
+      if (!t.ok || !t.list.length) {
+        skipped.push({ fundId: fl.id, date: fl.date, title: fl.title, amount: fl.amount, why: '找不到对得上的单据' });
+        return;
+      }
+      var best = t.list[0];
+      var whyTxt = (best.why || []).join('；');
+      var nameHit = whyTxt.indexOf('流水里出现了') >= 0;
+      var habitHit = whyTxt.indexOf('上次你把') >= 0;
+      var exact = whyTxt.indexOf('一分不差') >= 0;
+      var near = whyTxt.indexOf('相差不到') >= 0;
+      var sameMonth = whyTxt.indexOf('同一个月') >= 0;
+      var conf = ((nameHit || habitHit) && (exact || near)) ? 'high'
+        : (exact || (habitHit && sameMonth)) ? 'mid' : '';
+      if (!conf) {
+        skipped.push({ fundId: fl.id, date: fl.date, title: fl.title, amount: fl.amount,
+          why: habitHit ? '按上次的认法对上了，但金额差得多，自己核一下' : '只有同月，名字和金额都对不上' });
+        return;
+      }
+      // 同一分数有多个候选时说明证据不够排他，交给人挑
+      var same = t.list.filter(function (x) { return x.score === best.score; }).length;
+      if (same > 1) {
+        skipped.push({ fundId: fl.id, date: fl.date, title: fl.title, amount: fl.amount, why: '有 ' + same + ' 张单一样可疑，自己挑' });
+        return;
+      }
+      var take = round2(Math.min(t.left, best.open));
+      if (!(take > 0.005)) return;
+      items.push({
+        fundId: fl.id, date: fl.date, title: fl.title, amount: round2(+fl.amount || 0), left: round2(t.left),
+        docKind: t.kind, docId: best.id, docParty: best.party || '', docDate: best.date, docOpen: best.open,
+        take: take, why: best.why || [], conf: conf, habit: habitHit
+      });
+    });
+    var total = 0;
+    items.forEach(function (x) { total += x.take; });
+    return {
+      month: month, items: items, count: items.length, total: round2(total),
+      high: items.filter(function (x) { return x.conf === 'high'; }).length,
+      skipped: skipped, skipCount: skipped.length
+    };
+  }
+
+  // 批量执行（一次撤销能把整批退回去）
+  function claimApplyMany(items, opt) {
+    opt = opt || {};
+    if (!Array.isArray(items) || !items.length) return { ok: false, msg: '没有要认领的流水', done: [] };
+    var done = [], failed = [], months = {};
+    items.forEach(function (it) {
+      var f = recOf('fund', it.fundId);
+      if (!f) { failed.push({ fundId: it.fundId, msg: '找不到这笔流水' }); return; }
+      if (String(f.status || '') === '已作废') { failed.push({ fundId: it.fundId, msg: '流水已作废' }); return; }
+      var kind = flowDirOf(f) === 'out' ? 'payable' : 'receivable';
+      var rec = recOf(kind, it.docId);
+      if (!rec) { failed.push({ fundId: it.fundId, msg: '找不到单据' }); return; }
+      if (String(rec.status || '') === '已作废') { failed.push({ fundId: it.fundId, msg: '单据已作废' }); return; }
+      if (!guardClosed(kind, rec.date, '认领')) { failed.push({ fundId: it.fundId, msg: String(rec.date || '').slice(0, 7) + ' 已关账' }); return; }
+      var fc = flowClaims(f);
+      var open = rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0);
+      var take = round2(Math.min((+it.take || fc.left), fc.left, open));
+      if (!(take > 0.005)) { failed.push({ fundId: it.fundId, msg: '已经认领完 / 单据已结清' }); return; }
+      var status0 = claimCore(f, kind, rec, take);
+      learnHabit(f, rec);
+      months[String(rec.date || '').slice(0, 7)] = 1;
+      done.push({ fundId: f.id, mod: kind, docId: rec.id, take: take, status0: status0, party: partyOf(rec) || '' });
+    });
+    if (done.length) {
+      var total = 0;
+      done.forEach(function (x) { total += x.take; });
+      pushUndo({ type: 'claimBatch', list: done, label: '批量认领 ' + done.length + ' 笔 ' + money(round2(total)) });
+      logAudit('claimBatch', 'fund', null, { note: '批量认领 ' + done.length + ' 笔，合计 ' + money(round2(total)) });
+      rebuildMonths();
+      rebuildRecvPaySeries();
+      Object.keys(months).forEach(function (m) { syncCollected(m); });
+      save(true);
+    }
+    var sum = 0;
+    done.forEach(function (x) { sum += x.take; });
+    return { ok: done.length > 0, done: done, count: done.length, total: round2(sum), failed: failed };
+  }
+
+  function unclaimFlow(fundId, docKind, docId) {
+    var f = recOf('fund', fundId);
+    if (!f) return { ok: false, msg: '找不到这笔流水' };
+    var kind = docKind || 'receivable';
+    var rec = recOf(kind, docId);
+    if (!rec) return { ok: false, msg: '找不到这张单据' };
+    var claims = Array.isArray(f.claims) ? f.claims : [];
+    var idx = -1;
+    for (var i = claims.length - 1; i >= 0; i--) {
+      if (claims[i].id === docId) { idx = i; break; }
+    }
+    if (idx < 0) return { ok: false, msg: '这笔流水没有认领过这张单' };
+    var c = claims[idx];
+    var status0 = rec.status;
+    claims.splice(idx, 1);
+    f.claimedAmt = round2(flowClaims(f).sum);
+    var amt = +c.amount || 0;
+    var sb = Array.isArray(rec.settledBy) ? rec.settledBy : [];
+    for (var j = sb.length - 1; j >= 0; j--) {
+      if (sb[j].fund === f.id && Math.abs((+sb[j].amt || 0) - amt) < 0.005) { sb.splice(j, 1); break; }
+    }
+    rec.settledBy = sb;
+    rec.openAmt = round2((rec.openAmt == null ? 0 : +rec.openAmt || 0) + amt);
+    if (rec.openAmt > 0.005 && rec.status === '已完成') rec.status = '处理中';
+    if (kind === 'payable') rec.paid = round2(Math.max(0, (+rec.paid || 0) - amt));
+    /* v100：撤销认领同样要在主表留痕（金额取反 + undoOf），不物理删 */
+    if (typeof settleAliveOf === 'function') {
+      var alive = settleAliveOf().filter(function (x) {
+        return String(x.flowId) === String(f.id) && String(x.docId) === String(rec.id) && Math.abs((+x.amount || 0) - amt) < 0.005;
+      }).pop();
+      if (alive) {
+        settleAddRaw(db, {
+          flowId: alive.flowId, kind: alive.kind, docType: alive.docType, docId: alive.docId,
+          amount: -amt, bizParty: alive.bizParty, settleParty: alive.settleParty,
+          date: new Date().toISOString().slice(0, 10), note: '撤销认领 ' + alive.id, undoOf: alive.id
+        });
+      }
+    }
+
+    pushUndo({ type: 'unclaim', mod: kind, docId: rec.id, fundId: f.id, take: amt, status0: status0,
+      label: '撤销认领 ' + money(amt) });
+    logAudit('unclaim', kind, rec, { note: '撤销流水 ' + f.id + ' 的认领 ' + money(amt) });
+    rebuildMonths();
+    rebuildRecvPaySeries();
+    syncCollected(String(rec.date || '').slice(0, 7));
+    save(true);
+    return { ok: true, take: amt };
+  }
+
+  // 当月台账与单据的挂接情况（给「钱在哪」用）
+  function claimSummary(month) {
+    // v68：对账单导入生成的实收/实付已经冲过往来，不能算进「没挂单」
+    var flows = monthly('fund', month).filter(function (f) {
+      if (String(f.status || '') === '已作废') return false;
+      if (f.src === 'statement' || f.source === 'statement') return false;
+      return true;
+    });
+    var inAll = 0, outAll = 0, inClaimed = 0, outClaimed = 0, nIn = 0, nOut = 0;
+    var list = [];
+    flows.forEach(function (f) {
+      var d = flowDirOf(f);
+      var amt = +f.amount || 0;
+      var c = flowClaims(f);
+      if (d === 'out') { outAll += amt; outClaimed += c.sum; } else { inAll += amt; inClaimed += c.sum; }
+      if (c.left > 0.005) {
+        if (d === 'out') nOut++; else nIn++;
+        list.push({ id: f.id, date: f.date, title: f.title, dir: d, amount: round2(amt), claimed: c.sum, left: c.left, count: c.list.length });
+      }
+    });
+    list.sort(function (a, b) { return b.left - a.left; });
+    return {
+      month: month, label: mLabel(month),
+      inAll: round2(inAll), outAll: round2(outAll),
+      inClaimed: round2(inClaimed), outClaimed: round2(outClaimed),
+      inLeft: round2(inAll - inClaimed), outLeft: round2(outAll - outClaimed),
+      nIn: nIn, nOut: nOut, count: list.length, list: list,
+      rate: (inAll + outAll) > 0.005 ? Math.round((inClaimed + outClaimed) / (inAll + outAll) * 1000) / 10 : null
+    };
+  }
+
+  /* ---------- v46：预收 / 预付（钱到了、单还没开） ----------
+     以前这两个词只出现在提示文案里：认领面板会说「可能是这笔钱还没开单（预收/预付）」，
+     但账上没有地方落。结果就是「现金多了、负债没多」，全落进资产负债表那行
+     「平衡差额（未联动损益）」里，谁也说不清。
+     现在给资金流水一个标记：prepaid = 'adv'（预收款项，负债）/ 'pfd'（预付账款，资产）。
+     它的语义是「这笔钱还没挂到任何单据上，先按预收/预付挂着」——
+     一旦认领到单据，标记就自动失效（不再计入预收/预付）。 */
+  var PREPAID_KINDS = { adv: '预收款项', pfd: '预付账款' };
+
+  function prepaidTagOf(f) {
+    if (!f) return '';
+    return (f.prepaid === 'adv' || f.prepaid === 'pfd') ? f.prepaid : '';
+  }
+
+  function markPrepaid(fundId, kind, note) {
+    var f = recOf('fund', fundId);
+    if (!f) return { ok: false, msg: '找不到这笔流水' };
+    if (String(f.status || '') === '已作废') return { ok: false, msg: '这笔流水已作废' };
+    var k = (kind === 'pfd') ? 'pfd' : 'adv';
+    var dir = flowDirOf(f);
+    if (k === 'adv' && dir !== 'in') return { ok: false, msg: '只有收款流水才能记成预收（先收钱、单还没开）' };
+    if (k === 'pfd' && dir !== 'out') return { ok: false, msg: '只有付款流水才能记成预付（先付钱、货还没到）' };
+    var fc = flowClaims(f);
+    if (fc.sum > 0.005) return { ok: false, msg: '这笔流水已经认领到单据上了，先撤销认领再记预收/预付' };
+    if (prepaidTagOf(f) === k) return { ok: true, kind: k, already: true };
+    var before = JSON.parse(JSON.stringify(f));
+    f.prepaid = k;
+    f.prepaidNote = String(note || '').trim().slice(0, 40);
+    f.prepaidAt = new Date().toISOString();
+    pushUndo({ type: 'update', mod: 'fund', rec: before, label: PREPAID_KINDS[k] + ' ' + (+f.amount || 0) });
+    logAudit('prepaid', 'fund', f, { note: PREPAID_KINDS[k] + (note ? ('：' + note) : '') });
+    rebuildMonths();
+    save(true);
+    return { ok: true, kind: k };
+  }
+
+  function unmarkPrepaid(fundId) {
+    var f = recOf('fund', fundId);
+    if (!f) return { ok: false, msg: '找不到这笔流水' };
+    if (!prepaidTagOf(f)) return { ok: true, already: true };
+    var before = JSON.parse(JSON.stringify(f));
+    f.prepaid = '';
+    f.prepaidNote = '';
+    f.prepaidAt = '';
+    pushUndo({ type: 'update', mod: 'fund', rec: before, label: '取消预收/预付 ' + (+f.amount || 0) });
+    logAudit('prepaid', 'fund', f, { note: '取消预收/预付标记' });
+    rebuildMonths();
+    save(true);
+    return { ok: true };
+  }
+
+  // 截至某月还挂着预收/预付的流水（已认领的不再计入）
+  function prepaidBook(month) {
+    var adv = 0, pfd = 0, advList = [], pfdList = [];
+    (db.records.fund || []).forEach(function (f) {
+      if (!live(f)) return;
+      var k = prepaidTagOf(f);
+      if (!k) return;
+      if (String(f.date || '').slice(0, 7) > month) return;
+      if (flowClaims(f).sum > 0.005) return;
+      var amt = +f.amount || 0;
+      if (k === 'adv') {
+        adv += amt;
+        advList.push({ id: f.id, date: f.date, title: f.title, party: f.party, amount: amt, note: f.prepaidNote || '' });
+      } else {
+        pfd += amt;
+        pfdList.push({ id: f.id, date: f.date, title: f.title, party: f.party, amount: amt, note: f.prepaidNote || '' });
+      }
+    });
+    var list = advList.concat(pfdList).sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+    return {
+      month: month, label: mLabel(month),
+      adv: r2(adv), pfd: r2(pfd), net: r2(adv - pfd),
+      advList: advList, pfdList: pfdList, list: list, count: list.length
+    };
+  }
+
+  /* ---------- v46：净利润 → 现金 的桥表 ----------
+     一行一行把「账面赚的」调成「卡里多的」：
+       净利润
+       + 折旧与摊销（不动现金的费用）
+       − 应收账款增加（开单了没收到钱）
+       + 应付账款增加（收到货/服务了没付钱）
+       + 预收款项增加（先收钱没开单）
+       − 预付账款增加（先付钱没拿货）
+       = 应该增加多少现金
+     与现金流量表的净额相减 = 还没解释的差额（residual）。
+     自洽的账（闭环示例账套）这一行必须是 0；演示账套不是 0，界面会如实标出来。 */
+  function cashBridge(month) {
+    var pm = mIdx(month) > 0 ? MONTHS[mIdx(month) - 1] : '';
+    function bal(k, m) { return m ? balanceOf(k, m) : 0; }
+    var is = incomeStatement(month);
+    var cf = cashFlow(month);
+    var dbk = depreciationBreak(month);
+    var dep = r2((+dbk.admin || 0) + (+dbk.cost || 0) + (+dbk.sell || 0) + (+dbk.rd || 0));
+    var amort = 0;
+    records('expense').forEach(function (r) {
+      if (!live(r)) return;
+      if (String(r.date || '').slice(0, 7) > month) return;
+      if (amortOf(r) < 2) return;   // 一次性费用已经全额进了损益，不用再加回
+      amort += amortShareOf(r, month);
+    });
+    amort = r2(amort);
+    var pp = prepaidBook(month);
+    var ppB = pm ? prepaidBook(pm) : { adv: 0, pfd: 0 };
+    var dAr = r2(bal('receivable', month) - bal('receivable', pm));
+    var dAp = r2(bal('payable', month) - bal('payable', pm));
+    var dAdv = r2(pp.adv - ppB.adv);
+    var dPfd = r2(pp.pfd - ppB.pfd);
+    // 项目名跟着方向走：应收减少 / 应付减少时写「加」，免得出现「加：应付账款增加 −¥62,400」这种读起来别扭的行
+    function adjName(upWord, downWord, d) { return (d > 0 ? upWord : (d < 0 ? downWord : upWord)); }
+    var terms = [
+      { k: 'net', name: '净利润', amount: r2(is.netProfit), note: '利润表' },
+      { k: 'dep', name: '加：折旧与摊销', amount: r2(dep + amort), note: '不动现金的费用（折旧 ' + num(dep) + ' / 摊销 ' + num(amort) + '）' },
+      { k: 'ar', name: adjName('减：应收账款增加', '加：应收账款减少', dAr), amount: r2(-dAr), note: dAr >= 0 ? '开单了还没收到钱' : '这个月收回来的比开单多' },
+      { k: 'ap', name: adjName('加：应付账款增加', '减：应付账款减少', dAp), amount: dAp, note: dAp >= 0 ? '收到货/服务了还没付钱' : '这个月付出去的比欠的多' },
+      { k: 'adv', name: adjName('加：预收款项增加', '减：预收款项减少', dAdv), amount: dAdv, note: '先收钱、单还没开' },
+      { k: 'pfd', name: adjName('减：预付账款增加', '加：预付账款减少', dPfd), amount: r2(-dPfd), note: '先付钱、货还没到' }
+    ];
+    var total = 0;
+    terms.forEach(function (t) { total += t.amount; });
+    total = r2(total);
+    var cashNet = r2(cf.net);
+    var residual = r2(cashNet - total);
+    return {
+      month: month, label: mLabel(month), prevMonth: pm,
+      terms: terms, total: total, cashNet: cashNet, residual: residual,
+      balanced: Math.abs(residual) < 1,
+      note: Math.abs(residual) < 1
+        ? '每一分钱都能对上：账面赚的经过这几项调整，正好等于卡里多的。'
+        : '还差 ' + num(Math.abs(residual)) + ' 对不上：说明有损益没在这几项里落地（例如期初余额、税金、固定资产、跨期挂账）。账越自洽，这个数越接近 0。'
+    };
+  }
+
+  /* ---------- v46：闭环示例账套 ----------
+     演示账套的 462 笔流水是各模块独立造的，跟单据没有对应关系，
+     所以「净利润 → 现金」永远配不平（v44 实测：差额 31 万）。
+     这里造一套小而自洽的账：3 个月、2 个客户、1 个供应商，
+     每笔收款都认到具体的应收单上，预收/预付各一笔，
+     桥表 residual 必须是 0 —— 用来看「配平长什么样」，也是自测基准。 */
+  function newLoopBook(name) {
+    var nm = String(name || '').trim() || '闭环示例（桥表能配平）';
+    newBook(nm);
+    var M = ['2026-06', '2026-07', '2026-08'];
+    db.meta.bookStart = M[0];
+    db.meta.dataEnd = M[2];
+    db.meta.demo = false;
+    db.meta.seeded = true;
+    db.settings.brand = '单机版 · 闭环示例';
+    db.settings.demo = false;
+    db.opening = { cash: 100000, bank: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 };
+    db.reports = { capitalReserve: 0, surplusReserve: 0, equity: 100000, taxRate: 0 };
+    var opt = { batch: true };
+    function put(k, rec) { return addRecord(k, rec, opt); }
+    var C = '凯达贸易', C2 = '新元科技', S = '恒盛材料';
+    // 6 月
+    put('receivable', { date: '2026-06-05', party: C, title: '6 月货款', amount: 60000, dueDate: '2026-06-30' });
+    put('income', { date: '2026-06-05', party: C, title: '6 月货款', amount: 60000, actualIn: 50000, collected: 50000 });
+    put('cost', { date: '2026-06-20', party: S, title: '原材料', pool: '直接材料', amount: 30000 });
+    put('payable', { date: '2026-06-20', party: S, title: '原材料款', amount: 30000, dueDate: '2026-07-20' });
+    put('expense', { date: '2026-06-28', title: '房租', budgetItem: '管理费用', amount: 8000, actualOut: 8000 });
+    // 7 月
+    put('receivable', { date: '2026-07-05', party: C, title: '7 月货款', amount: 80000, dueDate: '2026-07-31' });
+    put('income', { date: '2026-07-05', party: C, title: '7 月货款', amount: 80000, actualIn: 80000, collected: 80000 });
+    put('cost', { date: '2026-07-20', party: S, title: '原材料', pool: '直接材料', amount: 40000 });
+    var p7 = put('payable', { date: '2026-07-20', party: S, title: '原材料款', amount: 40000, dueDate: '2026-08-20' });
+    put('expense', { date: '2026-07-28', title: '房租', budgetItem: '管理费用', amount: 10000, actualOut: 10000 });
+    var f7 = put('fund', { date: '2026-07-25', title: '付 恒盛材料 货款', party: S, amount: 10000 });
+    // 8 月
+    put('receivable', { date: '2026-08-05', party: C2, title: '8 月货款', amount: 90000, dueDate: '2026-08-31' });
+    put('income', { date: '2026-08-05', party: C2, title: '8 月货款', amount: 90000, actualIn: 60000, collected: 60000 });
+    put('cost', { date: '2026-08-20', party: S, title: '原材料', pool: '直接材料', amount: 45000 });
+    var p8 = put('payable', { date: '2026-08-20', party: S, title: '原材料款', amount: 45000, dueDate: '2026-09-20' });
+    put('expense', { date: '2026-08-28', title: '房租', budgetItem: '管理费用', amount: 12000, actualOut: 12000 });
+    var f8 = put('fund', { date: '2026-08-22', title: '付 恒盛材料 货款', party: S, amount: 45000 });
+    var adv = put('fund', { date: '2026-08-26', title: '预收 华兴包装 定金', party: '华兴包装', amount: 20000 });
+    var pfd = put('fund', { date: '2026-08-27', title: '预付 恒盛材料 定金', party: S, amount: 15000 });
+    // 认领：把「实收 · 6 月货款」等自动生成的收款流水挂到对应应收单上
+    function claimBySource(kind, month, party) {
+      var docs = (db.records[kind] || []).filter(function (r) { return String(r.date || '').slice(0, 7) === month && r.party === party; });
+      var doc = docs[0];
+      if (!doc) return;
+      var fund = (db.records.fund || []).filter(function (f) {
+        return f.source === 'income' && String(f.date || '').slice(0, 7) === month && (!f.claims || !f.claims.length);
+      })[0];
+      if (!fund) return;
+      claimFlow(fund.id, kind, doc.id, null, month === '2026-06');
+    }
+    claimBySource('receivable', '2026-06', C);
+    claimBySource('receivable', '2026-07', C);
+    claimBySource('receivable', '2026-08', C2);
+    if (f7 && p7) claimFlow(f7.id, 'payable', p7.id, 10000, true);
+    if (f8 && p8) claimFlow(f8.id, 'payable', p8.id, 45000, true);
+    if (adv) markPrepaid(adv.id, 'adv', '华兴包装定金');
+    if (pfd) markPrepaid(pfd.id, 'pfd', '恒盛材料定金');
+    // v78：演示账套全部走 put()（batch:true），逐条重算与落盘被跳过 —— 这里一次补齐。
+    afterBatch();
+    undoStack = [];
+    return { ok: true, book: curBook, name: nm, months: M, bridge: cashBridge(M[2]) };
+  }
+
+

@@ -1,0 +1,730 @@
+  /* ---------------- v64：股东版月报一页纸 ----------------
+     股东只问三件事：赚了多少、账上还有多少钱、外面还欠我多少（以及欠多久）。
+     一页纸就放这四个数 + 利润表摘要 + 账龄 + 欠款前五 + 一句话结论，别的都不放。
+     口径固定权责发生制：收入按开票/对账确认，不看钱收没收到。 */
+  function shareholderSheet(month) {
+    month = /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : MONTH_START;
+    var f = monthFigures(month);
+    var prevM = mPrevRaw(month);
+    var pf = monthFigures(prevM);
+    var cash = round2(balanceOf('fund', month));
+    var cashPrev = round2(balanceOf('fund', prevM));
+    var arB = agingBuckets('receivable', month);
+    var arOverdue = 0;
+    arB.items.forEach(function (b, i) { if (i > 0) arOverdue = round2(arOverdue + b.amount); });
+    var apRows = openBook('payable', month).map(function (r) {
+      return { party: arApName('payable', r), open: round2(r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0)) };
+    }).filter(function (x) { return x.open > 0.005; }).sort(function (a, b) { return b.open - a.open; });
+    var apTotal = 0;
+    apRows.forEach(function (x) { apTotal = round2(apTotal + x.open); });
+    // 本月收入前五家（只统计真营业收入，不含投资收益与营业外）
+    var cust = {};
+    (db.records.income || []).forEach(function (r) {
+      if (r.status === '已作废') return;
+      if (String(r.date || '').slice(0, 7) !== month) return;
+      if (r.invest || r.nonOp) return;
+      var nm = normParty(String(r.party || r.customer || '').trim()) || '未写客户';
+      cust[nm] = round2((cust[nm] || 0) + (+r.amount || 0));
+    });
+    var topCust = Object.keys(cust).map(function (k) { return { party: k, amount: cust[k] }; })
+      .sort(function (a, b) { return b.amount - a.amount; }).slice(0, 5);
+    var dRev = round2(f.rev - pf.rev);
+    var dNet = round2(f.netProfit - pf.netProfit);
+    var lines = [];
+    lines.push({
+      tone: f.netProfit >= 0 ? 'ok' : 'bad',
+      text: f.netProfit >= 0
+        ? '本月赚钱：收入 ' + moneyShort(f.rev) + '，净利 ' + moneyShort(f.netProfit) + '（' + pctShort(f.rev ? f.netProfit / f.rev : 0) + ' 净利率）。'
+        : '本月亏钱：收入 ' + moneyShort(f.rev) + '，净亏 ' + moneyShort(-f.netProfit) + '。'
+    });
+    if (Math.abs(dRev) > 0.005) {
+      lines.push({
+        tone: dRev >= 0 ? 'ok' : 'warn',
+        text: '收入比上月' + (dRev >= 0 ? '多 ' : '少 ') + moneyShort(Math.abs(dRev)) +
+          (pf.rev ? '（' + (dRev >= 0 ? '+' : '−') + pctShort(Math.abs(dRev / pf.rev)) + '）' : '') + '。'
+      });
+    }
+    lines.push({
+      tone: cash - cashPrev >= 0 ? 'ok' : 'warn',
+      text: '账上还有 ' + moneyShort(cash) + '现金，比上月末' + (cash - cashPrev >= 0 ? '多 ' : '少 ') + moneyShort(Math.abs(cash - cashPrev)) + '。'
+    });
+    if (arB.total > 0.005) {
+      lines.push({
+        tone: arOverdue / (arB.total || 1) > 0.3 ? 'bad' : 'warn',
+        text: '外面还欠 ' + moneyShort(arB.total) + '，其中已逾期 ' + moneyShort(arOverdue) +
+          '（占 ' + pctShort(arOverdue / (arB.total || 1)) + '），最长一笔已逾期 ' + arMaxOverdueDays(month) + ' 天。'
+      });
+    }
+    if (apTotal > 0.005) {
+      lines.push({ tone: 'warn', text: '我们还欠供应商 ' + moneyShort(apTotal) + '（' + apRows.length + ' 家）。' });
+    }
+    return {
+      month: month, label: mLabel(month), basis: 'accrual',
+      rev: f.rev, cost: f.cost, gross: f.grossProfit, expense: f.expense,
+      payroll: f.payroll, opProfit: f.opProfit, netProfit: f.netProfit, incomeTax: f.incomeTax,
+      cash: cash, cashPrev: cashPrev, cashDelta: round2(cash - cashPrev),
+      arTotal: arB.total, arOverdue: arOverdue, arBuckets: arB.items,
+      apTotal: apTotal, apTop: apRows.slice(0, 5), apCount: apRows.length,
+      topCust: topCust || [], lines: lines,
+      prevMonth: prevM
+    };
+  }
+  function arMaxOverdueDays(month) {
+    var max = 0;
+    openBook('receivable', month).forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      var d = overdueInfo(r, month).overdue || 0;
+      if (d > max) max = d;
+    });
+    return max;
+  }
+  /* ---------------- v90：股东版三条前瞻（12.10.md ①） ----------------
+     股东版原来只有「已经发生的数」，没有「接下来会怎样」。补三条一眼能懂的话：
+     ① 现金安全垫：账上的钱 ÷ 近 3 个月平均现金支出 = 还能撑几个月
+     ② 收入集中度：前三大客户占本年累计收入的比重（>60% 就是「客户太集中」）
+     ③ 逾期结构：逾期 60 天以上占逾期总额多少（36 天回款 ≈ 应收周转 21-36 天） */
+  function shareholderExtras(month) {
+    month = /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : MONTH_START;
+    var lines = [];
+    /* ① 现金安全垫 —— 只算实际付出去的钱，内部转账不算支出 */
+    var cash = round2(balanceOf('fund', month));
+    var outSum = 0, outMonths = 0;
+    for (var i = 0; i < 3; i++) {
+      var mm = mShift(month, -i);
+      if (!mm) continue;
+      var s3 = round2(monthly('fund', mm).filter(function (f) {
+        if (String(f.status || '') === '已作废') return false;
+        if (f.src === 'transfer' || f.source === 'transfer') return false;
+        return flowDirOf(f) === 'out';
+      }).reduce(function (a, f) { return a + Math.abs(+f.amount || 0); }, 0));
+      if (s3 > 0.005) outMonths++;
+      outSum = round2(outSum + s3);
+    }
+    var avgOut = outMonths ? round2(outSum / 3) : 0;
+    var runway = avgOut > 0.005 ? Math.round(cash / avgOut * 10) / 10 : null;
+    var rLevel = runway == null ? 'muted' : (runway < 2 ? 'bad' : (runway < 3 ? 'warn' : 'ok'));
+    lines.push({
+      key: 'runway', level: rLevel, go: 'fund', title: '现金还能撑几个月',
+      text: runway == null
+        ? '近 3 个月没有现金支出，算不出还能撑几个月'
+        : '账上的钱够撑 ' + runway + ' 个月（近 3 个月月均支出 ' + moneyShort(avgOut) + '）'
+          + (rLevel === 'bad' ? ' —— 不到 2 个月，该收的钱要抓紧收' : '')
+    });
+    /* ② 收入集中度 —— 前三大客户占本年累计收入（不含投资收益/营业外） */
+    var fy = month.slice(0, 4);
+    var byCust = {}, revAll = 0;
+    (db.records.income || []).forEach(function (r) {
+      if (!live(r)) return;
+      if (r.invest || r.nonOp) return;
+      var d = String(r.date || '').slice(0, 7);
+      if (!d || d.slice(0, 4) !== fy || d > month) return;
+      var p = normParty(String(r.customer || r.party || '')) || '(未填客户)';
+      var v = round2(+r.amount || 0);
+      if (v <= 0.005) return;
+      byCust[p] = round2((byCust[p] || 0) + v);
+      revAll = round2(revAll + v);
+    });
+    var cList = Object.keys(byCust).map(function (k) { return { party: k, v: byCust[k] }; })
+      .sort(function (a, b) { return b.v - a.v; });
+    var top3 = round2(cList.slice(0, 3).reduce(function (a, x) { return a + x.v; }, 0));
+    var cShare = revAll > 0.005 ? top3 / revAll : 0;
+    var cLevel = revAll <= 0.005 ? 'muted' : (cShare > 0.75 ? 'bad' : (cShare > 0.6 ? 'warn' : 'ok'));
+    lines.push({
+      key: 'concentration', level: cLevel, go: 'receivable', title: '客户集中度',
+      text: revAll <= 0.005
+        ? fy + ' 年还没有收入，算不出客户集中度'
+        : '前三大客户占今年收入 ' + pctShort(cShare) + '（' + cList.slice(0, 3).map(function (x) { return x.party; }).join('、') + '）'
+          + (cLevel === 'bad' ? ' —— 过分依赖，跑掉一家就伤筋动骨' : '')
+    });
+    /* ③ 逾期结构 —— 逾期 30/60/90 天以上 */
+    var arB = agingBuckets('receivable', month);
+    var d30 = round2(arB.items[1] ? arB.items[1].amount : 0);
+    var d60 = round2(arB.items[2] ? arB.items[2].amount : 0);
+    var d90 = round2((arB.items[3] ? arB.items[3].amount : 0) + (arB.items[4] ? arB.items[4].amount : 0));
+    var overdue = round2(d30 + d60 + d90);
+    var p60 = overdue > 0.005 ? (d60 + d90) / overdue : 0;
+    var aLevel = overdue <= 0.005 ? 'ok' : (p60 > 0.3 ? 'bad' : (p60 > 0.2 ? 'warn' : 'ok'));
+    lines.push({
+      key: 'aging', level: aLevel, go: 'aging', title: '逾期结构',
+      text: overdue <= 0.005
+        ? '应收没有逾期，账期管得不错'
+        : '逾期 ' + moneyShort(overdue) + '，其中 60 天以上 ' + moneyShort(d60 + d90) + '（' + pctShort(p60) + '）'
+          + (d90 > 0.005 ? '、90 天以上 ' + moneyShort(d90) : '')
+          + (aLevel === 'bad' ? ' —— 60 天以上的欠款要专人跟' : '')
+    });
+    return {
+      month: month, cash: cash, avgOut: avgOut, runway: runway,
+      concentration: { rev: revAll, top3: top3, share: cShare, top: cList.slice(0, 3) },
+      aging: { d30: d30, d60: d60, d90: d90, overdue: overdue, p60: p60 },
+      lines: lines
+    };
+  }
+  function moneyShort(n) {
+    var v = Math.abs(+n || 0);
+    if (v >= 10000) return (Math.round(v / 100) / 100).toFixed(2).replace(/\.00$/, '') + ' 万';
+    return Math.round(v).toLocaleString('zh-CN') + ' 元';
+  }
+  function pctShort(x) { return (Math.round((+x || 0) * 1000) / 10).toFixed(1).replace(/\.0$/, '') + '%'; }
+
+  /* ---------------- v65：本轮先做这三件事 ----------------
+     首页最上面只放三张卡：先付哪笔钱、先催哪笔账、现金撑不撑得住。
+     三张卡都按「最急的排前面」——逾期应付款 → 逾期应收 → 现金缺口；
+     没有风险的那张变成绿色的「这项没事」，不能空着不显示（空着股东以为没做）。
+     只做提醒，不代替决定：每张卡给一个按钮跳去能动手的地方。 */
+  function nextThreeThings(month) {
+    var m = /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : MONTH_START;
+    var pl = payList(m);
+    var arB = agingBuckets('receivable', m);
+    var arOverdue = 0, arOverdueCount = 0, worstDays = 0;
+    arB.items.forEach(function (b, i) { if (i > 0 && b.amount > 0.005) { arOverdue = round2(arOverdue + b.amount); arOverdueCount += b.count; } });
+    worstDays = arMaxOverdueDays(m);
+    var cf = cashForecast(m, 30);
+    var cash = round2(balanceOf('fund', m));
+    var cards = [];
+
+    // 1）先付钱：逾期应付款最急
+    var payMaxDays = 0, payCnt = 0, payAmt = 0;
+    (pl.list || []).forEach(function (x) {
+      if (x.kind !== 'overdue') return;
+      payCnt++;
+      payAmt = round2(payAmt + x.openAmt);
+      if (x.maxDays > payMaxDays) payMaxDays = x.maxDays;
+    });
+    if (payCnt) {
+      cards.push({ key: 'pay', tone: 'bad', tag: '先付钱', title: '有 ' + payCnt + ' 家供应商的钱已经逾期',
+        big: money(payAmt), sub: '最久一家逾期 ' + payMaxDays + ' 天 · 再拖可能断供或涨价',
+        btn: '看该付名单', act: 'paywait' });
+    } else if (pl.soon > 0) {
+      cards.push({ key: 'pay', tone: 'warn', tag: '先付钱', title: pl.soon + ' 家供应商 7 天内到期',
+        big: money(pl.soonAmt), sub: '还没逾期，但这周要安排出去', btn: '看该付名单', act: 'paywait' });
+    } else {
+      cards.push({ key: 'pay', tone: 'ok', tag: '先付钱', title: '应付款没有逾期、也没 7 天内到期的',
+        big: money(pl.amount || 0), sub: '未付合计（含以后月份到期）', btn: '看应付明细', act: 'n:payable' });
+    }
+
+    // 2）先催账：逾期应收
+    if (arOverdue > 0.005) {
+      cards.push({ key: 'collect', tone: arOverdue / (arB.total || 1) > 0.3 ? 'bad' : 'warn', tag: '先催账',
+        title: arOverdueCount + ' 张应收已逾期',
+        big: money(arOverdue), sub: '占应收 ' + pctShort(arOverdue / (arB.total || 1)) + ' · 最久逾期 ' + worstDays + ' 天',
+        btn: '去催收', act: 'aging' });
+    } else {
+      cards.push({ key: 'collect', tone: 'ok', tag: '先催账', title: '应收都还在账期内',
+        big: money(arB.total), sub: '应收合计 ' + arB.count + ' 张', btn: '看账龄', act: 'aging' });
+    }
+
+    // 3）现金够不够：看 30 天预测的最低点
+    if (cf.shortfall > 0.005) {
+      cards.push({ key: 'cash', tone: 'bad', tag: '现金够不够', title: '按现在节奏，30 天内会出现缺口',
+        big: money(cf.shortfall), sub: '最低时账上只有 ' + money(cf.minCash) + '（' + (cf.minDate || '') + '）',
+        btn: '看现金预测', act: 'cashfc' });
+    } else if (cf.minCash < cash * 0.25 && cash > 0) {
+      cards.push({ key: 'cash', tone: 'warn', tag: '现金够不够', title: '30 天内现金会明显变薄',
+        big: money(cf.minCash), sub: '最低点出现在 ' + (cf.minDate || '') + '，账上现在 ' + money(cash),
+        btn: '看现金预测', act: 'cashfc' });
+    } else {
+      cards.push({ key: 'cash', tone: 'ok', tag: '现金够不够', title: '30 天内现金够用',
+        big: money(cash), sub: '31 天最低点 ' + money(cf.minCash), btn: '看现金预测', act: 'cashfc' });
+    }
+    // v66：把三张卡压成一句人话，手机第一屏就能看完
+    var _p = cards[0], _c = cards[1], _m = cards[2];
+    var segs = [];
+    if (_p.tone !== 'ok') segs.push('付 ' + _p.big + '（' + _p.title.replace(/^有 /, '') + '）');
+    if (_c.tone !== 'ok') segs.push('催 ' + _c.big + '（' + _c.title + '）');
+    if (_m.tone !== 'ok') segs.push('现金' + (_m.tone === 'bad' ? '有缺口 ' + _m.big : '偏紧'));
+    // v71：进项票没认证 = 钱多交，且过了 360 天就白交 —— 这句话必须出现在第一屏
+    var cert0 = null;
+    try { cert0 = certifyList(m); } catch (e) { cert0 = null; }
+    if (cert0 && cert0.list.length && cert0.canSave > 0.005) {
+      segs.push('有 ' + cert0.list.length + ' 张进项票待认证（认证后少交 ' + money(cert0.canSave) + '）');
+    }
+    var line = segs.length ? ('今天：' + segs.join('；') + '。') : ('今天没什么急事：应付没逾期、应收都在账期内、30 天现金够用（' + money(cash) + '）。');
+    return {
+      month: m, cards: cards, cash: cash, line: line,
+      certify: cert0 ? { count: cert0.list.length, pending: cert0.pending, canSave: cert0.canSave, expiring: cert0.expiring } : null,
+      payList: { amount: pl.amount, overdue: pl.overdue, overdueAmt: pl.overdueAmt, soon: pl.soon, soonAmt: pl.soonAmt },
+      arOverdue: arOverdue, shortfall: cf.shortfall
+    };
+  }
+
+  function incomeStatement(month) {
+    var f = monthFigures(month);
+    return Object.assign({
+      month: month, from: month, to: month, label: mLabel(month), months: 1,
+      rows: statementRows(f)
+    }, f);
+  }
+
+  // 区间利润表（本季 / 本年累计）：逐月金额相加，所得税也逐月相加。
+  // 这样「累计」恒等于各月之和，会计逐月核对时能一条条对回去；
+  // 亏损月不计提所得税的口径也因此保留（不是拿累计利润一次性乘税率）。
+  function incomeStatementRange(from, to) {
+    var lo = from, hi = to;
+    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    var acc = {
+      rev: 0, cost: 0, expense: 0, payroll: 0, taxSurcharge: 0, incomeTax: 0,
+      sell: 0, admin: 0, rd: 0, fin: 0, investIncome: 0, nonOpIn: 0, nonOpOut: 0,
+      vat: 0, iit: 0, taxOther: 0, months: 0
+    };
+    MONTHS.forEach(function (m) {
+      if (m < lo || m > hi) return;
+      var f = monthFigures(m);
+      acc.rev += f.rev; acc.cost += f.cost; acc.expense += f.expense;
+      acc.payroll += f.payroll; acc.taxSurcharge += f.taxSurcharge; acc.incomeTax += f.incomeTax;
+      acc.sell += f.sell; acc.admin += f.admin; acc.rd += f.rd; acc.fin += f.fin;
+      acc.investIncome += f.investIncome; acc.nonOpIn += f.nonOpIn; acc.nonOpOut += f.nonOpOut;
+      acc.vat += f.vat; acc.iit += f.iit; acc.taxOther += f.taxOther;
+      acc.months++;
+    });
+    var rate = (db.reports && db.reports.taxRate) || 0.25;
+    var grossProfit = r2(acc.rev - acc.cost);
+    var periodExpense = r2(acc.sell + acc.admin + acc.rd + acc.fin);
+    var opProfit = r2(grossProfit - periodExpense - acc.payroll - acc.taxSurcharge + acc.investIncome);
+    var profitTotal = r2(opProfit + acc.nonOpIn - acc.nonOpOut);
+    var netProfit = r2(profitTotal - acc.incomeTax);
+    var f2 = {
+      rev: r2(acc.rev), cost: r2(acc.cost), expense: periodExpense, payroll: r2(acc.payroll),
+      taxSurcharge: r2(acc.taxSurcharge), rate: rate, grossProfit: grossProfit,
+      sell: r2(acc.sell), admin: r2(acc.admin), rd: r2(acc.rd), fin: r2(acc.fin),
+      investIncome: r2(acc.investIncome), nonOpIn: r2(acc.nonOpIn), nonOpOut: r2(acc.nonOpOut),
+      vat: r2(acc.vat), iit: r2(acc.iit), taxOther: r2(acc.taxOther),
+      opProfit: opProfit, profitTotal: profitTotal,
+      incomeTax: r2(acc.incomeTax), netProfit: netProfit
+    };
+    var label = lo === hi ? mLabel(lo) : (lo.slice(0, 4) + '年' + (+lo.slice(5)) + '月—' + mLabel(hi));
+    return Object.assign({
+      month: to, from: lo, to: hi, label: label, months: acc.months,
+      rows: statementRows(f2)
+    }, f2);
+  }
+
+  function quarterRange(month) {
+    var y = String(month).slice(0, 4), m = +String(month).slice(5);
+    var q = Math.floor((m - 1) / 3);          // 0..3
+    var from = y + '-' + pad2(q * 3 + 1);
+    var to = y + '-' + pad2(q * 3 + 3);
+    return { from: from, to: to, name: '第 ' + (q + 1) + ' 季度' };
+  }
+  function ytdRange(month) {
+    return { from: String(month).slice(0, 4) + '-01', to: month, name: '本年累计' };
+  }
+
+  function balanceSheet(month) {
+    var cash = balanceOf('fund', month);
+    var recv = balanceOf('receivable', month);
+    // 固定资产：期初原值 + 截至本月的全部资产模块记录
+    // 以前只加「本年度」新增的资产 —— 固定资产原值会随年份翻篇被打回期初数，
+    // 2026 年看 2025 年买的设备就凭空消失了（跨年账套必错）。现在改成承前累计。
+    var addOrig = 0, addDep = 0;
+    records('asset').forEach(function (r) {
+      if ((r.date || '').slice(0, 7) > month) return;
+      addOrig += r.original || 0;
+      addDep += r.dep || 0;
+    });
+    var op = db.opening || {};
+    var assetOrig = r2((op.assetOrig || 0) + addOrig);
+    var assetDep = r2((op.assetDep || 0) + addDep);
+    var assetNet = r2(assetOrig - assetDep);
+    // v43：押金（其他应收款）与待摊费用也是资产。
+    // 不加这两行会出怪事：付了 36000 房租，现金少 36000、损益只进 12000，
+    // 于是「资产 = 负债 + 权益」凭空差 24000，全落进「平衡差额（未联动损益）」那一行。
+    var prepaid = prepaidSplit(month);
+    // v46：预付款项（先付钱、货还没到）也是资产。不加上去，付出去的定金就会
+    // 「现金少了、资产没多」，全落进平衡差额那一行。
+    var ppBook = prepaidBook(month);
+    var totalAssets = r2(cash + recv + assetNet + prepaid.total + ppBook.pfd);
+    var payable = balanceOf('payable', month);
+    // 应交税费：截至本月「税额 − 已缴」的累计未缴额（增值税、企业所得税、个税都算在内）。
+    // 《小企业会计准则》第八十条要求负债类单列「应交税费」，以前只有应付账款一项，
+    // 导致「税还没交」这件事在资产负债表上完全看不见。
+    var taxPayable = 0;
+    records('tax').forEach(function (r) {
+      if (!live(r)) return;
+      if ((r.date || '').slice(0, 7) > month) return;
+      // v70：按带符号累加。价税分离后，进项税记成负数（待抵扣/冲减应交），
+      // 原来取绝对值会把「进项 13,000」也算成「欠 13,000」。
+      taxPayable += (+r.amount || 0) - (+r.paid || 0);
+    });
+    taxPayable = r2(Math.max(0, taxPayable));
+    // v46：预收款项（先收钱、单还没开）是负债 —— 钱收了，货/服务还欠着客户。
+    var totalLiab = r2(payable + taxPayable + ppBook.adv);
+    var equity = r2(totalAssets - totalLiab);
+    /* v71：已开票但还没入账的增值税。
+       不动合计（单边记负债会让权益凭空变负），只作为「应交税费」下面的一行小字露出来 ——
+       不然发票页写着应交 13,000、报表写着 0，用户以为哪边算错了。 */
+    var taxUnbooked = 0;
+    try { taxUnbooked = r2(vatSummary(month).unbooked || 0); } catch (e) { taxUnbooked = 0; }
+    var paidIn = (db.reports && db.reports.equity) || 0;
+    var capReserve = r2((db.reports && db.reports.capitalReserve) || 0);
+    var surplusReserve = r2((db.reports && db.reports.surplusReserve) || 0);
+    var y = String(month).slice(0, 4);
+    /* 权益拆解改成「业务推导 + 显式差额」：
+       以前 equity = 资产 − 负债 直接倒挤，再拆成本年利润 + 以前年度（两个数都由倒挤反推），
+       于是「资产 = 负债 + 权益」这条勾稽永远成立 —— 它根本不可能失败，是个假校验。
+       现在：
+         建账日权益 = 期初资产 − 期初负债（期初只有实收资本和留存收益两项）
+         推导权益 = 实收资本 + 资本公积 + 盈余公积 + 本年利润 + 以前年度未分配利润
+         平衡差额 = 报表权益 − 推导权益
+       差额为 0 说明每笔损益都能在资金/往来上找到落点；不为 0 说明有损益没联动
+       （本工作台不是复式记账，这是管理口径的正常现象，所以差额单列一行、明示金额）。 */
+    var openingEquity = r2((op.cash || 0) + (op.receivable || 0) - (op.payable || 0) +
+      ((op.assetOrig || 0) - (op.assetDep || 0)));
+    var curProfit = yearProfit(y, month);
+    var priorRetained = r2(openingEquity - paidIn - capReserve - surplusReserve + closedProfitBefore(y));
+    var equityDerived = r2(paidIn + capReserve + surplusReserve + curProfit + priorRetained);
+    var equityAdjust = r2(equity - equityDerived);
+    var retained = r2(equity - paidIn);
+    return {
+      month: month,
+      assets: [
+        { label: '货币资金', value: r2(cash) },
+        { label: '应收账款', value: r2(recv) },
+        { label: '固定资产原值', value: assetOrig },
+        { label: '减：累计折旧', value: '-' + num(assetDep) },
+        { label: '固定资产净值', value: assetNet, strong: true },
+        { label: '其他应收款（押金）', value: prepaid.deposit },
+        { label: '预付账款', value: ppBook.pfd },
+        { label: '长期待摊费用', value: prepaid.amort },
+        { label: '资产合计', value: totalAssets, strong: true, total: true }
+      ],
+      liabs: [
+        { label: '应付账款', value: r2(payable) },
+        { label: '预收款项', value: ppBook.adv },
+        { label: '应交税费', value: taxPayable },
+        { label: '其中：已开票未入账', value: taxUnbooked, aux: true },
+        { label: '负债合计', value: totalLiab, strong: true, total: true }
+      ],
+      equity: [
+        { label: '实收资本', value: r2(paidIn) },
+        { label: '资本公积', value: capReserve },
+        { label: '盈余公积', value: surplusReserve },
+        { label: '本年利润' + (yearClosed(y) ? '（已结转）' : ''), value: curProfit },
+        { label: '未分配利润（以前年度）', value: priorRetained },
+        { label: '平衡差额（未联动损益）', value: equityAdjust, aux: true },
+        { label: '所有者权益合计', value: equity, strong: true, total: true }
+      ],
+      paidIn: r2(paidIn), capReserve: capReserve, surplusReserve: surplusReserve,
+      taxPayable: taxPayable, taxUnbooked: taxUnbooked,
+      prepaidAdv: ppBook.adv, prepaidPfd: ppBook.pfd,
+      curProfit: curProfit, priorRetained: priorRetained,
+      openingEquity: openingEquity, equityDerived: equityDerived, equityAdjust: equityAdjust,
+      retained: retained, yearClosed: yearClosed(y),
+      totalAssets: totalAssets, totalLiab: totalLiab, totalEquity: equity,
+      balanced: Math.abs(totalAssets - (totalLiab + equity)) < 0.01
+    };
+  }
+
+  /* ---------- 年末结转：本年利润 → 以前年度未分配利润 ----------
+     不做结转也能出报表（权益是倒挤的，表永远平），但「本年利润」和
+     「以前年度未分配利润」会混在一起，看年报时分不清哪年是哪年的。
+     结转只写一条记录（年份、净利润、结转前后的未分配利润、时间），
+     不动任何业务数据，随时可以撤销重来。 */
+  function yearClosed(year) {
+    return !!(db.yearClose && db.yearClose[String(year)]);
+  }
+  // 该年 1 月～month 的累计净利润；已结转的年份算 0（已推进以前年度）
+  function yearProfit(year, month) {
+    var y = String(year);
+    if (yearClosed(y)) return 0;
+    var upto = month || (y + '-12');
+    var s = 0;
+    MONTHS.forEach(function (m) {
+      if (m.slice(0, 4) !== y || m > upto) return;
+      s += monthFigures(m).netProfit;
+    });
+    return r2(s);
+  }
+  // 该年全年净利润（不看是否已结转）—— 结转时用它入账，勾稽也用它核对
+  function yearNetProfit(year) {
+    var y = String(year), s = 0;
+    MONTHS.forEach(function (m) {
+      if (m.slice(0, 4) === y) s += monthFigures(m).netProfit;
+    });
+    return r2(s);
+  }
+  // 早于 year 的已结转年度净利润合计 —— 进「以前年度未分配利润」
+  function closedProfitBefore(year) {
+    var y = String(year), s = 0, yc = db.yearClose || {};
+    Object.keys(yc).forEach(function (k) {
+      if (String(k) < y) s += (+(yc[k] && yc[k].netProfit) || 0);
+    });
+    return r2(s);
+  }
+  function yearEndClose(year) {
+    var y = String(year);
+    db.yearClose = db.yearClose || {};
+    if (db.yearClose[y]) return db.yearClose[y];
+    var np = yearNetProfit(y);
+    var bs = balanceSheet(y + '-12');
+    var rec = {
+      year: y, at: new Date().toISOString(), netProfit: np,
+      paidIn: bs.paidIn,
+      retainedBefore: bs.priorRetained,
+      retainedAfter: r2(bs.priorRetained + np),
+      months: MONTHS.filter(function (m) { return m.slice(0, 4) === y; }).length
+    };
+    db.yearClose[y] = rec;
+    logAudit('yearClose', null, null, { note: y + ' 年结转：本年利润 ' + money(np) + ' → 以前年度未分配利润' });
+    save(true);
+    return rec;
+  }
+  function yearEndReopen(year) {
+    var y = String(year);
+    if (!db.yearClose || !db.yearClose[y]) return false;
+    var np = db.yearClose[y].netProfit;
+    delete db.yearClose[y];
+    logAudit('yearReopen', null, null, { note: y + ' 年撤销结转：' + money(np) + ' 退回本年利润' });
+    save(true);
+    return true;
+  }
+
+  // 从资金台账取本月真实收支（方向字段：direction 优先，回落到业务维度 dim）
+  // 2026-12 起按《小企业会计准则》第八十二条细分现金流量项目：
+  //   经营：销售产成品商品提供劳务收到的现金 / 购买原材料商品接受劳务支付的现金 /
+  //         支付给职工以及为职工支付的现金 / 支付的各项税费
+  //   投资：购建固定资产、无形资产和其他长期资产支付的现金
+  // 分类依据是台账的 title（业务事项），因为台账没有专门的现金流项目字段。
+  // 判断顺序很重要：「设备采购」必须先于「采购付款」，「费用报销」不能算进采购。
+  /* 现金流三段归属（第八十二条～第八十五条）：
+     优先用台账的「现金流项目」显式字段（cashFlow），没填才按 title 关键词猜。
+     以前筹资净额是 `net - opNet - invNet` 轧差出来的 —— 台账里一笔借款都没有，
+     筹资却每月冒出几十万，报表看不出任何异常。现在筹资是真实分类，
+     没筹资流水就是 0；分类覆盖不到的钱会落在「未分类」，由勾稽提示。 */
+  function cashSection(r) {
+    var f = String(r.cashFlow || r.flowType || '');
+    if (/投资/.test(f)) return 'invest';
+    if (/筹资|融资/.test(f)) return 'fin';
+    if (/经营/.test(f)) return 'op';
+    var t = String(r.title || '');
+    if (/借款|还款|贷款|利息|手续费|分红|股利|增资|实收资本|股东|融资|租赁费/.test(t)) return 'fin';
+    if (/设备采购|购置|购建|工程款|固定资产|无形资产|长期资产/.test(t)) return 'invest';
+    return 'op';
+  }
+
+  // 经营活动的细项（只在 cashSection === 'op' 时有意义）
+  // 判断顺序很重要：「设备采购」已由 cashSection 归到投资，「费用报销」不能算进采购。
+  function cashClass(r) {
+    var t = String(r.title || '');
+    // v46：手录的资金流水经常不带 direction/dim（只有摘要），以前一律当成「流入」，
+    // 于是现金流量表把付款也算进收入里。flowDirOf 会按摘要里的「付/付/缴」判方向。
+    var out = flowDirOf(r) === 'out';
+    if (out) {
+      if (/工资|薪酬|奖金|社保|公积金/.test(t)) return 'wageOut';
+      if (/税费|纳税|缴税|税款/.test(t)) return 'taxOut';
+      if (/供应商|采购|货款|原料|材料/.test(t)) return 'purchaseOut';
+      return 'otherOut';
+    }
+    if (/销售|服务|回款|收款|货款/.test(t)) return 'salesIn';
+    return 'otherIn';
+  }
+
+  function fundFlowOf(month) {
+    var inSum = 0, outSum = 0;
+    var salesIn = 0, otherIn = 0;
+    var purchaseOut = 0, wageOut = 0, taxOut = 0, otherOut = 0;
+    var investIn = 0, investOut = 0, finIn = 0, finOut = 0;
+    records('fund').forEach(function (r) {
+      if (String(r.date || '').slice(0, 7) !== month) return;
+      // v46：没有 direction/dim 的手录流水，按摘要判方向（与 cashClass 一致）
+      var isOut = flowDirOf(r) === 'out';
+      var a = Math.abs(+r.amount || 0);
+      if (isOut) outSum += a; else inSum += a;
+      var sec = cashSection(r);
+      if (sec === 'fin') { if (isOut) finOut += a; else finIn += a; return; }
+      if (sec === 'invest') { if (isOut) investOut += a; else investIn += a; return; }
+      switch (cashClass(r)) {
+        case 'salesIn': salesIn += a; break;
+        case 'otherIn': otherIn += a; break;
+        case 'purchaseOut': purchaseOut += a; break;
+        case 'wageOut': wageOut += a; break;
+        case 'taxOut': taxOut += a; break;
+        default: otherOut += a;
+      }
+    });
+    return {
+      inSum: r2(inSum), outSum: r2(outSum),
+      salesIn: r2(salesIn), otherIn: r2(otherIn),
+      purchaseOut: r2(purchaseOut), wageOut: r2(wageOut), taxOut: r2(taxOut),
+      investIn: r2(investIn), investOut: r2(investOut), otherOut: r2(otherOut),
+      finIn: r2(finIn), finOut: r2(finOut)
+    };
+  }
+
+  function cashFlow(month) {
+    // 经营收支一律以资金台账为准（台账就是现金日记账），避免与「收款记录」重复计算
+    var ff = fundFlowOf(month);
+    // 经营活动现金流入 = 销售商品提供劳务收到的现金 + 其他与经营活动有关的现金
+    var salesIn = ff.salesIn, otherIn = ff.otherIn;
+    var opIn = r2(salesIn + otherIn);
+    // 经营活动现金流出 = 购买商品接受劳务支付 + 支付给职工 + 支付税费 + 其他
+    var purchaseOut = ff.purchaseOut, wageOut = ff.wageOut, taxOut = ff.taxOut, otherOut = ff.otherOut;
+    var opOut = r2(purchaseOut + wageOut + taxOut + otherOut);
+    var opNet = r2(opIn - opOut);
+    // 投资活动：直接用台账里「设备采购」这类支出，比用 asset 模块的应计原值更贴近现金口径
+    var invIn = r2(ff.investIn), invOut = r2(ff.investOut);
+    var invNet = r2(invIn - invOut);
+    // 筹资活动：真实分类（借款/还款/增资/分红/利息），不再是轧差项
+    var finIn = r2(ff.finIn), finOut = r2(ff.finOut);
+    var finNet = r2(finIn - finOut);
+    // 期初：上一个月的余额（balanceOf 会向前找最近有值的月，实现余额承前）；1 月用期初货币资金
+    var ci = mIdx(month) - 1;
+    var begin = r2(ci >= 0 ? balanceOf('fund', MONTHS[ci]) : ((db.opening || {}).cash || 0));
+    var end = r2(balanceOf('fund', month));
+    var net = r2(end - begin);                 // 以资金台账余额为准，保证与资产负债表勾稽
+    // 三段没覆盖到的钱：正常情况下恒为 0（每条流水必然归入某一段），
+    // 一旦非 0 说明分类逻辑漏了记录，单列一行比藏进筹资里强
+    var unfiled = r2(net - opNet - invNet - finNet);
+    return {
+      month: month,
+      rows: [
+        { label: '一、经营活动产生的现金流量', value: '', level: 0, strong: true },
+        { label: '销售商品、提供劳务收到的现金', value: salesIn, level: 1 },
+        { label: '收到其他与经营活动有关的现金', value: otherIn, level: 1 },
+        { label: '经营活动现金流入小计', value: opIn, level: 1, strong: true },
+        { label: '购买商品、接受劳务支付的现金', value: '-' + num(purchaseOut), level: 1 },
+        { label: '支付给职工以及为职工支付的现金', value: '-' + num(wageOut), level: 1 },
+        { label: '支付的各项税费', value: '-' + num(taxOut), level: 1 },
+        { label: '支付其他与经营活动有关的现金', value: '-' + num(otherOut), level: 1 },
+        { label: '经营活动现金流出小计', value: '-' + num(opOut), level: 1, strong: true },
+        { label: '经营活动产生的现金流量净额', value: opNet, level: 0, strong: true },
+        { label: '二、投资活动产生的现金流量', value: '', level: 0, strong: true },
+        { label: '收回投资收到的现金', value: invIn, level: 1 },
+        { label: '购建固定资产、无形资产和其他长期资产支付的现金', value: '-' + num(invOut), level: 1 },
+        { label: '投资活动产生的现金流量净额', value: invNet, level: 0, strong: true },
+        { label: '三、筹资活动产生的现金流量', value: '', level: 0, strong: true },
+        { label: '吸收投资收到的现金', value: finIn, level: 1 },
+        { label: '偿还债务、分配利润支付的现金', value: '-' + num(finOut), level: 1 },
+        { label: '筹资活动产生的现金流量净额', value: finNet, level: 0, strong: true },
+        { label: '四、现金及现金等价物净增加额', value: net, level: 0, strong: true, total: true }
+      ].concat(Math.abs(unfiled) > 0.005 ? [
+        { label: '未分类现金流（核对项）', value: unfiled, level: 0, aux: true }
+      ] : []),
+      opNet: opNet, invNet: invNet, finNet: finNet, net: net, begin: begin, end: end,
+      opIn: opIn, opOut: opOut, unfiled: unfiled,
+      salesIn: salesIn, otherIn: otherIn,
+      purchaseOut: purchaseOut, wageOut: wageOut, taxOut: taxOut, otherOut: otherOut,
+      investIn: invIn, investOut: invOut, finIn: finIn, finOut: finOut
+    };
+  }
+
+  /* ---------- v44：钱在哪 + 这个月赚的和卡里多的差在哪 ----------
+     老板最常问的那句话是「我这个月赚了十几万，怎么卡里只多了几万？」。
+     以前答不了：利润表说「赚了 15.5 万」，现金流量表说「多了 46.7 万」，
+     两张表各自都对，但没人告诉你这两个数为什么不一样、钱到底在哪。
+
+     这个函数只做三件老实事（**刻意不做「净利润 → 现金」的配平等式**）：
+       ① 口袋：钱分别在哪 —— 直接取资产负债表的资产侧，所以合计恒等于资产合计，不会配不平；
+       ② 两个口径：账面赚了多少 / 卡里多了多少，差多少；
+       ③ 差在哪：四条可核对的原因（客户欠、我欠供应商、欠税、还没提的折旧），
+          **明确标注这四条不是加总关系** —— 因为本项目的台账流水（fund）与业务单据
+          （cost/payroll/income…）是两套独立录入，没有「一笔流水认领哪张单据」这层关系。
+          硬凑一个等式只会得出一个假数字，比不给答案更糟。 */
+  function cashReality(month) {
+    var is = incomeStatement(month);
+    var cf = cashFlow(month);
+    var bs = balanceSheet(month);
+    var pp = prepaidSplit(month);
+    var tx = taxSplit(month);
+
+    // ① 口袋：从资产侧逐行取（合计 = 资产合计），累计折旧并入「厂房设备」、
+    //    固定资产原值不单列（否则同一块钱数两遍），合计行跳过
+    var pockets = [];
+    var faGross = 0;
+    (bs.assets || []).forEach(function (a) {
+      var label = String(a.label || '');
+      // 资产行有的值是格式化过的字符串（如「减：累计折旧」是 "-1,450,000"），先转成真数字再算
+      var v = (typeof a.value === 'number') ? a.value : (parseFloat(String(a.value == null ? '' : a.value).replace(/[,\s¥]/g, '')) || 0);
+      if (label.indexOf('资产合计') >= 0) return;
+      if (label.indexOf('累计折旧') >= 0) return;
+      if (label.indexOf('固定资产原值') >= 0) { faGross = v; return; }
+      var k = 'cash';
+      if (label.indexOf('应收账款') >= 0) k = 'ar';
+      else if (label.indexOf('固定资产') >= 0) k = 'fa';
+      else if (label.indexOf('押金') >= 0) k = 'deposit';
+      else if (label.indexOf('待摊') >= 0) k = 'prepaid';
+      else if (label.indexOf('预付') >= 0) k = 'pfd';
+      pockets.push({
+        k: k, name: label, amount: r2(v),
+        share: bs.totalAssets ? Math.round(v / bs.totalAssets * 1000) / 10 : 0,
+        note: k === 'fa' ? ('原值 ' + num(faGross) + '，已提折旧 ' + num(Math.abs(faGross - v))) : ''
+      });
+    });
+
+    // ② 我还欠的 + 客户还欠我的明细
+    var openAr = openBook('receivable', month);
+    var arOverdue = 0, arCount = 0, arMax = 0, arSoon = 0;
+    openAr.forEach(function (r) {
+      arCount++;
+      var inf = overdueInfo(r, month);
+      var open = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (inf.overdue > 0) { arOverdue += open; if (inf.overdue > arMax) arMax = inf.overdue; }
+      else if (inf.notDue && inf.leftDays <= 7) arSoon += open;
+    });
+    // 只放「资产负债表上真的挂着」的两项：工资是当月费用、发放时才走现金，
+    // 不挂负债（老数据 paidAmt 留空即视为已发），单列在 payrollPending 里说明。
+    var owes = [
+      { k: 'ap', name: '欠供应商（应付账款）', amount: r2(balanceOf('payable', month)), note: '这笔钱还没付出去' },
+      // v71：把「已开票未入账」的增值税也算进来 —— 它同样是欠税务局的钱，
+      // 只是还没落成税单。不并进来会出现「发票页说应交 13,000、这里说 0」。
+      { k: 'tax', name: '欠税务局（应交税费）', amount: r2((bs.taxPayable || 0) + (bs.taxUnbooked || 0)),
+        note: (bs.taxUnbooked || 0) > 0.005
+          ? ('已计提 ¥' + num(bs.taxPayable) + ' + 已开票未入账 ¥' + num(bs.taxUnbooked))
+          : '已计提、还没缴' }
+    ];
+    // v46：预收款项 = 钱收了、货/服务还没给，是实打实欠客户的
+    if ((bs.prepaidAdv || 0) > 0.005) {
+      owes.push({ k: 'padv', name: '欠客户货（预收款项）', amount: r2(bs.prepaidAdv), note: '钱已经收了，货/服务还没给' });
+    }
+
+    // ③ 还没提的折旧：提了利润会更小、但现金一分不变 —— 这正是「赚的和多的」差的一大来源
+    var pendRows = [];
+    try { pendRows = depreciationPending(month) || []; } catch (e) { pendRows = []; }
+    var pendDep = 0;
+    pendRows.forEach(function (x) { pendDep += Math.abs(+x.dep || +x.amount || 0); });
+
+    var tr1 = transitList(month);
+
+    // ④ 两个口径对照
+    var accrualExp = r2(is.cost + is.expense + is.payroll + is.taxSurcharge + is.incomeTax);
+    var two = [
+      { k: 'rev', name: '收入', accrual: r2(is.rev), cash: r2(cf.opIn), note: '账面是「该收的」（不含增值税）；现金是「实收的」（含增值税）' },
+      { k: 'cost', name: '成本费用（含所得税）', accrual: accrualExp, cash: r2(cf.opOut), note: '账面是「该花的」；现金是「真付出去的」' },
+      { k: 'net', name: '净额', accrual: r2(is.netProfit), cash: r2(cf.net), note: '账面净利润 vs 卡里净增加', strong: true }
+    ];
+
+    // ⑤ 差在哪：四条线索（**不是加总关系**）
+    var leads = [
+      { k: 'ar', name: '客户还欠着', amount: r2(balanceOf('receivable', month)),
+        note: arCount + ' 笔未结清' + (arOverdue > 0 ? '，其中逾期 ¥' + num(arOverdue) + '（最长 ' + arMax + ' 天）' : '') + ' —— 这部分已经算进「赚了」，但没进卡里' },
+      { k: 'ap', name: '我还没付出去', amount: r2(balanceOf('payable', month)),
+        note: '这笔已经算进「花的」，但钱还在自己卡里（所以是加项）' },
+      { k: 'tax', name: '欠税还没缴', amount: r2((bs.taxPayable || 0) + (bs.taxUnbooked || 0)),
+        note: (bs.taxUnbooked || 0) > 0.005 ? ('含已开票未入账 ¥' + num(bs.taxUnbooked)) : '已计提、未缴纳' },
+      { k: 'dep', name: '折旧还没提', amount: r2(pendDep),
+        note: pendRows.length ? (pendRows.length + ' 项待提：提完账面利润会更小，但现金一分不变') : '本月折旧已提完' }
+    ];
+
+    return {
+      month: month, label: mLabel(month),
+      profit: { rev: r2(is.rev), cost: r2(is.cost), expense: r2(is.expense), payroll: r2(is.payroll),
+        taxSurcharge: r2(is.taxSurcharge), incomeTax: r2(is.incomeTax), netProfit: r2(is.netProfit) },
+      cash: { begin: cf.begin, end: cf.end, net: cf.net, opIn: cf.opIn, opOut: cf.opOut, opNet: cf.opNet,
+        invNet: cf.invNet, finNet: cf.finNet, salesIn: cf.salesIn, otherIn: cf.otherIn,
+        purchaseOut: cf.purchaseOut, wageOut: cf.wageOut, taxOut: cf.taxOut, otherOut: cf.otherOut },
+      gap: r2(cf.net - is.netProfit),
+      pockets: pockets,
+      ar: { amount: r2(balanceOf('receivable', month)), count: arCount, overdue: r2(arOverdue), maxDays: arMax, soon: r2(arSoon) },
+      owes: owes,
+      totalAssets: bs.totalAssets, totalLiab: bs.totalLiab, totalEquity: bs.totalEquity,
+      prepaid: { deposit: pp.deposit, amort: pp.amort },
+      vat: { vat: r2(tx.vat), sur: r2(tx.sur), cit: r2(tx.cit) },
+      payrollPending: r2(payrollUnpaid(month)),
+      unclaimed: claimSummary(month),
+      pendingDep: r2(pendDep), pendingCount: pendRows.length,
+      transit: { amount: tr1.amount, count: tr1.count, list: tr1.list },
+      two: two, leads: leads
+    };
+  }
+
+  // 本月计提但还没发的工资（payroll 的 paidAmt 留空视为全额已发，与旧数据兼容）
