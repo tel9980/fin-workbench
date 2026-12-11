@@ -42,6 +42,10 @@ const TARGETS = [
   ['页面根', 'body']
 ];
 
+/* 文字撑开的宽度跟字体走：同一句话在本机和 CI 的标题框能差 24px（实测 392 vs 416）。
+   这类节点的宽度不比，只比高度 —— 高度变了才说明真的换行了。 */
+const SKIP_W = new Set(['顶栏-标题']);
+
 function loadPlaywright() {
   const tries = ['playwright', 'playwright-core', '/workspace/cf-md-notes/node_modules/playwright-core'];
   for (const t of tries) { try { return require(t); } catch (e) { } }
@@ -162,7 +166,7 @@ function loadPlaywright() {
       if (Math.abs(bb.x - cc.x) > TOL || Math.abs(bb.y - cc.y) > TOL) {
         bad.push(p + '：位置从 (' + bb.x + ',' + bb.y + ') 移到 (' + cc.x + ',' + cc.y + ')');
       }
-      if (Math.abs(bb.w - cc.w) > TOL || Math.abs(bb.h - cc.h) > TOL) {
+      if ((!SKIP_W.has(n) && Math.abs(bb.w - cc.w) > TOL) || Math.abs(bb.h - cc.h) > TOL) {
         bad.push(p + '：尺寸从 ' + bb.w + '×' + bb.h + ' 变成 ' + cc.w + '×' + cc.h);
       }
       if (bb.zone !== cc.zone) bad.push(p + '：从「' + bb.zone + '」挪到「' + cc.zone + '」');
