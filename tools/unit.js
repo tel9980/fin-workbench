@@ -5513,8 +5513,7 @@ group('v73 · 性能与高效便捷（自动补全 / 存储用量 / 版本）');
   console.error = function () { };                       // 这一条按设计会打日志，测试里静音
   if (ctx.console) ctx.console.error = function () { };
   localStorage.setItem = function () { throw new Error('QuotaExceededError'); };
-  try { FB.save(true); } catch (e) { }
-  localStorage.setItem = bakSet;
+  try { FB.save(true); } catch (e) { } finally { localStorage.setItem = bakSet; }
   console.error = bakErrLog;
   if (ctx.console) ctx.console.error = bakLog;
   FB.onError = bakOnError;
@@ -5527,8 +5526,10 @@ group('v73 · 性能与高效便捷（自动补全 / 存储用量 / 版本）');
     FB.onError = function (m) { errs2.push(m); };
     var bakSet2 = localStorage.setItem;
     localStorage.setItem = function () { var e = new Error('The operation is insecure.'); e.name = 'SecurityError'; throw e; };
-    try { FB.save(true); } catch (e) { }
-    localStorage.setItem = bakSet2;
+    // 2026-12-12：还原放进 finally。之前写成「try 完再还原」，只要 save 里抛的异常比预期晚一步
+    // （异步写盘 / 回调里再 save），这个会抛错的 setItem 就会漏到后面的用例里 ——
+    // 表现是「删除后 3 条 got 2」这种莫名其妙的红，单独跑 unit 又全过。
+    try { FB.save(true); } catch (e) { } finally { localStorage.setItem = bakSet2; }
     FB.onError = bak2;
     ok('安全类写盘失败不谎报空间不足', !/空间不足/.test(String(errs2[0] || '')), errs2[0] || '');
     ok('安全类写盘失败提示隐私模式/存储被禁', /隐私|禁用|拒绝/.test(String(errs2[0] || '')));
