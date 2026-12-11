@@ -40,11 +40,6 @@ jobs:
         if: env.CF_TOKEN != ''
         run: node build.js
 
-      # v100.6：线上发压缩版（本地文件保持可读）。体积超预算会直接失败，不会推半成品。
-      - name: 压缩发布产物
-        if: env.CF_TOKEN != ''
-        run: node tools/minify.js
-
       # 数据层单测跑的是 src/core.js，抓不到「构建拼坏脚本 / 模板 id 被改名 / 入口忘了接」。
       # 这一步直接检查产出的单文件，不依赖浏览器，秒级完成。
       - name: 产物冒烟检查
@@ -56,7 +51,7 @@ jobs:
         run: |
           rm -rf deploy/public
           mkdir -p deploy/public
-          cp dist/财务系统.min.html deploy/public/index.html
+          cp 财务系统.html deploy/public/index.html
           cp 使用说明.md deploy/public/使用说明.md 2>/dev/null || true
           cp deploy/static/manifest.webmanifest deploy/static/sw.js deploy/static/icon.svg deploy/public/
           cp deploy/static/_headers deploy/public/_headers
