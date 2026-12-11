@@ -1,0 +1,175 @@
+{
+  "name": "floor-sweep",
+  "title": "扫地层（floor-sweep）：按钮级端到端的边界与 guard 参数",
+  "version": "v99",
+  "source": {
+    "runner": "tools/e2e-acts.js",
+    "coverage": "tools/cov-app.js",
+    "convention": "src/app/*.js（按文件名顺序纯拼接，偏移可直接切分）"
+  },
+  "layers": [
+    {
+      "key": "A",
+      "name": "语义层",
+      "question": "会改数据的按钮，点完到底改了什么？",
+      "cases": 14,
+      "assert": "数据后果（记录数 ±1、未付 −1 且资金流水 +1、设置翻转且 aria-pressed 同步）"
+    },
+    {
+      "key": "B",
+      "name": "扫地层",
+      "question": "当前页面上每个 data-act 点下去，有没有报错、有没有反应？",
+      "cases": "运行时枚举（当前页 38 种，全模块 97 种）",
+      "assert": "无 pageerror / console error，且至少一个反应信号变化"
+    },
+    {
+      "key": "C",
+      "name": "全模块层",
+      "question": "15 个模块是不是都能渲染、按钮是不是都在？",
+      "cases": 15,
+      "assert": "每个模块渲染无报错；data-act 种类合计 ≥ 70"
+    }
+  ],
+  "guards": [
+    {
+      "id": "G-01",
+      "where": "A 层 金额比对",
+      "expr": "Math.abs(a - b) < 0.005",
+      "value": "0.005",
+      "basis": "与数据层一致：全项目金额判等用 0.005 容差，避免浮点误差把 100.00 和 99.999999 判成不等",
+      "risk": "放宽到 0.01 会把「差一分」的真错判成通过；收紧到 1e-6 会让合法四舍五入变红"
+    },
+    {
+      "id": "G-02",
+      "where": "A 层 点击后等待",
+      "expr": "sleep(320) / sleep(250) / sleep(400)",
+      "value": "250–400ms",
+      "basis": "这些按钮的处理链是同步 render + 一次 localStorage 写；实测 200ms 已稳定，留 1.5 倍余量",
+      "risk": "降到 0 会出现「数据已改但表格还没换」的假红；拉长到 1s 只是变慢，不会变准"
+    },
+    {
+      "id": "G-03",
+      "where": "B 层 反应信号（判定「有没有反应」）",
+      "expr": "下载 | 弹窗数 | toast 数 | mod | month | navOpen | [aria-expanded=true] 数 | body.className | 表格签名",
+      "value": "9 个信号（表格签名 = 行数 + 首行前 40 字）",
+      "basis": "每一类按钮的可见后果都落在其中之一；表格签名专门为「翻页 / 切换趋势条数」这类只改内容不改外壳的动作补的",
+      "risk": "少一个信号就会有整类按钮被误报「没反应」；多加易变信号（如时钟文本）会让判定永远为真、失去意义"
+    },
+    {
+      "id": "G-04",
+      "where": "B 层 无反应上限",
+      "expr": "silent.length <= 8",
+      "value": "8（实测 0–1，且逐个点名打印）",
+      "basis": "「没反应」不直接算失败——有些按钮本来没有可见副作用（如「最新月」已经是最新时）；但数量一涨，多半是新按钮接了却没接线",
+      "risk": "改成 0 会有假红；改成 30 等于放弃这一层"
+    },
+    {
+      "id": "G-05",
+      "where": "B 层 每次点击前复位",
+      "expr": "remove('.mask') + body.classList.remove('modal-open','nav-open')",
+      "value": "点完即清",
+      "basis": "遮罩留着会挡住下一次点击（Playwright 会等 actionability 直到超时），表现为「点了没反应」，其实是没点到",
+      "risk": "不清就等于上一层用例的残留状态污染下一层"
+    },
+    {
+      "id": "G-06",
+      "where": "基线快照 取数时机",
+      "expr": "tbody tr > 2 且再 sleep(400) 后取 localStorage 全量",
+      "value": "> 2 行 + 400ms",
+      "basis": "演示数据是首屏后异步写盘的；取早了会拿到空账套，整轮用例都在空表上找按钮（v99 实际踩过：4 项假红）",
+      "risk": "取早 → 全表假红；取晚 → 只是慢"
+    },
+    {
+      "id": "G-07",
+      "where": "基线复位",
+      "expr": "if (SNAP) { 清空 storage → 回填 → reload }",
+      "value": "SNAP 为空时什么都不做",
+      "basis": "第一次进来还没有快照；此时清空 storage 会让应用以为首次使用，直接弹初始化向导",
+      "risk": "无条件清空 = 整轮跑在向导页上，全部假红"
+    },
+    {
+      "id": "G-08",
+      "where": "页面就绪",
+      "expr": "waitForSelector('#nav .nav-item', { timeout: 15000 })",
+      "value": "15000ms",
+      "basis": "2.6MB 单文件在慢机上首屏解析 + 首渲染约 1.5–4s，15s 是 4 倍上限",
+      "risk": "压到 3s 会让 CI 偶发超时；放到 60s 只是让真失败更晚暴露"
+    },
+    {
+      "id": "G-09",
+      "where": "C 层 data-act 种类",
+      "expr": "allActs.length >= 70",
+      "value": "70（v99 实测 97）",
+      "basis": "贴着实测留 28% 余量：删掉一两个模块不会立刻红，但整块功能消失一定红",
+      "risk": "提到 97 会把「合理地删掉一个按钮」判成失败"
+    },
+    {
+      "id": "G-10",
+      "where": "C 层 模块数",
+      "expr": "FB.navList().length",
+      "value": "15（不写死，从应用里读）",
+      "basis": "写死 15 就等于把「模块被删」这种事变成改测试",
+      "risk": "无（读应用侧真值）"
+    },
+    {
+      "id": "G-11",
+      "where": "覆盖率闸门",
+      "expr": "MIN_COVER = 0.30",
+      "value": "30%（v99 实测 67.7%）",
+      "basis": "V8 只报**被编译过**的函数，百分比天然偏高；闸门只兜「导览退化 / 按钮大失灵」，不当绝对 KPI",
+      "risk": "直接定 60% 会把「新增一个从没被引用的函数」判成回归"
+    },
+    {
+      "id": "G-12",
+      "where": "覆盖率导览节奏",
+      "expr": "每模块 sleep(180) / 点按钮后 sleep(160) / Esc 后 sleep(80)",
+      "value": "80–180ms",
+      "basis": "导览只求覆盖分支，不求断言；这些等待只需保证 render 落地",
+      "risk": "无（不参与判定）"
+    },
+    {
+      "id": "G-13",
+      "where": "月份推进（P2 死循环）",
+      "expr": "var nxt = mShift(cur,1); if (nxt <= cur) break; guard > 600",
+      "value": "600 次上限",
+      "basis": "mShift 把月份钳在账套区间内；越过最后一个月份时 cur 永远推不动。600 个月 = 50 年，远超单账套寿命",
+      "risk": "去掉 guard 就回到 48 秒死循环；设成 12 会把跨多年的补提判成「提不完」"
+    },
+    {
+      "id": "G-14",
+      "where": "越界提折旧的时间断言",
+      "expr": "ms < 2000",
+      "value": "2000ms",
+      "basis": "正常路径实测 < 50ms；2s 是「明显卡住」的分界",
+      "risk": "无（只防死循环回归）"
+    }
+  ],
+  "naming": [
+    { "rule": "按钮标识 data-act", "pattern": "小驼峰短语，动词或名词语义完整", "examples": ["payExp", "toggleSettle", "rowMore", "batchCollect", "clearSearch"], "note": "历史遗留的连字符写法（rec-month、month-latest、page-go）保留不改，改名要同步改 e2e" },
+    { "rule": "A 层用例 name", "pattern": "「动作 · 后果」", "examples": ["dup · 复制一行：收入单 +1", "toggleSettle · 收款自动冲应收：设置翻转 + 按钮状态跟着变"] },
+    { "rule": "闸门常量", "pattern": "全大写 SNAKE，贴近使用处定义", "examples": ["MIN_COVER", "SILENT_MAX"] },
+    { "rule": "源文件", "pattern": "src/app/NN-模块名.js", "examples": ["00-工具.js", "29-账龄分析弹窗.js"], "note": "NN 决定拼接顺序，顺序即执行顺序，不可随意重排" },
+    { "rule": "账套数据桶", "pattern": "db.records[模块名] 是数组，records 本身是按模块名分桶的 map", "examples": ["db.records.income", "db.records.fund"] }
+  ],
+  "examples": [
+    {
+      "title": "A 层：断言到「数据 +1」，不是「没报错」",
+      "code": "{ act: 'dup', name: '复制一行：收入单 +1',\n  run: async (page) => {\n    await page.evaluate(() => FBApp.go('income'));\n    const before = await n(page, 'income');\n    if (!await clickAct(page, 'dup')) return { pass: false, extra: '没有复制按钮' };\n    const after = await n(page, 'income');\n    return { pass: after === before + 1, extra: before + ' → ' + after };\n  } }"
+    },
+    {
+      "title": "B 层：反应信号 + 报错双判",
+      "code": "const reacted = gotDl || s1.masks > s0.masks || s1.toasts > s0.toasts\n  || s1.mod !== s0.mod || s1.month !== s0.month || s1.navOpen !== s0.navOpen\n  || s1.expanded !== s0.expanded || s1.bodyCls !== s0.bodyCls || s1.sig !== s0.sig;\nif (errors.length > before) smashed.push(a); else if (!reacted) silent.push(a);"
+    },
+    {
+      "title": "P2：月份推不动就收手",
+      "code": "var nxt = mShift(cur, 1);\nif (nxt <= cur) break;   // 已到账套月份上限，再往后没有月份可提\ncur = nxt;\nif (++guard > 600) break;"
+    }
+  ],
+  "notDoing": [
+    "不碰真实账套：全程用演示数据，复位靠 localStorage 快照",
+    "不用「清空后重载」复位：会触发初始化向导",
+    "不把「无可见反应」直接判失败：有些按钮本来就没有可见副作用，只卡上限并点名",
+    "不把覆盖率百分比当绝对 KPI：V8 只报被编译过的函数，分母本身偏小",
+    "不批量替换 e2e 里的固定等待：v99 试过两种机械替换，都失败（更慢 / 点击落到错目标），已全部回退"
+  ]
+}
