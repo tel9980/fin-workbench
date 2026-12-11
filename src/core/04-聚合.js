@@ -163,6 +163,82 @@
     return { id: nid, name: nm, records: src.records || 0 };
   }
 
+  /* v97 P0-1：把一个账套从盘上原样读出来（不切当前账套、不动全局 db、不污染分片缓存）。
+     纯读：返回 {…meta, records:{模块:[记录]}}，没有就用 null。
+     给「多账套备份」用 —— 只读别的账套不该让当前账套的 db 换对象（app 与测试可能还握着引用）。 */
+  function bookHasData(id) {
+    try { return !!localStorage.getItem(bookPrefix(id)); } catch (e) { return false; }
+  }
+  function readBookRaw(id) {
+    var pre = bookPrefix(id);
+    var raw = null;
+    try { raw = localStorage.getItem(pre); } catch (e) { return null; }
+    if (!raw) return null;
+    if (raw.indexOf('"sharded"') < 0) {
+      try { return JSON.parse(raw); } catch (e) { return null; }
+    }
+    var meta = null;
+    try { meta = JSON.parse(localStorage.getItem(pre + '::meta') || 'null'); } catch (e) { meta = null; }
+    if (!meta) return null;
+    var recs = {}, cacheKeep = {};
+    try {
+      var rp = pre + '::rec::';
+      for (var i = 0; i < localStorage.length; i++) {
+        var key = localStorage.key(i) || '';
+        if (key.indexOf(rp) !== 0) continue;
+        var mk = key.slice(rp.length);
+        recs[mk] = decShard(localStorage.getItem(key) || '[]');
+        cacheKeep['__wbShard_' + mk] = shardCache['__wbShard_' + mk];   // 读完还原，别让当前账套以为自己的分片已写
+      }
+    } catch (e) { }
+    Object.keys(cacheKeep).forEach(function (k) {
+      if (cacheKeep[k] === undefined) delete shardCache[k]; else shardCache[k] = cacheKeep[k];
+    });
+    meta.records = recs;
+    return meta;
+  }
+
+  /* v97 P0-1：把一个账套的数据整本写到盘上（覆盖，不与旧数据合并）。
+     给「恢复多账套备份」用：不切当前账套，别的账套也能被写回去。
+     当前账套走 importData 自己的 db = … 分支，不走这里。 */
+  function writeBookData(id, data) {
+    if (!/^[a-z0-9_-]{1,24}$/.test(String(id || ''))) throw new Error('账套 ID 不合法：' + id);
+    var pre = bookPrefix(id);
+    var d = data || {};
+    var meta = {};
+    for (var mk in d) if (mk !== 'records') meta[mk] = d[mk];
+    if (!meta.version) meta.version = VERSION;
+    if (!meta.updatedAt) meta.updatedAt = new Date().toISOString();
+    var recs = d.records || {};
+    // 先清旧分片：导入是覆盖，残留的旧模块分片会让账套里凭空多出已删模块的数据
+    var kill = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i) || '';
+        if (k.indexOf(pre + '::rec::') === 0 || k === pre + '::meta' || k === pre + '::dirty') kill.push(k);
+      }
+      kill.forEach(function (x) { localStorage.removeItem(x); });
+      Object.keys(recs).forEach(function (rk) {
+        localStorage.setItem(pre + '::rec::' + rk, encShard(recs[rk] || []));
+        delete shardCache['__wbShard_' + rk];        // 别让分片缓存以为盘上还是旧内容
+      });
+      localStorage.setItem(pre + '::meta', JSON.stringify(meta));
+      localStorage.setItem(pre, JSON.stringify({ v: VERSION, sharded: 1, t: meta.updatedAt }));
+    } catch (e) {
+      throw new Error('写入账套「' + ((meta.settings && meta.settings.bookName) || id) + '」失败：' + e.message);
+    }
+    var r = readBooks();
+    var ent = null;
+    for (var j = 0; j < r.list.length; j++) if (r.list[j].id === id) ent = r.list[j];
+    var nm = (meta.settings && meta.settings.bookName) || (ent && ent.name) || (id === 'main' ? '默认账套' : '账套 ' + id);
+    if (!ent) { ent = { id: id, name: nm, at: '', records: 0 }; r.list.push(ent); }
+    ent.name = nm;
+    ent.at = meta.updatedAt;
+    ent.records = Object.keys(recs).reduce(function (n, kk) { return n + (recs[kk] || []).length; }, 0);
+    writeBooks(r);
+    return { id: id, name: nm };
+  }
+
   function deleteBook(id) {
     if (id === 'main') return false;
     var pre = bookPrefix(id);

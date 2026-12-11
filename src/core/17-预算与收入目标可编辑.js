@@ -1,4 +1,29 @@
   /* ---------- 导出 JSON / 导入 ---------- */
+
+  /* v97 P0-1：多账套备份。
+     以前 exportData 只带 db（当前账套），7 个调用点全都只备一本 ——
+     用户建了两本账，「一键备份」出来一个 JSON，另一本恢复时整本没了，还没有任何提示。
+     做法：当前账套直接取 db，其余账套用 readBookRaw 从盘上纯读（不切账套、不动全局 db）。
+     返回 [{id, name, data}]，顺序跟 books() 一致。 */
+  function exportAllBooks() {
+    var bags = [];
+    books().forEach(function (b) {
+      if (!bookHasData(b.id)) return;                       // 注册表里有、盘上没数据的空壳，跳过
+      if (b.id === curBook) {
+        bags.push({ id: b.id, name: (db.settings && db.settings.bookName) || b.name || b.id, data: db });
+        return;
+      }
+      var raw = readBookRaw(b.id);
+      if (!raw || !raw.records) return;
+      bags.push({
+        id: b.id,
+        name: (raw.settings && raw.settings.bookName) || b.name || b.id,
+        data: raw
+      });
+    });
+    return bags;
+  }
+
   function exportData(opt) {
     // v66：记下「上次备份时间」，供总览提醒用（一个人做账，丢了没人帮你恢复）
     try {
@@ -10,6 +35,16 @@
     if (opt && opt.files && opt.files.length) {
       // P2-1：附件（IndexedDB 里的 blob）原来不在备份里，换台电脑恢复就全丢
       out.files = opt.files;
+    }
+    // v97 P0-1：不止一本账时，顺手把其余账套一起塞进去。
+    // 七个调用点（顶栏下载、批量前存档、本地同步写盘、附件包、zip 包、导出前存档）一行不用改，
+    // 多账套用户的任何一条备份路径都自动变全量；单账套用户的输出格式一个字没变。
+    if (!(opt && opt.singleBook)) {
+      var bags = exportAllBooks();
+      if (bags.length > 1) {
+        out.multi = true;
+        out.books = bags;
+      }
     }
     return out;
   }
@@ -27,7 +62,29 @@
   function importData(obj) {
     dropIndex();
     reconCacheClear();
-    if (!obj || !obj.data || !obj.data.records) throw new Error('备份文件格式不正确');
+    if (!obj) throw new Error('备份文件格式不正确');
+    // v97 P0-1：多账套备份（exportData 在不止一本账时自动带 books[]）
+    if (obj.multi && Array.isArray(obj.books) && obj.books.length) {
+      var restored = [], failed = [];
+      obj.books.forEach(function (b) {
+        if (!b || !b.id || !b.data || !b.data.records) { failed.push((b && b.id) || '未知账套'); return; }
+        if (b.id === curBook) {
+          // 当前账套走内存替换，跟单账套导入完全一样
+          db = migrate(b.data);
+          rebuildMonths();
+          rebuildAllSeries();
+          save(true);
+          restored.push(b.id);
+          return;
+        }
+        try { writeBookData(b.id, b.data); restored.push(b.id); }
+        catch (e) { failed.push(b.id + '（' + e.message + '）'); }
+      });
+      lastImportFiles = Array.isArray(obj.files) ? obj.files : [];
+      if (failed.length) console.warn('部分账套恢复失败：' + failed.join('、'));
+      return { books: restored, failed: failed };
+    }
+    if (!obj.data || !obj.data.records) throw new Error('备份文件格式不正确');
     db = migrate(obj.data);
     rebuildMonths();
     rebuildAllSeries();
@@ -125,6 +182,7 @@
     storageUsage: storageUsage, storageLimit: storageLimit, setStorageQuota: setStorageQuota, yearSlice: yearSlice, yearCount: yearCount,
     dataFingerprint: dataFingerprint, yearFacts: yearFacts, archiveList: archiveList, archiveOfYear: archiveOfYear, archiveAdd: archiveAdd, archiveLog: archiveLog, archiveGaps: archiveGaps, archiveVerify: archiveVerify, multiYearSlice: multiYearSlice, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, lastPurgeInfo: lastPurgeInfo, dropIndex: dropIndex,
     books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
+    exportAllBooks: exportAllBooks, bookHasData: bookHasData, readBookRaw: readBookRaw, writeBookData: writeBookData,
     saveInterrupted: function () { return saveInterrupted; },
     // 只给测试用：分片编解码器。reload() 会先 save(true) 把内存写回盘上，
     // 所以「老格式 / 坏分片 / 空分片」这三类读路径没法靠改 localStorage 再 reload 来测，

@@ -5831,6 +5831,98 @@ function loadPlaywright() {
   ok('v96 开启后首次判定为「该备份」', bareBackup.due === true);
   ok('v96 没绑文件夹时状态文案不谎报已同步', !/已同步到/.test(bareBackup.txt), bareBackup.txt);
 
+  console.log('\n— 19z. v97 多账套备份：黄条提示 / 恢复几本 / 同步面板标明范围');
+
+  // 建第二本账，回到备份弹窗，看黄条有没有列出两本
+  const multiUI = await page.evaluate(async () => {
+    const mainId = FB.bookId();
+    const b2 = FB.newBook('e2e 分公司账');
+    const id2 = FB.bookId();
+    FB.addRecord('receivable', {
+      date: FB.MONTHS[0] + '-10', title: 'v97 分公司测试单', party: '分公司客户',
+      amount: 777, status: '已完成'
+    });
+    const names = FB.books().map((b) => b.name);
+    // 备份弹窗没有挂到 window 上，走顶栏按钮（v95 那段也是这么降级的）
+    const bkBtn = document.querySelector('[data-act="backup"]');
+    if (bkBtn) bkBtn.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const m = document.querySelector('.mask');
+    const txt = m ? m.textContent : '';
+    const warnEl = m ? m.querySelector('.bk-warn') : null;
+    const out = {
+      bookCount: names.length, names: names,
+      hasWarn: !!warnEl, warnTxt: warnEl ? warnEl.textContent : '',
+      txtHasBookCount: /你有 \d+ 本账套/.test(txt),
+      txtHasRestoreAll: /全部账套一起装进去/.test(txt),
+      curBook: FB.bookId(), id2: id2, mainId: mainId
+    };
+    if (m) { const c = m.querySelector('[data-close]'); if (c) c.click(); }
+    await new Promise((r) => setTimeout(r, 100));
+    return out;
+  });
+  ok('v97 建了第二本账', multiUI.bookCount >= 2, String(multiUI.bookCount));
+  ok('v97 备份弹窗出黄条', multiUI.hasWarn === true);
+  ok('v97 黄条写出「你有 N 本账套」', /你有 \d+ 本账套/.test(multiUI.warnTxt), multiUI.warnTxt.slice(0, 120));
+  ok('v97 黄条列出账套名', multiUI.names.some((n) => multiUI.warnTxt.indexOf(n || '###') >= 0));
+  ok('v97 写明「打包全部账套」', multiUI.txtHasRestoreAll === true);
+
+  // 导出 → 删掉第二本 → 恢复 → 第二本连同数据一起回来
+  const rt = await page.evaluate(async () => {
+    const id2 = FB.bookId();
+    const exp = FB.exportData();
+    const multi = !!exp.multi, n = (exp.books || []).length;
+    const json = JSON.stringify(exp);
+    FB.switchBook('main');
+    FB.deleteBook(id2);
+    const gone = !FB.books().some((b) => b.id === id2);
+    const res = FB.importData(JSON.parse(json));
+    const back = FB.books().some((b) => b.id === id2);
+    const raw = back ? FB.readBookRaw(id2) : null;
+    const hasRec = !!(raw && (raw.records.receivable || []).some((r) => r.title === 'v97 分公司测试单'));
+    const stillMain = FB.bookId() === 'main';
+    // 收尾：删掉测试账套
+    if (back) FB.deleteBook(id2);
+    FB.switchBook('main');
+    return { multi: multi, n: n, gone: gone, back: back, hasRec: hasRec, stillMain: stillMain, restored: (res && res.books || []).length };
+  });
+  ok('v97 导出带 multi 标记', rt.multi === true);
+  ok('v97 导出至少两本', rt.n >= 2, String(rt.n));
+  ok('v97 删掉的那本确实没了', rt.gone === true);
+  ok('v97 恢复后第二本回来了', rt.back === true);
+  ok('v97 第二本里的记录也在', rt.hasRec === true);
+  ok('v97 恢复完还停在主账套', rt.stillMain === true);
+  ok('v97 恢复清单报了本数', rt.restored >= 2, String(rt.restored));
+
+  // 同步面板：多账套时要写明「只服务当前这一本」
+  const scope = await page.evaluate(async () => {
+    const b2 = FB.newBook('e2e 范围测试账');
+    const id2 = FB.bookId();
+    // 面板从备份弹窗的「打开本地同步」按钮进（没有 window.openLocalSync）
+    const bkBtn2 = document.querySelector('[data-act="backup"]');
+    if (bkBtn2) bkBtn2.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const lsBtn = document.querySelector('#doLocalSync');
+    if (lsBtn) lsBtn.click();
+    await new Promise((r) => setTimeout(r, 400));
+    // 备份弹窗可能还留在 DOM 里，取「所有弹窗」的合集再找，别被前一个弹窗的文字骗了
+    const txt = Array.prototype.map.call(
+      document.querySelectorAll('.mask, .modal-body'),
+      (x) => x.textContent
+    ).join(' ');
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    await new Promise((r) => setTimeout(r, 80));
+    FB.switchBook('main'); FB.deleteBook(id2); FB.switchBook('main');
+    return { txt: txt, opened: !!lsBtn };
+  });
+  ok('v97 同步面板能打开', scope.opened === true);
+  ok('v97 同步面板标明「只服务这一本账」', /只服务/.test(scope.txt), scope.txt.slice(0, 160));
+  ok('v97 同步面板说明「各算各的」', /各算各的|各留各的/.test(scope.txt));
+
+  // 收尾：确认回到主账套
+  const backMain = await page.evaluate(() => FB.bookId());
+  ok('v97 收尾回到主账套', backMain === 'main', backMain);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

@@ -105,19 +105,31 @@
      排序统一按名字里的时间戳倒序 —— 名字本身就是时间，比文件系统的 mtime 可靠
      （网盘同步回来的文件 mtime 经常是乱的）。
      非本工具生成的文件（名字对不上）一律不动，别删用户别的东西。 */
+  /* v97 P0-2：按账套分组保留。
+     以前对所有文件一起排序取前 keep 份 —— 主账套 3 份 + 分公司账 3 份、keep=4 时，
+     两本账最老的各被挤掉一份；keep=3 更糟，一本账能把另一本挤没。
+     账套名就写在文件名里（财务工作台_<账套名>_<日期>-<时分>[-序号].json），按它分桶，各留各的。 */
   function backupsToPrune(names, keep) {
     keep = (keep == null) ? syncConfig().keep : +keep;
     if (!keep || keep <= 0) return [];
-    var mine = [];
+    var buckets = {};
     (names || []).forEach(function (x) {
       var n = (typeof x === 'string') ? x : (x && x.name);
       if (!n) return;
-      var m = /^财务工作台_.+_(\d{8}-\d{4})(?:-(\d+))?\.json$/.exec(n);
+      var m = /^财务工作台_(.+)_(\d{8}-\d{4})(?:-(\d+))?\.json$/.exec(n);
       if (!m) return;                       // 不是我们的文件，不碰
-      mine.push({ name: n, key: m[1] + '-' + ('0000' + (m[2] || '1')).slice(-4) });
+      var book = m[1];
+      (buckets[book] = buckets[book] || []).push({
+        name: n,
+        key: m[2] + '-' + ('0000' + (m[3] || '1')).slice(-4)
+      });
     });
-    mine.sort(function (a, b) { return a.key < b.key ? 1 : (a.key > b.key ? -1 : 0); });  // 新的在前
-    return mine.slice(keep).map(function (x) { return x.name; });
+    var out = [];
+    Object.keys(buckets).forEach(function (bk) {
+      var arr = buckets[bk].sort(function (a, b) { return a.key < b.key ? 1 : (a.key > b.key ? -1 : 0); });
+      arr.slice(keep).forEach(function (x) { out.push(x.name); });
+    });
+    return out;
   }
 
   /* 校验一份「从本地文件夹拿回来的」备份，能不能用。
@@ -126,6 +138,29 @@
   function inspectBackup(obj) {
     if (!obj || typeof obj !== 'object') return { ok: false, err: '不是有效的 JSON 对象' };
     if (obj.app && obj.app !== '财务工作台') return { ok: false, err: '这不是财务工作台的备份（app=' + obj.app + '）' };
+    // v97 P0-1：多账套备份 —— 顶层没有 data，账套都在 books[] 里
+    if (obj.multi && Array.isArray(obj.books) && obj.books.length) {
+      var cnt = 0, books = [];
+      obj.books.forEach(function (b) {
+        var n = 0;
+        if (b && b.data && b.data.records) {
+          Object.keys(b.data.records).forEach(function (k) { n += (b.data.records[k] || []).length; });
+        }
+        cnt += n;
+        books.push({ id: (b && b.id) || '', name: (b && b.name) || '', records: n });
+      });
+      var ver0 = +obj.version || 0;
+      return {
+        ok: true, multi: true, books: books,
+        version: ver0, newer: ver0 > (+VERSION || 0),
+        exportedAt: obj.exportedAt || '',
+        records: cnt,
+        modules: {},
+        hasFiles: Array.isArray(obj.files) && obj.files.length > 0,
+        files: Array.isArray(obj.files) ? obj.files.length : 0,
+        bookName: books.length + ' 本账套'
+      };
+    }
     var d = obj.data;
     if (!d || !d.records) return { ok: false, err: '备份里没有 data.records' };
     var cnt = 0, mods = {};

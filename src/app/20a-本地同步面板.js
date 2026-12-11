@@ -8,7 +8,9 @@
    *   · 每次保存后按「最小间隔」偷偷写一份 JSON 进去
    *   · 那个文件夹可以放网盘同步目录 → 等于本机备份 + 云端异地副本
    * ============================================================ */
-  var SYNCH_KEY = 'dirHandle', _syncing = false, _lastPrune = 0;
+  var SYNCH_KEY_BASE = "dirHandle", _syncing = false, _lastPrune = 0;
+  // v97 P0-2：句柄按账套分开存 —— 全站一个句柄时，点「断开」会把别的账套的自动备份一起断掉
+  function SYNCH_KEY() { return SYNCH_KEY_BASE + ":" + ((FB && FB.bookId) ? FB.bookId() : "main"); }
 
   function synchSupported() { return typeof window.showDirectoryPicker === 'function'; }
 
@@ -42,7 +44,7 @@
       });
     });
   }
-  function getDirHandle() { return idbSynchGet(SYNCH_KEY).then(function (r) { return (r && r.handle) || null; }).catch(function () { return null; }); }
+  function getDirHandle() { return idbSynchGet(SYNCH_KEY()).then(function (r) { return (r && r.handle) || null; }).catch(function () { return null; }); }
 
   function ensurePerm(handle, mode) {
     if (!handle || !handle.queryPermission) return Promise.resolve(false);
@@ -142,7 +144,7 @@
     return window.showDirectoryPicker({ mode: 'readwrite', id: 'finwb-sync' }).then(function (h) {
       return ensurePerm(h, 'readwrite').then(function (ok) {
         if (!ok) throw new Error('没有拿到写入权限');
-        return idbSynchPut({ id: SYNCH_KEY, handle: h }).then(function () {
+        return idbSynchPut({ id: SYNCH_KEY(), handle: h }).then(function () {
           FB.setSyncConfig({ enabled: true, dirName: h.name, lastErr: '' });
           return h;
         });
@@ -180,7 +182,15 @@
         '<div class="syn-row"><span class="syn-lbl">保留最近</span>' +
         '<input class="inp sm" id="lsKeep" type="number" min="0" max="500" value="' + (+c.keep || 0) + '" style="width:80px"> <span class="bk-meta">份（多的自动删；0 = 不自动删）</span></div>' +
         '<div class="bk-meta">文件名形如「财务工作台_主账套_20261211-0730.json」，按时间排，一眼能看出是哪天哪套。' +
-        '文件夹里不是本工具生成的文件<b>绝不会被删</b>。</div></div>' +
+        '文件夹里不是本工具生成的文件<b>绝不会被删</b>。</div>' +
+        (function () {
+          // v97 P0-2：句柄与保留份数都按账套分开，这里把范围说明白，别让人以为「断开」是全站生效
+          var bl = (FB.books && FB.books()) || [];
+          var cur = (FB.bookName && FB.bookName()) || '当前账套';
+          if (bl.length <= 1) return '';
+          return '<div class="bk-meta">这个文件夹只服务『' + esc(cur) + '』这一本账 —— ' +
+            '你有 ' + bl.length + ' 本账，每本的「保留份数」各算各的，断开也只断这一本。</div>';
+        })() + '</div></div>' +
         '<div class="bk-card"><div class="bk-title">从文件夹恢复</div>' +
         '<p class="modal-text">列出所选文件夹里的备份，点一份即可读回（恢复会覆盖当前数据，恢复前会自动存一份快照）。</p>' +
         '<div id="lsList" class="snap-list"><div class="bk-meta">选择文件夹后显示</div></div></div>';
@@ -275,7 +285,7 @@
     mask.querySelector('#lsRestore').addEventListener('click', function () { fillList(); });
     mask.querySelector('#lsOff').addEventListener('click', function () {
       if (!window.confirm('断开本地同步？已写进文件夹的备份文件不受影响，只是以后不再自动备份。')) return;
-      idbSynchDel(SYNCH_KEY).then(function () {
+      idbSynchDel(SYNCH_KEY()).then(function () {
         FB.setSyncConfig({ enabled: false, dirName: '', lastErr: '' });
         toast('已断开本地同步'); closeModal(mask); openLocalSync();
       });

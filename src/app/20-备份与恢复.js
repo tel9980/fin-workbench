@@ -172,9 +172,16 @@
     var st = FB.stats('income');
     var totalRec = 0;
     FB.modules().forEach(function (m) { totalRec += FB.records(m.k).length; });
+    // v97 P0-1：不止一本账时说清楚「备份现在带全部账套」
+    var bkList = (FB.books && FB.books()) || [];
+    var multiBar = bkList.length > 1
+      ? '<div class="bk-warn">你有 <b>' + bkList.length + ' 本账套</b>（' +
+        bkList.map(function (b) { return esc(b.name || b.id); }).join(' · ') +
+        '）。导出的备份会<b>把全部账套一起装进去</b>，恢复时也一起装回；单本账套的旧备份照样能恢复。</div>'
+      : '';
     var body =
       '<div class="backup-grid">' +
-      '<div class="bk-card"><div class="bk-title">完整备份</div>' +
+      '<div class="bk-card"><div class="bk-title">完整备份</div>' + multiBar +
       '<p class="modal-text">把全部 15 个模块的录入数据、自定义字段、维度、标题设置导出成一个 JSON 文件，换电脑时用它恢复即可。附件（图片、PDF、Excel）另存，JSON 里带附件上限 24 MB；要连附件一起带走就用下面的 zip 备份包。</p>' +
       '<div class="bk-meta">当前共 ' + FB.MONTHS.length + ' 个月 · ' + totalRec + ' 条记录 · 更新于 ' + new Date(d.updatedAt).toLocaleString('zh-CN') + '</div>' +
       '<div class="bk-btn-row"><button class="btn primary" id="doExportJson">导出备份文件（JSON）</button>' +
@@ -381,18 +388,25 @@
       rd.onload = function () {
         try {
           snapAdd('从备份文件恢复前');
-          FB.importData(JSON.parse(rd.result));
+          var res = FB.importData(JSON.parse(rd.result));
           var imFiles = FB.takeImportFiles() || [];
           closeModal(mask);
           renderNav();
           render();
+          // v97 P0-1：多账套备份恢复后，把「恢复了几本」说清楚
+          if (res && res.books) {
+            toast(res.failed && res.failed.length
+              ? '已恢复 ' + res.books.length + ' 本账套，' + res.failed.length + ' 本失败'
+              : '已恢复 ' + res.books.length + ' 本账套的全部数据', res.failed && res.failed.length ? 'warn' : 'ok');
+          }
+          var bkTip = (res && res.books) ? ('（' + res.books.length + ' 本账套）') : '';
           if (imFiles.length) {
             toast('正在恢复 ' + imFiles.length + ' 个附件…', 'warn');
             restoreAttachFiles(imFiles).then(function (n) {
-              toast('已恢复全部数据，附件 ' + n + ' 个');
+              toast('已恢复全部数据' + bkTip + '，附件 ' + n + ' 个');
               render();
-            }).catch(function (e) { toast('数据已恢复，附件恢复失败：' + e.message, 'err'); });
-          } else {
+            }).catch(function (e) { toast('数据已恢复' + bkTip + '，附件恢复失败：' + e.message, 'err'); });
+          } else if (!(res && res.books)) {
             toast('已从备份恢复全部数据');
           }
         } catch (err) { toast('恢复失败：' + err.message, 'err'); }

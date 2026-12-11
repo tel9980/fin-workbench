@@ -7181,5 +7181,88 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
   FB.setSyncConfig({ enabled: false, dirName: '', intervalMin: 5, keep: 30, lastAt: '', lastFile: '', lastErr: '', total: 0 });
 })();
 
+/* ---------------- v97：多账套备份 + 按账套保留（P0-1 / P0-2） ---------------- */
+(function () {
+  // 1) 保留份数按账套分桶 —— 以前两本账共用一个计数，keep=2 时一本能把另一本挤没
+  const two = [
+    '财务工作台_主账套_20261209-0800.json',
+    '财务工作台_主账套_20261210-0900.json',
+    '财务工作台_主账套_20261211-0700.json',
+    '财务工作台_分公司_20261208-0800.json',
+    '财务工作台_分公司_20261210-0900.json',
+    '财务工作台_分公司_20261211-0700.json',
+    '别人的文件.json'
+  ];
+  const pr2 = FB.backupsToPrune(two, 2).sort();
+  eq('两本账各留 2 份：共删 2 个', pr2.length, 2);
+  ok('删的是各自最老的那份（主账套 0800）', pr2.indexOf('财务工作台_主账套_20261209-0800.json') >= 0);
+  ok('删的是各自最老的那份（分公司 0800）', pr2.indexOf('财务工作台_分公司_20261208-0800.json') >= 0);
+  eq('各留 3 份：一个都不删', FB.backupsToPrune(two, 3).length, 0);
+  eq('只有一本账时行为与以前一致', FB.backupsToPrune(two.slice(0, 3), 1).length, 2);
+
+  // 2) 两本账导出：一定要带 books[]，且当前账套不受影响
+  const startBook = FB.bookId();
+  const mainName = FB.bookName();
+  FB.switchBook('main');
+  FB.addRecord('receivable', { date: '2026-12-01', title: '主账套的账', party: '甲公司', amount: 500, openAmt: 500, status: '已完成' });
+  const bk2 = FB.newBook('分公司');
+  ok('新账套建好了', !!bk2);
+  const id2 = FB.bookId();
+  ok('已经切到新账套', id2 !== 'main');
+  FB.addRecord('receivable', { date: '2026-12-02', title: '分公司的账', party: '乙公司', amount: 800, openAmt: 800, status: '已完成' });
+
+  // 单测环境里前面已经建过一堆账套，这里一律按「相对基线」比，不写死 2
+  const baseBooks = FB.books().length;
+  ok('基线里已经不止一本（前面的测试建过账套）', baseBooks >= 2, '基线 ' + baseBooks + ' 本');
+  const bags = FB.exportAllBooks();
+  ok('exportAllBooks 至少带回基线那么多本', bags.length >= baseBooks - 1, '拿到 ' + bags.length + ' 本 / 基线 ' + baseBooks);
+  ok('新账套在导出里', bags.map(b => b.name).indexOf('分公司') >= 0);
+  ok('主账套（id=main）在导出里', bags.some(b => b.id === 'main'));
+  ok('每本都带 id 和 data', bags.every(b => b.id && b.data && b.data.records));
+
+  const exp = FB.exportData();
+  eq('多账套导出：multi 标记', exp.multi, true);
+  eq('多账套导出：books 数量与 exportAllBooks 一致', exp.books.length, bags.length);
+  const one = FB.exportData({ singleBook: true });
+  ok('只导一本时格式与老版一字不差（有 data、没有 books）', !!one.data && !one.books && !one.multi);
+
+  // 3) 恢复：把分公司删掉，再从这份备份装回来
+  FB.deleteBook(id2);
+  ok('分公司已删', FB.books().every(b => b.id !== id2));
+  const res = FB.importData(JSON.parse(JSON.stringify(exp)));
+  ok('导入返回恢复清单', !!(res && res.books), '返回：' + JSON.stringify(res));
+  eq('恢复的账套数与导出的一致', (res.books || []).length, bags.length);
+  eq('失败 0 本', (res.failed || []).length, 0);
+  ok('注册表里分公司回来了', FB.books().some(b => b.id === id2));
+  const raw2 = FB.readBookRaw(id2);
+  ok('分公司数据真在盘上', !!(raw2 && raw2.records));
+  ok('分公司那笔账还在', (raw2.records.receivable || []).some(r => r.title === '分公司的账'));
+  eq('恢复完还停在原账套上', FB.bookId(), 'main');
+  ok('主账套那笔账也在', FB.records('receivable').some(r => r.title === '主账套的账'));
+
+  // 4) readBookRaw 不许改当前账套
+  const before = FB.bookId();
+  FB.readBookRaw(id2);
+  eq('读别的账套不切账套', FB.bookId(), before);
+
+  // 5) 校验多账套备份：不报错，还能数清一共多少条
+  const info = FB.inspectBackup(JSON.parse(JSON.stringify(exp)));
+  ok('多账套备份能通过校验', info.ok);
+  eq('认得出是多账套', info.multi, true);
+  eq('数出的账套数与导出一致', info.books.length, bags.length);
+  ok('总条数 > 0', info.records > 0);
+  ok('说明文案不是空的', /本账套/.test(info.bookName));
+
+  // 6) 单本账套的旧备份照样能恢复
+  const single = { app: '财务工作台', version: FB.version, exportedAt: new Date().toISOString(), data: { records: { receivable: [{ id: 'old1', date: '2026-01-05', title: '老备份', party: '丙', amount: 1, openAmt: 1, status: '已完成' }] }, settings: { bookName: '单本账' }, meta: {} } };
+  ok('单本备份校验通过', FB.inspectBackup(single).ok);
+  FB.importData(single);
+  ok('单本备份装回来了', FB.records('receivable').some(r => r.title === '老备份'));
+
+  // 收尾：删掉测试账套，恢复原来的账套
+  try { FB.deleteBook(id2); } catch (e) { }
+  FB.switchBook(startBook === 'main' ? 'main' : startBook);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }
