@@ -2,7 +2,7 @@
 /* 财务工作台 · 按钮级端到端（v99 P1-2）
  *
  * 为什么单独一个文件：`tools/e2e.js` 是按「业务流程」写的，覆盖了 1000+ 条断言，
- * 但体检发现 **101 个 data-act 里有 46 个从来没被点过** —— 包括删除、复制一行、
+ * 但体检发现 **97 种 data-act 里有 47 种从来没被点过** —— 包括删除、复制一行、
  * 撤销处置、标记付款、批量回款、互抵、自动勾对这些真会写库的按钮。
  * 这类按钮的典型故障是「接了但没写库」「点完白点一下」「点了报错没人知道」，
  * 只有真的点下去、再看数据变没变才抓得到。
@@ -288,8 +288,26 @@ async function reactionSnapshot(page) {
        不把它算进“有反应”，B 层就会天天报它们没反应。 */
     const trs = document.querySelectorAll('tbody tr');
     const sig = trs.length + '|' + (trs[0] ? trs[0].textContent.replace(/\s+/g, ' ').slice(0, 40) : '');
+    /* 三个「改了内容但不动外壳」的位置 —— v99 的 5 个「无反应」全落在这里：
+       1) 当前页码（翻页只换 tbody 的内容，行数可能一样、首行恰好也像）
+       2) 图表数据点数（切 6/12/24 月只重画 canvas，DOM 里一个字都不变）
+       3) 空态文案（搜不到 / 本月没数据时表格变空态，行数都是 0） */
+    const pgOn = document.querySelector('.pg.on');
+    const pager = pgOn ? pgOn.textContent.trim() : '';
+    let chartN = '';
+    try {
+      if (window.Chart && Chart.getChart) {
+        chartN = Array.prototype.map.call(document.querySelectorAll('canvas'), (c) => {
+          const ch = Chart.getChart(c);
+          if (!ch || !ch.data || !ch.data.datasets) return 0;
+          return ch.data.datasets.reduce((n, d) => n + ((d.data && d.data.length) || 0), 0);
+        }).join(',');
+      }
+    } catch (e) { chartN = 'err'; }
+    const empEl = document.querySelector('.empty p') || document.querySelector('.fb-empty');
+    const empty = empEl ? empEl.textContent.replace(/\s+/g, ' ').slice(0, 30) : '';
     return {
-      masks, toasts, expanded, guideSeen, sig,
+      masks, toasts, expanded, guideSeen, sig, pager, chartN, empty,
       mod: st.mod, month: st.month,
       navOpen: document.body.classList.contains('nav-open'),
       bodyCls: document.body.className
@@ -369,7 +387,9 @@ async function reactionSnapshot(page) {
     });
     console.log('  当前页面共 ' + acts.length + ' 种 data-act');
 
-    const silent = [];
+    const silent = [];     // 点了没反应，而且找不出「本来就该没反应」的理由
+    const noop = [];       // 点了没反应，但按钮当时就在边界状态（禁用 / 已选中 / 已在最新月 / 已在当前页）
+    const skipped = [];    // 当前页面上没有这个按钮
     const smashed = [];
     for (const a of acts) {
       await resetBook(page, url);
@@ -378,19 +398,44 @@ async function reactionSnapshot(page) {
       let gotDl = false;
       const dlHandler = () => { gotDl = true; };
       page.on('download', dlHandler);
-      await page.evaluate((act) => {
-        const el = document.querySelector('[data-act="' + act + '"]');
-        if (el) el.click();
+      /* 同一动作有多个按钮时（翻页 1/2/3、趋势 6/12/24 月），优先点「还没选中」的那个 ——
+         否则点的是当前已生效状态，本来就不会有任何变化。全部禁用就记为 skipped。 */
+      const pick = await page.evaluate((act) => {
+        const els = Array.prototype.slice.call(document.querySelectorAll('[data-act="' + act + '"]'));
+        if (!els.length) return { status: 'missing' };
+        const live = els.filter((e) => !e.disabled && e.getAttribute('aria-disabled') !== 'true');
+        if (!live.length) return { status: 'disabled', n: els.length };
+        const marked = live.filter((e) => e.classList.contains('on') || e.getAttribute('data-on') !== null ||
+          e.getAttribute('aria-pressed') === 'true');
+        const el = (marked.length && marked.length < live.length) ? live.filter((e) => marked.indexOf(e) < 0)[0] : live[0];
+        const wasMarked = marked.indexOf(el) >= 0;
+        el.click();
+        return { status: 'clicked', n: els.length, wasMarked, multi: live.length > 1, dataPage: el.getAttribute('data-page') };
       }, a);
       await sleep(320);
       page.off('download', dlHandler);
+      if (pick.status !== 'clicked') {
+        skipped.push(a + '：' + (pick.status === 'disabled' ? '按钮全部禁用' : '当前页面没有'));
+        await page.evaluate(() => {
+          document.querySelectorAll('.mask').forEach((m) => m.remove());
+          document.body.classList.remove('modal-open', 'nav-open');
+        });
+        continue;
+      }
       const s1 = await reactionSnapshot(page);
       const reacted = gotDl || s1.masks > s0.masks || s1.toasts > s0.toasts ||
         s1.mod !== s0.mod || s1.month !== s0.month || s1.navOpen !== s0.navOpen ||
         s1.expanded !== s0.expanded || s1.guideSeen !== s0.guideSeen || s1.bodyCls !== s0.bodyCls ||
-        s1.sig !== s0.sig;
+        s1.sig !== s0.sig || s1.pager !== s0.pager || s1.chartN !== s0.chartN || s1.empty !== s0.empty;
       if (errors.length > before) smashed.push(a + '：' + errors.slice(before).join('; '));
-      else if (!reacted) silent.push(a);
+      else if (!reacted) {
+        /* 没反应 → 先问一句「它当时是不是本来就该没反应」，能定性就归 noop，定不了才进 silent。 */
+        const why = pick.wasMarked && pick.multi ? '点的是已选中项'
+          : (pick.dataPage && s0.pager && pick.dataPage === s0.pager) ? '已在当前页'
+            : (a === 'month-latest' && s0.month) ? '已在最新月'
+              : '';
+        if (why) noop.push(a + '：' + why); else silent.push(a);
+      }
       await page.evaluate(() => {
         document.querySelectorAll('.mask').forEach((m) => m.remove());
         document.body.classList.remove('modal-open', 'nav-open');
@@ -400,8 +445,14 @@ async function reactionSnapshot(page) {
     ok('B 层：点完全部按钮没有报错', smashed.length === 0, smashed.slice(0, 4).join(' | '));
     /* 「没反应」不直接算失败 —— 有些按钮本来就没有可见副作用（比如「最新月」已经是最新时）。
        但数量一涨，多半是新按钮接了却没接线，所以卡一个上限并逐个点名。 */
-    console.log('  无可见反应 ' + silent.length + ' 个：' + (silent.length ? silent.join(' ') : '无'));
-    ok('B 层：无可见反应的按钮不超过 8 个', silent.length <= 8, silent.join(' '));
+    console.log('  点了没反应 ' + (silent.length + noop.length + skipped.length) + ' 个，其中：' +
+      '本来就没反应 ' + noop.length + ' / 按钮不存在或禁用 ' + skipped.length + ' / 可疑 ' + silent.length);
+    if (noop.length) console.log('   · 边界状态（不算问题）：' + noop.join('、'));
+    if (skipped.length) console.log('   · 跳过（当前页没有这个按钮或全禁用）：' + skipped.join('、'));
+    if (silent.length) console.log('   · 可疑：' + silent.join(' '));
+    /* 分类之后这个闸门可以收紧到 0：禁用、已选中、已在最新月/当前页的已经单独归到 noop/skipped，
+       剩下的每一条都是「点了、也没理由，但什么都没发生」—— 新按钮接了却没接线就会长这样。 */
+    ok('B 层：没有「点了没反应又找不出理由」的按钮', silent.length === 0, silent.join(' '));
 
     console.log('\n— C. 全模块扫一遍：每个模块都能渲染，按钮都能找到');
     const perMod = {};

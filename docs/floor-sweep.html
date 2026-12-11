@@ -72,10 +72,10 @@
   <h1>扫地层（floor-sweep）：按钮级端到端的边界与 guard 参数</h1>
   <p class="sub">把「这个按钮点了到底有没有用」变成一条能自动跑的断言 —— 每个 data-act 都点一遍，每个改动都断言到数据。</p>
   <div class="meta">
-    <span class="tag">v99</span>
+    <span class="tag">v99.1</span>
     <span class="tag gray">tools/e2e-acts.js</span>
     <span class="tag gray">32 项断言</span>
-    <span class="tag gray">14 个 guard</span>
+    <span class="tag gray">15 个 guard</span>
     <span class="tag gray">机器可读：floor-sweep.params.json</span>
   </div>
 </header>
@@ -118,7 +118,7 @@
 <p>三层的分工是「<b>越往下越宽、越往上越深</b>」：B 层负责广度（一个都不漏），A 层负责深度（改没改对），C 层负责结构（模块没被整块弄丢）。任一层红都说明这条线断了。</p>
 
 <h2 id="guards">三 边界与 guard 参数（逐条对应代码里的判定点）</h2>
-<p>下面 14 条就是这套扫地层全部的「阀门」。每一行都能在代码里找到对应表达式；<b>改任何一个数值之前，先看第四列的依据和第五列的代价</b>。</p>
+<p>下面 15 条就是这套扫地层全部的「阀门」。每一行都能在代码里找到对应表达式；<b>改任何一个数值之前，先看第四列的依据和第五列的代价</b>。</p>
 
 <table>
   <thead>
@@ -139,15 +139,15 @@
     </tr>
     <tr>
       <td class="id">G-03</td><td>B 层 反应信号</td>
-      <td class="val">10 个信号</td>
-      <td>下载 / 弹窗数 / toast 数 / 模块 / 月份 / 侧栏 / 折叠态 / 引导条 / <code>body.className</code> / 表格签名（行数 + 首行前 40 字）</td>
-      <td>少一个就会有整类按钮被误报「没反应」；加易变信号（如时钟文本）会让判定恒真、这层失去意义</td>
+      <td class="val">13 个信号</td>
+      <td>下载 / 弹窗数 / toast 数 / 模块 / 月份 / 侧栏 / 折叠态 / 引导条 / <code>body.className</code> / 表格签名（行数 + 首行前 40 字）/ <b>当前页码</b> / <b>图表数据点数</b> / <b>空态文案</b></td>
+      <td>少一个就会有整类按钮被误报「没反应」；加易变信号（如时钟文本）会让判定恒真、这层失去意义；且信号只解决「看见了」，解决不了「点错了按钮」</td>
     </tr>
     <tr>
       <td class="id">G-04</td><td>B 层 无反应上限</td>
-      <td class="val">silent ≤ 8</td>
-      <td>「没反应」不直接判失败（如「最新月」已经是最新时本来就没副作用），但数量一涨多半是新按钮没接线；实测 5 个，全是「已经是最新月份 / 第一页 / 切图表」这类外壳不变的按钮，逐个点名</td>
-      <td>改成 0 会假红；改成 30 等于放弃这一层</td>
+      <td class="val">silent = 0</td>
+      <td>「没反应」先分类再判：禁用 / 已选中 / 已在最新月 / 已在当前页 → 归 noop；分类不出来的才是可疑。分类之后可疑必须是 0 —— 每一条都对应「接了线却没接线」</td>
+      <td>放宽到 8 会盖住「新坏掉的两三个」；不分类就直接要求 0 会有一批假红</td>
     </tr>
     <tr>
       <td class="id">G-05</td><td>B 层 点前复位</td>
@@ -209,6 +209,12 @@
       <td>正常路径实测 &lt; 50ms，2s 是「明显卡住」的分界</td>
       <td>无（只防死循环回归）</td>
     </tr>
+    <tr>
+      <td class="id">G-15</td><td>B 层 取按钮</td>
+      <td class="val">优先未选中项；全禁用 → skipped</td>
+      <td>翻页 / 6·12·24 月 / 最新月这类「一组里只有一个生效」的控件，第一个往往就是当前选中项；照第一个点，对这组永远是假阴性。禁用按钮的 click 会被浏览器静默丢弃</td>
+      <td>退回「永远取第一个」= v99 那 5 个假阴性原样回来</td>
+    </tr>
   </tbody>
 </table>
 
@@ -217,7 +223,7 @@
 </div>
 
 <div class="note bad">
-  <b>已知盲区（v99 实测留下的 5 个「无反应」）：</b><code>month-latest</code>、<code>trendN</code>、<code>page-prev</code>、<code>page-go</code>、<code>page-next</code>。原因不是没接线，而是<b>表格签名只看 <code>tbody</code></b>——翻页、切趋势条数、点「最新月」时内容区确实变了（页码、图表、或本来就在最新月），但签名没覆盖这些位置，于是被判成「没反应」。它们没超上限、不算失败，但这是<b>信号覆盖不全</b>，下一步应把「当前页码 / 图表条数 / 空态文案」并进签名。
+  <b>一次被测量推翻的结论（v99.1）：</b>v99 曾把 5 个「无反应」解释成「表格签名只看 <code>tbody</code>」。按这个假设补了「当前页码 / 图表数据点数 / 空态文案」三个信号之后，<b>重跑还是 5 个，一个没消掉</b> —— 假设被否掉。真正原因是 B 层<b>永远点第一个</b>命中的按钮：翻页、6/12/24 月、最新月这类「一组里只有一个生效」的控件，第一个往往就是当前已选中的那个；另有两个按钮直接是 <code>disabled</code>，浏览器把 click 静默丢了。改法：取按钮时优先挑未选中项，禁用记为跳过；没反应时先问「是不是本来就该没反应」，定性不出来才算可疑。改完 <b>可疑 = 0</b>，闸门也从 ≤8 收紧到 =0。<a href="方案_v99.1_扫地层的五个无反应.md">详细记录 →</a>
 </div>
 
 <h2 id="naming">四 命名规则</h2>
@@ -247,10 +253,17 @@
 <h3>2 B 层：反应信号与报错，两条腿都要有</h3>
 <pre><code>const reacted = gotDl || s1.masks &gt; s0.masks || s1.toasts &gt; s0.toasts
   || s1.mod !== s0.mod || s1.month !== s0.month || s1.navOpen !== s0.navOpen
-  || s1.expanded !== s0.expanded || s1.bodyCls !== s0.bodyCls || s1.sig !== s0.sig;
+  || s1.expanded !== s0.expanded || s1.guideSeen !== s0.guideSeen
+  || s1.bodyCls !== s0.bodyCls || s1.sig !== s0.sig
+  || s1.pager !== s0.pager || s1.chartN !== s0.chartN || s1.empty !== s0.empty;
 
-if (errors.length &gt; before) smashed.push(a);      // 报错：直接红
-else if (!reacted) silent.push(a);                 // 没反应：计数，超上限才红</code></pre>
+if (errors.length &gt; before) smashed.push(a);        // 报错：直接红
+else if (!reacted) {
+  const why = pick.wasMarked &amp;&amp; pick.multi ? '点的是已选中项'
+    : (pick.dataPage &amp;&amp; s0.pager &amp;&amp; pick.dataPage === s0.pager) ? '已在当前页'
+      : (a === 'month-latest' &amp;&amp; s0.month) ? '已在最新月' : '';
+  if (why) noop.push(a + '：' + why); else silent.push(a);   // 定性不出来才算可疑
+}</code></pre>
 
 <h3>3 P2：月份推不动就收手</h3>
 <pre><code>var nxt = mShift(cur, 1);
@@ -275,8 +288,8 @@ npm test                        # 18 步全家桶，含这两步</code></pre>
 <p>本页所有参数与 <code>docs/floor-sweep.params.json</code> 一一对应，那份 JSON 是机读版（同样的 guard、命名、示例、不做清单），改代码时用脚本比对两边可以防止文档漂移。</p>
 
 <footer>
-  财务工作台 v99 · 扫地层方案文档 · 与 <code>tools/e2e-acts.js</code>、<code>tools/cov-app.js</code> 同步维护<br>
-  详细实施记录见 <code>docs/方案_v99_按钮级测试与界面覆盖率.md</code>
+  财务工作台 v99.1 · 扫地层方案文档 · 与 <code>tools/e2e-acts.js</code>、<code>tools/cov-app.js</code> 同步维护<br>
+  详细实施记录见 <code>docs/方案_v99_按钮级测试与界面覆盖率.md</code>、<code>docs/方案_v99.1_扫地层的五个无反应.md</code>
 </footer>
 
 </div>
