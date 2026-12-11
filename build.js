@@ -44,3 +44,14 @@ let html = tpl
 const out = path.join(__dirname, '财务系统.html');
 fs.writeFileSync(out, html, 'utf8');
 console.log('built', out, (Buffer.byteLength(html, 'utf8') / 1024 / 1024).toFixed(2) + ' MB');
+
+/* v98 P0-3：Service Worker 的缓存版本号跟 package.json 一起走。
+   以前靠人记得改，从 v7 一直忘到 v96 —— 用户那边旧缓存永远清不掉。
+   构建时顺手同步；忘了提交也没关系，npm test 里有一道 --check 断言会红。 */
+try {
+  const swr = require('./tools/sw-version').apply();
+  if (swr.changed) console.log('sw.js CACHE:', swr.cur, '→', swr.want);
+} catch (e) {
+  console.error('✗ sw.js 版本同步失败：' + e.message);
+  process.exitCode = 1;
+}
