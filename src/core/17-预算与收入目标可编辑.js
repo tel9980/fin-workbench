@@ -192,7 +192,7 @@
     ownerBook: ownerBook, ownerSuggest: ownerSuggest, ownerMerge: ownerMerge, ownerOptions: ownerOptions, ownerKeyOfName: ownerKeyOfName, normParty: normParty,
     traceOf: traceOf,
     searchAll: searchAll,
-    addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds,
+    addAttach: addAttach, delAttach: delAttach, allAttachIds: allAttachIds, allAttachIdsEveryBook: allAttachIdsEveryBook,
     attachPrefix: attachPrefix, newAttachId: newAttachId, attachIdsOf: attachIdsOf, trashedAttachIds: trashedAttachIds,
     setFileHook: setFileHook, remapAttachIds: remapAttachIds, takeImportFiles: takeImportFiles,
     storageUsage: storageUsage, storageLimit: storageLimit, setStorageQuota: setStorageQuota, yearSlice: yearSlice, yearCount: yearCount,

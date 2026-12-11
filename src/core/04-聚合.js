@@ -23,6 +23,29 @@
     });
     return out;
   }
+  /* v97 P0-1：全部账套的附件 id（备份打包用）。
+     附件本身存在 IndexedDB 里、按账套前缀区分，但「打包」原来只列当前账套的 id ——
+     多账套备份里其他账套的记录能恢复，附件却全丢，而且是静悄悄的。
+     注意：这个函数只用于「备份打包」；清理孤儿附件（gcAttachments）必须继续用 allAttachIds + 前缀判断。 */
+  function allAttachIdsEveryBook() {
+    var out = allAttachIds(), seen = {};
+    out.forEach(function (id) { seen[id] = 1; });
+    try {
+      books().forEach(function (b) {
+        if (b.id === curBook) return;
+        var raw = readBookRaw(b.id);
+        if (!raw || !raw.records) return;
+        Object.keys(raw.records).forEach(function (k) {
+          (raw.records[k] || []).forEach(function (r) {
+            (r.files || []).forEach(function (f) {
+              if (f && f.id && !seen[f.id]) { seen[f.id] = 1; out.push(f.id); }
+            });
+          });
+        });
+      });
+    } catch (e) { }
+    return out;
+  }
 
   /* ---------- 多账套（v7） ----------
      一个浏览器里放多套账（比如两家公司、或「正式账 + 试算账」），

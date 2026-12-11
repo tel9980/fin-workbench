@@ -7299,6 +7299,33 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
     (legacyBag.data.records.receivable || []).some(r => r.title === '老格式的账')));
   localStorage.removeItem('FIN_WORKBENCH_V2::b::' + legacyId);
 
+  // 9) 附件清单要覆盖全部账套 —— 否则多账套备份里别的账套「记录在、附件丢」，还是静悄悄的
+  FB.switchBook('main');
+  const mainAttach = FB.attachPrefix() + 'mainfile1';
+  const mainRec = FB.addRecord('receivable', { date: '2026-12-05', title: '带附件的主账套单', party: '附件户甲', amount: 11, openAmt: 11, status: '已完成' });
+  if (mainRec) {
+    mainRec.files = [{ id: mainAttach, name: '主账套.xlsx', size: 10 }];
+    FB.saveNow ? FB.saveNow() : null;
+  }
+  const bkA = FB.newBook('附件分公司');
+  const idA = FB.bookId();
+  const preA = FB.attachPrefix();
+  const otherAttach = preA + 'otherfile1';
+  const recA = FB.addRecord('receivable', { date: '2026-12-06', title: '带附件的分公司单', party: '附件户乙', amount: 12, openAmt: 12, status: '已完成' });
+  if (recA) {
+    recA.files = [{ id: otherAttach, name: '分公司.pdf', size: 20 }];
+    FB.saveNow ? FB.saveNow() : null;
+  }
+  const idsCur = FB.allAttachIds() || [];
+  ok('当前账套的附件清单只有自己的', idsCur.indexOf(otherAttach) >= 0 && idsCur.indexOf(mainAttach) < 0);
+  const idsAll = FB.allAttachIdsEveryBook() || [];
+  ok('全账套清单含分公司自己的', idsAll.indexOf(otherAttach) >= 0);
+  ok('全账套清单含主账套的（这就是原来会丢的那部分）', idsAll.indexOf(mainAttach) >= 0, idsAll.join(','));
+  ok('全账套清单不重复', idsAll.length === new Set(idsAll).size);
+  FB.switchBook('main');
+  FB.deleteBook(idA);
+  FB.switchBook('main');
+
   // 收尾：删掉测试账套，恢复原来的账套
   try { FB.deleteBook(id2); } catch (e) { }
   FB.switchBook(startBook === 'main' ? 'main' : startBook);

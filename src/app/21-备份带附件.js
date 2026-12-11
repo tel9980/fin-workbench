@@ -193,7 +193,8 @@
   // v26：maxBytes 传 Infinity 就是「全部附件」，给 zip 全量备份用
   function collectAttachFiles(maxBytes) {
     var cap = (maxBytes == null) ? FILES_IN_BACKUP_MAX : maxBytes;
-    var ids = FB.allAttachIds() || [];
+    // v97：多账套备份要连别的账套的附件一起打包（附件存 IndexedDB，与账套无关，只有 id 清单要全覆盖）
+    var ids = (FB.allAttachIdsEveryBook ? FB.allAttachIdsEveryBook() : FB.allAttachIds()) || [];
     if (!ids.length) return Promise.resolve({ files: [], skipped: 0, bytes: 0, total: 0 });
     return Promise.all(ids.map(function (id) { return idbGet(id).catch(function () { return null; }); })).then(function (rows) {
       var files = [], skipped = 0, bytes = 0;
