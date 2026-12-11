@@ -309,6 +309,9 @@ async function reactionSnapshot(page) {
     return {
       masks, toasts, expanded, guideSeen, sig, pager, chartN, empty,
       mod: st.mod, month: st.month,
+      /* 账套可用的最后一个月：判断「最新月」按钮点了有没有用，得拿它比，
+         不能靠按钮上有没有标记（income 页的月份条不带 data-on）。 */
+      dataEnd: (window.FB && FB.DATA_END) || '',
       navOpen: document.body.classList.contains('nav-open'),
       bodyCls: document.body.className
     };
@@ -432,7 +435,7 @@ async function reactionSnapshot(page) {
         /* 没反应 → 先问一句「它当时是不是本来就该没反应」，能定性就归 noop，定不了才进 silent。 */
         const why = pick.wasMarked && pick.multi ? '点的是已选中项'
           : (pick.dataPage && s0.pager && pick.dataPage === s0.pager) ? '已在当前页'
-            : (a === 'month-latest' && s0.month) ? '已在最新月'
+            : (a === 'month-latest' && s0.month && s0.month === s0.dataEnd) ? '已在最新月（= DATA_END）'
               : '';
         if (why) noop.push(a + '：' + why); else silent.push(a);
       }
