@@ -46,10 +46,11 @@ jobs:
         if: env.CF_TOKEN != ''
         run: node tools/smoke-dom.js
 
-      # v100.6.1：线上发压缩版。这一步同时守体积与「压缩后能起来」。
+      # v100.6.1：线上发压缩版。这里只守体积（不开浏览器 —— 这个 job 没装 Chromium）；
+      # 「压缩后能起来 / 97 个动作对不对」由 e2e job 的「压缩版行为一致性」负责。
       - name: 压缩发布产物
         if: env.CF_TOKEN != ''
-        run: node tools/minify.js --check
+        run: node tools/minify.js
 
       - name: 准备发布目录
         if: env.CF_TOKEN != ''
