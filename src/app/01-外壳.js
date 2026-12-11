@@ -308,6 +308,8 @@
     }
   }
 
+  /* v100.4 P0-1：切模块的分段计时。只在 window.__GO_TIMING 打开时记录（e2e / perf 闸门看），
+     平时零成本：一个对象赋值，不建 DOM、不打日志。 */
   function renderUnsafe() {
     // v66 兜底：任何路径（待办、体检按钮、向导、代码里的 ST.mod=）把状态指到当前模式没有的模块，
     // 一律回总览。以前只有侧栏判了 moduleEnabled，弹窗/待办/向导都能把用户送进「打不开的页面」。
@@ -329,9 +331,20 @@
       b.classList.toggle('active', b.getAttribute('data-mod') === ST.mod);
     });
 
+    var _t0 = (window.performance && performance.now) ? performance.now() : 0;
     renderToolbar(isOverview);
-    $('#content').innerHTML = isOverview ? overviewHTML() : moduleHTML();
+    var _t1 = (window.performance && performance.now) ? performance.now() : 0;
+    var _html = isOverview ? overviewHTML() : moduleHTML();
+    var _t2 = (window.performance && performance.now) ? performance.now() : 0;
+    $('#content').innerHTML = _html;
+    var _t3 = (window.performance && performance.now) ? performance.now() : 0;
     bindContent();
+    var _t4 = (window.performance && performance.now) ? performance.now() : 0;
+    if (window.__GO_TIMING) {
+      window.__goT = window.__goT || {};
+      window.__goT[ST.mod] = { toolbar: +(_t1 - _t0).toFixed(1), html: +(_t2 - _t1).toFixed(1),
+        mount: +(_t3 - _t2).toFixed(1), bind: +(_t4 - _t3).toFixed(1), htmlLen: _html.length };
+    }
     // v22 P-1：图表挪到下一帧再画 —— 先让表格/KPI 出现，用户不再对着空白等图；
     // 用 token 防止连续切月份时旧图回填到新页面。
     var chartTok = (ST._chartTok = (ST._chartTok || 0) + 1);

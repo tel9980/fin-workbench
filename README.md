@@ -10,7 +10,7 @@
 | 照着把乱账录进去（六种常见情形） | [小会计操作卡.md](小会计操作卡.md) |
 | 看每一版改了什么、为什么改 | [优化方案.md](优化方案.md) |
 | 查某一轮的详细方案 | [docs/ 索引](docs/README.md) |
-| 改代码 / 跑测试 | `npm test`（18 步体检一次跑完：构建 / 单测 3082 / 数据层覆盖率基线 / 性能闸门 / 产物冒烟 / 股东借钱 / 勾稽 27 项 / 六场景 / 死代码 / CSS 层级 / 对比度 / 版本号 / 文案一致 / SW 版本 / 代码地图 / 按钮级端到端 / 浏览器端到端 1059 项 / 界面层覆盖率（吃 e2e 成品））；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
+| 改代码 / 跑测试 | `npm test`（19 步体检一次跑完：构建 / 单测 3082 / 数据层覆盖率基线 / 性能闸门 / 切模块体感 / 产物冒烟 / 股东借钱 / 勾稽 27 项 / 六场景 / 死代码 / CSS 层级 / 对比度 / 版本号 / 文案一致 / SW 版本 / 代码地图 / 按钮级端到端 / 浏览器端到端 1059 项 / 界面层覆盖率（吃 e2e 成品））；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
 | 想知道某函数在哪 | 搜 [`docs/代码地图.md`](docs/代码地图.md)（962 个函数 → `文件:行` + 一句话说明），或直接翻 `src/core/` `src/app/` 里按章节切好的文件 |
 | 装到别人电脑上（不装环境） | `npm run pack` → `dist/财务工作台_v96_windows_x64.exe`（免安装）＋ 镜像 `ghcr.io/tel9980/fin-workbench:v96`（或 `docker build -t fin-workbench packaging/docker`），详见 [docs/方案_分发打包.md](docs/方案_分发打包.md) |
 | 看同类开源项目怎么做的 | [开源调研.md](开源调研.md) |

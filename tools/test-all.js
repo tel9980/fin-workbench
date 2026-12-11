@@ -32,6 +32,10 @@ const STEPS = [
   { name: '覆盖率基线', cmd: 'node', args: ['tools/coverage.js', '--check'] },
   /* 9000 条记录的账套，量 9 条用户真会等的路径；超基线 3 倍或超 2 秒就红。 */
   { name: '性能闸门', cmd: 'node', args: ['tools/perf-gate.js'] },
+  /* v100.4 P0-1：切模块体感的**绝对**预算。perf-gate 只管「比基线慢 3 倍」，没有上限；
+     这条管「热态 p95 ≤ 25ms、冷态 ≤ 60ms、含绘制 p95 ≤ 150ms」。 */
+  { name: '切模块体感', cmd: 'node', args: ['tools/perf-switch.js'], needsBuild: true, skipIf: 'noE2e',
+    skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '产物冒烟', cmd: 'node', args: ['tools/smoke-dom.js'] },
   { name: '股东借钱专项', cmd: 'node', args: ['tools/shareholder-test.js'] },
   { name: '勾稽对账', cmd: 'node', args: ['tools/demo-recon.js'] },
