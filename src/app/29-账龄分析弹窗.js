@@ -272,6 +272,7 @@
       case 'toggleSettle': toggleSettle(); break;
       case 'print': printCurrentPage(); break;
       case 'bankRecon': openBankRecon(); break;
+      case 'uninvoiced': openUninvoicedList(); break;
       case 'printFull':
         try { printReports('month', { detail: true }); } catch (e) { toast('打印失败了：' + (e && e.message || e), 'warn'); }
         break;

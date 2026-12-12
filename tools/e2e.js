@@ -6430,9 +6430,17 @@ function loadPlaywright() {
     ok('v126 「本期已收」那家不算缺', r1.detail.indexOf('只还旧账') < 0, r1.detail);
 
     /* v127：点名字 → 直接开一张填好的单；保存后向导自己少一家 */
-    const chips = await page.$$eval('.modal .wz-fixc', (bs) => bs.map((b) => b.textContent.trim()));
+    const chips = await page.evaluate(() => {
+      const w = FB.wizardState(window.FBApp.state.month);
+      const i = w.steps.findIndex((x) => x.id === 'docs');
+      return Array.from(document.querySelectorAll('.modal .wz-row')[i].querySelectorAll('.wz-fixc')).map((b) => b.textContent.trim());
+    });
     ok('v127 缺的那几家做成了可点的', chips.length === 2 && /漏录客户/.test(chips[0]), JSON.stringify(chips));
-    await page.click('.modal .wz-fixc');
+    await page.evaluate(() => {
+      const w = FB.wizardState(window.FBApp.state.month);
+      const i = w.steps.findIndex((x) => x.id === 'docs');
+      document.querySelectorAll('.modal .wz-row')[i].querySelector('.wz-fixc').click();
+    });
     await settle(page, 700);
     const pf = await page.evaluate(() => {
       const mk = [...document.querySelectorAll('.modal')].pop();
@@ -6451,7 +6459,7 @@ function loadPlaywright() {
     await settle(page, 900);
     const r1b = await page.evaluate(() => ({
       detail: (document.querySelector('.modal .wz-row .wz-detail') || {}).textContent || '',
-      chips: document.querySelectorAll('.modal .wz-fixc').length,
+      chips: (() => { const w = FB.wizardState(window.FBApp.state.month); const i = w.steps.findIndex((x) => x.id === 'docs'); return document.querySelectorAll('.modal .wz-row')[i].querySelectorAll('.wz-fixc').length; })(),
       formOpen: [...document.querySelectorAll('.modal')].filter((m) => /新增|编辑/.test(m.textContent)).length
     }));
     ok('v127 保存后向导还开着', r1b.formOpen === 0, JSON.stringify(r1b));
@@ -6498,14 +6506,18 @@ function loadPlaywright() {
       return {
         cls: row ? row.className : '',
         detail: row ? row.querySelector('.wz-detail').textContent : '',
-        chips: Array.from(document.querySelectorAll('.modal .wz-fixc')).map((b) => b.textContent.trim())
+        chips: Array.from((() => { const w = FB.wizardState(window.FBApp.state.month); const i = w.steps.findIndex((x) => x.id === 'docs'); return document.querySelectorAll('.modal .wz-row')[i]; })().querySelectorAll('.wz-fixc')).map((b) => b.textContent.trim())
       };
     });
     ok('v128 说收了但没记，第 1 步不是绿灯', /warn/.test(s1.cls), s1.cls);
     ok('v128 文案写清对账单说收了多少钱', /对账单说收了 ¥10,000/.test(s1.detail), s1.detail);
     ok('v128 这一项做成「收」按钮', s1.chips.length === 1 && /^收 甲客户/.test(s1.chips[0]), JSON.stringify(s1.chips));
 
-    await page.click('.modal .wz-fixc');
+    await page.evaluate(() => {
+      const w = FB.wizardState(window.FBApp.state.month);
+      const i = w.steps.findIndex((x) => x.id === 'docs');
+      document.querySelectorAll('.modal .wz-row')[i].querySelector('.wz-fixc').click();
+    });
     await settle(page, 700);
     const s2 = await page.evaluate(() => {
       const mk = [...document.querySelectorAll('.modal')].pop();
@@ -6523,7 +6535,7 @@ function loadPlaywright() {
     const s3 = await page.evaluate(() => ({
       collects: (FB.db.records.collect || []).map((r) => ({ party: r.party, amount: r.amount })),
       detail: (document.querySelector('.modal .wz-row .wz-detail') || {}).textContent || '',
-      chips: document.querySelectorAll('.modal .wz-fixc').length
+      chips: (() => { const w = FB.wizardState(window.FBApp.state.month); const i = w.steps.findIndex((x) => x.id === 'docs'); return document.querySelectorAll('.modal .wz-row')[i].querySelectorAll('.wz-fixc').length; })()
     }));
     ok('v128 保存后账上真有这张收款单', s3.collects.length === 1 && s3.collects[0].amount === 10000, JSON.stringify(s3.collects));
     ok('v128 缺口当场消失', !/对账单说收了/.test(s3.detail) && s3.chips === 0, JSON.stringify(s3));
@@ -6572,6 +6584,50 @@ function loadPlaywright() {
       return { titles: t, hasRecon: /调节表/.test(t) };
     });
     ok('v129 点下去真的打开了银行余额调节表', s2.hasRecon, s2.titles);
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 200);
+  }
+
+  console.log('\n— 20g. v130 第 3 步「发票核对」说清该开没开，并能点开清单');
+  {
+    const nb = await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v130 待开票');
+      const m = '2026-06';
+      FB.addRecord('income', { date: m + '-05', title: '甲客户货款', party: '甲客户', amount: 30000, status: '已完成' });
+      FB.addRecord('income', { date: m + '-06', title: '乙客户货款', party: '乙客户', amount: 20000, status: '已完成' });
+      FB.addRecord('invoice', { date: m + '-07', title: '甲客户货款', party: '甲客户', amount: 30000, direction: 'out', invoiceNo: 'INV-130-1', status: '已完成' });
+      FB.save(true);
+      return { m };
+    });
+    await page.evaluate((m) => { window.FBApp.state.month = m; window.FBApp.openWizard(m); }, nb.m);
+    await settle(page, 700);
+    const s1 = await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'invoice');
+      const row = document.querySelectorAll('.modal .wz-row')[i];
+      return {
+        status: w.steps[i].status,
+        detail: row.querySelector('.wz-detail').textContent,
+        chips: Array.from(row.querySelectorAll('.wz-fixc')).map((b) => b.textContent.trim())
+      };
+    });
+    ok('v130 有该开没开的票，第 3 步不是绿灯', s1.status === 'warn', s1.status);
+    ok('v130 说出还差多少没开票', /应开票还没开 ¥20,000/.test(s1.detail), s1.detail);
+    ok('v130 给一个「看待开票」', s1.chips.length === 1 && s1.chips[0] === '看待开票', JSON.stringify(s1.chips));
+
+    await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'invoice');
+      document.querySelectorAll('.modal .wz-row')[i].querySelector('.wz-fixc').click();
+    });
+    await settle(page, 800);
+    const s2 = await page.evaluate(() => {
+      const t = [...document.querySelectorAll('.modal')]
+        .map((m) => (m.querySelector('.md-title, .modal-title, h3') || {}).textContent || '').join(' | ');
+      return { titles: t, hasList: /待开票清单/.test(t) };
+    });
+    ok('v130 点下去真的打开了待开票清单', s2.hasList, s2.titles);
     await page.evaluate(() => { window.FBApp.closeAllModals(); });
     await settle(page, 200);
   }

@@ -263,13 +263,26 @@
       if (noSeen[no]) { if (dupNo.indexOf(no) < 0) dupNo.push(no); }
       else noSeen[no] = 1;
     });
+    /* v130：发票这一步只查「录进来的票对不对」，不查「该开还没开的票」——
+       而月底最该催的恰恰是后者。uninvoicedList 早就算好了，接到这一行上。 */
+    var un130 = uninvoicedList(month);
+    var unTip130 = '';
+    var unChip130 = null;
+    if (un130.total > 0.005) {
+      unTip130 = ' · 应开票还没开 ' + money(un130.total, 0) + '（' + un130.rows.length + ' 笔'
+        + (un130.overdueCnt ? '，已过开票期 ' + un130.overdueCnt + ' 笔 ' + money(un130.overdueAmt, 0) : '') + '）';
+      unChip130 = { type: 'uninv', act: 'uninvoiced', label: '看待开票' };
+    }
+    var invStat130 = !invRows.length ? 'warn' : (taxBad.length ? 'bad' : (dupNo.length ? 'bad' : (noNo.length ? 'warn' : 'ok')));
+    if (invStat130 === 'ok' && un130.total > 0.005) invStat130 = 'warn';
     push('invoice',
-      !invRows.length ? 'warn' : (taxBad.length ? 'bad' : (dupNo.length ? 'bad' : (noNo.length ? 'warn' : 'ok'))),
+      invStat130,
       !invRows.length ? '本月没有发票记录'
         : (taxBad.length ? taxBad.length + ' 张票的「票面 × 税率」与税额对不上，先核对'
           : (dupNo.length ? '发票号重复：' + dupNo.slice(0, 3).join('、') + (dupNo.length > 3 ? ' 等' : '') + '，同一个号用了两次'
             : (noNo.length ? '票面合计 ' + money(invAmt, 0) + '，有 ' + noNo.length + ' 张没填发票号'
-              : '票面合计 ' + money(invAmt, 0) + '（销项 ' + invOut.length + ' 张 / 进项 ' + invIn.length + ' 张），税额相符、号不重'))));
+              : '票面合计 ' + money(invAmt, 0) + '（销项 ' + invOut.length + ' 张 / 进项 ' + invIn.length + ' 张），税额相符、号不重')))
+      + unTip130, unChip130 ? { fix: [unChip130] } : null);
 
     var costRows = liveRows('cost', month);
     var costAmt = sum(costRows, function (r) { return r.amount; });

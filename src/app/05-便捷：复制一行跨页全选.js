@@ -250,6 +250,7 @@
       case 'todo': openTodo(); break;
       case 'print': printCurrentPage(); break;
       case 'bankRecon': openBankRecon(); break;
+      case 'uninvoiced': openUninvoicedList(); break;
       case 'printFull':
         if (typeof printReports !== 'function') { toast('报表还没准备好，稍等一下再试', 'warn'); break; }
         try { printReports('month', { detail: true }); } catch (e) { toast('打印失败了：' + (e && e.message || e), 'warn'); }

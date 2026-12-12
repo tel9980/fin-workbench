@@ -159,6 +159,22 @@ ok('多录的家数也报出来（对账单里没有）', cv126b.extra.length > 
 delete FB.db.stmt.receivable['2026-08'];
 FB.db.stmt.receivable = {};
 
+group('发票那一步（v130）：除了「票对不对」，也说「该开没开」');
+const m130 = '2026-09';
+const i130a = FB.addRecord('income', { date: m130 + '-05', title: '货款', party: '甲客户', amount: 30000, status: '已完成' });
+const i130b = FB.addRecord('income', { date: m130 + '-06', title: '货款', party: '乙客户', amount: 20000, status: '已完成' });
+const iv130 = FB.addRecord('invoice', { date: m130 + '-07', title: '甲客户货款', party: '甲客户', amount: 30000, direction: 'out', invoiceNo: 'INV-130-1', status: '已完成' });
+const inv130 = () => FB.wizardState(m130).steps.filter((s) => s.id === 'invoice')[0];
+const w130a = inv130();
+eq('票本身没错，但有该开没开的 → 待确认（不是绿灯）', w130a.status, 'warn');
+ok('说出还差多少没开票', /应开票还没开 ¥20,000/.test(w130a.detail), w130a.detail);
+ok('给一个「看待开票」', !!(w130a.fix && w130a.fix[0] && w130a.fix[0].act === 'uninvoiced'), JSON.stringify(w130a.fix));
+const iv130b = FB.addRecord('invoice', { date: m130 + '-08', title: '乙客户货款', party: '乙客户', amount: 20000, direction: 'out', invoiceNo: 'INV-130-2', status: '已完成' });
+const w130b = inv130();
+ok('补齐发票以后不再提待开票', !/应开票还没开/.test(w130b.detail), w130b.detail);
+FB.deleteRecord('invoice', iv130.id); FB.deleteRecord('invoice', iv130b.id);
+FB.deleteRecord('income', i130a.id); FB.deleteRecord('income', i130b.id);
+
 group('银行对账那一步（v129）：会说差在哪，也能点开调节表');
 const m129 = '2026-09';
 const f129a = FB.addRecord('fund', { date: m129 + '-05', title: '回款', party: '甲客户', amount: 12000, direction: '流入', account: '基本户' });
