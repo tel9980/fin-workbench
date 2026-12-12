@@ -356,5 +356,8 @@
     $('#toolbar').scrollLeft = 0;
     window.scrollTo({ top: 0, behavior: 'instant' });
     if (!FB.settings().autoSave) FB.onDirty();
+    /* v115：一次渲染结束的标记。e2e 用它替代「睡 400 毫秒」——
+       等的是「这一屏画完了」，不是「时间过去了」。只在浏览器里多一个自增数字。 */
+    window.__rev = (window.__rev || 0) + 1;
   }
 

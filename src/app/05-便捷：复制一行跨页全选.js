@@ -210,6 +210,12 @@
   }
 
   function onContentClick(e) {
+    /* v115：每次点击派发完也自增一次 —— 弹窗类操作不触发整页渲染，
+       e2e 里等「rev 变了」比睡固定毫秒稳。用 try/finally 保证抛错也记一笔。 */
+    try { onContentClick_(e); }
+    finally { window.__rev = (window.__rev || 0) + 1; }
+  }
+  function onContentClick_(e) {
     var btn = e.target.closest('[data-act],[data-mod]');
     if (!btn) return;
     if (btn.hasAttribute('data-mod')) { go(btn.getAttribute('data-mod')); return; }

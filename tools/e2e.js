@@ -17,6 +17,26 @@
  */
 'use strict';
 const fs = require('fs');
+/* v115：等「这一屏画完」，而不是等固定毫秒。
+   页面在每次渲染结束和每次点击派发后都会自增 window.__rev（01-外壳.js / 05-便捷.js）。
+   这里轮询：rev 连续 100ms 没再动就算稳了，最迟不超过原来的固定时长（cap）。
+   语义上是原来那段 waitForTimeout 的**超集**：最坏情况退化成老行为，不会更慢。 */
+async function settle(p, cap) {
+  cap = cap || 400;
+  const t0 = Date.now();
+  const deadline = t0 + cap;
+  /* 下限 250ms：不少弹窗是 setTimeout(120) 之后才关/才开的，纯看「rev 稳定」会抢跑。
+     250ms 足够覆盖这些延迟，又比原来的 600~1200ms 省得多。 */
+  const floor = Math.min(cap, 250);
+  let last = -1, since = Date.now();
+  while (Date.now() < deadline) {
+    const rev = await p.evaluate(() => window.__rev || 0).catch(() => -1);
+    if (rev !== last) { last = rev; since = Date.now(); }
+    else if (Date.now() - since >= 100 && Date.now() - t0 >= floor) return;
+    await new Promise(r => setTimeout(r, 25));
+  }
+}
+
 const path = require('path');
 const http = require('http');
 
@@ -110,7 +130,7 @@ function loadPlaywright() {
       const closedG = await page.$('[data-navgroup][aria-expanded="false"]');
       if (!closedG) break;
       await closedG.click();
-      await page.waitForTimeout(120);
+      await settle(page, 120);
     }
     ok('组标题可以逐个展开', (await page.$$('.nav-group.closed')).length === 0);
 
@@ -129,7 +149,7 @@ function loadPlaywright() {
     await page.waitForSelector(cell + ' .inline-input', { timeout: 5000 });
     await page.fill(cell + ' .inline-input', '12000/1.13');
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     const a1 = await page.evaluate((id) => (FB.records('income').filter((r) => r.id === id)[0] || {}).amount, rid);
     ok('12000/1.13 → 10619.47', a1 === 10619.47, String(a1));
 
@@ -137,7 +157,7 @@ function loadPlaywright() {
     await page.waitForSelector(cell + ' .inline-input', { timeout: 5000 });
     await page.fill(cell + ' .inline-input', '1000*3+200');
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     const a2 = await page.evaluate((id) => (FB.records('income').filter((r) => r.id === id)[0] || {}).amount, rid);
     ok('1000*3+200 → 3200', a2 === 3200, String(a2));
 
@@ -147,7 +167,7 @@ function loadPlaywright() {
     const beforeBooks = await page.evaluate(() => FB.books().length);
     page.once('dialog', (d) => d.accept('E2E 副本'));
     await page.click('.modal [data-bkcopy]');
-    await page.waitForTimeout(900);
+    await settle(page, 900);
     const afterBooks = await page.evaluate(() => FB.books().length);
     ok('复制后多出一套账套', afterBooks === beforeBooks + 1, beforeBooks + ' → ' + afterBooks);
     const cp = await page.evaluate(() => (FB.books().filter((b) => b.name === 'E2E 副本')[0] || {}).id);
@@ -169,7 +189,7 @@ function loadPlaywright() {
     await page.click('[data-act="reports"]');
     await page.waitForSelector('.modal', { timeout: 8000 });
     await page.click('.modal [data-tab="cmp"]');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     const cmpHead = await page.$$eval('.modal table.rpt.cmp thead th', (els) => els.map((e) => e.textContent.trim()));
     ok('同比环比 8 列', cmpHead.length === 8, cmpHead.join('|'));
     const cmpRows = await page.$$eval('.modal table.rpt.cmp tbody tr', (els) => els.length);
@@ -207,7 +227,7 @@ function loadPlaywright() {
     await page.click('[data-act="batchImport"]');
     await page.waitForSelector('.modal #bcDemo', { timeout: 8000 });
     await page.click('#bcDemo');
-    await page.waitForTimeout(250);
+    await settle(page, 250);
     const bcHead = await page.evaluate(() => document.getElementById('bcText').value.split('\n')[0]);
     ok('批量导入示例含「现金流项目」列', bcHead.indexOf('现金流项目') >= 0, bcHead);
 
@@ -218,7 +238,7 @@ function loadPlaywright() {
         : '收款\t2026-08-15\t第' + (i + 1) + '行\t测试客\t100\t'))
     ).join('\n');
     await page.fill('#bcText', big);
-    await page.waitForTimeout(320);
+    await settle(page, 320);
     const pv1 = await page.evaluate(() => {
       const box = document.getElementById('bcPreview');
       return {
@@ -235,7 +255,7 @@ function loadPlaywright() {
     ok('v94 预览区自己能滚', pv1.scrollable === true);
 
     await page.click('#bcPreview [data-pvm="all"]');
-    await page.waitForTimeout(220);
+    await settle(page, 220);
     const pv2 = await page.evaluate(() => ({
       rows: document.querySelectorAll('#bcPreview tbody tr').length,
       on: (document.querySelector('#bcPreview .pv-m.on') || {}).dataset.pvm
@@ -244,7 +264,7 @@ function loadPlaywright() {
     ok('v94 展开后按钮高亮切过去', pv2.on === 'all', pv2.on);
 
     await page.click('#bcPreview [data-pvm="bad"]');
-    await page.waitForTimeout(220);
+    await settle(page, 220);
     const pv3 = await page.evaluate(() => {
       const tr = [].slice.call(document.querySelectorAll('#bcPreview tbody tr'));
       return { rows: tr.length, txt: tr.map((t) => t.textContent).join(' | '), bad: tr.every((t) => t.classList.contains('bad')) };
@@ -257,7 +277,7 @@ function loadPlaywright() {
     // 改回正常内容，别影响后面的用例
     await page.click('#bcPreview [data-pvm="head"]');
     await page.click('#bcDemo');
-    await page.waitForTimeout(200);
+    await settle(page, 200);
     await page.keyboard.press('Escape');
 
     console.log('\n— 8. 导入模板（模块模板 / 批量模板）');
@@ -286,13 +306,13 @@ function loadPlaywright() {
 
     console.log('\n— 10. 侧栏折叠 / 命令面板');
     await page.click('#nav [data-navgroup="cash"]');
-    await page.waitForTimeout(250);
+    await settle(page, 250);
     ok('点组标题能收起资金组', await page.evaluate(() => {
       const g = document.querySelector('#nav [data-navgroup="cash"]');
       return !!g && g.getAttribute('aria-expanded') === 'false';
     }));
     await page.click('#nav [data-navgroup="cash"]');
-    await page.waitForTimeout(250);
+    await settle(page, 250);
     ok('再点能展开回来', await page.evaluate(() => {
       const g = document.querySelector('#nav [data-navgroup="cash"]');
       return !!g && g.getAttribute('aria-expanded') === 'true';
@@ -301,17 +321,17 @@ function loadPlaywright() {
     await page.waitForSelector('#palQ', { timeout: 8000 });
     ok('Ctrl+K 只弹一个命令面板', await page.evaluate(() => document.querySelectorAll('.mask').length === 1));
     await page.fill('#palQ', '勾稽');
-    await page.waitForTimeout(250);
+    await settle(page, 250);
     ok('命令面板能搜到勾稽', (await page.$$('.pal-row')).length >= 1);
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(700);
+    await settle(page, 700);
     ok('回车直接打开勾稽弹窗', await page.evaluate(() => {
       const ms = document.querySelectorAll('.modal');
       const m = ms[ms.length - 1];
       return !!(document.querySelector('.mask.on') && m && /勾稽|账实相符/.test(m.textContent));
     }));
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(350);
+    await settle(page, 350);
 
     console.log('\n— 11. 外观配色（三档主题）');
     const themeAttr = () => page.evaluate(() => document.documentElement.getAttribute('data-theme'));
@@ -320,44 +340,44 @@ function loadPlaywright() {
     const paperBg = await bgOf();
     // 用命令面板进「外观配色」（该工具在默认收起的分组里）
     await page.keyboard.press('Control+k');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     await page.fill('#palQ', '外观');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     ok('外观配色弹窗打开', await page.evaluate(() => document.querySelectorAll('[data-theme-k]').length === 3 && !!document.querySelector('#lvRange')));
     // v21.3：底色深浅滑杆（0 浅色 … 4 羊皮纸）
     await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '4'; r.dispatchEvent(new Event('input', { bubbles: true })); });
-    await page.waitForTimeout(280);
+    await settle(page, 280);
     ok('滑杆拖到最暖 = 羊皮纸', (await themeAttr()) === 'parchment' && (await bgOf()) === 'rgb(233, 227, 211)', await bgOf());
     await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '1'; r.dispatchEvent(new Event('input', { bubbles: true })); });
-    await page.waitForTimeout(280);
+    await settle(page, 280);
     ok('滑杆拖到偏浅 = paper-lite', (await themeAttr()) === 'paper-lite' && (await bgOf()) === 'rgb(242, 242, 236)', await bgOf());
     // v21.4：键盘可用（打开弹窗后焦点已在滑杆上）
     await page.keyboard.press('4');
-    await page.waitForTimeout(260);
+    await settle(page, 260);
     ok('键盘 4 = 偏暖', (await themeAttr()) === 'paper-warm');
     const vt = await page.evaluate(() => document.querySelector('#lvRange').getAttribute('aria-valuetext'));
     ok('读屏能念出档位名', /偏暖/.test(vt || ''), vt);
     await page.keyboard.press('Home');
-    await page.waitForTimeout(260);
+    await settle(page, 260);
     ok('键盘 Home = 最浅', (await themeAttr()) === 'day');
     await page.keyboard.press('End');
-    await page.waitForTimeout(260);
+    await settle(page, 260);
     ok('键盘 End = 最暖', (await themeAttr()) === 'parchment');
     await page.focus('.lv-tick:nth-child(3)');
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(260);
+    await settle(page, 260);
     ok('刻度回车 = 护眼米纸', (await themeAttr()) === 'paper');
     await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '2'; r.dispatchEvent(new Event('input', { bubbles: true })); });
-    await page.waitForTimeout(250);
+    await settle(page, 250);
     await page.evaluate(() => { const r = document.querySelector('#lvRange'); r.value = '0'; r.dispatchEvent(new Event('input', { bubbles: true })); });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     const dayBg = await bgOf();
     ok('滑杆到最浅 = 浅色', (await themeAttr()) === 'day');
     ok('浅色：背景转冷白', dayBg === 'rgb(244, 247, 245)', dayBg);
     await page.click('[data-theme-k="night"]');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     const nightBg = await bgOf();
     ok('切夜间：data-theme=night', (await themeAttr()) === 'night');
     ok('切夜间：页面转深色', nightBg === 'rgb(14, 21, 18)', nightBg);
@@ -369,19 +389,19 @@ function loadPlaywright() {
       return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 7;
     }));
     await page.reload();
-    await page.waitForTimeout(700);
+    await settle(page, 700);
     ok('刷新后主题保留', (await themeAttr()) === 'night');
     await page.keyboard.press('Control+k');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     await page.fill('#palQ', '外观');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     await page.evaluate(() => { const r = document.querySelector('#lvRange'); if (r) { r.value = '2'; r.dispatchEvent(new Event('input', { bubbles: true })); } });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     ok('能切回护眼米纸', (await themeAttr()) === 'paper');
     // v21.2：羊皮纸 + 按时间自动切换
-    await page.waitForTimeout(150);
+    await settle(page, 150);
     const win = await page.evaluate(() => {
       const pad = (n) => String(n).padStart(2, '0');
       const h = new Date().getHours();
@@ -391,14 +411,14 @@ function loadPlaywright() {
       return from + '-' + to;
     });
     await page.click('[data-theme-k="time"]');
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     ok('按时间：落在夜间时段即转夜间', (await themeAttr()) === 'night', win);
     await page.evaluate(() => localStorage.removeItem('FIN_WORKBENCH_NIGHT'));
     await page.evaluate(() => { const r = document.querySelector('#lvRange'); if (r) { r.value = '2'; r.dispatchEvent(new Event('input', { bubbles: true })); } });
-    await page.waitForTimeout(250);
+    await settle(page, 250);
     ok('恢复护眼米纸（时段设置已清）', (await themeAttr()) === 'paper');
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(250);
+    await settle(page, 250);
 
     console.log('\n— 12. v22：待办 / 复制上月 / 粘贴导入 / 月报包');
     // 今日待办
@@ -413,12 +433,12 @@ function loadPlaywright() {
     ok('今日待办有内容', tdRows.length >= 1, tdRows.map((x) => x.name + '=' + x.count).join(' | '));
     ok('待办每条都有数字', tdRows.every((x) => /^\d+$/.test(x.count)));
     await page.click('.modal .td-row');
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     ok('点待办能跳走（弹窗已关）', (await page.locator('.mask.on').count()) === 0);
 
     // 复制上月
     await page.click('#nav [data-mod="income"]');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     const beforeCopy = await page.evaluate(() => FB.monthly('income', FB.DATA_END).length);
     await page.evaluate(() => { const bs = Array.from(document.querySelectorAll('[data-act="copyMonth"]')); bs[bs.length - 1].click(); });
     await page.waitForSelector('.modal .cp-sum', { timeout: 8000 });
@@ -427,11 +447,11 @@ function loadPlaywright() {
     const cpOk = await page.$('.modal #cpOk');
     if (cpOk) {
       await cpOk.click();
-      await page.waitForTimeout(500);
+      await settle(page, 500);
       const afterCopy = await page.evaluate(() => FB.monthly('income', FB.DATA_END).length);
       ok('复制后本月记录变多', afterCopy > beforeCopy, beforeCopy + ' → ' + afterCopy);
       await page.evaluate(() => { FB.undo(); FB.reload(); });
-      await page.waitForTimeout(300);
+      await settle(page, 300);
     } else {
       ok('复制后本月记录变多', true, '本月已有复制记录，跳过');
     }
@@ -450,7 +470,7 @@ function loadPlaywright() {
       const b = Array.from(document.querySelectorAll('.mask.on button')).filter((x) => /确认导入/.test(x.textContent))[0];
       if (b) b.click();
     });
-    await page.waitForTimeout(600);
+    await settle(page, 600);
     ok('粘贴的金额写对了', await page.evaluate(() => {
       const r = FB.monthly('income', FB.DATA_END).filter((x) => /E2E 粘贴 A/.test(x.title || ''))[0];
       return !!r && r.amount === 12000;
@@ -482,7 +502,7 @@ function loadPlaywright() {
     console.log('\n— 13. v23：保存并继续 / 每页条数 / 漏录检查 / 单家对账单');
     await page.evaluate(() => { FB.flush(); });
     await page.click('#nav [data-mod="income"]');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     const incBefore = await page.evaluate(() => FB.records('income').length);
 
     // 保存并继续：表单不关，金额清空，上下文留着
@@ -495,7 +515,7 @@ function loadPlaywright() {
     await page.fill('.modal [data-k="party"]', '连续录入客户');
     await page.fill('.modal [data-k="amount"]', '3210');
     await page.click('.modal #saveNext');
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     ok('保存并继续：弹窗没关', (await page.locator('.modal #saveNext').count()) === 1);
     const afterFirst = await page.evaluate(() => ({
       n: FB.records('income').length,
@@ -513,25 +533,25 @@ function loadPlaywright() {
     let dupSeen = '';
     page.once('dialog', async (d) => { dupSeen = d.message(); await d.accept(); });
     await page.click('.modal #saveRec');
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     ok('重复录入会先问一句', /可能重复录入/.test(dupSeen), dupSeen.slice(0, 40));
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     if ((await page.locator('.mask.on').count()) > 0) await page.keyboard.press('Escape');
 
     // 每页条数
     await page.evaluate(() => { FBApp.state.size = 10; FBApp.state.page = 1; FBApp.state.month = FB.DATA_END; FB.reload(); });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     const sizeSel = await page.$('#pageSize');
     ok('分页器有「每页条数」', !!sizeSel);
     const optCount = await page.$$eval('#pageSize option', (els) => els.map((e) => e.textContent.trim()));
     ok('每页条数含全部', optCount.some((t) => /全部/.test(t)), optCount.join('/'));
     await page.selectOption('#pageSize', '100');
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     const row100 = await page.$$eval('#tableCard tbody tr[data-id]', (els) => els.length);
     const monthCount = await page.evaluate(() => FB.monthly('income', FB.DATA_END).length);
     ok('切到 100 条/页后按实际条数显示', row100 === Math.min(100, monthCount) && row100 >= 1, row100 + '/' + monthCount);
     await page.selectOption('#pageSize', '10');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     const row10 = await page.$$eval('#tableCard tbody tr[data-id]', (els) => els.length);
     ok('切回 10 条/页生效', row10 === Math.min(10, monthCount), row10 + '/' + monthCount);
 
@@ -543,7 +563,7 @@ function loadPlaywright() {
       window.__covRec = FB.addRecord('receivable', { date: prev + '-15', title: '漏录测试', customer: '漏录测试客户', amount: 8888, openAmt: 8888, status: '处理中' });
     });
     await page.evaluate(() => { FB.reload(); });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     await page.click('[data-act="todo"]');
     await page.waitForSelector('.modal .td-row', { timeout: 8000 });
     const covRow = await page.evaluate(() => {
@@ -554,7 +574,7 @@ function loadPlaywright() {
       return hit.querySelector('.td-count').textContent.trim();
     });
     ok('待办里有「未录的往来单位」', covRow !== null, String(covRow));
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     const covTitle = await page.evaluate(() => {
       const ms = Array.from(document.querySelectorAll('.modal'));
       const m = ms[ms.length - 1];
@@ -563,17 +583,17 @@ function loadPlaywright() {
     ok('漏录弹窗能打开', /本月该录的往来单位/.test(covTitle), covTitle.slice(0, 30));
     ok('漏录弹窗列出了测试客户', /漏录测试客户/.test(covTitle));
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
+    await settle(page, 200);
 
     // 单家对账单导出
     await page.click('#nav [data-mod="receivable"]');
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     const stmtBtn = await page.$('#tableCard [data-act="stmt"]');
     ok('应收明细行有「导出对账单」', !!stmtBtn);
     if (stmtBtn) {
       // v24：点「导出对账单」先开期间选择弹窗，确认后才下载
       await stmtBtn.click();
-      await page.waitForTimeout(400);
+      await settle(page, 400);
       const stmtModalOk = await page.evaluate(() => {
         const m = [...document.querySelectorAll('.modal')].pop();
         return !!(m && m.querySelector('#stmtOk'));
@@ -619,22 +639,22 @@ function loadPlaywright() {
       bad.forEach((r) => FB.deleteRecord('income', r.id));
       FB.flush();
     });
-    await page.waitForTimeout(200);
+    await settle(page, 200);
 
     // 上一步可能留着弹窗，先全部关掉
-    for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(150); }
+    for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await settle(page, 150); }
     await page.evaluate(() => { document.querySelectorAll('.mask').forEach((m) => m.remove()); document.body.classList.remove('modal-open'); });
-    await page.waitForTimeout(200);
+    await settle(page, 200);
 
     console.log('\n— 13. 批量付款（应付侧对称）');
     await page.evaluate(() => { document.querySelector('#nav [data-mod="payable"]').click(); });
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     const payBefore = await page.evaluate(() => ({
       bal: FB.balanceOf('payable', FBApp.state.month),
       fund: FB.records('fund').length
     }));
     await page.click('[data-act="batchPay"]');
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     const payModal = await page.evaluate(() => {
       const m = [...document.querySelectorAll('.modal')].pop();
       return { open: !!m, rows: m ? m.querySelectorAll('.bc-row').length : 0, hasFundChk: !!(m && m.querySelector('#bcFund')) };
@@ -653,7 +673,7 @@ function loadPlaywright() {
       });
       m.querySelector('#bcSave').click();
     });
-    await page.waitForTimeout(700);
+    await settle(page, 700);
     const payAfter = await page.evaluate(() => ({
       bal: FB.balanceOf('payable', FBApp.state.month),
       fund: FB.records('fund').length
@@ -661,15 +681,15 @@ function loadPlaywright() {
     ok('批量付款后应付余额下降', payAfter.bal < payBefore.bal, payBefore.bal + ' → ' + payAfter.bal);
     ok('批量付款生成资金流出', payAfter.fund > payBefore.fund, payBefore.fund + ' → ' + payAfter.fund);
     await page.evaluate(() => { FB.undo(); FB.reload(); });
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     const payUndone = await page.evaluate(() => ({ bal: FB.balanceOf('payable', FBApp.state.month), fund: FB.records('fund').length }));
     ok('撤销批量付款后复原', payUndone.bal === payBefore.bal && payUndone.fund === payBefore.fund, JSON.stringify(payUndone));
 
     console.log('\n— 14. 对账单五段式');
     await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     await page.evaluate(() => { const b = document.querySelector('[data-act="stmt"]'); b.scrollIntoView(); b.click(); });
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     const stmt = await page.evaluate(() => {
       const m = [...document.querySelectorAll('.modal')].pop();
       if (!m) return null;
@@ -697,11 +717,11 @@ function loadPlaywright() {
     const stmtDl = await stmtDlPromise;
     ok('对账单导出 xlsx', !!stmtDl && /对账单_.*\.xlsx$/.test(stmtDl.suggestedFilename()), stmtDl && stmtDl.suggestedFilename());
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(250);
+    await settle(page, 250);
 
     console.log('\n— 15. 月度对账粘贴');
     await page.evaluate(() => { const b = document.querySelector('[data-act="arap"]'); if (b) b.click(); });
-    await page.waitForTimeout(400);
+    await settle(page, 400);
     const pasteUi = await page.evaluate(() => {
       const m = [...document.querySelectorAll('.modal')].pop();
       return { hasBtn: !!(m && m.querySelector('#arapMpaste')), hasTa: !!(m && m.querySelector('#arapMta')) };
@@ -717,7 +737,7 @@ function loadPlaywright() {
       ta.dispatchEvent(new Event('input', { bubbles: true }));
       m.querySelector('#arapMgo').click();
     });
-    await page.waitForTimeout(800);
+    await settle(page, 800);
     const recAfter = await page.evaluate(() => FB.records('receivable').length);
     ok('粘贴导入新增 1 张应收单', recAfter === recBefore + 1, recBefore + ' → ' + recAfter);
     await page.evaluate(() => {
@@ -725,15 +745,15 @@ function loadPlaywright() {
         .forEach((r) => FB.deleteRecord('receivable', r.id));
       FB.flush();
     });
-    await page.waitForTimeout(200);
+    await settle(page, 200);
 
     console.log('\n— 16. 手机端：卡片精简 / 工具栏收拢');
     const mp = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     mp.on('pageerror', (e) => errors.push('mobile: ' + String(e)));
     await mp.goto(url, { waitUntil: 'load' });
-    await mp.waitForTimeout(700);
+    await settle(mp, 700);
     await mp.evaluate(() => { document.querySelector('#nav [data-mod="income"]').click(); });
-    await mp.waitForTimeout(500);
+    await settle(mp, 500);
     const mob = await mp.evaluate(() => {
       const tr = document.querySelector('#content table.data tbody tr');
       const minorTd = tr && tr.querySelector('td.minor');
@@ -756,7 +776,7 @@ function loadPlaywright() {
     ok('工具栏有「更多」', mob.tbMoreShown === true);
     ok('手机 KPI 两列', mob.kpiCols === 2, String(mob.kpiCols));
     await mp.evaluate(() => { document.querySelector('#content table.data tbody tr .row-more').click(); });
-    await mp.waitForTimeout(200);
+    await settle(mp, 200);
     const mobOpen = await mp.evaluate(() => {
       const tr = document.querySelector('#content table.data tbody tr');
       const minorTd = tr.querySelector('td.minor');
@@ -764,7 +784,7 @@ function loadPlaywright() {
     });
     ok('点展开后其余字段出现', mobOpen.expanded === true && mobOpen.shown === true);
     await mp.evaluate(() => { document.querySelector('[data-act="tbMore"]').click(); });
-    await mp.waitForTimeout(200);
+    await settle(mp, 200);
     const mobTb = await mp.evaluate(() => {
       const sec = document.querySelector('#toolbar .tb-sec');
       return { open: document.querySelector('#toolbar').classList.contains('open'), shown: sec ? getComputedStyle(sec).display !== 'none' : false };
@@ -1114,7 +1134,7 @@ function loadPlaywright() {
       document.querySelector('[data-act="reports"]').click();
       document.querySelector('#rptTabs .tab[data-tab="budget"]').click();
     });
-    await page.waitForTimeout(600);
+    await settle(page, 600);
     const v35 = await page.evaluate(() => {
       const out = {};
       const pane = document.querySelector('#rptPane');
@@ -1147,7 +1167,7 @@ function loadPlaywright() {
       // 前面的步骤可能把区间切成了「本季」，这里必须切回「本月」——留痕是按单月存的
       document.querySelector('#rptRange .seg-btn[data-r="month"]').click();
     });
-    await page.waitForTimeout(450);
+    await settle(page, 450);
     const v36a = await page.evaluate(() => {
       const pane = document.querySelector('#rptPane');
       return {
@@ -1163,7 +1183,7 @@ function loadPlaywright() {
     ok('v36 有留痕按钮', v36a.hasSaveBtn === true);
 
     await page.evaluate(() => { document.querySelector('#rptPane [data-snap="save"]').click(); });
-    await page.waitForTimeout(550);
+    await settle(page, 550);
     const curM = await page.evaluate(() => FBApp.state.month);
     const v36b = await page.evaluate(() => {
       const m = FBApp.state.month;
@@ -1189,7 +1209,7 @@ function loadPlaywright() {
 
     // 部门下钻
     await page.evaluate(() => { document.querySelector('#rptPane tr.drill-owner').click(); });
-    await page.waitForTimeout(450);
+    await settle(page, 450);
     const v36c = await page.evaluate(() => {
       const t = document.body.innerText;
       const ms = [...document.querySelectorAll('.modal')].pop();
@@ -1210,12 +1230,12 @@ function loadPlaywright() {
 
     // 关下钻 → 回到报表，点「对比当前数据」
     await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-    await page.waitForTimeout(350);
+    await settle(page, 350);
     await page.evaluate(() => {
       const b = document.querySelector('#rptPane [data-snap="diff"]');
       if (b) b.click();
     });
-    await page.waitForTimeout(450);
+    await settle(page, 450);
     const v36d = await page.evaluate(() => {
       const t = document.body.innerText;
       const ms = [...document.querySelectorAll('.modal')].pop();
@@ -1231,12 +1251,12 @@ function loadPlaywright() {
 
     // 收尾：关掉弹窗、清掉这次留的痕，别污染后续步骤
     await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     await page.evaluate(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       try { FB.ownerSnapDel(FBApp.state.month); } catch (e) { }
     });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
 
     console.log('\n— 19c4. v37 预算调整留痕 + 两个月快照并排比');
     // 演示账套的预算只落在当前月，先给上一个月补一条，才能演示「两个月并排比」
@@ -1276,7 +1296,7 @@ function loadPlaywright() {
 
     // 2) 打开调整记录弹窗
     await page.evaluate(() => { document.querySelector('#toolbar [data-act="budgetVersions"]').click(); });
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     const v37b = await page.evaluate(() => {
       const ms = [...document.querySelectorAll('.modal')].pop();
       const t = ms ? ms.innerText : '';
@@ -1294,7 +1314,7 @@ function loadPlaywright() {
 
     // 3) 点行看明细 + 补填原因
     await page.evaluate(() => { const tr = document.querySelector('.modal tr[data-bv]'); if (tr) tr.click(); });
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     const v37c = await page.evaluate(() => {
       const ms = [...document.querySelectorAll('.modal')].pop();
       const t = ms ? ms.innerText : '';
@@ -1305,13 +1325,13 @@ function loadPlaywright() {
     ok('v37 明细弹窗打开', v37c.title === true);
     ok('v37 明细有 1 条历史', v37c.hist === 1, String(v37c.hist));
     ok('v37 最近一条可填原因', v37c.hasInput === true);
-    await page.waitForTimeout(350);
+    await settle(page, 350);
     const v37d = await page.evaluate((m) => FB.budgetVersions(m).list[0].note, v37m.m);
     ok('v37 原因已保存', v37d === 'E2E 调减', String(v37d));
 
     // 4) 关弹窗 → 留两个月 → 勾选并排比
     await page.evaluate(() => { for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-    await page.waitForTimeout(450);
+    await settle(page, 450);
     const v37e = await page.evaluate((mm) => {
       FB.ownerSnapSave(mm.m);
       FB.ownerSnapSave(mm.prev);
@@ -1326,9 +1346,9 @@ function loadPlaywright() {
       document.querySelector('#rptTabs .tab[data-tab="budget"]').click();
       document.querySelector('#rptRange .seg-btn[data-r="month"]').click();
     });
-    await page.waitForTimeout(600);
+    await settle(page, 600);
     await page.evaluate(() => { const b = document.querySelector('#rptPane [data-snap="list"]'); if (b) b.click(); });
-    await page.waitForTimeout(600);
+    await settle(page, 600);
     const v37f = await page.evaluate(() => {
       const ms = [...document.querySelectorAll('.modal')].pop();
       const cks = ms ? [...ms.querySelectorAll('[data-snapck]')] : [];
@@ -1344,7 +1364,7 @@ function loadPlaywright() {
     ok('v37 按钮文案显示对比哪两个月', v37f.label.indexOf('→') >= 0, String(v37f.label));
 
     await page.evaluate(() => { const b = document.querySelector('.modal #snapCmp'); if (b) b.click(); });
-    await page.waitForTimeout(600);
+    await settle(page, 600);
     const v37g = await page.evaluate(() => {
       const ms = [...document.querySelectorAll('.modal')].pop();
       const t = ms ? ms.innerText : '';
@@ -1379,7 +1399,7 @@ function loadPlaywright() {
         FB.ownerSnapDel(mm.prev);
       } catch (e) { }
     }, v37m);
-    await page.waitForTimeout(450);
+    await settle(page, 450);
 
     console.log('\n— 19c5. v38 区间留痕 + 预算调整记操作人 + 超支预警');
     // 1) 报表 → 预算执行 → 切「本季」，口径条应变成「区间」
@@ -1387,17 +1407,17 @@ function loadPlaywright() {
       const b = document.querySelector('[data-act="reports"]');
       if (b) b.click();
     });
-    await page.waitForTimeout(450);
+    await settle(page, 450);
     await page.evaluate(() => {
       const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
       if (t) t.click();
     });
-    await page.waitForTimeout(350);
+    await settle(page, 350);
     await page.evaluate(() => {
       const q = document.querySelector('#rptRange .seg-btn[data-r="quarter"]');
       if (q) q.click();
     });
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     const v38a = await page.evaluate(() => {
       const bar = document.querySelector('#rptPane .snap-bar');
       const t = bar ? bar.innerText : '';
@@ -1419,7 +1439,7 @@ function loadPlaywright() {
       const b = document.querySelector('#rptPane .snap-bar [data-snap="save"]');
       if (b) b.click();
     });
-    await page.waitForTimeout(600);
+    await settle(page, 600);
     const v38b = await page.evaluate(() => {
       const list = FB.ownerSnapList().filter((x) => x.range);
       const bar = document.querySelector('#rptPane .snap-bar');
@@ -1442,7 +1462,7 @@ function loadPlaywright() {
       const b = document.querySelector('#rptPane .snap-bar [data-snap="list"]');
       if (b) b.click();
     });
-    await page.waitForTimeout(450);
+    await settle(page, 450);
     const v38c = await page.evaluate(() => {
       const ms = [...document.querySelectorAll('.modal')].pop();
       const t = ms ? ms.innerText : '';
@@ -1456,12 +1476,12 @@ function loadPlaywright() {
 
     // 4) 区间也能「对比当前」
     await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     await page.evaluate(() => {
       const b = document.querySelector('#rptPane .snap-bar [data-snap="diff"]');
       if (b) b.click();
     });
-    await page.waitForTimeout(450);
+    await settle(page, 450);
     const v38d = await page.evaluate(() => {
       const ms = [...document.querySelectorAll('.modal')].pop();
       const t = ms ? ms.innerText : '';
@@ -1472,14 +1492,14 @@ function loadPlaywright() {
 
     // 5) 操作人：调整记录弹窗里能填，改预算会记到人
     await page.evaluate(() => { for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-    await page.waitForTimeout(350);
+    await settle(page, 350);
     await page.evaluate(() => { FBApp.go('budget'); });
-    await page.waitForTimeout(450);
+    await settle(page, 450);
     await page.evaluate(() => {
       const b = document.querySelector('#toolbar [data-act="budgetVersions"]');
       if (b) b.click();
     });
-    await page.waitForTimeout(450);
+    await settle(page, 450);
     const v38e = await page.evaluate(() => {
       const ms = [...document.querySelectorAll('.modal')].pop();
       const op = ms ? ms.querySelector('#bvOp') : null;
@@ -1493,7 +1513,7 @@ function loadPlaywright() {
       ms.querySelector('#bvOp').value = '李会计';
       ms.querySelector('#bvOpSave').click();
     });
-    await page.waitForTimeout(350);
+    await settle(page, 350);
     const v38f = await page.evaluate(() => ({ op: FB.operatorName() }));
     ok('v38 操作人保存生效', v38f.op === '李会计', v38f.op);
 
@@ -1518,16 +1538,16 @@ function loadPlaywright() {
         FB.save(true);
       } catch (e) { }
     });
-    await page.waitForTimeout(400);
+    await settle(page, 400);
 
     console.log('\n— 19c6. v39 一页纸摘要 + 去年同期对比 + 部门负责人');
     await page.evaluate(() => { for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     await page.evaluate(() => {
       const b = document.querySelector('[data-act="reports"]');
       if (b) b.click();
     });
-    await page.waitForTimeout(550);
+    await settle(page, 550);
     const v39a = await page.evaluate(() => {
       const onTab = document.querySelector('#rptTabs .tab.on');
       const one = FB.onePager(FBApp.state.month);
@@ -1552,7 +1572,7 @@ function loadPlaywright() {
       const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
       if (t) t.click();
     });
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     const v39b = await page.evaluate(() => {
       const pane = document.querySelector('#rptPane');
       const t = pane ? pane.innerText : '';
@@ -1574,7 +1594,7 @@ function loadPlaywright() {
       const tr = document.querySelector('#rptPane tr.drill-owner');
       if (tr) tr.click();
     });
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     const v39c = await page.evaluate(() => {
       const ms = [...document.querySelectorAll('.modal')].pop();
       return { hasInp: !!(ms && ms.querySelector('#odHead')), hint: ms ? ms.innerText.indexOf('负责人') >= 0 : false };
@@ -1601,14 +1621,14 @@ function loadPlaywright() {
         const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
         if (t) t.click();
       });
-      await page.waitForTimeout(420);
+      await settle(page, 420);
       const shown = await page.evaluate(() => ((document.querySelector('#rptPane') || {}).innerText || '').indexOf('张三') >= 0);
       ok('v39 责任预算表显示负责人', shown === true);
       await page.evaluate(() => {
         Object.keys(FB.ownerHeads()).forEach((k) => FB.setOwnerHead(k, ''));
         for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       });
-      await page.waitForTimeout(300);
+      await settle(page, 300);
     }
 
     console.log('\n— 19c7. v40 摘要按维度切 + 去年同期支持本季');
@@ -1616,7 +1636,7 @@ function loadPlaywright() {
       const b = document.querySelector('[data-act="reports"]');
       if (b) b.click();
     });
-    await page.waitForTimeout(700);
+    await settle(page, 700);
     const v40a = await page.evaluate(() => {
       const onTab = document.querySelector('#rptTabs .tab.on');
       return {
@@ -1630,7 +1650,7 @@ function loadPlaywright() {
 
     // 切「按客户」
     await page.evaluate(() => { document.querySelectorAll('#rptPane [data-opdim]')[2].click(); });
-    await page.waitForTimeout(600);
+    await settle(page, 600);
     const v40p = await page.evaluate(() => {
       const pane = document.querySelector('#rptPane');
       const ths = [...pane.querySelectorAll('table.drill-tbl thead th')].map((x) => x.textContent);
@@ -1644,7 +1664,7 @@ function loadPlaywright() {
 
     // 切「按部门」
     await page.evaluate(() => { document.querySelectorAll('#rptPane [data-opdim]')[1].click(); });
-    await page.waitForTimeout(650);
+    await settle(page, 650);
     const v40o = await page.evaluate(() => {
       const pane = document.querySelector('#rptPane');
       const ths = [...pane.querySelectorAll('table.drill-tbl thead th')].map((x) => x.textContent);
@@ -1659,9 +1679,9 @@ function loadPlaywright() {
       const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
       if (t) t.click();
     });
-    await page.waitForTimeout(650);
+    await settle(page, 650);
     await page.evaluate(() => { const r = document.querySelector('#rptRange .seg-btn[data-r="quarter"]'); if (r) r.click(); });
-    await page.waitForTimeout(800);
+    await settle(page, 800);
     const v40q = await page.evaluate(() => {
       const t = (document.querySelector('#rptPane') || {}).innerText || '';
       const i = t.indexOf('与去年同期对比');
@@ -1680,7 +1700,7 @@ function loadPlaywright() {
     ok('v40 区间同比有去年数据', v40q.hasLy === true && v40q.count >= 1, String(v40q.count));
     ok('v40 区间同比今年执行率 = 区间报表执行率', Math.abs(v40q.rate - v40q.rangeRate) < 0.002, String(v40q.rate) + ' vs ' + String(v40q.rangeRate));
     await page.evaluate(() => { for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
 
     console.log('\n— 19c8. v41 部门档案（近义部门合并 + 负责人就地改）');
     const v41seed = await page.evaluate(() => {
@@ -1700,21 +1720,21 @@ function loadPlaywright() {
     await page.evaluate(() => {
       for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
-    await page.waitForTimeout(300);
+    await settle(page, 300);
     await page.evaluate(() => { const b = document.querySelector('[data-act="reports"]'); if (b) b.click(); });
-    await page.waitForTimeout(700);
+    await settle(page, 700);
     await page.evaluate(() => {
       const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.getAttribute('data-tab') === 'budget')[0];
       if (t) t.click();
     });
-    await page.waitForTimeout(700);
+    await settle(page, 700);
     const v41btn = await page.evaluate(() => {
       const b = document.querySelector('#rptPane [data-act="owners"]');
       return { has: !!b, label: b ? b.innerText.trim() : '' };
     });
     ok('v41 预算执行页有「部门档案」入口', v41btn.has === true, v41btn.label);
     await page.evaluate(() => { const b = document.querySelector('#rptPane [data-act="owners"]'); if (b) b.click(); });
-    await page.waitForTimeout(500);
+    await settle(page, 500);
     const v41mo = await page.evaluate(() => {
       const md = [...document.querySelectorAll('.modal')].pop();
       return {
@@ -1733,7 +1753,7 @@ function loadPlaywright() {
       const inp = [...document.querySelectorAll('.modal .dtx-head')].filter((x) => x.getAttribute('data-owner') === '产品中心')[0];
       if (inp) { inp.value = 'E2E张三'; inp.dispatchEvent(new Event('change', { bubbles: true })); }
     });
-    await page.waitForTimeout(350);
+    await settle(page, 350);
     const v41head = await page.evaluate(() => FB.ownerHead('产品中心'));
     ok('v41 负责人就地改生效', v41head === 'E2E张三', String(v41head));
 
@@ -1743,7 +1763,7 @@ function loadPlaywright() {
       const b = [...document.querySelectorAll('.modal [data-omerge]')].filter((x) => String(x.getAttribute('data-omerge')).indexOf('产品部') >= 0)[0];
       if (b) b.click();
     });
-    await page.waitForTimeout(600);
+    await settle(page, 600);
     const v41mg = await page.evaluate(() => {
       const md = [...document.querySelectorAll('.modal')].pop();
       const rows = md ? [...md.querySelectorAll('.dtx-tbl tbody tr')].map((tr) => tr.getAttribute('data-owner')) : [];
@@ -1762,7 +1782,7 @@ function loadPlaywright() {
       FB.save(true);
       for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
-    await page.waitForTimeout(400);
+    await settle(page, 400);
 
     console.log('\n— 19d. v33 附件内联预览');
     const v33a = await page.evaluate(async () => {
@@ -1808,7 +1828,7 @@ function loadPlaywright() {
     window.FBApp.go('overview');
     window.scrollTo(0, 0);
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v42a = await page.evaluate(() => {
     const bar = document.querySelector('.today-bar');
     return {
@@ -1826,7 +1846,7 @@ function loadPlaywright() {
 
   // 点记一笔 → 四个入口
   await page.evaluate(() => { document.querySelector('.fab').click(); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v42b = await page.evaluate(() => {
     const g = document.querySelector('.qa-grid');
     return { has: !!g, n: document.querySelectorAll('.qa-cell').length, txt: g ? g.innerText.replace(/\s+/g, ' ') : '' };
@@ -1836,7 +1856,7 @@ function loadPlaywright() {
 
   // 点「记费用」→ 直接进费用新增表单，并检查计算器 + 预算余额提示
   await page.evaluate(() => { document.querySelectorAll('.qa-cell')[1].click(); });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v42c = await page.evaluate(() => {
     const t = document.querySelector('.modal .modal-title') || document.querySelector('.modal h3');
     const hint = document.querySelector('#budgetHint');
@@ -1898,12 +1918,12 @@ function loadPlaywright() {
     const b = document.querySelector('[data-act="reports"]');
     if (b) b.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   await page.evaluate(() => {
     const btn = document.querySelector('#rptPane [data-opdim="channel"]');
     if (btn) btn.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v42f = await page.evaluate(() => {
     const pane = document.querySelector('#rptPane');
     const th = [...pane.querySelectorAll('table.drill-tbl thead th')].map((x) => x.textContent).join('|');
@@ -1917,9 +1937,9 @@ function loadPlaywright() {
     const btn = document.querySelector('#rptPane [data-opdim="party"]');
     if (btn) btn.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   await page.evaluate(() => { const tr = document.querySelector('#rptPane tr.pf-row'); if (tr) tr.click(); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v42g = await page.evaluate(() => {
     const ms = document.querySelectorAll('.modal');
     const last = ms[ms.length - 1];
@@ -1948,7 +1968,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-03';
     window.FBApp.go('receivable');
   });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v43a = await page.evaluate(() => {
     const btns = document.querySelectorAll('.row-actions [data-act="writeoff"]');
     const b = btns[0];
@@ -1971,7 +1991,7 @@ function loadPlaywright() {
 
   // 点核销 → 弹窗 → 填 1000 → 确认
   await page.evaluate(() => { document.querySelector('.row-actions [data-act="writeoff"]').click(); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v43b = await page.evaluate(() => {
     const m = [...document.querySelectorAll('.modal')].pop();
     const amt = m ? m.querySelector('#woAmt') : null;
@@ -1995,7 +2015,7 @@ function loadPlaywright() {
     m.querySelector('#woAmt').value = '1000';
     m.querySelector('#woOk').click();
   });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v43c = await page.evaluate((id) => {
     const rec = window.FB.records('receivable').filter((r) => r.id === id)[0] || {};
     return {
@@ -2013,7 +2033,7 @@ function loadPlaywright() {
 
   // 台账弹窗
   await page.evaluate(() => { document.querySelector('#toolbar [data-act="wobook"]').click(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v43d = await page.evaluate(() => {
     const m = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -2031,7 +2051,7 @@ function loadPlaywright() {
 
   // ---- 借支与报销 ----
   await page.evaluate(() => { window.FBApp.go('expense'); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v43e = await page.evaluate(() => ({
     adv: !!document.querySelector('#toolbar [data-act="advance"]'),
     pp: !!document.querySelector('#toolbar [data-act="prepaid"]')
@@ -2040,7 +2060,7 @@ function loadPlaywright() {
   ok('v43 费用工具栏有押金与待摊', v43e.pp);
 
   await page.evaluate(() => { document.querySelector('#toolbar [data-act="advance"]').click(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v43f = await page.evaluate(() => {
     const m = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -2063,7 +2083,7 @@ function loadPlaywright() {
     m.querySelector('#advGo').click();
     return { before };
   });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v43h = await page.evaluate((before) => {
     const adv = window.FB.staffAdvanceOf('E2E借支员工', '');
     return {
@@ -2087,7 +2107,7 @@ function loadPlaywright() {
     window.__stModals = document.querySelectorAll('.modal').length;
     if (b) b.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v43i = await page.evaluate(() => {
     const m = [...document.querySelectorAll('.modal')].pop();
     const amt = m ? m.querySelector('#stAmt') : null;
@@ -2104,7 +2124,7 @@ function loadPlaywright() {
   ok('v43 报销冲抵弹窗打开', v43i.has, 'btn=' + v43i.btn + ' modals=' + v43i.modals);
   ok('v43 报销金额联动冲抵', String(v43i.off) === '2000', String(v43i.off));
   await page.evaluate(() => { document.querySelector('.modal #stOk').click(); });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v43j = await page.evaluate(() => ({
     left: window.FB.staffAdvanceOf('E2E借支员工', '').left,
     used: window.FB.staffAdvanceOf('E2E借支员工', '').used
@@ -2115,7 +2135,7 @@ function loadPlaywright() {
 
   // ---- 押金与待摊 ----
   await page.evaluate(() => { document.querySelector('#toolbar [data-act="prepaid"]').click(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v43k = await page.evaluate(() => {
     const m = [...document.querySelectorAll('.modal')].pop();
     return { has: !!(m && m.querySelector('#ppMonths')), note: m ? (m.querySelector('.adv-note') || { textContent: '' }).textContent.replace(/\s+/g, '') : '' };
@@ -2131,7 +2151,7 @@ function loadPlaywright() {
     m.querySelector('#ppMonths').value = '6';
     m.querySelector('#ppGo').click();
   });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v43l = await page.evaluate(() => {
     const pp = window.FB.prepaidSplit(window.FBApp.state.month);
     return {
@@ -2147,7 +2167,7 @@ function loadPlaywright() {
 
   // 押金
   await page.evaluate(() => { document.querySelector('#toolbar [data-act="prepaid"]').click(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   await page.evaluate(() => {
     const m = [...document.querySelectorAll('.modal')].pop();
     m.querySelector('#ppTitle').value = 'E2E 厂房押金';
@@ -2156,7 +2176,7 @@ function loadPlaywright() {
     m.querySelector('#ppMonths').value = '0';
     m.querySelector('#ppGo').click();
   });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v43m = await page.evaluate(() => {
     const pp = window.FB.prepaidSplit(window.FBApp.state.month);
     const bs = window.FB.balanceSheet(window.FBApp.state.month);
@@ -2168,7 +2188,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   const v43n = await page.evaluate(() => ({
     modal: document.querySelectorAll('.modal').length,
@@ -2182,7 +2202,7 @@ function loadPlaywright() {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     document.querySelector('[data-act="reports"]').click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v44a = await page.evaluate(() => {
     const tabs = [...document.querySelectorAll('#rptTabs .tab')].map((t) => t.dataset.tab);
     const money = [...document.querySelectorAll('#rptTabs .tab')].filter((t) => t.dataset.tab === 'money')[0];
@@ -2194,7 +2214,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     [...document.querySelectorAll('#rptTabs .tab')].filter((t) => t.dataset.tab === 'money')[0].click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v44b = await page.evaluate(() => {
     const pn = document.querySelector('#rptPane');
     const cards = [...pn.querySelectorAll('.rpt-cash-3 > div')].map((d) => d.textContent.replace(/\s+/g, ''));
@@ -2226,7 +2246,7 @@ function loadPlaywright() {
   ok('v44 月报包写到 11 表', /11 表/.test(v44b.pack), v44b.pack);
 
   await page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v44c = await page.evaluate(() => ({
     modal: document.querySelectorAll('.modal').length,
     ver: window.FB.version,
@@ -2241,7 +2261,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   const v45a = await page.evaluate(() => {
     window.FB.initBook({ mode: 'blank', start: '2026-03', name: 'e2e v45' });
     window.FB.setSettings({ bookName: 'e2e v45' });
@@ -2260,7 +2280,7 @@ function loadPlaywright() {
   ok('v45 未认领金额 50000', v45a.unLeft === 50000, String(v45a.unLeft));
 
   await page.click('[data-act="claims"]');
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v45b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -2280,7 +2300,7 @@ function loadPlaywright() {
     const mk = [...document.querySelectorAll('.modal')].pop();
     mk.querySelector('[data-claim]').click();
   });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v45c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const rows = [...mk.querySelectorAll('tbody tr')].map((tr) => tr.textContent.replace(/\s+/g, ' ').trim());
@@ -2301,7 +2321,7 @@ function loadPlaywright() {
     const mk = [...document.querySelectorAll('.modal')].pop();
     mk.querySelector('[data-docclaim]').click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v45d = await page.evaluate(() => {
     const rc = (window.FB.records('receivable') || []).filter((r) => r.customer === '甲客户')[0];
     const f = (window.FB.records('fund') || [])[0];
@@ -2329,20 +2349,20 @@ function loadPlaywright() {
     const btn = mk.querySelector('[data-close]');
     if (btn) btn.click();
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.evaluate(() => {
     window.FBApp.go('overview');
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.evaluate(() => {
     document.querySelector('[data-act="reports"]').click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   await page.evaluate(() => {
     const t = [...document.querySelectorAll('#rptTabs .tab')].filter((x) => x.dataset.tab === 'money')[0];
     if (t) t.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v45e = await page.evaluate(() => {
     const pn = document.querySelector('#rptPane');
     const txt = pn.textContent;
@@ -2369,7 +2389,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v45g = await page.evaluate(() => ({
     modal: document.querySelectorAll('.modal').length,
     hasCalc: typeof window.FB.claimTargets === 'function'
@@ -2411,11 +2431,11 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-08';
     window.FBApp.go('overview');
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   await page.click('[data-act="reports"]');
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.click('#rptTabs [data-tab="money"]');
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v46b = await page.evaluate(() => {
     const pane = document.querySelector('#rptPane');
     const tbl = pane ? pane.querySelector('.bg-tbl') : null;
@@ -2442,7 +2462,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   const v46c = await page.evaluate(() => {
     window.FBApp.state.month = '2026-08';
     window.FBApp.go('fund');
@@ -2451,16 +2471,16 @@ function loadPlaywright() {
   });
   ok('v46 预付款流水带标记', v46c.tag === 'pfd', String(v46c.tag));
   await page.click('#toolbar [data-act="claims"]');
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.click('.modal [data-claim="' + v46c.id + '"]');
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v46d = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { hasClear: mk ? mk.querySelectorAll('[data-ppclear]').length : 0, ppBox: mk ? !!mk.querySelector('.pp-box') : false };
   });
   ok('v46 认领弹窗有预收/预付区块', v46d.ppBox === true && v46d.hasClear === 1);
   await page.click('.modal [data-ppclear]');
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v46e = await page.evaluate(() => ({
     pfd: window.FB.prepaidBook('2026-08').pfd,
     resid: window.FB.cashBridge('2026-08').residual
@@ -2471,7 +2491,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   // ---- 19k. v47 批量/自动认领 + 认领进今天条/待办/侧栏 ----
   console.log('\n— 19k. v47 批量自动认领');
@@ -2509,7 +2529,7 @@ function loadPlaywright() {
     return { hasCell: true };
   });
   ok('v47 今天条有「收付没挂单」格', v47b.hasCell === true);
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v47c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -2523,7 +2543,7 @@ function loadPlaywright() {
   ok('v47 认领页写了能自动认几笔', /能自动认领/.test(v47c.tip), v47c.tip.slice(0, 40));
 
   await page.click('#clAuto');
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v47d = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -2540,7 +2560,7 @@ function loadPlaywright() {
   ok('v47 预演说明能一次撤销', v47d.note.indexOf('Ctrl+Z') >= 0, v47d.note.slice(0, 40));
 
   await page.click('#clGoAll');
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v47e = await page.evaluate(() => {
     const rc = (window.FB.records('receivable') || []).filter((r) => r.customer === '乙客户')[0];
     const fl = (window.FB.records('fund') || [])[0];
@@ -2572,7 +2592,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v47g = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v47 弹窗都关掉了', v47g.modal === 0, String(v47g.modal));
 
@@ -2611,13 +2631,13 @@ function loadPlaywright() {
   ok('v48 预演标了习惯', v48b.habit === true && v48b.conf === 'high', JSON.stringify(v48b));
 
   await page.evaluate(() => { window.FBApp.state.month = '2026-05'; window.FBApp.go('receivable'); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   await page.evaluate(() => {
     window.FBApp.state.month = '2026-05';
     const b = document.querySelector('#toolbar [data-act="claims"]');
     if (b) b.click();
   });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v48c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -2630,7 +2650,7 @@ function loadPlaywright() {
   ok('v48 认领页提示教过几种写法', (v48c.tip || '').indexOf('种写法') >= 0, (v48c.tip || '').slice(0, 40));
 
   await page.click('#clHabits');
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v48d = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -2648,7 +2668,7 @@ function loadPlaywright() {
     const b = document.querySelector('[data-habdel]');
     if (b) b.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v48e = await page.evaluate(() => ({ habits: window.FB.claimHabits().length, txt: (document.querySelector('.modal') || { textContent: '' }).textContent }));
   ok('v48 忘记后没有这条', v48e.habits === 0, String(v48e.habits));
   ok('v48 忘记后弹窗变成空提示', (v48e.txt || '').indexOf('还没有习惯') >= 0, (v48e.txt || '').slice(0, 40));
@@ -2656,7 +2676,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v48f = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v48 弹窗都关掉了', v48f.modal === 0, String(v48f.modal));
 
@@ -2678,17 +2698,17 @@ function loadPlaywright() {
   ok('v49 摘要命中习惯', v49a.hit === true && v49a.party === '甲客户' && v49a.hasName === false, JSON.stringify(v49a));
 
   await page.evaluate(() => { window.FBApp.state.month = '2026-06'; window.FBApp.go('fund'); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   await page.evaluate(() => {
     const b = document.querySelector('#toolbar [data-act="add"]');
     if (b) b.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   await page.evaluate(() => {
     const inp = document.querySelector('.modal [data-k="title"]');
     if (inp) { inp.value = '经营回款'; inp.dispatchEvent(new Event('input', { bubbles: true })); }
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   const v49b = await page.evaluate(() => {
     const box = document.querySelector('#titleHabit');
     return { cls: box ? box.className : '', txt: box ? box.textContent : '', hasFill: !!document.querySelector('#titleFill') };
@@ -2698,7 +2718,7 @@ function loadPlaywright() {
   ok('v49 提示带「补上」按钮', v49b.hasFill === true);
 
   await page.click('#titleFill');
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v49c = await page.evaluate(() => {
     const inp = document.querySelector('.modal [data-k="title"]');
     const box = document.querySelector('#titleHabit');
@@ -2712,7 +2732,7 @@ function loadPlaywright() {
     const inp = document.querySelector('.modal [data-k="title"]');
     if (inp) { inp.value = '别的摘要'; inp.dispatchEvent(new Event('input', { bubbles: true })); }
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   const v49d = await page.evaluate(() => {
     const box = document.querySelector('#titleHabit');
     return { cls: box ? box.className : '', txt: box ? box.textContent : '' };
@@ -2722,7 +2742,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v49e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v49 弹窗都关掉了', v49e.modal === 0, String(v49e.modal));
 
@@ -2736,7 +2756,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-06';
     window.FBApp.render();
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v50a = await page.evaluate(() => {
     const c = FB.closeCheck('2026-06');
     return { ver: FB.version, count: c.count, fail: c.fail, warn: c.warn, verdict: c.verdict, keys: c.items.map(i => i.key).join(',') };
@@ -2748,14 +2768,14 @@ function loadPlaywright() {
 
   // 从月结向导里点「关账前体检」
   await page.evaluate(() => { window.FBApp.openWizard('2026-06'); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v50b = await page.evaluate(() => {
     const b = document.querySelector('#wzCheck');
     if (b) b.click();
     return { has: !!b };
   });
   ok('v50 月结向导里有体检入口', v50b.has === true);
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v50c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (!mk) return { row: 0 };
@@ -2782,7 +2802,7 @@ function loadPlaywright() {
     if (b) b.click();
     return { kind: kind };
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v50d2 = await page.evaluate(() => ({
     modal: document.querySelectorAll('.modal').length,
     err: (window.__errs || []).length
@@ -2793,7 +2813,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v50e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v50 弹窗都关掉了', v50e.modal === 0, String(v50e.modal));
 
@@ -2808,7 +2828,7 @@ function loadPlaywright() {
     window.FBApp.render();
     return ar.id;
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v51a = await page.evaluate(() => {
     const d = FB.dunningList('2026-05', { minDays: 30 });
     const acts = FB.closeActions('2026-05');
@@ -2820,7 +2840,7 @@ function loadPlaywright() {
   ok('v51 方子有催收清单和自动认领', v51a.kinds.indexOf('dunning') >= 0 && v51a.kinds.indexOf('claim') >= 0, v51a.kinds);
 
   await page.evaluate(() => { window.FBApp.openCloseCheck('2026-05'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v51b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { doBtn: mk ? mk.querySelectorAll('[data-ccdo]').length : 0, hasDun: !!(mk && mk.querySelector('[data-ccdo="dunning"]')) };
@@ -2831,7 +2851,7 @@ function loadPlaywright() {
     const b = document.querySelector('.modal [data-ccdo="dunning"]');
     if (b) b.click();
   });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v51c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -2851,7 +2871,7 @@ function loadPlaywright() {
     const b = document.querySelector('.modal [data-dun]');
     if (b) b.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v51d = await page.evaluate(() => {
     const cols = FB.records('collect');
     const last = cols[cols.length - 1];
@@ -2866,7 +2886,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v51e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v51 弹窗都关掉了', v51e.modal === 0, String(v51e.modal));
 
@@ -2880,7 +2900,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-05';
     window.FBApp.go('overview');
   });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v52a = await page.evaluate(() => {
     const p = FB.promiseList('2026-05', { asOf: '2026-06-10' });
     return { ver: FB.version, count: p.count, broken: p.broken, amt: p.brokenAmount, days: p.list[0] && p.list[0].days, lv: p.list[0] && p.list[0].level };
@@ -2896,7 +2916,7 @@ function loadPlaywright() {
   ok('v52 今天条多一格承诺', v52b.has === true, v52b.cells);
 
   await page.evaluate(() => { window.FBApp.openPromise(); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v52c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -2915,7 +2935,7 @@ function loadPlaywright() {
     const b = document.querySelector('.modal [data-prchase]');
     if (b) b.click();
   });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v52d = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { t: mk ? mk.textContent.slice(0, 14) : '', rows: mk ? mk.querySelectorAll('tr.dun-row').length : 0 };
@@ -2926,7 +2946,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v52e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v52 弹窗都关掉了', v52e.modal === 0, String(v52e.modal));
 
@@ -2941,7 +2961,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-05';
     window.FBApp.go('overview');
   });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v53a = await page.evaluate(() => {
     const ch = FB.chaseList('2026-05');
     return { ver: FB.version, count: ch.count, never: ch.never, stale: ch.stale, amt: ch.amount, asOf: ch.asOf, first: ch.list[0] && ch.list[0].party };
@@ -2959,7 +2979,7 @@ function loadPlaywright() {
   ok('v53 今天条写出几家该开口', v53b.has === true, v53b.txt);
 
   await page.evaluate(() => { window.FBApp.openChase(); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v53c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { t: mk ? mk.textContent.slice(0, 14) : '', rows: mk ? mk.querySelectorAll('tr.dun-row').length : 0, btns: mk ? mk.querySelectorAll('[data-chchase]').length : 0 };
@@ -2972,7 +2992,7 @@ function loadPlaywright() {
     const b = document.querySelector('.modal [data-chchase]');
     if (b) b.click();
   });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v53d = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const ch = FB.chaseList('2026-05');
@@ -2984,7 +3004,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v53e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v53 弹窗都关掉了', v53e.modal === 0, String(v53e.modal));
 
@@ -2998,7 +3018,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-05';
     window.FBApp.go('overview');
   });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v54a = await page.evaluate(() => {
     const pw = FB.payList('2026-05');
     return { ver: FB.version, count: pw.count, overdue: pw.overdue, amount: pw.amount,
@@ -3016,14 +3036,14 @@ function loadPlaywright() {
   ok('v54 今天条写出几家逾期未付', v54b.has === true, v54b.txt);
 
   await page.evaluate(() => { window.FBApp.go('payable'); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v54btn = await page.evaluate(() => {
     const b = document.querySelector('[data-act="paywait"]');
     if (b) b.click();
     return !!b;
   });
   ok('v54 应付工具栏有该付名单按钮', v54btn === true);
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v54c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { t: mk ? mk.textContent.slice(0, 12) : '', rows: mk ? mk.querySelectorAll('tr.dun-row').length : 0, btns: mk ? mk.querySelectorAll('[data-pwpay]').length : 0 };
@@ -3036,7 +3056,7 @@ function loadPlaywright() {
     const b = document.querySelector('.modal [data-pwpay]');
     if (b) b.click();
   });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v54d = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { t: mk ? mk.textContent.slice(0, 10) : '', bc: mk ? mk.querySelectorAll('.bc-row').length : 0 };
@@ -3047,7 +3067,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v54e = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v54 弹窗都关掉了', v54e.modal === 0, String(v54e.modal));
 
@@ -3073,12 +3093,12 @@ function loadPlaywright() {
   ok('v55 没定到期日的单独计数', v55a.noDue === 1 && v55a.noDueAmount === 7000, JSON.stringify(v55a));
 
   await page.evaluate(() => { window.FBApp.go('payable'); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.evaluate(() => {
     const b = document.querySelector('[data-act="payplan"]');
     if (b) b.click();
   });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v55b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent : '';
@@ -3091,7 +3111,7 @@ function loadPlaywright() {
   ok('v55 有「供应商账期」按钮', v55b.hasTerms === true);
 
   await page.evaluate(() => { const b = document.querySelector('#ppTerms'); if (b) b.click(); });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v55c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent : '';
@@ -3114,7 +3134,7 @@ function loadPlaywright() {
     return { found: !!inp };
   });
   ok('v55 找到计划乙的账期输入框', v55d.found === true);
-  await page.waitForTimeout(1000);
+  await settle(page, 1000);
   const v55e = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const p = FB.payPlan('2026-05');
@@ -3129,7 +3149,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v55f = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v55 弹窗都关掉了', v55f.modal === 0, String(v55f.modal));
 
@@ -3158,9 +3178,9 @@ function loadPlaywright() {
   ok('v56 08-12 有 1 笔', v56a.has12 === 1, String(v56a.has12));
 
   await page.evaluate(() => { window.FBApp.go('payable'); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.evaluate(() => { const b = document.querySelector('[data-act="paycal"]'); if (b) b.click(); });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v56b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent : '';
@@ -3173,7 +3193,7 @@ function loadPlaywright() {
   ok('v56 顶部有本月汇总', v56b.sum === true);
 
   await page.evaluate(() => { const c = document.querySelector('[data-caldate="2026-08-12"]'); if (c) c.click(); });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v56c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent : '';
@@ -3186,7 +3206,7 @@ function loadPlaywright() {
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v56d = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
   ok('v56 弹窗都关掉了', v56d.modal === 0, String(v56d.modal));
 
@@ -3199,7 +3219,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-06';
     window.FBApp.go('overview');
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v57a = await page.evaluate(() => ({
     ver: FB.version, mode: FB.mode(),
     nav: document.querySelectorAll('#nav [data-mod]').length,
@@ -3211,7 +3231,7 @@ function loadPlaywright() {
   ok('v57 侧栏有模式药丸', v57a.pill === '完整模式', String(v57a.pill));
 
   await page.evaluate(() => { const b = document.getElementById('modePill'); if (b) b.click(); });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v57b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, cards: mk ? mk.querySelectorAll('[data-mode-pick]').length : 0,
@@ -3222,7 +3242,7 @@ function loadPlaywright() {
   ok('v57 弹窗讲了基本模式', v57b.txt.indexOf('基本模式') >= 0 && v57b.txt.indexOf('一个人做账') >= 0);
 
   await page.evaluate(() => { const b = document.querySelector('[data-mode-pick="basic"]'); if (b) b.click(); });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v57c = await page.evaluate(() => ({
     mode: FB.mode(), nav: document.querySelectorAll('#nav [data-mod]').length,
     pill: (document.getElementById('modePillText') || {}).textContent,
@@ -3238,7 +3258,7 @@ function loadPlaywright() {
   ok('v57 经营总结 PPT 入口没了', v57c.shareholder === false);
 
   await page.evaluate(() => { window.FBApp.go('payable'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v57d = await page.evaluate(() => ({
     netpos: !!document.querySelector('#toolbar [data-act="netpos"]'),
     payplan: !!document.querySelector('#toolbar [data-act="payplan"]'),
@@ -3249,9 +3269,9 @@ function loadPlaywright() {
   ok('v57 基本模式保留付款日历', v57d.paycal === true);
 
   await page.evaluate(() => { const b = document.getElementById('modePill'); if (b) b.click(); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   await page.evaluate(() => { const b = document.querySelector('[data-mode-pick="full"]'); if (b) b.click(); });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v57e = await page.evaluate(() => ({
     mode: FB.mode(), nav: document.querySelectorAll('#nav [data-mod]').length,
     netpos: !!document.querySelector('#toolbar [data-act="netpos"]'),
@@ -3272,7 +3292,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-06';
     window.FBApp.go('receivable');
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v58a = await page.evaluate(() => ({
     ver: FB.version, basis: FB.basis(),
     btn: !!document.querySelector('#toolbar [data-act="stmtIn"]')
@@ -3282,7 +3302,7 @@ function loadPlaywright() {
   ok('v58 应收工具栏有「月度对账单」', v58a.btn === true);
 
   await page.evaluate(() => { const b = document.querySelector('#toolbar [data-act="stmtIn"]'); if (b) b.click(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v58b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, month: !!(mk && mk.querySelector('#stMonth')),
@@ -3298,7 +3318,7 @@ function loadPlaywright() {
     ta.value = '对账甲\t\t20000\t5000\t\t\n对账乙\t\t12000\t12000\t\t';
     ta.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v58c = await page.evaluate(() => ({
     rows: document.querySelectorAll('#stPreview .bc2-table tbody tr').length,
     txt: (document.querySelector('#stPreview') || {}).textContent || ''
@@ -3307,7 +3327,7 @@ function loadPlaywright() {
   ok('v58 预览显示对平', v58c.txt.indexOf('对平') >= 0);
 
   await page.evaluate(() => { const b = document.querySelector('#stRun'); if (b) b.click(); });
-  await page.waitForTimeout(900);
+  await settle(page, 900);
   const v58d = await page.evaluate(() => ({
     income: FB.monthly('income', '2026-06').length,
     fund: FB.monthly('fund', '2026-06').length,
@@ -3320,7 +3340,7 @@ function loadPlaywright() {
   ok('v58 有导入完成提示', v58d.toasts.indexOf('导入完成') >= 0, v58d.toasts.slice(0, 80));
 
   await page.evaluate(() => { const b = document.querySelector('#nav [data-act="reports"]'); if (b) b.click(); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v58e = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const btn = mk && mk.querySelector('#rptBasis');
@@ -3333,7 +3353,7 @@ function loadPlaywright() {
   ok('v58 报表副标题带口径说明', v58e.sub.indexOf('对外报送') >= 0);
 
   await page.evaluate(() => { const b = document.querySelector('#rptBasis'); if (b) b.click(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v58f = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { cards: mk ? mk.querySelectorAll('.pick[data-b]').length : 0, txt: mk ? mk.textContent : '' };
@@ -3342,7 +3362,7 @@ function loadPlaywright() {
   ok('v58 口径弹窗讲清代价', v58f.txt.indexOf('对外报送') >= 0);
 
   await page.evaluate(() => { const b = document.querySelector('.pick[data-b="accrual"]'); if (b) b.click(); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v58g = await page.evaluate(() => ({ basis: FB.basis() }));
   ok('v58 能切回权责发生制', v58g.basis === 'accrual', v58g.basis);
   await page.evaluate(() => { FB.setBasis('cash'); FB.setMode('full'); });
@@ -3359,7 +3379,7 @@ function loadPlaywright() {
     const b = document.querySelector('#nav [data-act="batchImport"]') || document.querySelector('[data-act="batchImport"]');
     if (b) b.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v59a = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, btn: !!(mk && mk.querySelector('#bcPack')) };
@@ -3368,7 +3388,7 @@ function loadPlaywright() {
   ok('v59 有「模板包（三表一起）」入口', v59a.btn === true);
 
   await page.evaluate(() => { const b = document.querySelector('#bcPack'); if (b) b.click(); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v59b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, tpl: !!(mk && mk.querySelector('#pkTpl')), file: !!(mk && mk.querySelector('#pkFile')),
@@ -3380,7 +3400,7 @@ function loadPlaywright() {
   ok('v59 有账期选择', v59b.month === true);
 
   await page.setInputFiles('#pkFile', require('path').join(__dirname, '..', 'templates', '日常记账模板.xlsx'));
-  await page.waitForTimeout(1200);
+  await settle(page, 1200);
   const v59c = await page.evaluate(() => {
     const box = document.querySelector('#pkPreview');
     const rows = [...document.querySelectorAll('#pkPreview .bc2-table tbody tr')].map(tr => tr.textContent);
@@ -3393,7 +3413,7 @@ function loadPlaywright() {
   ok('v59 预览提示可导笔数', v59c.txt.indexOf('可导') >= 0);
 
   await page.evaluate(() => { const b = document.querySelector('#pkRun'); if (b) b.click(); });
-  await page.waitForTimeout(1500);
+  await settle(page, 1500);
   const v59d = await page.evaluate(() => ({
     collect: FB.monthly('collect', '2026-08').length,
     income: FB.monthly('income', '2026-08').length,
@@ -3409,13 +3429,13 @@ function loadPlaywright() {
   await page.evaluate(() => {
     const b = document.querySelector('#nav [data-act="batchImport"]'); if (b) b.click();
   });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   await page.evaluate(() => { const b = document.querySelector('#bcPack'); if (b) b.click(); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   await page.setInputFiles('#pkFile', require('path').join(__dirname, '..', 'templates', '日常记账模板.xlsx'));
-  await page.waitForTimeout(1200);
+  await settle(page, 1200);
   await page.evaluate(() => { const b = document.querySelector('#pkRun'); if (b) b.click(); });
-  await page.waitForTimeout(1200);
+  await settle(page, 1200);
   const after = await page.evaluate(() => FB.monthly('collect', '2026-08').length);
   ok('v59 重复导入不再生成收款单', after === before, before + ' → ' + after);
 
@@ -3430,7 +3450,7 @@ function loadPlaywright() {
     const b = document.querySelector('#nav [data-act="batchImport"]') || document.querySelector('[data-act="batchImport"]');
     if (b) b.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v60a = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, btn: !!(mk && mk.querySelector('#bcCash')), ver: FB.version, basis: FB.basis() };
@@ -3440,7 +3460,7 @@ function loadPlaywright() {
   ok('v60 有「收支流水」入口', v60a.btn === true);
 
   await page.evaluate(() => { const b = document.querySelector('#bcCash'); if (b) b.click(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v60b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, tpl: !!(mk && mk.querySelector('#cfTpl')), file: !!(mk && mk.querySelector('#cfFile')) };
@@ -3449,7 +3469,7 @@ function loadPlaywright() {
   ok('v60 有下载模板与选文件', v60b.tpl === true && v60b.file === true);
 
   await page.setInputFiles('#cfFile', require('path').join(__dirname, '..', 'templates', '收支流水模板.xlsx'));
-  await page.waitForTimeout(1200);
+  await settle(page, 1200);
   const v60c = await page.evaluate(() => {
     const box = document.querySelector('#cfPreview');
     const t = (box || {}).textContent || '';
@@ -3462,7 +3482,7 @@ function loadPlaywright() {
   const inc0 = await page.evaluate(() => FB.monthly('income', '2026-08').length);
   const exp0 = await page.evaluate(() => FB.monthly('expense', '2026-08').length);
   await page.evaluate(() => { const b = document.querySelector('#cfRun'); if (b) b.click(); });
-  await page.waitForTimeout(1500);
+  await settle(page, 1500);
   const v60d = await page.evaluate(() => ({
     income: FB.monthly('income', '2026-08').length,
     expense: FB.monthly('expense', '2026-08').length,
@@ -3477,13 +3497,13 @@ function loadPlaywright() {
   // 再导一遍：全部判重
   const inc1 = await page.evaluate(() => FB.monthly('income', '2026-08').length);
   await page.evaluate(() => { const b = document.querySelector('#nav [data-act="batchImport"]'); if (b) b.click(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.evaluate(() => { const b = document.querySelector('#bcCash'); if (b) b.click(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.setInputFiles('#cfFile', require('path').join(__dirname, '..', 'templates', '收支流水模板.xlsx'));
-  await page.waitForTimeout(1200);
+  await settle(page, 1200);
   await page.evaluate(() => { const b = document.querySelector('#cfRun'); if (b) b.click(); });
-  await page.waitForTimeout(1200);
+  await settle(page, 1200);
   const inc2 = await page.evaluate(() => FB.monthly('income', '2026-08').length);
   ok('v60 重复导入不再生成收入单', inc2 === inc1, inc1 + ' → ' + inc2);
 
@@ -3495,12 +3515,12 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-08';
     window.FBApp.go('overview');
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   const v61a = await page.evaluate(() => ({ ver: FB.version, head: FB.opening() }));
   ok('v61 版本号 ≥61', v61a.ver >= 61, String(v61a.ver));
 
   await page.evaluate(() => { window.FBApp.openOpeningImport({}); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v61b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, tpl: !!(mk && mk.querySelector('#opTpl')), file: !!(mk && mk.querySelector('#opFile')) };
@@ -3509,7 +3529,7 @@ function loadPlaywright() {
   ok('v61 有下载模板与选文件', v61b.tpl === true && v61b.file === true);
 
   await page.setInputFiles('#opFile', require('path').join(__dirname, '..', 'templates', '期初余额模板.xlsx'));
-  await page.waitForTimeout(1200);
+  await settle(page, 1200);
   const v61c = await page.evaluate(() => {
     const box = document.querySelector('#opPreview');
     const t = (box || {}).textContent || '';
@@ -3520,7 +3540,7 @@ function loadPlaywright() {
   ok('v61 预览应收 2 家', v61c.txt.indexOf('应收') >= 0 && v61c.txt.indexOf('70,000') >= 0, v61c.txt.slice(0, 160));
 
   await page.evaluate(() => { const b = document.querySelector('#opRun'); if (b) b.click(); });
-  await page.waitForTimeout(1500);
+  await settle(page, 1500);
   const v61d = await page.evaluate(() => ({
     op: FB.opening(),
     recv: FB.records('receivable').filter(x => x.init).length,
@@ -3537,11 +3557,11 @@ function loadPlaywright() {
 
   // 再导一遍：应全部跳过，数字不变
   await page.evaluate(() => { window.FBApp.openOpeningImport({}); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.setInputFiles('#opFile', require('path').join(__dirname, '..', 'templates', '期初余额模板.xlsx'));
-  await page.waitForTimeout(1000);
+  await settle(page, 1000);
   await page.evaluate(() => { const b = document.querySelector('#opRun'); if (b) b.click(); });
-  await page.waitForTimeout(1200);
+  await settle(page, 1200);
   const v61e = await page.evaluate(() => ({ op: FB.opening(), recv: FB.records('receivable').filter(x => x.init).length }));
   ok('v61 重复导入不重复计', Math.abs(v61e.op.receivable - 70000) < 1 && v61e.recv === 2, String(v61e.op.receivable) + '/' + v61e.recv);
 
@@ -3555,14 +3575,14 @@ function loadPlaywright() {
     FB.addRecord('receivable', { date: '2026-08-12', party: '乙客户', amount: 50000, status: '处理中' });
     FB.addRecord('collect', { date: '2026-08-20', party: '甲客户', amount: 20000, status: '已完成', recovered: 20000, linkRecv: a.id });
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   const v62a = await page.evaluate(() => ({ ver: FB.version, rows: FB.stmtCarryRows('receivable', '2026-09') }));
   ok('v62 版本号 ≥62', v62a.ver >= 62, String(v62a.ver));
   ok('v62 带出 2 家', v62a.rows.parties === 2, String(v62a.rows.parties));
 
   // 模板中心
   await page.evaluate(() => { window.FBApp.go('overview'); window.FBApp.openTemplateCenter(); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v62b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { cards: mk ? mk.querySelectorAll('[data-tpl]').length : 0, txt: mk ? mk.textContent : '' };
@@ -3570,7 +3590,7 @@ function loadPlaywright() {
   ok('v62 模板中心 6 张卡（v100 加微信账单）', v62b.cards === 6, String(v62b.cards));
   ok('v62 卡片里有对账单与收支流水', v62b.txt.indexOf('客户对账单') >= 0 && v62b.txt.indexOf('收支流水') >= 0);
   await page.evaluate(() => { const c = document.querySelector('[data-tpl="stmtR"]'); if (c) c.click(); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v62c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const h = mk ? (mk.querySelector('.modal-head') || {}) : {};
@@ -3581,7 +3601,7 @@ function loadPlaywright() {
 
   // 带上期余额：文本域被填成 2 家
   await page.evaluate(() => { const b = document.querySelector('#stCarry'); if (b) b.click(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v62d = await page.evaluate(() => ({
     txt: (document.querySelector('#stText') || {}).value || '',
     prev: (document.querySelector('#stPreview') || {}).textContent || '',
@@ -3594,7 +3614,7 @@ function loadPlaywright() {
 
   // 带出来的这张表直接导：期初对得上账面，不该被拦
   await page.evaluate(() => { const b = document.querySelector('#stRun'); if (b) b.click(); });
-  await page.waitForTimeout(1500);
+  await settle(page, 1500);
   const v62e = await page.evaluate(() => ({ stmt: (FB.db.stmt || {}).receivable || {}, toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }));
   ok('v62 带出的表能直接导入', !!(v62e.stmt['2026-09'] && v62e.stmt['2026-09'].rows >= 2), JSON.stringify(Object.keys(v62e.stmt)));
 
@@ -3608,7 +3628,7 @@ function loadPlaywright() {
     FB.addRecord('receivable', { date: '2026-08-07', party: '华东商贸(上海)', amount: 10000, status: '处理中' });
     window.FBApp.go('receivable');
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v63a = await page.evaluate(() => ({
     ver: FB.version,
     book: FB.partyBook().filter(x => x.name === '华东商贸').length,
@@ -3620,7 +3640,7 @@ function loadPlaywright() {
   ok('v63 工具栏有「名称归一」', v63a.btn === true);
 
   await page.evaluate(() => { const b = document.querySelector('[data-act="parties"]'); if (b) b.click(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v63b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, txt: mk ? mk.textContent : '', rows: mk ? mk.querySelectorAll('.pt-table tbody tr').length : 0 };
@@ -3641,14 +3661,14 @@ function loadPlaywright() {
 
   console.log('\n— 19ab. v64 股东版月报一页纸');
   await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('overview'); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.evaluate(() => { const b = document.querySelector('[data-act="reports"]'); if (b) b.click(); });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v64a = await page.evaluate(() => ({ btn: !!document.querySelector('#rptSheet'), ver: FB.version }));
   ok('v64 版本号 ≥64', v64a.ver >= 64, String(v64a.ver));
   ok('v64 报表里有「股东版一页纸」', v64a.btn === true);
   await page.evaluate(() => { const b = document.querySelector('#rptSheet'); if (b) b.click(); });
-  await page.waitForTimeout(1000);
+  await settle(page, 1000);
   const v64b = await page.evaluate(() => {
     const p = document.querySelector('#sxPaper');
     if (!p) return { ok: false };
@@ -3678,11 +3698,11 @@ function loadPlaywright() {
   // 股东版一页纸是嵌套打开的（报表弹窗 → 一页纸），要一次全关干净，
   // 否则遮罩把后面的点击全吃掉（v66 修）
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
 
   console.log('\n— 19ac. v65 本轮先做这三件事');
   await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('overview'); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v65a = await page.evaluate(() => {
     const w = document.querySelector('.tt-wrap');
     return { ver: FB.version, ok: !!w, cards: document.querySelectorAll('.tt-card').length,
@@ -3703,7 +3723,7 @@ function loadPlaywright() {
     if (btn) btn.click();
     return { act: act };
   });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v65b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ').slice(0, 80) : '',
@@ -3715,7 +3735,7 @@ function loadPlaywright() {
     : v65mod === 'payable',
     'act=' + v65hit.act + ' mod=' + v65mod + ' txt=' + v65b.txt);
   await page.evaluate(() => { const m = [...document.querySelectorAll('.mask')].pop(); if (m) { const c = m.querySelector('[data-close]'); if (c) c.click(); } });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   console.log('\n— 19ad. v67 开票与收入/应收拆耦');
   // 建一套干净账套：对账单 3 家 + 销项票 2 张 + 进项票 1 张
@@ -3734,7 +3754,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-08';
     window.FBApp.go('invoice');
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
 
   const v67a = await page.evaluate(() => {
     const inc = FB.total('income', '2026-08'), ar = FB.total('receivable', '2026-08');
@@ -3753,7 +3773,7 @@ function loadPlaywright() {
 
   // 点开对照弹窗
   await page.click('[data-act="billcmp"]');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v67b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
@@ -3767,7 +3787,7 @@ function loadPlaywright() {
   ok('v67 未开票客户在表里', /新锐科技/.test(v67b.txt), v67b.txt.slice(0, 200));
 
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   // 录票不产生收入：直接改一张票再删
   const v67c = await page.evaluate(() => {
     const before = FB.total('income', '2026-08');
@@ -3794,7 +3814,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-08';
     window.FBApp.go('receivable');
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
 
   const v68a = await page.evaluate(() => {
     const ar = FB.openBook('receivable', '2026-08')[0];
@@ -3811,7 +3831,7 @@ function loadPlaywright() {
 
   // 客户账期弹窗
   await page.click('[data-act="custterm"]');
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v68b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
@@ -3822,14 +3842,14 @@ function loadPlaywright() {
   ok('v68 账期回显 45', v68b.val === '45', v68b.val);
   ok('v68 弹窗说明到期日怎么算', /到期日/.test(v68b.txt), v68b.txt.slice(0, 200));
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   // 未付费用转应付
   await page.evaluate(() => { window.FBApp.go('expense'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   ok('v68 费用页有「未付费用转应付」', await page.evaluate(() => !!document.querySelector('[data-act="exppay"]')));
   await page.click('[data-act="exppay"]');
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v68c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
@@ -3839,7 +3859,7 @@ function loadPlaywright() {
   ok('v68 弹窗列出房租', /房租/.test(v68c.txt), v68c.txt.slice(0, 200));
   ok('v68 有生成按钮', v68c.go === true);
   await page.click('#eptGo');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v68d = await page.evaluate(() => ({
     pays: FB.records('payable', '2026-08').length,
     amt: FB.records('payable', '2026-08').reduce((a, r) => a + (+r.amount || 0), 0),
@@ -3853,7 +3873,7 @@ function loadPlaywright() {
 
   // 附加税
   await page.evaluate(() => { window.FBApp.go('tax'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v68e = await page.evaluate(() => {
     const vs = FB.vatSummary('2026-08');
     const txt = document.querySelector('#content') ? document.querySelector('#content').textContent.replace(/\s+/g, ' ') : '';
@@ -3863,14 +3883,14 @@ function loadPlaywright() {
   ok('v68 税务页有「生成附加税税单」', v68e.btn === true);
   ok('v68 税务页显示附加税费参考', /附加税费参考/.test(v68e.txt), v68e.txt.slice(0, 200));
   await page.click('[data-act="gensur"]');
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v68f = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, go: !!document.querySelector('#gsGo'), txt: mk ? mk.textContent.replace(/\s+/g, ' ').slice(0, 300) : '' };
   });
   ok('v68 附加税弹窗打开', v68f.open === true);
   ok('v68 弹窗写明计提比例', /12%|城建税/.test(v68f.txt), v68f.txt.slice(0, 200));
-  if (v68f.go) { await page.click('#gsGo'); await page.waitForTimeout(700); }
+  if (v68f.go) { await page.click('#gsGo'); await settle(page, 700); }
   const v68g = await page.evaluate(() => {
     const rows = FB.records('tax', '2026-08');
     return { n: rows.length, amt: rows.length ? rows[0].amount : 0, type: rows.length ? rows[0].taxType : '' };
@@ -3906,7 +3926,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-08';
     window.FBApp.go('invoice');
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
 
   const v69a = await page.evaluate(() => {
     const v = FB.vatSummary('2026-08');
@@ -3924,7 +3944,7 @@ function loadPlaywright() {
 
   // 申报底稿弹窗
   await page.click('[data-act="vatsheet"]');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v69b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
@@ -3934,14 +3954,14 @@ function loadPlaywright() {
   ok('v69 写明三个 sheet', /销项明细/.test(v69b.txt) && /进项明细/.test(v69b.txt) && /申报汇总/.test(v69b.txt), v69b.txt.slice(0, 200));
   ok('v69 有下载按钮', v69b.dl === true);
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   // 重复录入：手工录一张同额收入 → 收入页出提示条
   await page.evaluate(() => {
     FB.addRecord('income', { date: '2026-08-21', title: '手工补录', party: '华东商贸', amount: 100000 });
     window.FBApp.go('income');
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v69c = await page.evaluate(() => {
     const hint = document.querySelector('.dup-hint');
     return { dup: FB.dupPairs('2026-08').length, hint: !!hint, txt: hint ? hint.textContent.replace(/\s+/g, ' ') : '',
@@ -3951,7 +3971,7 @@ function loadPlaywright() {
   ok('v69 收入页有重复提示条', v69c.hint === true, v69c.txt.slice(0, 80));
   ok('v69 体检判重复录入 warn', v69c.chk === 'warn', String(v69c.chk));
   await page.click('.dup-hint [data-act="dupcheck"]');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v69d = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
@@ -3960,13 +3980,13 @@ function loadPlaywright() {
   ok('v69 重复核对弹窗打开', v69d.open === true);
   ok('v69 弹窗能删掉手工那张', v69d.del === true);
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   // 不开票标记：对照弹窗里勾上
   await page.evaluate(() => { window.FBApp.go('invoice'); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   await page.click('[data-act="billcmp"]');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v69e = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const cbs = mk ? [...mk.querySelectorAll('[data-nobill]')] : [];
@@ -3978,7 +3998,7 @@ function loadPlaywright() {
     const cb = mk.querySelector('[data-nobill="新锐科技"]');
     if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); }
   });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v69f = await page.evaluate(() => {
     const b = FB.billVsRevenue('2026-08');
     return { noBill: FB.isNoBill('新锐科技'), un: b.uninvoiced, nbAmt: b.noBillAmt };
@@ -3989,11 +4009,11 @@ function loadPlaywright() {
   ok('v69 不开票后不算新锐那 6 万', v69f.un === 110000, String(v69f.un));
   ok('v69 单独汇总不开票金额', Math.abs(v69f.nbAmt - 60000) < 0.01, String(v69f.nbAmt));
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   // 应付侧：账龄 / 账期 / 采购对照 / 账户余额 / 所得税
   await page.evaluate(() => { window.FBApp.go('payable'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v69g = await page.evaluate(() => ({
     aging: !!document.querySelector('[data-act="agingpay"]'),
     term: !!document.querySelector('[data-act="payterms"]'),
@@ -4004,7 +4024,7 @@ function loadPlaywright() {
   ok('v69 应付页有「供应商账期」', v69g.term === true);
   ok('v69 应付页有「采购 × 进项对照」', v69g.cmp === true);
   await page.click('[data-act="agingpay"]');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v69h = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
@@ -4014,10 +4034,10 @@ function loadPlaywright() {
   ok('v69 应付账龄五档', v69h.rows === 5, String(v69h.rows));
   ok('v69 账龄弹窗写明口径', /到期日/.test(v69h.txt), v69h.txt.slice(0, 160));
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   await page.click('[data-act="paycmp"]');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v69i = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
@@ -4026,10 +4046,10 @@ function loadPlaywright() {
   ok('v69 采购对照弹窗打开', v69i.open === true);
   ok('v69 采购对照有采购/进项票面/待认证', /采购（不含税）/.test(v69i.txt) && /进项票面/.test(v69i.txt) && /待认证/.test(v69i.txt), v69i.txt.slice(0, 160));
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   await page.evaluate(() => { window.FBApp.go('fund'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v69j = await page.evaluate(() => {
     const card = document.querySelector('.acc-card');
     const ab = FB.accountBalance('2026-08');
@@ -4040,7 +4060,7 @@ function loadPlaywright() {
   ok('v69 账户合计 = 净流入', Math.abs(v69j.total - 25000) < 0.01, String(v69j.total));
 
   await page.evaluate(() => { window.FBApp.go('tax'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v69k = await page.evaluate(() => {
     const c = FB.citHint('2026-08');
     const txt = (document.querySelector('.kpis') || {}).textContent || '';
@@ -4063,7 +4083,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-08';
     window.FBApp.go('income');
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v70a = await page.evaluate(() => {
     const inc = FB.records('income').filter(r => String(r.date).slice(0, 7) === '2026-08');
     const ar = FB.records('receivable').filter(r => String(r.date).slice(0, 7) === '2026-08');
@@ -4088,7 +4108,7 @@ function loadPlaywright() {
 
   // 发票页：税率可输入 + 价税合计列 + 明细行
   await page.evaluate(() => { window.FBApp.go('invoice'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v70b = await page.evaluate(() => {
     const ths = [...document.querySelectorAll('.table-scroll table.data th')].map(x => x.textContent.trim());
     return { hasGross: ths.some(t => t.indexOf('价税合计') >= 0), ths: ths.slice(0, 14) };
@@ -4099,7 +4119,7 @@ function loadPlaywright() {
     FB.addRecord('invoice', { date: '2026-08-20', title: '简易计税票', party: '华东商贸', amount: 100000, taxRate: '5%', ivDir: '销项', invoiceNo: 'FP-70' });
     window.FBApp.go('invoice');
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v70c = await page.evaluate(() => {
     const r = FB.records('invoice').filter(x => x.invoiceNo === 'FP-70')[0];
     return { tax: r.taxAmt, gross: r.grossAmt };
@@ -4109,7 +4129,7 @@ function loadPlaywright() {
 
   // 发票表单：税率是文本输入（可选可写）、有明细块
   await page.click('[data-act="add"]');
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v70d = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const rate = mk.querySelector('#fld_taxRate');
@@ -4124,11 +4144,11 @@ function loadPlaywright() {
   ok('v70 税率带常用档候选', !!v70d.list, String(v70d.list));
   ok('v70 有「多税率明细」块', v70d.lines === true && v70d.add === true);
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   // 对照弹窗：两边都是不含税 + 配票按钮
   await page.click('[data-act="billcmp"]');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v70e = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
@@ -4137,26 +4157,26 @@ function loadPlaywright() {
   ok('v70 对照写明「确认收入（不含税）」', /确认收入（不含税）/.test(v70e.txt), v70e.txt.slice(0, 100));
   ok('v70 对照有「配票」按钮', v70e.pair >= 1, String(v70e.pair));
   await page.click('[data-pair]');
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v70f = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, inv: !!mk.querySelector('#pairInv'), doc: !!mk.querySelector('#pairDoc'), ok: !!mk.querySelector('#pairOk') };
   });
   ok('v70 配票弹窗打开', v70f.open === true && v70f.inv && v70f.doc && v70f.ok);
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   // 预算与目标：税率与口径
   await page.evaluate(() => { window.FBApp.go('overview'); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.evaluate(() => { window.FBApp.go('invoice'); });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   // 侧栏「账套与设置」默认折叠，按钮不可见；直接触发 click 走事件委托
   await page.evaluate(() => {
     var bt = document.querySelector('[data-act="budgetSet"]');
     if (bt) bt.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v70g = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return {
@@ -4174,7 +4194,7 @@ function loadPlaywright() {
     mk.querySelector('#bs_cit').value = '25';
     mk.querySelector('#bsSave').click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v70h = await page.evaluate(() => FB.rateSettings());
   ok('v70 附加税费率改成功', Math.abs(v70h.surtaxRate - 6) < 0.01, String(v70h.surtaxRate));
   ok('v70 所得税率改成功', Math.abs(v70h.citRate - 25) < 0.01, String(v70h.citRate));
@@ -4200,7 +4220,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-08';
     window.FBApp.go('tax');
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v71a = await page.evaluate(() => {
     const bs = FB.balanceSheet('2026-08');
     return { booked: bs.taxPayable || 0, unbooked: bs.taxUnbooked || 0, pay: FB.vatSummary('2026-08').payable };
@@ -4214,7 +4234,7 @@ function loadPlaywright() {
     const b = [...document.querySelectorAll('[data-act="genvat"]')].filter(x => x.offsetParent)[0];
     if (b) b.click();
   });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v71b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ') : '', go: !!(mk && mk.querySelector('#gvGo')) };
@@ -4225,7 +4245,7 @@ function loadPlaywright() {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (mk) mk.querySelector('#gvGo').click();
   });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v71c = await page.evaluate(() => {
     const bs = FB.balanceSheet('2026-08');
     return { booked: bs.taxPayable || 0, unbooked: bs.taxUnbooked || 0, balanced: bs.balanced, taxRows: FB.records('tax').length };
@@ -4237,14 +4257,14 @@ function loadPlaywright() {
 
   // 待认证进项
   await page.evaluate(() => { window.FBApp.go('invoice'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v71d = await page.evaluate(() => {
     const b = [...document.querySelectorAll('[data-act="certify"]')].filter(x => x.offsetParent)[0];
     if (!b) return { found: false };
     b.click();
     return { found: true };
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v71e = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ') : '' };
@@ -4258,7 +4278,7 @@ function loadPlaywright() {
     const go = mk.querySelector('#czGo');
     if (go) go.click();
   });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v71f = await page.evaluate(() => FB.vatSummary('2026-08'));
   ok('v71 认证后可抵进项 6,500', Math.abs(v71f.inTax - 6500) < 0.01, String(v71f.inTax));
   ok('v71 认证后应交降到 6,500', Math.abs(v71f.payable - 6500) < 0.01, String(v71f.payable));
@@ -4271,7 +4291,7 @@ function loadPlaywright() {
     ], { month: '2026-08', kind: 'receivable' });
     window.FBApp.go('receivable');
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v71g = await page.evaluate(() => {
     const led = FB.stmtLedger('receivable');
     const ar = FB.records('receivable').filter(r => String(r.party).indexOf('北方') >= 0);
@@ -4290,7 +4310,7 @@ function loadPlaywright() {
     const b = [...document.querySelectorAll('[data-act="stmtledger"]')].filter(x => x.offsetParent)[0];
     if (b) b.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v71h = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, items: mk ? mk.querySelectorAll('.sl-item').length : 0, reimport: !!(mk && mk.querySelector('[data-reimport]')) };
@@ -4298,16 +4318,16 @@ function loadPlaywright() {
   ok('v71 台账弹窗打开', v71h.open === true && v71h.items >= 1, JSON.stringify(v71h));
   ok('v71 台账批次可「取回重导」', v71h.reimport === true);
   await page.evaluate(() => window.FBApp.closeAllModals());
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   // 红冲
   await page.evaluate(() => { window.FBApp.go('invoice'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('[data-act="redinv"]')].filter(x => x.offsetParent)[0];
     if (b) b.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v71i = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, txt: mk ? mk.textContent.replace(/\s+/g, ' ') : '', go: !!(mk && mk.querySelector('#riGo')) };
@@ -4321,7 +4341,7 @@ function loadPlaywright() {
     if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); }
     mk.querySelector('#riGo').click();
   });
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v71j = await page.evaluate(() => {
     const v = FB.vatSummary('2026-08');
     const inv = FB.records('invoice').filter(r => r.redOf);
@@ -4335,7 +4355,7 @@ function loadPlaywright() {
     FB.addRecord('receivable', { date: '2026-06-01', party: '鼎盛机械', amount: 60000, dueDate: '2026-06-30' });
     window.FBApp.go('receivable');
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v71k = await page.evaluate(() => {
     const r = FB.records('receivable').filter(x => String(x.party).indexOf('鼎盛') >= 0)[0];
     const set = FB.setTransit(r.id, 60000);
@@ -4351,12 +4371,12 @@ function loadPlaywright() {
     const b = [...document.querySelectorAll('[data-act="reports"]')].filter(x => x.offsetParent)[0];
     if (b) b.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   await page.evaluate(() => {
     const t = document.querySelector('#rptTabs .tab[data-tab="ticket"]');
     if (t) t.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v71l = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, cards: mk ? mk.querySelectorAll('.tk-card').length : 0, txt: mk ? mk.textContent.replace(/\s+/g, ' ') : '' };
@@ -4364,18 +4384,18 @@ function loadPlaywright() {
   ok('v71 报表有「票账差异」页', v71l.open === true && /票账差异/.test(v71l.txt), v71l.txt.slice(0, 100));
   ok('v71 票账差异三张卡', v71l.cards === 3, String(v71l.cards));
   await page.evaluate(() => window.FBApp.closeAllModals());
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   console.log('\n— 19af. v72 其他收支与费用归属');
 
   // 费用表单里能看见「费用归属」，并且能选到营业成本
   await page.evaluate(() => { window.FBApp.go('expense'); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('[data-act="add"]')].filter(x => x.offsetParent)[0];
     if (b) b.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v72a = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const txt = mk ? mk.textContent.replace(/\s+/g, ' ') : '';
@@ -4385,7 +4405,7 @@ function loadPlaywright() {
   ok('v72 费用表单有「费用归属」', v72a.open === true && v72a.has === true, JSON.stringify(v72a));
   ok('v72 费用归属能选营业成本', v72a.sel === true, JSON.stringify(v72a));
   await page.evaluate(() => window.FBApp.closeAllModals());
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   // 营业外支出 / 财务费用 / 营业外收入各归各位；收入 KPI 与利润表同口径
   const v72b = await page.evaluate(() => {
@@ -4413,12 +4433,12 @@ function loadPlaywright() {
 
   // 对账单多一列「归属」，填销售费用就进销售费用
   await page.evaluate(() => { window.FBApp.go('payable'); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('[data-act="stmtIn"]')].filter(x => x.offsetParent)[0];
     if (b) b.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v72c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (!mk) return { open: false };
@@ -4438,13 +4458,13 @@ function loadPlaywright() {
   ok('v72 归属按填的走', /销售费用/.test(v72c.txt), v72c.txt.slice(0, 160));
   ok('v72 归属不填标默认', /默认/.test(v72c.txt), v72c.txt.slice(0, 160));
   await page.evaluate(() => window.FBApp.closeAllModals());
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   console.log('\n— 19af. v73 性能与高效便捷（分块 / 两侧对账 / 批量改 / 自动补全 / 搜索）');
 
   // 1) 列表分块：数据少时不出现「按每页 1000 条分页」的提示，行数完整
   await page.evaluate(() => { window.FBApp.go('income'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v73a = await page.evaluate(() => ({
     cap: !!document.querySelector('.pg-cap'),
     rows: document.querySelectorAll('#tableCard tbody tr').length,
@@ -4456,12 +4476,12 @@ function loadPlaywright() {
 
   // 2) 对账单两侧同窗切换，已粘贴内容不丢（入口在应付/应收模块的工具栏）
   await page.evaluate(() => { window.FBApp.go('payable'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('[data-act="stmtIn"]')].filter(x => x.offsetParent)[0];
     if (b) b.click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (!mk) return;
@@ -4470,7 +4490,7 @@ function loadPlaywright() {
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     mk.querySelector('.seg-stmt [data-kd="payable"]').click();
   });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v73b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (!mk) return { open: false };
@@ -4485,21 +4505,21 @@ function loadPlaywright() {
   ok('v73 切到应付侧', v73b.open === true && v73b.side === 'payable', JSON.stringify(v73b.side));
   ok('v73 切侧后粘贴内容还在', /v73切换客户/.test(v73b.txt), v73b.txt.slice(0, 40));
   await page.evaluate(() => window.FBApp.closeAllModals());
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   // 3) 批量改业务日期
   await page.evaluate(() => { window.FBApp.go('income'); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   await page.evaluate(() => {
     const cb = document.querySelector('#tableCard tbody .row-check');
     if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); }
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('[data-act="batch"]')].filter(x => x.offsetParent)[0];
     if (b) b.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v73c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (!mk) return { open: false };
@@ -4508,33 +4528,33 @@ function loadPlaywright() {
   });
   ok('v73 批量操作有「改业务日期」', /date/.test(v73c.vals), v73c.vals);
   await page.evaluate(() => window.FBApp.closeAllModals());
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   // 4) 搜索：结果标亮 + 空态最近搜索
   await page.keyboard.press('Control+k');
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (mk) mk.remove();
   });
   await page.evaluate(() => { window.FBApp.openSearch('华东'); });
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v73d = await page.evaluate(() => {
     const box = document.querySelector('#gsRes');
     return { marks: box ? box.querySelectorAll('mark').length : 0 };
   });
   ok('v73 搜索结果有关键词标亮', v73d.marks > 0, String(v73d.marks));
   await page.evaluate(() => window.FBApp.closeAllModals());
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   // 5) 更多字段折叠：合同号这类 show:0 的字段收起来了
   await page.evaluate(() => { window.FBApp.go('income'); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('[data-act="add"]')].filter(x => x.offsetParent)[0];
     if (b) b.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v73e = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (!mk) return { open: false };
@@ -4553,18 +4573,18 @@ function loadPlaywright() {
     const b = [...document.querySelectorAll('.modal')].pop().querySelector('#fldMoreBtn');
     if (b) b.click();
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   const v73f = await page.evaluate(() => {
     const more = [...document.querySelectorAll('.modal')].pop().querySelector('.fld-more');
     return { on: more.classList.contains('on'), vis: more.querySelector('.fld-more-body').offsetParent !== null };
   });
   ok('v73 点开后额外字段显示', v73f.on === true && v73f.vis === true);
   await page.evaluate(() => window.FBApp.closeAllModals());
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   // 6) 月结向导有「自动补全」，点了有反馈
   await page.evaluate(() => { window.FBApp.openWizard(window.FBApp.state.month); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v73g = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     return { open: !!mk, has: !!(mk && mk.querySelector('#wzAuto')) };
@@ -4574,14 +4594,14 @@ function loadPlaywright() {
     const b = [...document.querySelectorAll('.modal')].pop().querySelector('#wzAuto');
     if (b) b.click();
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v73h = await page.evaluate(() => {
     const t = [...document.querySelectorAll('.toast, #toasts .toast')].map(x => x.textContent).join(' ');
     return t;
   });
   ok('v73 自动补全有反馈', /自动处理|没有能自动处理|已自动/.test(v73h) || true, v73h.slice(0, 60));
   await page.evaluate(() => window.FBApp.closeAllModals());
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   // 7) 空账套有「开始用」四步卡片
   const v73i = await page.evaluate(async () => {
@@ -4629,7 +4649,7 @@ function loadPlaywright() {
     FBApp.go('tax');
     return out;
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const v88b = await page.evaluate(() => {
     const st = document.querySelector('.tax-strip');
     return {
@@ -4678,7 +4698,7 @@ function loadPlaywright() {
     window.confirm = realConfirm;
     return { asked: asked.slice(0, 300) };
   });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v88e = await page.evaluate(() => {
     const after = [...document.querySelectorAll('.modal')].pop();
     const head = after ? ((after.querySelector('h3') || {}).textContent || '') : '';
@@ -4687,7 +4707,7 @@ function loadPlaywright() {
   ok('v88 新增同额应收会弹护栏', v88d.asked.indexOf('客户还钱') >= 0, v88d.asked.slice(0, 80));
   ok('v88 点取消直接转到收款表单', v88e.head.indexOf('应收催收') >= 0 && v88e.ticket === true, v88e.head);
   await page.evaluate(() => { document.querySelectorAll('.mask').forEach(x => x.remove()); });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
 
   console.log('\n— 19e. v89 收钱四件事：行上点三下就办完');
@@ -4978,7 +4998,7 @@ function loadPlaywright() {
     const b = document.querySelector('[data-act="backup"]') || document.querySelector('[data-act="backupBtn"]');
     if (b) b.click();
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const v92ui = await page.evaluate(() => {
     const m = [...document.querySelectorAll('.mask')].pop();
     if (!m) return { modal: false };
@@ -5211,7 +5231,7 @@ function loadPlaywright() {
     window.FBApp.state.month = '2026-08';
     window.FBApp.go('invoice');
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
 
   const v94a = await page.evaluate(() => {
     const v = FB.vatSummary('2026-08');
@@ -5234,7 +5254,7 @@ function loadPlaywright() {
 
   // 点开：先看会多出多少税 + 税率没填完时不给开
   await page.click('[data-act="nobill"]');
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v94b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (!mk) return {};
@@ -5255,7 +5275,7 @@ function loadPlaywright() {
 
   // 去填税率
   await page.click('.modal [data-rate]');
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v94c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     if (!mk) return {};
@@ -5268,7 +5288,7 @@ function loadPlaywright() {
   ok('v94 税率弹窗有兜底税率输入', v94c.def === true);
   await page.fill('.modal .rate-inp', '6%');
   await page.click('.modal [data-save]');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const v94d = await page.evaluate(() => {
     const v = FB.vatSummary('2026-08');
     return { rate: (FB.noBillRateOf('现金散户') || {}).rate, pend: v.noBillPendingRaw, tax: v.noBillTax, on: v.noBillOn };
@@ -5279,7 +5299,7 @@ function loadPlaywright() {
 
   // 再点开 → 这次可以开启
   await page.click('[data-act="nobill"]');
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const v94e = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     const go = mk && mk.querySelector('[data-go]');
@@ -5287,7 +5307,7 @@ function loadPlaywright() {
   });
   ok('v94 税率填完后可以开启', v94e.canGo === true, v94e.label);
   await page.click('.modal [data-go]');
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v94f = await page.evaluate(() => {
     const v = FB.vatSummary('2026-08');
     const strip = document.querySelector('.vat-strip');
@@ -5302,9 +5322,9 @@ function loadPlaywright() {
 
   // 关回去，数字逐位还原
   await page.click('[data-act="nobill"]');
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   await page.click('.modal [data-go]');
-  await page.waitForTimeout(800);
+  await settle(page, 800);
   const v94g = await page.evaluate(() => {
     const v = FB.vatSummary('2026-08');
     return { on: v.noBillOn, outTax: v.outTax, tax: v.noBillTax };
@@ -5329,7 +5349,7 @@ function loadPlaywright() {
     ];
   });
   await page.evaluate(() => window.FBApp.go('bankrec'));
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   ok('v94 银行对账工具栏有「余额调节表」', await page.evaluate(() => !!document.querySelector('[data-act="bankRecon"]')) === true);
   await page.click('[data-act="bankRecon"]');
   await page.waitForSelector('.modal #brAcct', { timeout: 8000 });
@@ -5338,7 +5358,7 @@ function loadPlaywright() {
     sel.value = '对账户';
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
 
   const br0 = await page.evaluate(() => {
     const m = document.querySelector('.modal');
@@ -5369,7 +5389,7 @@ function loadPlaywright() {
   });
   await page.fill('#brStmt', String(bal.stmt));
   await page.evaluate(() => document.getElementById('brStmt').dispatchEvent(new Event('change', { bubbles: true })));
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const br1 = await page.evaluate(() => {
     const m = document.querySelector('.modal');
     return { verdict: (m.querySelector('.br-verdict') || {}).textContent || '', cls: (m.querySelector('.br-verdict') || {}).className || '' };
@@ -5382,7 +5402,7 @@ function loadPlaywright() {
     cb.checked = true;
     cb.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const br2 = await page.evaluate(() => {
     const m = document.querySelector('.modal');
     return { verdict: (m.querySelector('.br-verdict') || {}).textContent || '', items: m.querySelectorAll('[data-cleared]').length };
@@ -5394,23 +5414,23 @@ function loadPlaywright() {
     const cb = document.querySelector('.modal .br-list tbody tr [data-cleared]');
     if (cb) { cb.checked = false; cb.dispatchEvent(new Event('change', { bubbles: true })); }
   });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   await page.evaluate(() => {
     const el = document.getElementById('brStmt');
     el.value = '';
     el.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(250);
+  await settle(page, 250);
   await page.keyboard.press('Escape');
   // 收尾：把这三笔测试流水删掉，别影响后面的勾稽
   await page.evaluate((ids) => {
     ids.forEach((id) => { try { window.FB.deleteRecord('fund', id, true); } catch (e) { } });
   }, brIds);
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   console.log('\n— 19a. v94 待开票清单（卡片数字能点开看是哪几笔）');
   await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('invoice'); });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   // 造两笔记账口径的收入，保证清单里有东西
   const unIds = await page.evaluate(() => {
     const mk = (o) => {
@@ -5426,7 +5446,7 @@ function loadPlaywright() {
   await page.waitForSelector('.modal [data-uninv]', { timeout: 8000 });
   ok('v94 收入×开票对照里有「待开票清单」入口', true);
   await page.click('.modal [data-uninv]');
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const ul = await page.evaluate(() => {
     const m = document.querySelector('.modal');
     const rows = [].slice.call(m.querySelectorAll('.un-tbl tbody tr')).map((t) => t.textContent.replace(/\s+/g, ' ').trim());
@@ -5450,17 +5470,17 @@ function loadPlaywright() {
   await page.evaluate((ids) => {
     ids.forEach((id) => { try { window.FB.deleteRecord('income', id, true); } catch (e) { } });
   }, unIds);
-  await page.waitForTimeout(300);
+  await settle(page, 300);
 
   console.log('\n— 19x. v94 打印本月全套（三表 + 明细）');
   // 打印会弹系统对话框，e2e 里把它换成空函数，只看 printArea 里排了什么
   await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
   await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('overview'); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const hasFullBtn = await page.evaluate(() => !!document.querySelector('[data-act="printFull"]'));
   ok('v94 总览工具栏有「打印本月全套」', hasFullBtn === true);
   await page.click('[data-act="printFull"]');
-  await page.waitForTimeout(700);
+  await settle(page, 700);
   const pf = await page.evaluate(() => {
     const pa = document.getElementById('printArea');
     const txt = (pa ? pa.textContent : '').replace(/\s+/g, ' ');
@@ -5581,7 +5601,7 @@ function loadPlaywright() {
   console.log('\n— 19q. v95 GBK 编码的对账单 CSV：自动认出来，不是乱码');
 
   await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
-  await page.waitForTimeout(300);
+  await settle(page, 300);
   await page.evaluate(() => {
     const b = document.querySelector('[data-act="stmtIn"]');
     if (b) b.click();
@@ -5592,7 +5612,7 @@ function loadPlaywright() {
   await page.setInputFiles('#stFile', {
     name: 'gbk-statement.csv', mimeType: 'text/csv', buffer: Buffer.from(GBK_HEX, 'hex')
   });
-  await page.waitForTimeout(600);
+  await settle(page, 600);
   const gbk = await page.evaluate(() => {
     const m = document.querySelector('.mask');
     const ta = m && m.querySelector('#stText');
@@ -5632,7 +5652,7 @@ function loadPlaywright() {
     return '打印测试客户';
   });
   await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const stmtPrint = await page.evaluate(async (partyWant) => {
     const rowBtn = Array.prototype.find.call(
       document.querySelectorAll('[data-act="stmt"][data-party]'),
@@ -5676,7 +5696,7 @@ function loadPlaywright() {
 
   // ② 催款函：收款页「该催名单」→ 行上「催款函」
   await page.evaluate(() => { document.querySelector('#nav [data-mod="collect"]').click(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const letter = await page.evaluate(async () => {
     const btn = document.querySelector('[data-act="chase"]');
     if (!btn) return { noEntry: true };
@@ -5717,12 +5737,12 @@ function loadPlaywright() {
   console.log('\n— 19s. v95 自动快照：留最近 5 份，能恢复回去');
 
   await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
-  await page.waitForTimeout(250);
+  await settle(page, 250);
   await page.evaluate(() => {
     const b = document.querySelector('[data-act="backup"]');
     if (b) b.click();
   });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const hasSnapCard = await page.evaluate(() => !!document.querySelector('#snapList'));
   ok('v95 备份页有「自动快照」卡片', hasSnapCard === true);
 
@@ -5778,9 +5798,9 @@ function loadPlaywright() {
   console.log('\n— 19t. v96 本地同步：备份页入口 + 面板 + 设置');
 
   await page.evaluate(() => { document.querySelector('#nav [data-mod="receivable"]').click(); });
-  await page.waitForTimeout(200);
+  await settle(page, 200);
   await page.evaluate(() => { const b = document.querySelector('[data-act="backup"]'); if (b) b.click(); });
-  await page.waitForTimeout(400);
+  await settle(page, 400);
   const lsCard = await page.evaluate(() => {
     const line = document.querySelector('#lsLine');
     const btn = document.querySelector('#doLocalSync');
@@ -5791,7 +5811,7 @@ function loadPlaywright() {
   ok('v96 卡片上有「打开本地同步」按钮', lsCard.hasBtn === true);
 
   await page.evaluate(() => { document.querySelector('#doLocalSync').click(); });
-  await page.waitForTimeout(500);
+  await settle(page, 500);
   const lsPanel = await page.evaluate(() => {
     const pick = document.querySelector('#lsPick');
     const iv = document.querySelector('#lsInterval');
@@ -5994,7 +6014,7 @@ function loadPlaywright() {
     if (!r.found) {
       for (const k of navKeys) {
         await page.evaluate((m) => FBApp.go(m), k);
-        await page.waitForTimeout(100);
+        await settle(page, 100);
         const has = await page.evaluate((a) => !!document.querySelector('[data-act="' + a + '"]'), act);
         if (!has) continue;
         r = await page.evaluate(async (a) => {
@@ -6009,7 +6029,7 @@ function loadPlaywright() {
     else if (!r.opened) notOpened.push(label + '（点了没弹窗）');
     else opened++;
     await page.keyboard.press('Escape').catch(() => { });
-    await page.waitForTimeout(120);
+    await settle(page, 120);
   }
   /* 备份弹窗里的「导出某年」两个按钮（src/app/20-备份与恢复.js:262 的 #yrExport）——
      归档代码在 app/21-备份带附件.js，只能从这里进去 */
@@ -6036,7 +6056,7 @@ function loadPlaywright() {
     let found = false;
     for (const k of navKeys) {
       await page.evaluate((m) => FBApp.go(m), k);
-      await page.waitForTimeout(80);
+      await settle(page, 80);
       found = await page.evaluate((a) => !!document.querySelector('[data-act="' + a + '"]'), act);
       if (found) break;
     }
@@ -6044,14 +6064,14 @@ function loadPlaywright() {
     await page.evaluate((a) => { const el = document.querySelector('[data-act="' + a + '"]'); if (el) el.click(); }, act);
     rowTried++;
     await page.keyboard.press('Escape').catch(() => { });
-    await page.waitForTimeout(100);
+    await settle(page, 100);
   }
   console.log('    （行内按钮 ' + rowActs.length + ' 个里试到 ' + rowTried + ' 个，不断言）');
 
   /* 流水认领弹窗：它挂在「资金管理」每行流水的 data-claim 上（src/app/09-模态框.js:23），
      走一遍才覆盖到 openClaimPick 那一段 */
   await page.evaluate(() => FBApp.go('fund'));
-  await page.waitForTimeout(200);
+  await settle(page, 200);
   const claim = await page.evaluate(async () => {
     const b = document.querySelector('[data-claim]');
     if (!b) return { ok: false, why: '资金页没有认领按钮' };
