@@ -384,8 +384,8 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
   const rc = FB.reconcile('2026-08');
-  ok('勾稽项目数 = 28', rc.total === 28, rc.total);
-  eq('跨模块真核对 16 项', rc.cross.length, 16);
+  ok('勾稽项目数 = 29', rc.total === 29, rc.total);
+  eq('跨模块真核对 17 项', rc.cross.length, 17);
   eq('定义性恒等 9 项', rc.identity.length, 9);
   eq('提示项 2 项', rc.warns.length, 2);
   ok('定义性恒等全部成立', rc.identity.every((it) => it.ok));
@@ -7576,6 +7576,41 @@ FB.updateRecord('income', inc104.id, { actualIn: 5000 });
 var it28b = FB.reconcile('2026-05').items.filter(function (x) { return String(x.no) === '28'; })[0];
 ok('手改实收后第 28 项报出来', it28b.ok === false, JSON.stringify(it28b));
 eq('差额 = 流水 3000 − 实收 5000', it28b.diff, -2000);
+
+
+// ============================================================
+group('v105 · 勾稽第 29 项：应付单的流水认领 ↔ 单据冲销记录（逐单）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v105 应付认领勾稽' });
+FB.setSettings({ bookName: 'v105 应付认领勾稽' });
+var pay105 = FB.addRecord('payable', { date: '2026-04-02', title: '采购 A 料', supplier: '鑫源', amount: 6000, status: '处理中' });
+var fo105 = FB.addRecord('fund', { date: '2026-04-08', title: '付 鑫源 货款', direction: '流出', amount: 6000, status: '已完成', account: 'G 银行' });
+FB.claimFlow(fo105.id, 'payable', pay105.id, 6000);
+var it29a = FB.reconcile('2026-04').items.filter(function (x) { return String(x.no) === '29'; })[0];
+ok('第 29 项存在', !!it29a);
+ok('认领完成后逐单相等', it29a.ok === true, JSON.stringify(it29a));
+// 模拟「撤销只退了一边」：单据上摘掉 settledBy 的流水条目，流水的 claims 还在
+var p105 = FB.records('payable').filter(function (r) { return r.id === pay105.id; })[0];
+p105.settledBy = [];
+var it29b = FB.reconcile('2026-04').items.filter(function (x) { return String(x.no) === '29'; })[0];
+ok('半边没退干净时第 29 项报出来', it29b.ok === false, JSON.stringify(it29b));
+ok('提示里点了名', /鑫源/.test(it29b.hint), it29b.hint);
+
+
+// ============================================================
+group('v105 · 认领习惯对收入单也生效（原本就生效，补测试锁住）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v105 习惯' });
+FB.setSettings({ bookName: 'v105 习惯' });
+var hInc1 = FB.addRecord('income', { date: '2026-06-03', title: '零星安装', customer: '散客甲', amount: 1500, status: '处理中' });
+var hF1 = FB.addRecord('fund', { date: '2026-06-04', title: '服务回款', direction: '流入', amount: 1500, status: '已完成', account: '微信' });
+FB.claimIncome(hF1.id, hInc1.id, 1500);
+ok('学到了一条第 1 次习惯', (FB.claimHabits() || []).some(function (h) { return h.party === '散客甲'; }));
+FB.addRecord('income', { date: '2026-06-20', title: '零星安装 2', customer: '散客甲', amount: 800, status: '处理中' });
+var hF2 = FB.addRecord('fund', { date: '2026-06-21', title: '服务回款', direction: '流入', amount: 800, status: '已完成', account: '微信' });
+var hT = FB.claimTargets(hF2.id);
+var hTop = (hT.income.list || [])[0] || {};
+ok('第二次同类摘要有收入单候选', !!hTop.id);
+ok('习惯加成把分数顶到 250 以上', (+hTop.score || 0) >= 250, hTop.score);
+ok('理由里写了「上次你把…认给了…」', (hTop.why || []).some(function (w) { return w.indexOf('上次你把') >= 0; }), JSON.stringify(hTop.why));
 
 })();
 

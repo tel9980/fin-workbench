@@ -1205,6 +1205,41 @@
       '到该单上打开认领明细逐条核对',
       'fail');
 
+    /* v105：应付侧对称项 —— 每一张应付单，流水认领额 ↔ 单上记的「被哪几笔流水冲过」
+       第一版想直接比「已付合计 ↔ 付款流水」，但 paid 还有很多来路（对账单导入的已付、期初、
+       改单时直接填），会一路报假差。真正的对称检查是这一条：**同一张单的两边必须相等**，
+       和应收侧第 15 项一个道理，只是做到逐单，比全库合计更能指出是哪张单没回滚干净。 */
+    var payClaimOf = {}, paySbOf = {}, payBad = [];
+    (db.records.fund || []).forEach(function (f) {
+      if (!live(f) || String(f.status || '') === '已作废') return;
+      (f.claims || []).forEach(function (c) {
+        if (c.kind !== 'payable') return;
+        payClaimOf[c.id] = round2((payClaimOf[c.id] || 0) + (+c.amount || 0));
+      });
+    });
+    (db.records.payable || []).forEach(function (r) {
+      if (!live(r) || String(r.status || '') === '已作废') return;
+      (r.settledBy || []).forEach(function (x) {
+        if (!x.fund) return;
+        paySbOf[r.id] = round2((paySbOf[r.id] || 0) + (+x.amt || 0));
+      });
+    });
+    Object.keys(payClaimOf).concat(Object.keys(paySbOf)).forEach(function (id) {
+      var a = round2(payClaimOf[id] || 0), b = round2(paySbOf[id] || 0);
+      if (Math.abs(a - b) <= 0.01) return;
+      var pr = recOf('payable', id);
+      payBad.push((pr ? (partyOf(pr) || id) : id) + ' 流水 ' + num(a) + '／单据 ' + num(b));
+    });
+    var paySumClaim = 0, paySumSb = 0;
+    Object.keys(payClaimOf).forEach(function (k) { paySumClaim += payClaimOf[k]; });
+    Object.keys(paySbOf).forEach(function (k) { paySumSb += paySbOf[k]; });
+    add('29', '应付单：流水认领额 ↔ 单据上记的已冲销（逐单）', round2(paySumClaim), round2(paySumSb), 0.01,
+      payBad.length
+        ? ('有 ' + payBad.length + ' 张应付单两边对不上（' + payBad.slice(0, 3).join('；') + '）')
+        : ('逐单核过 ' + Object.keys(paySbOf).length + ' 张单，付款认领与冲销记录一致'),
+      '多半是撤销付款只退了一边：到该单打开认领明细核对，或去「数据 → 体检」按单据和流水重建核销记录',
+      'fail');
+
     /* v104：收入单的实收 ↔ 真正挂在它名下的流水
        以前这个等式没人守：从 Excel 粘改实收、或认领/撤销中途出错，账不会自己报。
        按 sourceId 精确配对（不只看 source 标记），两种来路都能罩住：
