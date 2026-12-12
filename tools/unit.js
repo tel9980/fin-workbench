@@ -7790,6 +7790,20 @@ eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
   ok('上月净利为 0 时说明「不算变化率」', line3.indexOf('上月为 0，不算变化率') >= 0, line3);
 })();
 
+
+/* ================= v118 · 月报包也留一段话 ================= */
+(function () {
+  FB.init();
+  var m = FB.MONTHS[0];
+  var r = FB.packDigestRows(m);
+  ok('有一段话小节', r.rows[0][0] === '一段话（可直接复制发微信 / 邮件）', r.rows[0][0]);
+  ok('小节标题下有一句口径说明', /同一口径/.test(r.rows[1][1]), r.rows[1][1]);
+  eq('行数 = 文本行数 + 2 行标题', r.rows.length, r.lines.length + 2);
+  ok('每行都是 [空, 文本] 两格', r.rows.slice(2).every(function (x) { return x.length === 2 && x[0] === ''; }));
+  ok('第一行文本是标题行', /经营小结】$/.test(r.rows[2][1]), r.rows[2][1]);
+  var d = FB.digestText(m);
+  eq('与 digestText 完全同源', r.rows[2][1], d.lines[0]);
+})();
 /* ================= v116 · 发给老板的一段话 ================= */
 (function () {
   FB.init();

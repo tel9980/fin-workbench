@@ -245,6 +245,11 @@
       sumRows.push(['', '本月没有需要特别说明的问题。']);
     }
     sumRows.push([]);
+    // v118：月报包也要留一份「一段话」—— 存档时只有表格，事后没人说得清当月结论是什么。
+    // 文本与「发给老板的一段话」完全同源（digestText），不是另写一份。
+    var dg = FB.packDigestRows(p.to);
+    sumRows.push([]);
+    dg.rows.forEach(function (r) { sumRows.push(r); });
     sumRows.push(['说明：摘要里每个数都从既有口径算 —— 营业收入/净利润取利润表，现金取现金流量表，应收应付取未结清单据（逾期按约定回款日或开票日算，与账龄表同一口径），预算取责任预算，成本比标准取成本差异，勾稽取自动校验的 ' + reconTotal(p.to) + ' 项。']);
     // v44：钱在哪 —— 口袋 + 两个口径对照 + 差在哪（一起进月报包）
     var crr = FB.cashReality(p.to);

@@ -206,6 +206,16 @@
     };
   }
 
+  /* v118：月报包「经营摘要」表末尾要留一段话 —— 存档时只有表格，事后没人说得清当月结论。
+     行结构放在 core 里，是为了 unit 能直接验（app 那边只负责塞进工作表）。 */
+  function packDigestRows(month) {
+    var d = digestText(month);
+    var rows = [['一段话（可直接复制发微信 / 邮件）'],
+      ['', '—— 以下为纯文本，与侧栏「发给老板的一段话」同一口径 ——']];
+    d.lines.forEach(function (ln) { rows.push(['', ln]); });
+    return { label: d.label, rows: rows, lines: d.lines };
+  }
+
   function digestText(month, opt) {
     month = month || DATA_END;
     opt = opt || {};

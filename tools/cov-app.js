@@ -178,6 +178,27 @@ function report(res, source) {
       await sleep(80);
     }
 
+    /* v118：侧栏工具（互抵 / 批量导入 / 月结向导 / 日志 / 备份 / 老板 PPT …）不在 #content 里，
+       上面那轮按钮点击根本没碰到它们 —— 这些文件才一直是「0 个函数被编译」。
+       这里按侧栏顺序一个个点开，看完就 Esc 关掉，只求「打开过」。 */
+    const navActs = await page.evaluate(() => {
+      const out = [];
+      document.querySelectorAll('#nav [data-act]').forEach((e) => {
+        const a = e.getAttribute('data-act');
+        if (a && a !== 'backup' && out.indexOf(a) < 0) out.push(a);
+      });
+      return out;
+    });
+    for (const a of navActs) {
+      await page.evaluate((act) => {
+        const el = document.querySelector('#nav [data-act="' + act + '"]');
+        if (el) { try { el.click(); } catch (e) { } }
+      }, a);
+      await sleep(220);
+      await page.keyboard.press('Escape');
+      await sleep(120);
+    }
+
     res = await MAP.collect(cdp, app.src);
     if (!res) { console.log('✗ 没在页面里找到 src/app 那段脚本（构建方式变了？）'); process.exit(1); }
     res.acts = mods.length + tools.length;
