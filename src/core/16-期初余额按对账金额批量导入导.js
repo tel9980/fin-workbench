@@ -23,6 +23,9 @@
     var fieldK = k === 'income' ? 'actualIn' : 'actualOut';
     var want = round2(+rec[fieldK] || 0);
     var existing = actualFlowOf(k, rec.id);
+    /* v102：这张单的实收是「认领」认出来的（流水 → 收入单），金额由流水自己说了算。
+       再按 actualIn 反写流水，就会把认来的那笔钱改大，现金凭空多一份。 */
+    if (rec.actualLocked && want > 0.005) { if (!batch) rebaseCashSeries(); return existing[0] || null; }
     if (want <= 0.005) {
       if (existing.length) {
         db.records.fund = (db.records.fund || []).filter(function (r) { return !(r.source === k && r.sourceId === rec.id); });

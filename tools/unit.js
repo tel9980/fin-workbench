@@ -7488,6 +7488,56 @@ const im2 = FB.wechatImport(rows);
 eq('重复导入 0 笔', im2.made, 0);
 near('微信余额多 1412（1500 − 88）', bal('微信'), 3000 + 1412);
 
+// ============================================================
+group('v102 · 收款流水认成「零星收入」的实收');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v102 收入认领' });
+FB.setSettings({ bookName: 'v102 收入认领' });
+var op102 = FB.opening();
+op102.cash = 100000;
+var inc102 = FB.addRecord('income', { date: '2026-03-06', title: '零星维修收入', customer: '散客王', amount: 10000, status: '处理中' });
+eq('收入单刚建立没那么实收', (+FB.records('income').filter(function (r) { return r.id === inc102.id; })[0].actualIn || 0), 0);
+var cash102a = bal('微信');
+var fl102 = FB.addRecord('fund', { date: '2026-03-09', title: '收到 散客王 维修费', direction: '流入', amount: 4000, status: '已完成', account: '微信' });
+var t102 = FB.claimTargets(fl102.id);
+ok('收款流水的候选里多了「收入单」一节', Array.isArray(t102.income && t102.income.list), JSON.stringify(t102.income));
+ok('收入单被认出来了', (t102.income.list || []).some(function (x) { return x.id === inc102.id; }), JSON.stringify(t102.income.list));
+eq('收入候选的「还没收到」= 10000', (t102.income.list || []).filter(function (x) { return x.id === inc102.id; })[0].open, 10000);
+var r102a = FB.claimIncome(fl102.id, inc102.id, null);
+ok('认成实收成功', r102a.ok === true, r102a.msg);
+eq('认领额取流水剩余', r102a.take, 4000);
+var inc102b = FB.records('income').filter(function (r) { return r.id === inc102.id; })[0];
+eq('收入单实收变成 4000', inc102b.actualIn, 4000);
+ok('收入单记了 settledBy', (inc102b.settledBy || []).some(function (x) { return x.fund === fl102.id; }));
+var f102a = FB.records('fund').filter(function (f) { return f.id === fl102.id; })[0];
+eq('流水挂到了这张收入单上', f102a.sourceId, inc102.id);
+eq('流水来源改成 income', f102a.source, 'income');
+near('现金增加 4000', bal('微信') - cash102a, 4000);
+var inc102c = FB.records('income').filter(function (r) { return r.id === inc102.id; })[0];
+ok('实收被认领锁住（不再被表里的数反写）', !!inc102c.actualLocked);
+// 撤销：两边一起退
+FB.undo();
+var inc102d = FB.records('income').filter(function (r) { return r.id === inc102.id; })[0];
+eq('撤销后实收归零', (+inc102d.actualIn || 0), 0);
+eq('撤销后锁标记清掉', inc102d.actualLocked || '', '');
+eq('撤销后流水不再是收入单的', (FB.records('fund').filter(function (f) { return f.id === fl102.id; })[0].source || ''), '');
+near('撤销认领不动现金（那是流水本来就有的 4000）', bal('微信'), cash102a + 4000);
+// 重新认，并认满
+FB.claimIncome(fl102.id, inc102.id, null);
+var fl102b = FB.addRecord('fund', { date: '2026-03-20', title: '收到 散客王 余款', direction: '流入', amount: 6000, status: '已完成', account: '微信' });
+var r102b = FB.claimIncome(fl102b.id, inc102.id, null);
+eq('第二笔认满剩余 6000', r102b.take, 6000);
+eq('实收合计 10000', FB.records('income').filter(function (r) { return r.id === inc102.id; })[0].actualIn, 10000);
+var r102c = FB.claimIncome(fl102b.id, inc102.id, null);
+ok('收满了再认会被拦下', r102c.ok === false, r102c.msg);
+// 付出去的流水不能认成收入
+var fl102c = FB.addRecord('fund', { date: '2026-03-21', title: '付 房租', direction: '流出', amount: 1000, status: '已完成' });
+var r102d = FB.claimIncome(fl102c.id, inc102.id, null);
+ok('付款流水不能认成收入', r102d.ok === false, r102d.msg);
+// 对账单导入的流水不许再认（防重复冲）
+var fl102d = FB.addRecord('fund', { date: '2026-03-22', title: '对账单已收 · 散客王', direction: '流入', amount: 500, status: '已完成', src: 'statement' });
+var r102e = FB.claimIncome(fl102d.id, inc102.id, null);
+ok('对账单流水不许再认', r102e.ok === false, r102e.msg);
+
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

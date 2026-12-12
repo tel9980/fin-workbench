@@ -486,7 +486,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v45 · 应付侧同步累计已付', /rec\.paid = round2\(\(\+rec\.paid \|\| 0\) \+ take\)/.test(html));
   ok('v45 · 撤销认领独立实现（不复用 revertSettlement）', !/claimFlow[\s\S]{0,1200}revertSettlement/.test(html));
   ok('v45 · 认领用双向撤销类型', /type: 'claim'/.test(html) && /type: 'unclaim'/.test(html) && /e\.type === 'claim' \|\| e\.type === 'unclaim'/.test(html));
-  ok('v45 · 撤销后重算全部序列', /e\.type === 'claim' \|\| e\.type === 'unclaim' \|\| e\.type === 'claimBatch'\) rebuildAllSeries\(\)/.test(html));
+  ok('v45 · 撤销后重算全部序列', /e\.type === 'claim' \|\| e\.type === 'unclaim' \|\| e\.type === 'claimBatch' \|\| e\.type === 'claimIncome'\) rebuildAllSeries\(\)/.test(html));
   ok('v45 · 勾稽第 15 项含流水认领', /收款单冲销 \+ 流水认领/.test(html) && /sumFundClaim/.test(html));
   ok('v45 · 钱在哪带未认领段', /unclaimed: claimSummary\(month\)/.test(html));
   ok('v45 · 认领入口按钮', /data-act="claims"/.test(html) && /case 'claims': openClaims\(/.test(html));
@@ -592,7 +592,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v47 · 单笔与批量共用 claimCore', /function claimCore\(f, kind, rec, take, st\)/.test(html) && /claimCore\(f, kind, rec, a\.take, \{ noSettle: true \}\)/.test(html));
   ok('v47 · 批量认领记一条撤销', /type: 'claimBatch'/.test(html) && /label: '批量认领 '/.test(html));
   ok('v47 · 撤销分支能整批退回', /e\.type === 'claimBatch'/.test(html));
-  ok('v47 · 批量撤销也重建序列', /e\.type === 'claim' \|\| e\.type === 'unclaim' \|\| e\.type === 'claimBatch'\) rebuildAllSeries\(\);/.test(html));
+  ok('v47 · 批量撤销也重建序列', /e\.type === 'claim' \|\| e\.type === 'unclaim' \|\| e\.type === 'claimBatch' \|\| e\.type === 'claimIncome'\) rebuildAllSeries\(\);/.test(html));
   ok('v47 · 预演只收硬证据', /\(nameHit \|\| habitHit\) && \(exact \|\| near\)\) \? 'high'/.test(html) && /exact \|\| \(habitHit && sameMonth\)\) \? 'mid'/.test(html));
   ok('v47 · 分数相同不猜', /有 ' \+ same \+ ' 张单一样可疑/.test(html));
   ok('v47 · 待办加收付没挂单', /name: month \+ ' 有收付没挂到单据'/.test(html) && /k: 'claims'/.test(html));

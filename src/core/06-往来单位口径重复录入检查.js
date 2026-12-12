@@ -194,6 +194,20 @@
           if (c.mod === 'payable') br.paid = round2(Math.max(0, (+br.paid || 0) - c.take));
         }
       });
+    } else if (e.type === 'claimIncome') {
+      /* v102：认成了收入单 —— 流水退回成自由流水，收入单的实收减回去 */
+      var icf = recOf('fund', e.fundId);
+      if (icf) { icf.source = e.prevSource || ''; icf.sourceId = e.prevSourceId || null; }
+      var icr = recOf('income', e.docId);
+      if (icr) {
+        icr.actualIn = round2(Math.max(0, (+icr.actualIn || 0) - (+e.take || 0)));
+        if (!(icr.actualIn > 0.005)) icr.actualLocked = '';
+        var isb = Array.isArray(icr.settledBy) ? icr.settledBy : [];
+        for (var ik = isb.length - 1; ik >= 0; ik--) {
+          if (String(isb[ik].fund) === String(e.fundId) && Math.abs((+isb[ik].amt || 0) - (+e.take || 0)) < 0.005) { isb.splice(ik, 1); break; }
+        }
+        icr.settledBy = isb;
+      }
     } else if (e.type === 'claim' || e.type === 'unclaim') {
       // v45：认领是「流水 + 单据」两边一起动的，撤销要两边一起退/一起补
       var uf = recOf('fund', e.fundId);
@@ -290,7 +304,7 @@
     // v14：损益补齐会增删应收/应付或资金流水，折旧会改资产/利润；撤销后必须重算全部序列，
     // 否则 balanceOf() 仍读旧 series，界面显示的钱和记录对不上。
     if (e.type === 'pnlLink' || e.type === 'depreciation' || e.type === 'monthlyRecon' || e.type === 'purgeYear' ||
-        e.type === 'claim' || e.type === 'unclaim' || e.type === 'claimBatch') rebuildAllSeries();
+        e.type === 'claim' || e.type === 'unclaim' || e.type === 'claimBatch' || e.type === 'claimIncome') rebuildAllSeries();
     save(true);
     return e;
   }

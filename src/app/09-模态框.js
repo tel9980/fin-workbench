@@ -247,6 +247,26 @@
         '</tr>';
     }).join('');
 
+    // v102：这笔钱可能压根不是还款，而是「零星收入」的实收 —— 给收入单也留一个认领入口
+    var incRows = ((t.income && t.income.list) || []).map(function (x, i) {
+      var def2 = Math.min(left, x.open);
+      return '<tr>' +
+        '<td>' + esc(x.party || '—') + '</td>' +
+        '<td>' + esc(x.date || '') + '</td>' +
+        '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+        '<td class="num strong">' + moneyFmt(x.open) + '</td>' +
+        '<td class="dim">' + (x.why || []).map(function (w) { return '<span class="cl-why">' + esc(w) + '</span>'; }).join('') + '</td>' +
+        '<td><input class="inp cl-amt-inp" id="cli_' + i + '" type="text" value="' + def2 + '"></td>' +
+        '<td><button class="btn sm" data-incclaim="' + esc(x.id) + '" data-inp="cli_' + i + '">认成实收</button></td>' +
+        '</tr>';
+    }).join('');
+    var incBlock = incRows
+      ? '<div class="rpt-head mt"><h3>或者，这是零星收入的实收</h3><span>钱到了、单也开了，直接把这条流水挂到收入单上</span></div>' +
+        '<div class="preview-table cl-scroll"><table class="data compact"><thead><tr><th>对方</th><th>单据日期</th>' +
+        '<th class="num">收入单金额</th><th class="num">还没收到</th><th>为什么推荐</th><th class="num">认领金额</th><th></th></tr></thead><tbody>' +
+        incRows + '</tbody></table></div>'
+      : '';
+
     // v46：这笔钱压根没有对应的单（预收/预付）时，给它一个正经的去处
     var ppTag = (FB.prepaidTagOf && FB.prepaidTagOf(f)) || '';
     var ppKind = isPay ? 'pfd' : 'adv';
@@ -277,6 +297,7 @@
         : '<p class="me-hint">没有<b>明确</b>对得上的' + docWord + '（名字或金额对得上才算）。可能是这笔钱还没开单（预收/预付），也可能是单子还没录进来。' +
           '另外，这笔流水的摘要里没有出现任何' + (isPay ? '供应商' : '客户') + '的名字 —— 记流水时把名字写进摘要有用，' +
           '比如「收 ' + (isPay ? '某供应商' : '某客户') + ' 货款」，系统就能自动认出是哪张单。</p>') +
+      incBlock +
       (weak
         ? '<div class="rpt-head mt"><h3>本月还没结的其他' + docWord + '（仅供参考）</h3><span>没有明确证据，认之前自己核一下</span></div>' +
           '<div class="preview-table cl-scroll"><table class="data compact"><thead><tr><th>对方</th><th>单据日期</th>' +
@@ -288,7 +309,7 @@
 
     var mask = modal({
       eyebrow: '认领', title: '这笔钱认到哪张单上',
-      sub: isPay ? '付款流水 → 应付单' : '收款流水 → 应收单',
+      sub: isPay ? '付款流水 → 应付单' : '收款流水 → 应收单，或认成零星收入的实收',
       size: 'wide', body: body,
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         /* v100：一笔钱分给好几张单，一次提交、一条撤销 */
@@ -338,6 +359,19 @@
         var r = FB.claimFlow(flowId, t.kind, docId, amt == null ? null : amt);
         if (!r.ok) { toast(r.msg || '认领失败', 'err'); return; }
         toast('已认领 ' + moneyFmt(r.take) + (r.left > 0.005 ? '，这笔流水还剩 ' + moneyFmt(r.left) : '，这笔流水认完了'), 'ok');
+        closeModal(mask);
+        setTimeout(function () { openClaimPick(flowId); }, 40);
+      });
+    });
+    Array.prototype.forEach.call(mask.querySelectorAll('[data-incclaim]'), function (b) {
+      b.addEventListener('click', function () {
+        var docId = b.getAttribute('data-incclaim');
+        var inp = document.getElementById(b.getAttribute('data-inp'));
+        var amt = inp ? numInput(inp.value) : null;
+        if (amt != null && !isFinite(amt)) amt = null;
+        var r = FB.claimIncome(flowId, docId, amt == null ? null : amt);
+        if (!r.ok) { toast(r.msg || '认领失败', 'err'); return; }
+        toast('已认成收入单实收 ' + moneyFmt(r.take) + (r.left > 0.005 ? '，这笔流水还剩 ' + moneyFmt(r.left) : '，这笔流水认完了'), 'ok');
         closeModal(mask);
         setTimeout(function () { openClaimPick(flowId); }, 40);
       });

@@ -105,9 +105,34 @@
     // 只有「名字对得上」或「金额对得上」才算强证据；剩下同月的只作参考，单独给
     var strong = [], weak = [];
     list.forEach(function (x) { if (x.strong) strong.push(x); else weak.push(x); });
+    /* v102：收款流水也能认到「收入单」上 —— 零星收入常常是先有流水后有单（或者反过来），
+       以前只认应收单，这类钱只能记成预收，收入永远挂不上去。 */
+    var incStrong = [], incWeak = [];
+    if (dir !== 'out') {
+      records('income').forEach(function (r) {
+        if (String(r.status || '') === '已作废') return;
+        var got = round2(+r.actualIn || 0);
+        var open2 = round2((+r.amount || 0) - got);
+        if (open2 <= 0.005) return;
+        var who2 = partyOf(r);
+        var sc2 = 0, why2 = [];
+        if (who2 && text.indexOf(who2) >= 0) { sc2 += 500 + who2.length; why2.push('流水里出现了「' + who2 + '」'); }
+        if (amt > 0.005 && Math.abs(open2 - amt) < 0.005) { sc2 += 300; why2.push('还没收到的金额和这笔流水一分不差'); }
+        else if (amt > 0.005 && Math.abs(open2 - amt) <= amt * 0.01) { sc2 += 200; why2.push('还差的钱与流水相差不到 1%'); }
+        if (String(r.date || '').slice(0, 7) === String(f.date || '').slice(0, 7)) { sc2 += 20; why2.push('同一个月'); }
+        if (hb && hb.party && who2 && who2 === hb.party) { sc2 += 250; why2.unshift('上次你把「' + hb.title + '」认给了「' + hb.party + '」'); }
+        if (!sc2) return;
+        var it2 = { id: r.id, kind: 'income', party: who2, date: r.date, amount: round2(+r.amount || 0),
+          open: open2, score: sc2, why: why2, strong: sc2 >= 100 };
+        (it2.strong ? incStrong : incWeak).push(it2);
+      });
+      var bySc = function (a, b) { if (b.score !== a.score) return b.score - a.score; return String(a.date) < String(b.date) ? -1 : 1; };
+      incStrong.sort(bySc); incWeak.sort(bySc);
+    }
     return {
       ok: true, flow: { id: f.id, date: f.date, title: f.title, amount: amt, dir: dir },
-      kind: kind, left: fc.left, list: strong, weak: weak.slice(0, 8)
+      kind: kind, left: fc.left, list: strong, weak: weak.slice(0, 8),
+      income: { list: incStrong, weak: incWeak.slice(0, 8) }
     };
   }
 
@@ -263,6 +288,48 @@
     syncCollected(String(rec.date || '').slice(0, 7));
     save(true);
     return { ok: true, take: take, left: flowClaims(f).left, mod: kind, id: rec.id };
+  }
+
+  /* v102：把一笔收款流水认成「某张收入单的实收」。
+     只做一件事：把流水挂到收入单（source=income, sourceId），并把这张单的 actualIn 加到
+     等于这笔钱 —— 这样「收入单写的实收」「资金台账里的流水」「现金流量表」三处是同一笔钱，
+     不会各算各的。撤销时反向退回，流水恢复成自由流水。 */
+  function claimIncome(fundId, docId, amount) {
+    var f = recOf('fund', fundId);
+    if (!f) return { ok: false, msg: '找不到这笔流水' };
+    if (String(f.status || '') === '已作废') return { ok: false, msg: '这笔流水已作废，不能认领' };
+    if (f.src === 'statement' || f.source === 'statement') return { ok: false, msg: '这笔流水来自对账单导入，已经冲过往来，不用再认领' };
+    if (flowDirOf(f) === 'out') return { ok: false, msg: '这笔是付款流水，不能认成收入单' };
+    var rec = recOf('income', docId);
+    if (!rec) return { ok: false, msg: '找不到这张收入单' };
+    if (String(rec.status || '') === '已作废') return { ok: false, msg: '这张收入单已作废' };
+    if (!guardClosed('income', rec.date, '认领')) return { ok: false, msg: String(rec.date || '').slice(0, 7) + ' 已关账，先解锁再认领' };
+    var fc = flowClaims(f);
+    var got = round2(+rec.actualIn || 0);
+    var open = round2((+rec.amount || 0) - got);
+    var take = (amount == null) ? Math.min(fc.left, open) : Math.min(+amount || 0, fc.left, open);
+    take = round2(take);
+    if (!(take > 0.005)) {
+      return { ok: false, msg: (fc.left <= 0.005) ? '这笔流水已经认领完了' : '这张收入单已经收满了' };
+    }
+    var prevSource = f.source || '', prevSourceId = f.sourceId || null;
+    f.source = 'income';
+    f.sourceId = rec.id;
+    rec.actualIn = round2(got + take);
+    // 认过的收入单，实收由「流水」说了算：syncActualFlow 不能再按表里的数改流水金额
+    rec.actualLocked = 1;
+    if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
+    rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
+    pushUndo({ type: 'claimIncome', mod: 'income', docId: rec.id, fundId: f.id, take: take,
+      prevSource: prevSource, prevSourceId: prevSourceId,
+      label: '把流水认成收入单实收 ' + money(take) + ' → ' + (partyOf(rec) || rec.id) });
+    logAudit('claim', 'income', rec, { note: '流水 ' + f.id + '（' + (f.title || '') + '）认成收入单实收 ' + money(take) });
+    learnHabit(f, rec);
+    rebuildMonths();
+    rebuildRecvPaySeries();
+    syncCollected(String(rec.date || '').slice(0, 7));
+    save(true);
+    return { ok: true, take: take, left: flowClaims(f).left, mod: 'income', id: rec.id };
   }
 
   // 批量认领的「预演」：只挑有硬证据的，宁可少认也不瞎猜
