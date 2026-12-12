@@ -1214,7 +1214,8 @@
               '<tbody>' + prow + '</tbody></table></div>' +
               '<div class="rpt-note-s">这些人对账单导入、期初导入或手工填「已支付金额」时留下的 —— 欠供应商的钱是按单据清的，' +
               '可账上的现金还没动。如果钱确实付了，去「资金流水」补一笔付款再认领到该单；如果还没付，把「已支付金额」改回去。' +
-              '<button class="btn ghost sm" data-goto="payable">去应付账款核对</button></div>';
+              '<button class="btn ghost sm" data-goto="payable">去应付账款核对</button>' +
+              '<button class="btn sm" data-backfill="payable">一键补付款流水</button></div>';
           })() +
           (function () {
             // v109：「已收、但钱还没进账」—— 应收侧对称清单（只提示，不拦）
@@ -1234,7 +1235,8 @@
               '<div class="rpt-note-s">和上面那节正好对称：这些单在账上已经结清，可卡里没有这笔钱进来。' +
               '对账单导入的「本期已收」、期初导入、手填已收都会留成这样。钱确实收到了，去「资金流水」补一笔收款再认领；' +
               '没收到就把「已收金额」改回去 —— 不然「本月收回来多少」会虚高。' +
-              '<button class="btn ghost sm" data-goto="receivable">去应收账款核对</button></div>';
+              '<button class="btn ghost sm" data-goto="receivable">去应收账款核对</button>' +
+              '<button class="btn sm" data-backfill="receivable">一键补收款流水</button></div>';
           })() +
           (function () {
             // v46：净利润 → 现金 的桥表（一行一行把账面利润调成卡里净增）
@@ -1421,6 +1423,26 @@
       }
     }
     pane();
+    /* v113：报表弹窗里的行内按钮统一在这里接。
+       顺带修一个真 bug：v106/v109 放的「去应付账款核对」「去应收账款核对」两个
+       data-goto 按钮，报表弹窗从来没绑过 [data-goto] 的点击 —— 点了没反应。
+       现在连同「一键补流水」一起走一个委托。 */
+    mask.addEventListener('click', function (e) {
+      var bf = e.target.closest('[data-backfill]');
+      if (bf) {
+        /* 期间取当前选中的那段（range 是本函数的变量，prm 只在 pane() 里，拿不到） */
+        var rp = rptPeriod(range);
+        openBackfill(rp.to, bf.getAttribute('data-backfill'));
+        return;
+      }
+      var g = e.target.closest('[data-goto]');
+      if (g) {
+        var k = g.getAttribute('data-goto');
+        closeModal(mask);
+        go(k);
+      }
+    });
+
     mask.querySelector('#rptExport').addEventListener('click', function () { exportReports(range); });
     mask.querySelector('#rptPack').addEventListener('click', function () { exportMonthPack(range); });
     mask.querySelector('#rptPrint').addEventListener('click', function () { printReports(range); });
@@ -1448,3 +1470,74 @@
     });
   }
 
+
+  /* ---------------- v113：一键补流水（预演 → 一次补 → 一次撤） ----------------
+     体检和「钱在哪」都会列出「单清了、钱没动」。修法要么补流水、要么改回已收已付。
+     以前补流水是「手录一笔 + 再认领一次」，20 张单 40 步。这里一次做完，且先预演。
+     日期默认取单据日期（对账单导入的单本来没有收款日，填月末会把现金曲线画歪），
+     每一行都能改；整批只记一条撤销。 */
+  function openBackfill(month, onlyMod) {
+    var pv = FB.backfillPreview(month);
+    var rows = (pv.rows || []).filter(function (x) { return !onlyMod || x.mod === onlyMod; });
+    if (!rows.length) { toast('这个月没有「单清了、钱没动」的单，不用补', 'ok'); return; }
+    var total = 0;
+    rows.forEach(function (x) { total += x.amount; });
+
+    var body = '<p class="rpt-note-s">下面这些单在账上已经结清，可现金没动。补一笔流水并认领回去，' +
+      '「本月收回/付出多少」才对得上；<b>日期默认取单据日期</b>，跟实际到账日不一样的可以逐行改。' +
+      '整批只记一条撤销，补错了在「操作历史」里撤一次就全退。</p>' +
+      '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr>' +
+      '<th style="width:34px"><input type="checkbox" id="bfAll" checked></th>' +
+      '<th>类型</th><th>日期（可改）</th><th>对象</th><th>摘要</th>' +
+      '<th class="num">要补的钱</th></tr></thead><tbody>' +
+      rows.map(function (x, i) {
+        return '<tr data-i="' + i + '">' +
+          '<td><input type="checkbox" class="bf-pick" checked></td>' +
+          '<td>' + (x.mod === 'receivable' ? '<span class="up">收款</span>' : '<span class="cl-out">付款</span>') + '</td>' +
+          '<td><input type="date" class="bf-date" value="' + esc(x.outDate) + '" style="width:150px"></td>' +
+          '<td>' + esc(x.party || '（没写单位）') + '</td>' +
+          '<td class="dim">' + esc(x.title || '') + '</td>' +
+          '<td class="num strong">' + moneyFmt(x.amount) + '</td></tr>';
+      }).join('') +
+      '</tbody><tfoot><tr class="rpt-total"><td colspan="5">合计 ' + rows.length + ' 张</td>' +
+      '<td class="num">' + moneyFmt(total) + '</td></tr></tfoot></table></div>' +
+      '<div class="rpt-note-s">补出来的流水记在「资金流水」里，摘要写成「补记收款：…」，事后一眼能认出来。</div>';
+
+    var mask = modal({
+      eyebrow: '补流水',
+      title: '预演：要给 ' + rows.length + ' 张单补流水',
+      sub: '合计 ' + moneyFmt(total) + ' · 补之前先看一眼，确认了才落账',
+      body: body,
+      footer: '<button class="btn ghost" data-close>先不补</button>' +
+        '<button class="btn primary" id="bfGo">确认补 ' + rows.length + ' 笔</button>'
+    });
+
+    var all = mask.querySelector('#bfAll');
+    if (all) all.addEventListener('change', function () {
+      $$('.bf-pick', mask).forEach(function (c) { c.checked = all.checked; });
+    });
+
+    mask.querySelector('#bfGo').addEventListener('click', function () {
+      var items = [], bad = 0;
+      $$('tbody tr[data-i]', mask).forEach(function (tr) {
+        var pick = tr.querySelector('.bf-pick');
+        if (!pick || !pick.checked) return;
+        var i = +tr.getAttribute('data-i');
+        var d = (tr.querySelector('.bf-date') || {}).value || '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { bad++; return; }
+        items.push({ mod: rows[i].mod, docId: rows[i].docId, date: d, amount: rows[i].amount });
+      });
+      if (!items.length) { toast(bad ? '日期没填对，先改日期' : '一笔都没勾', 'warn'); return; }
+      var r = FB.backfillApply(items);
+      if (!r.ok) {
+        toast('一笔都没补成：' + ((r.failed[0] || {}).msg || '原因不明'), 'err');
+        return;
+      }
+      closeModal(mask);
+      render();
+      var msg = '补了 ' + r.count + ' 笔流水，合计 ' + moneyFmt(r.total);
+      if (r.failed && r.failed.length) msg += '；' + r.failed.length + ' 张没补成（' + r.failed[0].msg + '）';
+      toast(msg, r.failed && r.failed.length ? 'warn' : 'ok');
+    });
+    return mask;
+  }

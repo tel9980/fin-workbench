@@ -220,6 +220,28 @@
   }
 
   // 认领的纯改动部分（不 pushUndo、不 save）—— 单笔和批量共用，避免两套口径
+  /* v113：只把流水挂到单上，**不动单据余额**。
+     为什么需要它：对账单导入 / 期初导入 / 手填已收已付的单，钱早就算进「已收/已付」了
+     （openAmt、paid 都已经减过）。这时候再走 claimCore，它会再减一次 openAmt，
+     等于同一笔钱算两遍 —— 补完流水「已收」反而虚高。所以补流水只补「关系」，
+     余额一分不动。 */
+  function attachFlow(f, kind, rec, take, st) {
+    st = st || {};
+    if (!Array.isArray(f.claims)) f.claims = [];
+    f.claims.push({ kind: kind, id: rec.id, amount: take, at: new Date().toISOString() });
+    if (typeof settleAddRaw === 'function') {
+      settleAddRaw(db, {
+        flowId: f.id, kind: st.kind || 'normal', docType: kind === 'payable' ? 'pay' : 'recv',
+        docId: rec.id, amount: take, bizParty: partyOf(rec),
+        settleParty: st.settleParty || partyOf(rec), date: String(f.date || ''), note: st.note || '补流水'
+      });
+    }
+    f.claimedAmt = round2(flowClaims(f).sum);
+    if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
+    rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date, backfill: 1 });
+    return rec.status;
+  }
+
   function claimCore(f, kind, rec, take, st) {
     st = st || {};
     var status0 = rec.status;
@@ -443,6 +465,80 @@
     var sum = 0;
     done.forEach(function (x) { sum += x.take; });
     return { ok: done.length > 0, done: done, count: done.length, total: round2(sum), failed: failed };
+  }
+
+  /* ---------- v113：单清了钱没动 —— 一键补流水 ----------
+     体检（v112）和「钱在哪」（v106/v109）都会列出「这张单在账上已经结清，可现金没动」。
+     修法只有两条：补一笔流水，或者把已收/已付改回去。第一条以前要人一笔笔手录再一笔笔认领，
+     20 张单就是 40 步。这里做成一次：按单的未进账额生成流水，并当场认领回去。
+
+     默认日期 = 单据日期。对账单导入的单本来就没记收款日，填月末会把现金曲线画歪；
+     单据日期至少落在业务发生那天，界面上还能改。
+     整批只记一条撤销，撤一次全退（流水删掉、单据退回原状）。 */
+  function backfillPreview(month) {
+    var m = month || DATA_END;
+    var rows = [];
+    function push(list, mod, dir) {
+      (list || []).forEach(function (x) {
+        rows.push({ mod: mod, docId: x.id, party: x.customer || x.supplier || '', title: x.title || '',
+          date: x.date || '', amount: round2(x.unbanked), dir: dir, outDate: x.date || m + '-01' });
+      });
+    }
+    push(recvNoFlow(m).list, 'receivable', 'in');
+    push(paidNoFlow(m).list, 'payable', 'out');
+    rows.sort(function (a, b) { return b.amount - a.amount; });
+    var total = 0;
+    rows.forEach(function (x) { total = round2(total + x.amount); });
+    return { month: m, label: m ? mLabel(m) : '', rows: rows, count: rows.length, total: round2(total) };
+  }
+
+  function backfillApply(items, opt) {
+    opt = opt || {};
+    if (!Array.isArray(items) || !items.length) return { ok: false, msg: '没有要补的单', done: [] };
+    var done = [], failed = [], funds = [];
+    items.forEach(function (it) {
+      var mod = (it.mod === 'payable') ? 'payable' : 'receivable';
+      var rec = recOf(mod, it.docId);
+      if (!rec) { failed.push({ docId: it.docId, msg: '找不到这张单' }); return; }
+      if (String(rec.status || '') === '已作废') { failed.push({ docId: it.docId, msg: '单据已作废' }); return; }
+      var day = String(it.date || it.outDate || rec.date || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { failed.push({ docId: it.docId, msg: '日期没填对' }); return; }
+      if (!guardClosed(mod, day, '补流水')) { failed.push({ docId: it.docId, msg: day.slice(0, 7) + ' 已关账' }); return; }
+      var un = round2(+it.amount || 0);
+      if (!(un > 0.005)) { failed.push({ docId: it.docId, msg: '这张单已经没有未进账的钱' }); return; }
+      var f = addRecord('fund', {
+        date: day,
+        direction: (mod === 'receivable') ? '流入' : '流出',
+        title: (mod === 'receivable' ? '补记收款：' : '补记付款：') + String(rec.title || partyOf(rec) || ''),
+        party: partyOf(rec) || '',
+        amount: un,
+        status: '已完成',
+        note: 'v113 补流水（单据 ' + rec.id + '）'
+      }, { batch: true });
+      if (!f) { failed.push({ docId: it.docId, msg: '流水没建成（可能月份已关账）' }); return; }
+      var fc = flowClaims(f);
+      var take = round2(Math.min(un, fc.left));
+      if (!(take > 0.005)) { db.records.fund = db.records.fund.filter(function (x) { return x.id !== f.id; });
+        failed.push({ docId: it.docId, msg: '流水建好了但没额可认' }); return; }
+      /* 只挂关系、不动余额：这张单的「已收/已付」在导入时就记过了 */
+      var status0 = attachFlow(f, mod, rec, take);
+      funds.push(f.id);
+      done.push({ fundId: f.id, mod: mod, docId: rec.id, take: take, status0: status0,
+        paid0: null, attach: 1, party: partyOf(rec) || '' });
+    });
+    if (done.length) {
+      var total = 0;
+      done.forEach(function (x) { total += x.take; });
+      pushUndo({ type: 'backfill', list: done, funds: funds,
+        label: '补流水 ' + done.length + ' 笔 ' + money(round2(total)) });
+      logAudit('backfill', 'fund', null, { note: '补流水 ' + done.length + ' 笔，合计 ' + money(round2(total)) });
+      rebuildMonths();
+      rebuildRecvPaySeries();
+      save(true);
+    }
+    var sum = 0;
+    done.forEach(function (x) { sum += x.take; });
+    return { ok: done.length > 0, done: done, funds: funds, count: done.length, total: round2(sum), failed: failed };
   }
 
   function unclaimFlow(fundId, docKind, docId) {

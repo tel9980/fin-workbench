@@ -7697,6 +7697,55 @@ ok('收付两侧都写进值里', String(it112.value).indexOf('已收未进账')
 ok('这一项自己不制造硬伤', !cc112.items.some(function (x) { return x.key === 'noflow' && x.sev === 'fail'; }));
 ok('体检给出去处理的入口', it112.go === 'receivable');
 
+
+// ============================================================
+group('v113 · 一键补流水（预演 → 一次补 → 一次撤）');
+FB.initBook({ mode: 'blank', start: '2026-10', name: 'v113 补流水' });
+FB.setSettings({ bookName: 'v113 补流水' });
+/* 应收：单 9,000，已收 5,000（openAmt 4,000），一笔流水都没认过 → 要补 5,000
+   应付：单 6,000，已付 2,500（paid 2,500）→ 要补 2,500 */
+var r113 = FB.addRecord('receivable', { date: '2026-10-06', title: '货款', customer: '华东商贸', amount: 9000, openAmt: 4000, status: '处理中' });
+var p113 = FB.addRecord('payable', { date: '2026-10-09', title: '进料', supplier: '鑫源', amount: 6000, paid: 2500, openAmt: 3500, status: '处理中' });
+var pv113 = FB.backfillPreview('2026-10');
+eq('预演列出两张单', pv113.count, 2);
+var rowR = pv113.rows.filter(function (x) { return x.mod === 'receivable'; })[0];
+var rowP = pv113.rows.filter(function (x) { return x.mod === 'payable'; })[0];
+eq('应收要补的是「已收 − 已认领」', rowR.amount, 5000);
+eq('应付要补的是「已付 − 已认领」', rowP.amount, 2500);
+eq('预演合计', pv113.total, 7500);
+eq('默认日期取单据日期', rowR.outDate, '2026-10-06');
+
+var funds0 = FB.records('fund').length;
+var ap113 = FB.backfillApply([
+  { mod: 'receivable', docId: r113.id, date: '2026-10-08', amount: 5000 },
+  { mod: 'payable', docId: p113.id, date: '2026-10-09', amount: 2500 }
+]);
+eq('两笔都补上', ap113.count, 2);
+eq('补出来的流水条数', FB.records('fund').length - funds0, 2);
+eq('补完应收不再报「已收未进账」', FB.recvNoFlow('2026-10').count, 0);
+eq('补完应付不再报「已付没走流水」', FB.paidNoFlow('2026-10').count, 0);
+var byId113 = function (k, id) { return FB.records(k).filter(function (x) { return x.id === id; })[0] || {}; };
+var rr113 = byId113('receivable', r113.id), pp113 = byId113('payable', p113.id);
+eq('应收余额没被再减一次', rr113.openAmt, 4000);
+eq('应付已付没被再减一次', pp113.paid, 2500);
+eq('流水挂到了单上', (byId113('receivable', r113.id).settledBy || []).length, 1);
+var f113 = FB.records('fund').filter(function (x) { return String(x.note || '').indexOf('v113 补流水') >= 0; });
+ok('流水摘要能认出来是补的', f113.length === 2 && f113.every(function (x) { return /补记/.test(String(x.title || '')); }));
+eq('补出来的流水日期听用户的', f113.filter(function (x) { return x.amount === 5000; })[0].date, '2026-10-08');
+/* 补流水要落「核销主表」（db.settles），否则勾稽第 27 项当场报差异 */
+var rc113 = FB.reconcile('2026-10');
+var settleItem113 = (rc113.items || []).filter(function (x) { return /核销主表/.test(String(x.name || x.title || '')); })[0];
+ok('补完流水后核销主表仍然对得上', !settleItem113 || settleItem113.ok !== false, JSON.stringify(settleItem113));
+var cc113 = FB.closeCheck('2026-10');
+ok('体检里那一项也没了', !cc113.items.some(function (x) { return x.key === 'noflow'; }));
+
+var u113 = FB.undo();
+eq('撤销类型是 backfill', u113.type, 'backfill');
+eq('撤完流水删干净', FB.records('fund').length, funds0);
+eq('撤完应收又报出来', FB.recvNoFlow('2026-10').count, 1);
+eq('撤完应收余额还是 4,000', byId113('receivable', r113.id).openAmt, 4000);
+eq('撤完单据上的关系也退了', (byId113('receivable', r113.id).settledBy || []).length, 0);
+
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

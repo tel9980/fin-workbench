@@ -91,6 +91,52 @@
     return limit ? arr.slice(0, limit) : arr;
   }
   function undoLabel() { return undoStack.length ? undoStack[undoStack.length - 1].label : ''; }
+  /* v113：批量认领 / 补流水 共用的一套「逐笔退回」。
+     流水的 claims 与单据的 settledBy 都要退，应付还要按 paid0 重新取大者。 */
+  function revertClaimList(list) {
+      (list || []).slice().reverse().forEach(function (c) {
+        var bf = recOf('fund', c.fundId);
+        if (bf && Array.isArray(bf.claims)) {
+          for (var bi = bf.claims.length - 1; bi >= 0; bi--) {
+            if (bf.claims[bi].id === c.docId && Math.abs((+bf.claims[bi].amount || 0) - c.take) < 0.005) { bf.claims.splice(bi, 1); break; }
+          }
+          bf.claimedAmt = round2(flowClaims(bf).sum);
+        }
+        var br = recOf(c.mod, c.docId);
+        if (br && c.mod === 'income') {
+          /* v103：批量里混着「认成收入单实收」的，退回方式与单笔 claimIncome 一样 */
+          if (bf) { bf.source = c.prevSource || ''; bf.sourceId = c.prevSourceId || null; }
+          br.actualIn = round2(Math.max(0, (+br.actualIn || 0) - (+c.take || 0)));
+          if (!(br.actualIn > 0.005)) br.actualLocked = '';
+          var bsb2 = Array.isArray(br.settledBy) ? br.settledBy : [];
+          for (var bk = bsb2.length - 1; bk >= 0; bk--) {
+            if (String(bsb2[bk].fund) === String(c.fundId) && Math.abs((+bsb2[bk].amt || 0) - (+c.take || 0)) < 0.005) { bsb2.splice(bk, 1); break; }
+          }
+          br.settledBy = bsb2;
+          return;
+        }
+        if (br) {
+          var bsb = Array.isArray(br.settledBy) ? br.settledBy : [];
+          for (var bj = bsb.length - 1; bj >= 0; bj--) {
+            if (bsb[bj].fund === c.fundId && Math.abs((+bsb[bj].amt || 0) - c.take) < 0.005) { bsb.splice(bj, 1); break; }
+          }
+          br.settledBy = bsb;
+          br.openAmt = round2((br.openAmt == null ? 0 : +br.openAmt || 0) + c.take);
+          if (c.status0 != null) br.status = c.status0;
+          else if (br.openAmt > 0.005 && br.status === '已完成') br.status = '处理中';
+          if (c.mod === 'payable') {
+            if (c.paid0 != null) {
+              var ss1 = 0;
+              (br.settledBy || []).forEach(function (x) { if (x.fund) ss1 += (+x.amt || 0); });
+              br.paid = round2(Math.min(+br.amount || 0, Math.max(+c.paid0 || 0, ss1)));
+            } else {
+              br.paid = round2(Math.max(0, (+br.paid || 0) - c.take));
+            }
+          }
+        }
+      });
+  }
+
   function undo() {
     var e = undoStack.pop();
     if (!e) return null;
@@ -172,47 +218,44 @@
         db.records[c.mod] = (db.records[c.mod] || []).filter(function (x) { return x.id !== c.rec.id; });
       });
     } else if (e.type === 'claimBatch') {
-      // v47：批量认领也是一条撤销记录，倒序逐笔退回（流水的 claims 与单据的 settledBy 都要退）
+      revertClaimList(e.list);
+    } else if (e.type === 'backfill') {
+      /* v113：补流水整批撤回 —— 流水是这一批新建的，撤的时候要删掉；
+         单据那侧只退「关系」（claims / settledBy / settles），余额一分不动
+         （余额本来就没错，钱在导入时就记成已收/已付了）。 */
       (e.list || []).slice().reverse().forEach(function (c) {
         var bf = recOf('fund', c.fundId);
         if (bf && Array.isArray(bf.claims)) {
           for (var bi = bf.claims.length - 1; bi >= 0; bi--) {
-            if (bf.claims[bi].id === c.docId && Math.abs((+bf.claims[bi].amount || 0) - c.take) < 0.005) { bf.claims.splice(bi, 1); break; }
+            if (bf.claims[bi].id === c.docId && Math.abs((+bf.claims[bi].amount || 0) - (+c.take || 0)) < 0.005) { bf.claims.splice(bi, 1); break; }
           }
           bf.claimedAmt = round2(flowClaims(bf).sum);
         }
         var br = recOf(c.mod, c.docId);
-        if (br && c.mod === 'income') {
-          /* v103：批量里混着「认成收入单实收」的，退回方式与单笔 claimIncome 一样 */
-          if (bf) { bf.source = c.prevSource || ''; bf.sourceId = c.prevSourceId || null; }
-          br.actualIn = round2(Math.max(0, (+br.actualIn || 0) - (+c.take || 0)));
-          if (!(br.actualIn > 0.005)) br.actualLocked = '';
-          var bsb2 = Array.isArray(br.settledBy) ? br.settledBy : [];
-          for (var bk = bsb2.length - 1; bk >= 0; bk--) {
-            if (String(bsb2[bk].fund) === String(c.fundId) && Math.abs((+bsb2[bk].amt || 0) - (+c.take || 0)) < 0.005) { bsb2.splice(bk, 1); break; }
-          }
-          br.settledBy = bsb2;
-          return;
-        }
         if (br) {
           var bsb = Array.isArray(br.settledBy) ? br.settledBy : [];
           for (var bj = bsb.length - 1; bj >= 0; bj--) {
-            if (bsb[bj].fund === c.fundId && Math.abs((+bsb[bj].amt || 0) - c.take) < 0.005) { bsb.splice(bj, 1); break; }
+            if (bsb[bj].fund === c.fundId && Math.abs((+bsb[bj].amt || 0) - (+c.take || 0)) < 0.005) { bsb.splice(bj, 1); break; }
           }
           br.settledBy = bsb;
-          br.openAmt = round2((br.openAmt == null ? 0 : +br.openAmt || 0) + c.take);
-          if (c.status0 != null) br.status = c.status0;
-          else if (br.openAmt > 0.005 && br.status === '已完成') br.status = '处理中';
-          if (c.mod === 'payable') {
-            if (c.paid0 != null) {
-              var ss1 = 0;
-              (br.settledBy || []).forEach(function (x) { if (x.fund) ss1 += (+x.amt || 0); });
-              br.paid = round2(Math.min(+br.amount || 0, Math.max(+c.paid0 || 0, ss1)));
-            } else {
-              br.paid = round2(Math.max(0, (+br.paid || 0) - c.take));
-            }
+        }
+        /* 核销主表留痕：金额取反 + undoOf，不物理删（与撤销认领同口径） */
+        if (typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
+          var alive = settleAliveOf().filter(function (x) {
+            return String(x.flowId) === String(c.fundId) && String(x.docId) === String(c.docId) &&
+              Math.abs((+x.amount || 0) - (+c.take || 0)) < 0.005;
+          }).pop();
+          if (alive) {
+            settleAddRaw(db, {
+              flowId: alive.flowId, kind: alive.kind, docType: alive.docType, docId: alive.docId,
+              amount: -(+alive.amount || 0), bizParty: alive.bizParty, settleParty: alive.settleParty,
+              date: new Date().toISOString().slice(0, 10), note: '撤销补流水 ' + alive.id, undoOf: alive.id
+            });
           }
         }
+      });
+      (e.funds || []).forEach(function (fid) {
+        db.records.fund = (db.records.fund || []).filter(function (x) { return x.id !== fid; });
       });
     } else if (e.type === 'claimIncome') {
       /* v102：认成了收入单 —— 流水退回成自由流水，收入单的实收减回去 */
