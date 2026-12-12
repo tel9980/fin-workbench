@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 124;  // v124：关账入口统一走体检 + 关账/重开真流程测通
+    var VERSION = 125;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -118,6 +118,13 @@ window.FB = (function () {
   function mPrevRaw(m) {
     var y = +String(m).slice(0, 4), mo = +String(m).slice(5, 7) - 1;
     if (mo < 1) { mo = 12; y -= 1; }
+    return y + '-' + (mo < 10 ? '0' + mo : mo);
+  }
+  /* v125：真正往后挪一个月，不受账套区间夹断（mShift 会 clamp 到最后一个月）。
+     关完账要看「下个月」，账套最后一月再往后就没有了，用它判断。 */
+  function mNextRaw(m) {
+    var y = +String(m).slice(0, 4), mo = +String(m).slice(5, 7) + 1;
+    if (mo > 12) { mo = 1; y += 1; }
     return y + '-' + (mo < 10 ? '0' + mo : mo);
   }
   function mShift(m, n) {

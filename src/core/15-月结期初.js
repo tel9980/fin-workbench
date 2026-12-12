@@ -136,6 +136,73 @@
     logAudit('reopen', null, null, { month: month });
     save(true);
   }
+  /* v125：关完账以后干什么。
+     以前月结向导走到第 8 步就说「可以关账了」，关完站在那儿不知道下一步点哪 ——
+     小会计最容易断档的地方就在这儿。这里把「关完账该确认的四件事」按真实数据显示出来。 */
+  function afterCloseState(month) {
+    month = month || DATA_END;
+    var items = [];
+    function push(k, name, status, detail) { items.push({ k: k, name: name, status: status, detail: detail || '' }); }
+
+    var cl = db.closings && db.closings[month];
+    push('locked', '本月已锁定', cl ? 'ok' : 'warn',
+      cl ? '关账后改数会被拦下；要改先在「月结与期初余额」里重新开启本月'
+        : '还没关账 —— 先把本月关掉，再去开下个月的账');
+
+    /* 未结的应收应付不会因为关账消失，下个月收款会自动往上冲 —— 说清楚，别让人以为要手工搬 */
+    function openSum(kind) {
+      var rows = (db.records[kind] || []).filter(function (r) {
+        return (+r.openAmt || 0) > 0.005 && r.status !== '已作废' && String(r.date || '').slice(0, 7) <= month;
+      });
+      var s = 0;
+      rows.forEach(function (r) { s = r2(s + (+r.openAmt || 0)); });
+      return { n: rows.length, sum: s };
+    }
+    var ar125 = openSum('receivable'), ap125 = openSum('payable');
+    var carryParts = [];
+    if (ar125.n) carryParts.push('应收未收 ' + money(ar125.sum, 0) + '（' + ar125.n + ' 张）');
+    if (ap125.n) carryParts.push('应付未付 ' + money(ap125.sum, 0) + '（' + ap125.n + ' 张）');
+    push('carry', '往来余额自动带过去', 'ok',
+      carryParts.length ? carryParts.join(' · ') + ' —— 不用手工搬，下月收款 / 付款会自动往上冲'
+        : '上月往来都结清了，没有要带过去的余额');
+
+    /* 下个月有没有开始录单：月末最后一天关账，第二天就该有新数据进来 */
+    /* 用 mNextRaw 而不是 mShift：mShift 会 clamp 到最后一个月，
+       最后一月往后挪还是它自己，判断「有没有下个月」会失真。 */
+    var nxRaw = mNextRaw(month);
+    var atLast = MONTHS.indexOf(nxRaw) < 0;
+    var nx = atLast ? '' : nxRaw;
+    if (atLast) {
+      push('next', '下个月开账', 'skip', '这已经是账套的最后一个月，往后没有月份了（要延长账套区间到设置里改）');
+    } else {
+      var nxN = 0;
+      ['income', 'receivable', 'payable', 'expense', 'fund'].forEach(function (k) { nxN += liveRows(k, nx).length; });
+      push('next', '下个月开账', nxN ? 'ok' : 'warn',
+        nxN ? mLabel(nx) + ' 已经有 ' + nxN + ' 笔单据了' : mLabel(nx) + ' 还没有任何单据 —— 开账第一步就是把新月份的第一笔记上');
+    }
+
+    /* 这个月的话有没有留底（老板 / 代账都要发，发完得存一条） */
+    var dg = [];
+    try { dg = digestLog(month); } catch (e) { dg = []; }
+    push('digest', '本月小结留底', dg.length ? 'ok' : 'warn',
+      dg.length ? '已存 ' + dg.length + ' 条（' + dg.map(function (x) { return x.kind === 'agent' ? '代账版' : '老板版'; }).join(' / ') + '）'
+        : '还没存过 —— 发给老板或代账之前，先在工作台的「发给老板的一段话」里生成并存一条');
+
+    /* 关账时被「待确认」放过去的流水，别忘了认 */
+    var cs = { count: 0, inLeft: 0, outLeft: 0 };
+    try { cs = claimSummary(month); } catch (e) { }
+    push('claims', '流水都认上了', cs.count ? 'warn' : 'ok',
+      cs.count ? '还有 ' + cs.count + ' 笔流水没认到单上（该收 ' + money(cs.inLeft, 0) + ' / 该付 ' + money(cs.outLeft, 0) + '）—— 认完再开下个月，账才对得清'
+        : '本月流水都认到单上了');
+
+    var left = items.filter(function (x) { return x.status === 'warn'; }).length;
+    return {
+      month: month, next: nx, atLast: atLast,
+      items: items, left: left,
+      allOk: items.every(function (x) { return x.status === 'ok' || x.status === 'skip'; })
+    };
+  }
+
   /* ---------- 账套信息与初始化 ---------- */
   // 最近一个有数据的月份（空账套时回落到启用月）——「最新月」按钮用它，不再写死演示数据截止月
   function latestMonth() {

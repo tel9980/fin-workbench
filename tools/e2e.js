@@ -6212,7 +6212,9 @@ function loadPlaywright() {
   try {
     const nb124 = await page.evaluate(() => {
       FB.newBook('e2e v124 关账重开');
-      const m = FB.latestMonth();
+      /* 故意挑账套中间的一个月（不是最后一个月）：
+         最后一个月没有「下个月」，v125 的「去下月开账」按钮不会出现。 */
+      const m = '2026-06';
       FB.addRecord('income', { date: m + '-05', title: '服务费', party: '甲客户', amount: 50000, status: '已确认' });
       window.FBApp.state.month = m;
       window.FBApp.state.mod = 'income';
@@ -6343,6 +6345,38 @@ function loadPlaywright() {
     });
     ok('v124 审计日志记了关账', c9.close >= 1, JSON.stringify(c9));
     ok('v124 审计日志记了重开', c9.reopen >= 1, JSON.stringify(c9));
+
+    /* 五、v125：关完账不能把人扔在那儿 —— 列出下一步该做什么，并给一个「去下月开账」 */
+    await openClosingVia();
+    const p1 = await page.evaluate(() => ({
+      rows: document.querySelectorAll('.ac-row').length,
+      names: Array.from(document.querySelectorAll('.ac-row .ac-main b')).map((b) => b.textContent),
+      tags: Array.from(document.querySelectorAll('.ac-row .ac-tag')).map((b) => b.textContent),
+      nextBtn: (document.querySelector('#doNextMonth') || {}).textContent || ''
+    }));
+    ok('v125 关账后给出「关账之后」清单', p1.rows >= 4, JSON.stringify(p1).slice(0, 160));
+    ok('v125 清单第一项是「本月已锁定」', p1.names[0] === '本月已锁定', p1.names.join(','));
+    ok('v125 关账后第一项已是「已就绪」', p1.tags[0] === '已就绪', p1.tags.join(','));
+    ok('v125 给出去下个月开账的按钮', /去\s*\d{4}-\d{2}\s*开账/.test(p1.nextBtn), p1.nextBtn);
+
+    await page.click('#doNextMonth');
+    await settle(page, 700);
+    const p2 = await page.evaluate(() => ({
+      month: window.FBApp.state.month,
+      modal: document.querySelectorAll('.modal').length
+    }));
+    ok('v125 点了就切到下个月', p2.month === '2026-07', JSON.stringify(p2));
+
+    /* 没关账的月份不该出现这张清单（否则还没关就先教人事后） */
+    await page.evaluate(() => { try { window.FBApp.closeAllModals(); } catch (e) { } });
+    await settle(page, 200);
+    await openClosingVia();
+    const p3 = await page.evaluate(() => ({
+      rows: document.querySelectorAll('.ac-row').length,
+      hasCheck: !!document.querySelector('#doCheck'),
+      month: window.FBApp.state.month
+    }));
+    ok('v125 没关账的月份不出现「关账之后」清单', p3.rows === 0, JSON.stringify(p3));
   } catch (e) {
     ok('v124 关账/重开真流程', false, e && e.message);
   }

@@ -128,6 +128,27 @@ ok('允许强制修改后放行', !!FB.addRecord('receivable', { date: '2026-08-
 FB.setSettings({ allowClosedEdit: false });
 FB.reopenMonth('2026-08');
 
+group('关账之后（v125）：下一步该做什么');
+const acOpen = FB.afterCloseState('2026-08');
+eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');
+ok('往来余额那项永远给结论', acOpen.items[1].k === 'carry' && acOpen.items[1].status === 'ok');
+ok('往来余额说清「不用手工搬」', /不用手工搬/.test(acOpen.items[1].detail) || /都结清了/.test(acOpen.items[1].detail), acOpen.items[1].detail);
+FB.closeMonth('2026-08');
+const acClosed = FB.afterCloseState('2026-08');
+eq('关账后第一项变已就绪', acClosed.items[0].status, 'ok');
+eq('下个月算得对', acClosed.next, '2026-09');
+const acLast = FB.afterCloseState(FB.MONTHS[FB.MONTHS.length - 1]);
+ok('账套最后一月没有下个月', acLast.next === '' && acLast.atLast === true, JSON.stringify({ next: acLast.next, atLast: acLast.atLast }));
+eq('最后一月的开账项标成跳过', acLast.items.filter((x) => x.k === 'next')[0].status, 'skip');
+ok('最后一月说清要延长账套区间', /延长账套区间/.test(acLast.items.filter((x) => x.k === 'next')[0].detail));
+FB.digestSave('2026-08', '【测试 · 2026年8月 经营小结】\n收入 1 万', 'boss');
+eq('存了小结以后该项就绪', FB.afterCloseState('2026-08').items.filter((x) => x.k === 'digest')[0].status, 'ok');
+ok('小结那项说清给谁存的', /老板版/.test(FB.afterCloseState('2026-08').items.filter((x) => x.k === 'digest')[0].detail), '');
+const acV125 = FB.afterCloseState('2026-08');
+ok('待处理条数 = warn 的条数', acV125.left === acV125.items.filter((x) => x.status === 'warn').length, String(acV125.left));
+ok('allOk 与 left 一致', acV125.allOk === (acV125.left === 0), JSON.stringify({ allOk: acV125.allOk, left: acV125.left }));
+FB.reopenMonth('2026-08');
+
 group('关账生命周期（v124）：拦住 → 重开 → 再改');
 const lcRec = FB.addRecord('income', { date: '2026-08-12', title: '关账前的一笔', party: '甲客户', amount: 8000, status: '已确认' });
 ok('关账前能正常记一笔', !!lcRec);

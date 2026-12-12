@@ -278,7 +278,7 @@
     quarterRange: quarterRange, ytdRange: ytdRange,
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
     yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,
-    isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth,
+    isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth, afterCloseState: afterCloseState,
     reconcile: reconcile, reconcileCached: reconcileCached,
     incomeCollected: incomeCollected,
     collectedOf: collectedOf,

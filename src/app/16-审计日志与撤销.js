@@ -10,6 +10,21 @@
         (ck.pass ? '<b>通过</b>（可以关）' : '<b>' + ck.fail + ' 项不过，先处理</b>') +
         (ck.warn ? '；另有 ' + ck.warn + ' 项待确认' : '') +
         ' <button class="btn ghost sm" id="doCheck" style="margin-left:6px">看看哪不过</button></div>';
+    /* v125：关完账最怕「站在这儿不知道下一步点哪」。关账后把接下来要做的事列出来。 */
+    var ac = closed ? FB.afterCloseState(ST.month) : null;
+    var acHTML = !ac ? '' :
+      '<div class="opening-title">关账之后 · 下一步该做什么</div>' +
+      '<div class="ac-list">' + ac.items.map(function (it) {
+        return '<div class="ac-row ' + it.status + '">' +
+          '<span class="ac-dot"></span>' +
+          '<div class="ac-main"><b>' + esc(it.name) + '</b>' +
+          '<div class="ac-detail">' + esc(it.detail) + '</div></div>' +
+          '<span class="ac-tag">' + (it.status === 'skip' ? '没有下个月' : (it.status === 'ok' ? '已就绪' : '待处理')) + '</span>' +
+          '</div>';
+      }).join('') + '</div>' +
+      (ac.next ? '<div class="adj-bar"><button class="btn primary sm" id="doNextMonth">去 ' + esc(ac.next) + ' 开账</button>' +
+        '<span class="adj-hint">关完账不用回头看，直接切到下个月接着记</span></div>'
+        : '<div class="rpt-note">这已经是账套的最后一个月。要接着记，先在「设置」里把账套区间往后延。</div>');
     var body =
       '<div class="close-banner ' + (closed ? 'closed' : '') + '">' +
       '<div class="cb-main"><b>' + U.mLabel(ST.month) + '</b> ' + (closed ? '已关账' + (FB.db.closings[ST.month] && FB.db.closings[ST.month].at ? '（' + new Date(FB.db.closings[ST.month].at).toLocaleString('zh-CN') + '）' : '') : '尚未关账') + '</div>' +
@@ -20,6 +35,7 @@
       ckLine +
       '<p class="modal-text">关账后该月默认<b>不允许再改数</b>（新增 / 编辑 / 删除 / 导入都会被拦下），确认无误再关；要改先「重新开启本月」，或在下面打开强制修改。</p>' +
       '<label class="chk" style="margin:2px 0 10px"><input type="checkbox" id="allowClosed"' + (FB.settings().allowClosedEdit ? ' checked' : '') + '> 允许修改已关账月份（不推荐，会让已定稿的报表变数）</label>' +
+      acHTML +
       '<div class="opening-title">年末结转</div>' + yearCloseHTML() +
       '<div class="rpt-note">结转 = 把这一年的「本年利润」推进「以前年度未分配利润」，只写一条记录、不动任何业务数据，随时可以撤销。' +
       '不做结转报表也照样平（权益是倒挤的），但看年报时分不清哪年是哪年的利润。</div>' +
@@ -93,6 +109,15 @@
       footer: '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="saveOpening">保存期初设置</button>'
     });
 
+    var nextBtn = mask.querySelector('#doNextMonth');
+    if (nextBtn) nextBtn.addEventListener('click', function () {
+      var ac2 = FB.afterCloseState(ST.month);
+      if (!ac2.next) return;
+      ST.month = ac2.next; ST.page = 1; ST.q = '';
+      closeModal(mask);
+      toast('已切到 ' + U.mLabel(ac2.next) + '，接着记这个月的账', 'ok');
+      render();
+    });
     if (closed) {
       mask.querySelector('#doReopen').addEventListener('click', function () {
         FB.reopenMonth(ST.month); closeModal(mask); toast(U.mLabel(ST.month) + ' 已重新开启'); render();

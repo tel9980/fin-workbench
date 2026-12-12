@@ -789,6 +789,20 @@ tr.drill-mat:hover td{background:rgba(45,106,79,.05)}
 /* 月结 */
 .close-banner{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-radius:10px;background:var(--amber-100);margin-bottom:8px}
 .close-banner.closed{background:var(--green-100)}
+/* v125：关账之后 · 下一步清单 */
+.ac-list{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.ac-row{display:flex;align-items:flex-start;gap:9px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
+.ac-row.ok{border-color:var(--line-green);background:var(--green-050)}
+.ac-row.warn{border-color:#f0d9b5;background:var(--amber-100)}
+.ac-row.skip{opacity:.72}
+.ac-dot{width:7px;height:7px;border-radius:50%;background:var(--amber);margin-top:6px;flex:none}
+.ac-row.ok .ac-dot{background:var(--green-500)}
+.ac-row.skip .ac-dot{background:var(--ink-4)}
+.ac-main{flex:1;min-width:0}
+.ac-main b{display:block;font-size:13px;color:var(--ink);font-weight:600;margin-bottom:2px}
+.ac-detail{font-size:11.5px;color:var(--ink-3);line-height:1.6}
+.ac-tag{font-size:11px;color:var(--ink-3);white-space:nowrap;flex:none;padding-top:2px}
+.ac-row.warn .ac-tag{color:#8a5a12}
 .cb-main{font-size:14px;color:var(--ink)}
 .adj-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}
 .adj-bar2{margin-top:-2px;padding-top:10px;border-top:1px dashed var(--line)}
