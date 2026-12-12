@@ -712,6 +712,13 @@
       if (k === 'collect' && saved && saved.applied && saved.applied.length) {
         toast('已自动冲销应收 ' + saved.applied.length + ' 笔，共 ' + moneyFmt(saved.settled || 0), 'ok');
       }
+      /* v100.7（教程实测查漏）：收款单冲不到任何应收时，以前只弹「已新增 1 条记录」，
+         钱被静静记成预收，用户以为应收已经抵掉了 —— 实测：对账单只录在收入管理里、
+         应收台账是空的，于是 6 万变成「预收」，资产负债表应收还是 0，三处数字互不相认。 */
+      if (k === 'collect' && saved && !(saved.applied && saved.applied.length) && (+saved.leftover || 0) > 0.005) {
+        toast('这笔钱没对上任何应收，已记成预收 ' + moneyFmt(saved.leftover) +
+          '；若客户确实还欠，先去「应收账款 → 月度对账单导入」把应收挂上', 'warn');
+      }
       // v73：编辑时点「保存并下一条」——改完这条，直接开一张新单，沿用日期/对象/维度
       if (keepOpen && id) {
         var pfNext = {};

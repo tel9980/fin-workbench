@@ -76,9 +76,12 @@
         '城市服务\t\t45000\t\t\t30\t\t不开票\t\t\t\n' +
         '（期初/期末留空最省事；已收写 30000+15000 会拆成两笔；归属不填按默认）"></textarea>' +
         '<div class="bc2-opts">' +
-        '<label class="chk"><input type="checkbox" id="stFund"' + ((pre.fund != null ? pre.fund : cash) ? ' checked' : '') + '> 同时生成资金流水（' + (isPay ? '流出' : '流入') + '）</label>' +
-        '<label class="chk"><input type="checkbox" id="stReport"' + ((pre.report != null ? pre.report : cash) ? ' checked' : '') + '> ' +
-        (cash ? '现金口径：' + (isPay ? '实付记支出' : '实收记收入') + '（口径 A）' : '权责发生：不另记收入支出（口径 B）') + '</label>' +
+        /* v100.7（教程实测查漏）：两个勾以前「现金口径才默认勾」，权责发生下默认都不勾 ——
+           结果应收台账挂上了、收入没确认、钱也没动，权益被倒挤，正是「账不平但不报警」。
+           对账单上的「本期已收」就是真的收了钱、「本期新增」就是该确认的收入，两头都该默认勾。 */
+        '<label class="chk"><input type="checkbox" id="stFund"' + ((pre.fund != null ? pre.fund : true) ? ' checked' : '') + '> 同时生成资金流水（' + (isPay ? '流出' : '流入') + '，金额 = 本期已' + (isPay ? '付' : '收') + '）</label>' +
+        '<label class="chk"><input type="checkbox" id="stReport"' + ((pre.report != null ? pre.report : true) ? ' checked' : '') + '> ' +
+        (cash ? '现金口径：' + (isPay ? '实付记支出' : '实收记收入') + '（口径 A）' : '权责发生：按本期新增确认' + (isPay ? '费用' : '收入') + '（口径 B）') + '</label>' +
         '<label class="chk"><input type="checkbox" id="stAccept"> 接受期初差异（默认拦下来确认，勾了才自动按期初调整）</label>' +
         '</div>' +
         '<div id="stPreview" class="bc2-preview"></div>' +

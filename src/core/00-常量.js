@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 100;  // v99：按钮级端到端 + 界面层覆盖率 + 越界月份不再把提折旧拖成死循环
+    var VERSION = 101;  // v99：按钮级端到端 + 界面层覆盖率 + 越界月份不再把提折旧拖成死循环
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -185,7 +185,7 @@ window.FB = (function () {
     },
     {
       k: 'income', name: '收入管理', badge: '收',
-      sub: '按客户对账单录「本期新增 / 本期已收」；开票与税另在「税务与开票」',
+      sub: '零星/手工确认的收入单据；客户对账单请走「应收账款 → 月度对账单导入」（一次挂应收、记收入、生成流水）',
       trendTitle: '收入管理月度趋势', trendSub: '近 6 个月金额变化',
       structTitle: '当月结构分析', structSub: '按主营业务维度汇总', structField: 'dim',
       trendMode: 'sum',
