@@ -185,7 +185,7 @@ window.FB = (function () {
     },
     {
       k: 'income', name: '收入管理', badge: '收',
-      sub: '零星/手工确认的收入单据；客户对账单请走「应收账款 → 月度对账单导入」（一次挂应收、记收入、生成流水）',
+      sub: '零星/手工确认的收入；客户对账单走「应收账款 → 月度对账单导入」',
       trendTitle: '收入管理月度趋势', trendSub: '近 6 个月金额变化',
       structTitle: '当月结构分析', structSub: '按主营业务维度汇总', structField: 'dim',
       trendMode: 'sum',
