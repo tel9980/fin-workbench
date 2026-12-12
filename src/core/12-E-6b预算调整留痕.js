@@ -300,6 +300,18 @@
       L.push('应付未付 ' + w(apOpen) + (apSoon > 0.005 ? '，7 天内到期 ' + w(apSoon) + '（' + apSoonN + ' 笔）' : ''));
     }
 
+    /* v119：预算执行是老板必问的第三句「花超了没有」。
+       只有真配了预算才出这一行 —— 没预算的小公司看到「执行率 0%」只会以为系统坏了。 */
+    try {
+      var al = budgetAlert(month);
+      if (al && al.count > 0 && al.rate != null) {
+        var overTxt = al.overCount
+          ? ('超支 ' + al.overCount + ' 项、超 ' + w(al.over.reduce(function (a, x) { return a + Math.max(0, (x.actual || 0) - (x.budget || 0)); }, 0)))
+          : '没有超支';
+        L.push('预算：整体执行 ' + pct(al.rate, 1) + '（' + al.count + ' 个预算项，' + overTxt + '）');
+      }
+    } catch (e) { }
+
     var vs = (one.verdicts || []).map(function (v) { return v.text; }).filter(Boolean);
     if (vs.length) {
       L.push('要你决定：');

@@ -7791,6 +7791,30 @@ eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
 })();
 
 
+
+/* ================= v119 · 小结里带预算执行 ================= */
+(function () {
+  FB.init();
+  FB.newBook('v119 预算行');
+  var m = FB.MONTHS[0];
+  FB.addRecord('income', { date: m + '-05', title: '销售', amount: 100000, status: '已确认' });
+  /* 没配预算时不能出「执行率 0%」—— 没预算的小公司会以为系统坏了 */
+  var d0 = FB.digestText(m);
+  ok('没配预算就不出预算行', !d0.lines.some(function (x) { return /^预算：整体执行/.test(x); }), d0.lines.join('|'));
+
+  FB.addRecord('budget', { date: m + '-01', title: '销售预算', dim: '销售预算', amount: 0, budgetAmt: 150000, actualMode: 'auto', status: '处理中' });
+  var d1 = FB.digestText(m);
+  var ln = d1.lines.filter(function (x) { return /^预算：整体执行/.test(x); })[0] || '';
+  ok('配了预算就出预算行', !!ln, d1.lines.join('|'));
+  ok('预算行带执行率与项数', /整体执行 [\d.]+%/.test(ln) && /1 个预算项/.test(ln), ln);
+  ok('没超支时说「没有超支」', ln.indexOf('没有超支') >= 0, ln);
+
+  /* 超支时要说清超了几项、超多少（手填口径的预算项最直接） */
+  FB.addRecord('budget', { date: m + '-01', title: '管理预算', dim: '管理预算', amount: 0, budgetAmt: 10000, actualAmt: 16000, actualMode: 'manual', status: '处理中' });
+  var d2 = FB.digestText(m);
+  var ln2 = d2.lines.filter(function (x) { return /^预算：整体执行/.test(x); })[0] || '';
+  ok('超支时说超几项、超多少', /超支 1 项、超 [\d.]+ ?万?/.test(ln2), ln2);
+})();
 /* ================= v118 · 月报包也留一段话 ================= */
 (function () {
   FB.init();
