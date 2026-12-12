@@ -350,6 +350,11 @@
     out.push({ k: 'claims', mod: 'fund', name: month + ' 有收付没挂到单据', count: unc.length,
       amount: unc.reduce(function (a, f) { return a + (+f.left || 0); }, 0),
       hint: unc.length ? ('最早一笔 ' + unc[0].date + '（' + (unc[0].title || '') + '）还没认到单上') : '' });
+    // 10 已付、但账上没见着钱（v106/v108）—— 单清了、钱没动，老板最容易误读
+    var pnf = paidNoFlow(month);
+    out.push({ k: 'paidflow', mod: 'payable', name: month + ' 有单标了已付、钱没走流水', count: pnf.count,
+      amount: pnf.total,
+      hint: pnf.count ? ('最大一笔 ' + pnf.list[0].supplier + ' ' + money(pnf.list[0].unbanked) + '；对账单导入或手填已付的单会进这里') : '' });
     // v66：待办只列「当前模式里真的打得开」的项。原来「待认证进项」固定出现，
     // 但基本模式没有 verify 模块 → 点进去是空白页/回总览，用户以为坏了。
     return out.filter(function (x) {

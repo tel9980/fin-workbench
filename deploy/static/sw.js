@@ -5,7 +5,7 @@
  * 注意：Cloudflare 会对响应做 zstd/br 压缩，浏览器缓存的 Response 若仍带
  * content-encoding 头，回放时会解码失败（表现为断网刷新 net::ERR_FAILED）。
  * 所以写缓存前一律「解包 + 去掉编码头」，存原始字节。 */
-const CACHE = 'finwb-v107.0.0';
+const CACHE = 'finwb-v108.0.0';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg', './使用说明.md'];
 
 async function strip(res) {

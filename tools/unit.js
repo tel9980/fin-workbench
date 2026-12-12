@@ -7645,6 +7645,18 @@ var p107c = FB.records('payable').filter(function (r) { return r.id === p107.id;
 eq('撤销回 paid 2000', p107c.paid, 2000);
 eq('撤销后重新进清单', FB.paidNoFlow('2026-06').count, 1);
 
+
+// ============================================================
+group('v108 · 待办里能看到「已付但没走流水」');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v108 待办' });
+FB.setSettings({ bookName: 'v108 待办' });
+FB.addRecord('payable', { date: '2026-07-02', title: '进料', supplier: '鑫源', amount: 6000, paid: 2500, openAmt: 3500, status: '处理中' });
+var td108 = FB.todoSummary('2026-07').filter(function (x) { return x.k === 'paidflow'; })[0];
+ok('待办里有这一条', !!td108);
+eq('笔数是 1 张单', td108.count, 1);
+eq('金额 2500', td108.amount, 2500);
+ok('提示点名供应商', String(td108.hint).indexOf('鑫源') >= 0, td108.hint);
+
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
