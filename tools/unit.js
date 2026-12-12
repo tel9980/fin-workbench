@@ -7794,6 +7794,38 @@ eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
 
 
 
+
+/* ================= v122 · 交给代账的一段话 ================= */
+(function () {
+  FB.init();
+  FB.newBook('v122 代账版');
+  var m = FB.MONTHS[0];
+  FB.addRecord('income', { date: m + '-05', title: '销售', party: '甲客户', amount: 100000, status: '已确认' });
+  FB.addRecord('income', { date: m + '-06', title: '销售', party: '乙客户', amount: 50000, status: '已确认' });
+  FB.addRecord('payable', { date: m + '-07', title: '采购', party: '丙供应商', amount: 30000, status: '已确认' });
+  FB.addRecord('fund', { date: m + '-08', title: '收款', dir: 'in', amount: 100000, status: '已确认' });
+
+  var a = FB.digestForAgent(m);
+  ok('首行是「交给代账的资料」', /交给代账的资料】$/.test(a.lines[0]), a.lines[0]);
+  ok('有纳税人身份', a.lines.some(function (x) { return /^纳税人：/.test(x); }));
+  ok('有收入与已开票', a.lines.some(function (x) { return /^收入（不含税）/.test(x); }));
+  ok('有本月单据张数', a.lines.some(function (x) { return /^本月单据：/.test(x); }), a.lines.join('|'));
+  ok('不带老板版的环比', !a.lines.some(function (x) { return /^环比上月/.test(x); }));
+  ok('不带「要你决定」', !a.lines.some(function (x) { return /^要你决定/.test(x); }));
+
+  /* 空账套：不能出现「待开票 0 张」这种噪音 */
+  FB.newBook('v122 空账套');
+  var b = FB.digestForAgent(FB.MONTHS[0]);
+  ok('空账套不出待开票行', !b.lines.some(function (x) { return /^待开票/.test(x); }), b.lines.join('|'));
+  ok('空账套不出流水行', !b.lines.some(function (x) { return /^银行流水未认领/.test(x); }));
+  ok('空账套仍有单据行', b.lines.some(function (x) { return /^本月单据：收入 0 张/.test(x); }));
+
+  /* 留底：老板版与代账版同月各留一份，互不覆盖 */
+  FB.digestSave(m, '老板版文本', 'boss');
+  FB.digestSave(m, '代账版文本', 'agent');
+  eq('同月两个收件人各一条', FB.digestLog(m).length, 2);
+  eq('默认 kind 是 boss', FB.digestLog(m).filter(function (x) { return (x.kind || 'boss') === 'boss'; })[0].text, '老板版文本');
+})();
 /* ================= v121 · 留底能翻、能删 ================= */
 (function () {
   FB.init();

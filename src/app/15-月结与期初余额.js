@@ -744,10 +744,14 @@
   function openDigest(month) {
     var m = month || (ST.month || (FB.months().length ? FB.months()[FB.months().length - 1] : ''));
     var withCmp = true;
+    var who = 'boss';                       /* v122：两个收件人 —— 老板 / 代账 */
     var d = FB.digestText(m, { compare: withCmp });
+    var textOf = function () {
+      return who === 'agent' ? FB.digestForAgent(m) : FB.digestText(m, { compare: withCmp });
+    };
 
     function logHtml() {
-      var list = FB.digestLog(m);
+      var list = FB.digestLog(m).filter(function (x) { return (x.kind || 'boss') === who; });
       if (!list.length) return '<p class="hint" id="dgLogEmpty">还没有留底。发出去之前点「存一份」，以后老板问「上个月你怎么说的」能翻出来。</p>';
       return '<div class="dg-log">' + list.slice(0, 5).map(function (x) {
         var t = String(x.at || '').replace('T', ' ').slice(5, 16);
@@ -757,9 +761,14 @@
     }
 
     var body =
+      '<div class="fld"><label>给谁看</label>' +
+      '<div class="seg" id="dgWho">' +
+      '<button class="seg-btn on" data-who="boss" aria-pressed="true">老板 / 自己看</button>' +
+      '<button class="seg-btn" data-who="agent" aria-pressed="false">代账 / 会计事务所</button>' +
+      '</div></div>' +
       '<div class="fld"><label>直接复制，粘到微信 / 邮件都行</label>' +
       '<textarea id="dgText" rows="16" readonly style="width:100%;font:13px/1.7 var(--mono,monospace);white-space:pre;overflow:auto">' + esc(d.text) + '</textarea></div>' +
-      '<label class="chk" style="display:flex;gap:6px;align-items:center;margin:8px 0">' +
+      '<label class="chk" id="dgCmpWrap" style="display:flex;gap:6px;align-items:center;margin:8px 0">' +
       '<input type="checkbox" id="dgCmp" checked> <span>带上与上月的对比（老板常问「比上个月好在哪」）</span></label>' +
       '<div class="fld"><label>留底（每个月的最后发出去那版，只存本机）</label><div id="dgLogBox">' + logHtml() + '</div></div>' +
       '<p class="hint">口径与月报包完全一致（收入/利润取利润表，现金取现金流量表，应收应付取未结清单据）。' +
@@ -780,8 +789,27 @@
     if (cb) {
       cb.addEventListener('change', function () {
         withCmp = !!cb.checked;
+        if (who !== 'boss') return;
         var nd = FB.digestText(m, { compare: withCmp });
         if (ta) { ta.value = nd.text; ta.scrollTop = 0; }
+      });
+    }
+    var whoBox = mk.querySelector('#dgWho');
+    var cmpWrap = mk.querySelector('#dgCmpWrap');
+    if (whoBox) {
+      whoBox.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-who]');
+        if (!b) return;
+        who = b.getAttribute('data-who') === 'agent' ? 'agent' : 'boss';
+        whoBox.querySelectorAll('[data-who]').forEach(function (x) {
+          var on = x.getAttribute('data-who') === who;
+          x.setAttribute('aria-pressed', on ? 'true' : 'false');
+          x.classList.toggle('on', on);
+        });
+        if (cmpWrap) cmpWrap.style.display = who === 'agent' ? 'none' : 'flex';
+        var nd2 = textOf();
+        if (ta) { ta.value = nd2.text; ta.scrollTop = 0; }
+        if (lb) lb.innerHTML = logHtml();
       });
     }
     if (lb) {
@@ -801,9 +829,9 @@
       var txt = ta ? ta.value : FB.digestText(m, { compare: withCmp }).text;
       if (k === 'all') { closeModal(mk); openDigestLog(); return; }
       if (k === 'save') {
-        var e2 = FB.digestSave(m, txt);
+        var e2 = FB.digestSave(m, txt, who);
         if (lb) lb.innerHTML = logHtml();
-        toast(e2 ? '已留底（' + d.label + '）' : '这段是空的，没存', e2 ? 'ok' : 'warn');
+        toast(e2 ? '已留底（' + d.label + ' · ' + (who === 'agent' ? '代账版' : '老板版') + '）' : '这段是空的，没存', e2 ? 'ok' : 'warn');
         return;
       }
       if (k !== 'copy') return;
@@ -838,11 +866,12 @@
     var list = FB.digestLog();
     function rows() {
       if (!list.length) return '<p class="hint">还没有留底。在「发给老板的一段话」里点「存一份」就会记在这里。</p>';
-      return '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>月份</th><th>存的时间</th><th>字数</th><th>摘要</th><th></th></tr></thead><tbody>' +
+      return '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>月份</th><th>给谁</th><th>存的时间</th><th>字数</th><th>摘要</th><th></th></tr></thead><tbody>' +
         list.map(function (x) {
           var t = String(x.at || '').replace('T', ' ').slice(0, 16);
           var first = String(x.text || '').split('\n').filter(function (l) { return l && l.indexOf('【') < 0; })[0] || '';
-          return '<tr><td>' + esc(x.month || '') + '</td><td>' + esc(t) + '</td><td>' + (x.len || 0) + '</td>' +
+          return '<tr><td>' + esc(x.month || '') + '</td><td>' + ((x.kind || 'boss') === 'agent' ? '代账' : '老板') + '</td>' +
+            '<td>' + esc(t) + '</td><td>' + (x.len || 0) + '</td>' +
             '<td class="dim">' + esc(first.slice(0, 40)) + '</td>' +
             '<td class="nowrap"><button class="btn ghost sm" data-dgcopy="' + x.id + '">复制</button> ' +
             '<button class="btn ghost sm" data-dgdel="' + x.id + '">删除</button></td></tr>';

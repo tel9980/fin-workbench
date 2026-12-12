@@ -208,17 +208,18 @@
 
   /* v120：发出去的这段话得留底。月底老板问「上个月你怎么说的」，会计翻微信记录翻不到，
      这里按账套存一份（只存文本，一条几百字，上限 60 条自动淘汰最老的）。 */
-  function digestSave(month, text) {
+  function digestSave(month, text, kind) {
     month = month || DATA_END;
+    kind = kind === 'agent' ? 'agent' : 'boss';
     var txt = String(text == null ? '' : text).trim();
     if (!txt) return null;
     db.digestLog = Array.isArray(db.digestLog) ? db.digestLog : [];
     var e = {
       id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
-      month: month, at: new Date().toISOString(), text: txt, len: txt.length
+      month: month, kind: kind, at: new Date().toISOString(), text: txt, len: txt.length
     };
-    /* 同一个月重复存：只留最新一条，免得一屏全是 8 月的三个版本 */
-    db.digestLog = db.digestLog.filter(function (x) { return x && x.month !== month; });
+    /* 同一个月、同一个收件人重复存：只留最新一条（老板版和代账版是两份，互不覆盖） */
+    db.digestLog = db.digestLog.filter(function (x) { return x && !(x.month === month && (x.kind || 'boss') === kind); });
     db.digestLog.push(e);
     db.digestLog.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
     if (db.digestLog.length > 60) db.digestLog = db.digestLog.slice(0, 60);
@@ -242,6 +243,70 @@
     db.digestLog = [];
     dropIndex(); save();
     return true;
+  }
+
+  /* v122：同一份账，第二个收件人 —— 代账 / 会计事务所。
+     他们不要「比上月好在哪」，要的是「这个月该给我什么、哪些票没到、税要交多少」。
+     口径同样全部取既有函数（vatSummary / uninvoicedList / claimSummary / noBillFact / nettingLog），不另算。 */
+  function digestForAgent(month) {
+    month = month || DATA_END;
+    var tp = taxProfile(month);
+    function w(v) {
+      var n = +v || 0, a = Math.abs(n);
+      if (a >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + ' 万';
+      return num(n, 0) + ' 元';
+    }
+    var L = [];
+    L.push('【' + ((db.settings && db.settings.bookName) || '财务工作台') + ' · ' + mLabel(month) + ' 交给代账的资料】');
+    /* 征收率不写进这句话：小规模也有开 6% 票的情况，写死会跟下面的销项税对不上 */
+    L.push('纳税人：' + (tp.taxpayer === 'small' ? '小规模纳税人' : '一般纳税人') +
+      (tp.vatFreeMonthly ? '（月销售额 ' + w(tp.vatFreeMonthly) + '以内免征增值税）' : ''));
+
+    var vs = null;
+    try { vs = vatSummary(month); } catch (e) { vs = null; }
+    if (vs) {
+      L.push('销项税 ' + w(vs.outTax) + '（开票 ' + w(vs.outBase) + ' · ' + vs.outCnt + ' 张）' +
+        '；进项税 ' + w(vs.inTax) + '（' + vs.inCnt + ' 张）');
+      L.push('本月应交增值税约 ' + w(vs.payable) + (vs.surtax ? '，附加税约 ' + w(vs.surtax) : '') +
+        '（系统按当前口径估，以申报表为准）');
+    }
+
+    var bv = null;
+    try { bv = billVsRevenue(month); } catch (e) { bv = null; }
+    if (bv) {
+      var rev = 0, billOut = 0, noBill = 0;
+      (bv.rows || []).forEach(function (r) { rev += +r.rev || 0; billOut += +r.billOut || 0; noBill += +r.revNoBill || 0; });
+      L.push('收入（不含税）' + w(rev) + '：已开票 ' + w(billOut) + (noBill > 0.005 ? '、不开票 ' + w(noBill) : ''));
+    }
+
+    var ui = null;
+    try { ui = uninvoicedList(month); } catch (e) { ui = null; }
+    if (ui && ui.rows && ui.rows.length) {
+      var od = ui.rows.filter(function (r) { return r.overdue; }).length;
+      L.push('待开票：' + ui.rows.length + ' 张、' + w(ui.total) + (od ? '（其中超 ' + (ui.dueDays || 30) + ' 天 ' + od + ' 张）' : ''));
+    }
+
+    var cs = null;
+    try { cs = claimSummary(month); } catch (e) { cs = null; }
+    if (cs && cs.count) {
+      L.push('银行流水未认领：' + cs.count + ' 笔（进 ' + cs.nIn + ' 笔 ' + w(cs.inLeft) + ' · 出 ' + cs.nOut + ' 笔 ' + w(cs.outLeft) + '）');
+    }
+
+    var nl = [];
+    try { nl = (nettingLog(month) || []).filter(function (n) { return !n.voided; }); } catch (e) { nl = []; }
+    if (nl.length) {
+      L.push('跨户对冲 ' + nl.length + ' 笔、' + w(nl.reduce(function (a, n) { return a + (+n.amount || 0); }, 0)) +
+        '（两家不相干的户相互抵账，对账单已注明与谁对冲）');
+    }
+
+    /* 单据张数：代账要按张核对，给个总账 */
+    var cnt = { income: 0, payable: 0, expense: 0, fund: 0 };
+    Object.keys(cnt).forEach(function (k) {
+      cnt[k] = (liveRows(k, month) || []).length;
+    });
+    L.push('本月单据：收入 ' + cnt.income + ' 张 · 应付 ' + cnt.payable + ' 张 · 报销 ' + cnt.expense + ' 张 · 资金 ' + cnt.fund + ' 张');
+    L.push('（口径与月报包一致；税相关数字是系统按当前纳税人设置估的，以申报表为准）');
+    return { label: mLabel(month), month: month, lines: L, text: L.join('\n') };
   }
 
   /* v118：月报包「经营摘要」表末尾要留一段话 —— 存档时只有表格，事后没人说得清当月结论。
