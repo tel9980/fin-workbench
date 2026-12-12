@@ -146,7 +146,7 @@ eq('第 1 步不再显示绿灯', w126.steps[0].status, 'warn');
 ok('第 1 步说清缺几家', /家没录/.test(w126.steps[0].detail), w126.steps[0].detail);
 ok('第 1 步点名缺的是谁', /新锐科技|丙客户/.test(w126.steps[0].detail), w126.steps[0].detail);
 const fix126 = w126.steps[0].fix || [];
-ok('v127 缺的那几家挂在步骤上（可点）', fix126.length === w126.steps[0].detail.match(/还有 (\d+) 家/)[1] * 1, JSON.stringify(fix126));
+ok('v127 缺的那几家挂在步骤上（可点）', fix126.filter((x) => x.type === 'new').length === w126.steps[0].detail.match(/还有 (\d+) 家/)[1] * 1, JSON.stringify(fix126));
 ok('v127 点它要带得出金额', fix126.length > 0 && fix126.every((x) => typeof x.added === 'number' && x.added > 0), JSON.stringify(fix126));
 ok('v127 点它要带得出是应收还是应付', fix126.every((x) => x.kind === 'receivable' || x.kind === 'payable'), JSON.stringify(fix126.map((x) => x.kind)));
 
@@ -158,6 +158,27 @@ eq('补录齐了以后就不缺了', cv126b.missing.length, 0);
 ok('多录的家数也报出来（对账单里没有）', cv126b.extra.length > 0, JSON.stringify(cv126b.extra));
 delete FB.db.stmt.receivable['2026-08'];
 FB.db.stmt.receivable = {};
+
+group('对账单「本期已收」vs 账上收款单（v128）：说收了 3 万，账上一笔没收');
+FB.db.stmt = { receivable: { '2026-08': { parties: [
+  { party: '甲客户', added: 0, cleared: 10000, open: 30000 },
+  { party: '乙客户', added: 0, cleared: 0, open: 5000 }
+] } }, payable: { '2026-08': { parties: [{ party: '供应商甲', added: 0, cleared: 7000, open: 20000 }] } } };
+const g128 = FB.stmtClearedGap('2026-08');
+ok('对账单有应收就算看得出', g128.hasStmt === true);
+eq('说收了但账上没有 → 一家', g128.rows.length, 1);
+eq('差额就是整笔已收', g128.rows[0].gap, 10000);
+ok('只做应收这半边（付款不一一对应，不硬比）', g128.rows.every((x) => x.party !== '供应商甲'), JSON.stringify(g128.rows.map((x) => x.party)));
+const w128pre = FB.wizardState('2026-08');
+ok('第 1 步说清「说收了多少钱」', /对账单说收了/.test(w128pre.steps[0].detail), w128pre.steps[0].detail);
+ok('第 1 步把「收」和「缺单」分成两类可点', w128pre.steps[0].fix.some((x) => x.type === 'cleared' && x.mod === 'collect'), JSON.stringify(w128pre.steps[0].fix));
+eq('合计差额', g128.total, 10000);
+const c128a = FB.addRecord('collect', { date: '2026-08-20', title: '部分回款', party: '甲客户', amount: 4000, status: '已完成' });
+eq('记了 4000 就只差 6000', FB.stmtClearedGap('2026-08').rows[0].gap, 6000);
+FB.addRecord('collect', { date: '2026-08-25', title: '补齐', party: '甲客户', amount: 6000, status: '已完成' });
+ok('补齐以后不再报', FB.stmtClearedGap('2026-08').ok === true, JSON.stringify(FB.stmtClearedGap('2026-08').rows));
+delete FB.db.stmt.receivable['2026-08'];
+delete FB.db.stmt.payable['2026-08'];
 
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');

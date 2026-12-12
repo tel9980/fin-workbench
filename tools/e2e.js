@@ -6399,6 +6399,8 @@ function loadPlaywright() {
       const m = '2026-06';
       FB.addRecord('income', { date: m + '-05', title: '已录客户货款', party: '已录客户', amount: 5000, status: '已完成' });
       FB.addRecord('expense', { date: m + '-06', title: '办公费', amount: 300, status: '已完成' });
+      /* 「只还旧账」那家对账单说本月收了 8000 —— 账上要真有这张收款单，否则 v128 会另算一笔缺口 */
+      FB.addRecord('collect', { date: m + '-18', title: '只还旧账回款', party: '只还旧账', amount: 8000, status: '已完成' });
       /* 对账单导了 4 家：3 家本月有新增，账上只录了 1 家 */
       FB.db.stmt = {
         receivable: { [m]: { parties: [
@@ -6471,6 +6473,60 @@ function loadPlaywright() {
     });
     ok('v126 补齐以后第 1 步还给绿灯', /\bok\b|已手动/.test(r2.cls) && !/warn/.test(r2.cls), r2.cls);
     ok('v126 补齐以后文案说「都录上了」', /都录上了/.test(r2.detail), r2.detail);
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 200);
+  }
+
+  console.log('\n— 20e. v128 对账单说「这个月收了 1 万」，账上一笔没收');
+  {
+    const nb = await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v128 已收缺口');
+      const m = '2026-06';
+      FB.addRecord('income', { date: m + '-05', title: '甲客户货款', party: '甲客户', amount: 30000, status: '已完成' });
+      FB.addRecord('expense', { date: m + '-06', title: '办公费', amount: 300, status: '已完成' });
+      FB.db.stmt = { receivable: { [m]: { parties: [
+        { party: '甲客户', added: 0, cleared: 10000, open: 20000 }
+      ] } }, payable: {} };
+      FB.save(true);
+      return { m };
+    });
+    await page.evaluate((m) => { window.FBApp.state.month = m; window.FBApp.openWizard(m); }, nb.m);
+    await settle(page, 600);
+    const s1 = await page.evaluate(() => {
+      const row = document.querySelector('.modal .wz-row');
+      return {
+        cls: row ? row.className : '',
+        detail: row ? row.querySelector('.wz-detail').textContent : '',
+        chips: Array.from(document.querySelectorAll('.modal .wz-fixc')).map((b) => b.textContent.trim())
+      };
+    });
+    ok('v128 说收了但没记，第 1 步不是绿灯', /warn/.test(s1.cls), s1.cls);
+    ok('v128 文案写清对账单说收了多少钱', /对账单说收了 ¥10,000/.test(s1.detail), s1.detail);
+    ok('v128 这一项做成「收」按钮', s1.chips.length === 1 && /^收 甲客户/.test(s1.chips[0]), JSON.stringify(s1.chips));
+
+    await page.click('.modal .wz-fixc');
+    await settle(page, 700);
+    const s2 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const g = (k) => { const el = mk.querySelector('[data-k="' + k + '"]'); return el ? el.value : null; };
+      return { party: g('party'), amount: g('amount'), date: g('date') };
+    });
+    ok('v128 开的是收款单（客户名/金额/日期都填好）', s2.party === '甲客户' && String(s2.amount) === '10000' && String(s2.date).slice(0, 7) === nb.m, JSON.stringify(s2));
+
+    await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const btn = [...mk.querySelectorAll('button')].filter((b) => /保存/.test(b.textContent) && !/下一条|继续/.test(b.textContent))[0];
+      if (btn) btn.click();
+    });
+    await settle(page, 1000);
+    const s3 = await page.evaluate(() => ({
+      collects: (FB.db.records.collect || []).map((r) => ({ party: r.party, amount: r.amount })),
+      detail: (document.querySelector('.modal .wz-row .wz-detail') || {}).textContent || '',
+      chips: document.querySelectorAll('.modal .wz-fixc').length
+    }));
+    ok('v128 保存后账上真有这张收款单', s3.collects.length === 1 && s3.collects[0].amount === 10000, JSON.stringify(s3.collects));
+    ok('v128 缺口当场消失', !/对账单说收了/.test(s3.detail) && s3.chips === 0, JSON.stringify(s3));
     await page.evaluate(() => { window.FBApp.closeAllModals(); });
     await settle(page, 200);
   }

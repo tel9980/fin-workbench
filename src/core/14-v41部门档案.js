@@ -53,10 +53,44 @@
         stmt: parties.length, need: need.length, book: Object.keys(have).length,
         missing: missing, extra: extra
       };
-      missing.forEach(function (p) { out.missing.push({ kind: kind, party: p.party, added: p.added }); });
+      missing.forEach(function (p) {
+        out.missing.push({ kind: kind, party: p.party, added: p.added,
+          mod: kind === 'receivable' ? 'income' : 'payable', type: 'new' });
+      });
       if (extra) out.extra.push({ kind: kind, n: extra });
     });
     out.ok = out.missing.length === 0;
+    return out;
+  }
+
+  /* v128：对账单有两栏 —— 「本月新增」和「本期已收」。
+     v126/v127 只接了前一栏：客户说这个月还了 3 万，账上一笔没收，第 1 步照样绿。
+     这一半只做「应收/已收」：付款不一一对应（A 付的是 B 的货款）是这家公司的常态，
+     硬比对只会天天报假警；收款通常能对上具体客户。 */
+  function stmtClearedGap(month) {
+    var out = { month: month, rows: [], total: 0, hasStmt: false, ok: true };
+    var ent = ((db.stmt || {}).receivable || {})[month] || null;
+    if (!ent) return out;
+    out.hasStmt = true;
+    var book = {};
+    (db.records.collect || []).forEach(function (r) {
+      if (!r || r.status === '已作废') return;
+      if (String(r.date || '').slice(0, 7) !== month) return;
+      var n = normParty(r.party || '');
+      if (!n) return;
+      book[n] = round2((book[n] || 0) + (+r.amount || 0));
+    });
+    (ent.parties || []).forEach(function (p) {
+      var cl = round2(+p.cleared || 0);
+      if (cl <= 0.005) return;
+      var n = normParty(p.party || '');
+      if (!n) return;
+      var got = round2(book[n] || 0);
+      var gap = round2(cl - got);
+      if (gap > 0.005) out.rows.push({ kind: 'receivable', party: p.party || n, cleared: cl, book: got, gap: gap });
+    });
+    out.rows.forEach(function (x) { out.total = round2(out.total + x.gap); });
+    out.ok = out.rows.length === 0;
     return out;
   }
 
@@ -169,10 +203,18 @@
       covTip = ' · 本月还没导对账单（应收 / 应付各导一次更省事）';
     }
     var docsOk = cIn && (cAp || cEx) && (!cov.anyStmt || cov.ok);
+    /* v128：对账单说「这个月收了」的那部分，账上有没有对应收款单 */
+    var gap128 = stmtClearedGap(month);
+    if (gap128.rows.length) {
+      var g160 = gap128.rows.slice(0, 2).map(function (x) { return x.party + ' ' + money(x.gap, 0); }).join('、');
+      covTip += ' · 对账单说收了 ' + money(gap128.total, 0) + '，账上少了：' + g160 + (gap128.rows.length > 2 ? ' 等' : '');
+    }
+    var docsOk = cIn && (cAp || cEx) && (!cov.anyStmt || cov.ok) && gap128.ok;
     push('docs', docsOk ? 'ok' : ((cIn || cov.anyStmt) ? 'warn' : 'bad'),
       '收入 ' + cIn + ' 笔 · 应付 ' + cAp + ' 笔 · 报销 ' + cEx + ' 笔' + covTip,
-      /* v127：缺的那几家做成可点的 —— 点一下直接开一张填好客户名/金额的单 */
-      { fix: cov.missing.map(function (x) { return { kind: x.kind, party: x.party, added: x.added }; }) });
+      /* v127/v128：缺的都做成可点的 —— 缺单开单，缺收款开收款单 */
+      { fix: cov.missing.map(function (x) { return { kind: x.kind, party: x.party, added: x.added, mod: x.mod, type: 'new' }; })
+          .concat(gap128.rows.map(function (x) { return { kind: 'receivable', party: x.party, added: x.gap, mod: 'collect', type: 'cleared' }; })) });
 
     var bankRows = liveRows('bankrec', month);
     var bankTodo = bankRows.filter(function (r) { return Math.abs(+r.diff || 0) > 0.005; });

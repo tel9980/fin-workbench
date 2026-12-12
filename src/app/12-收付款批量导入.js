@@ -90,11 +90,18 @@
 
   /* v127：对账单上缺的那一家 → 直接开一张填好的单（客户名、金额、月末日期） */
   function openStmtFix(m, it) {
-    var mod = it.kind === 'receivable' ? 'income' : 'payable';
+    var mod = it.mod || (it.kind === 'receivable' ? 'income' : 'payable');
     var d = new Date(+m.slice(0, 4), +m.slice(5, 7), 0);
     var day = m + '-' + (d.getDate() < 10 ? '0' + d.getDate() : '' + d.getDate());
     ST.mod = mod; ST.page = 1; ST.q = ''; ST.sel = {};
     render();
+    if (mod === 'collect') {
+      /* v128：对账单说「收了」→ 开一张收款单。冲哪几张应收不用人挑：
+         收款单保存时引擎会按到期日自己冲（settleInMonth）。 */
+      openRecord(null, { date: day, amount: it.added || '', party: it.party, title: it.party + ' 回款' });
+      toast('已按对账单填好收款单，保存后会自动冲应收', 'info');
+      return;
+    }
     openRecord(null, {
       date: day, amount: it.added || '',
       party: it.party, customer: it.party, supplier: it.party,
@@ -135,7 +142,7 @@
             (s.fix && s.fix.length ? '<div class="wz-fix">' +
               s.fix.slice(0, 6).map(function (f, fi) {
                 return '<button type="button" class="wz-fixc" data-fix="' + fi + '" title="点一下开一张已经填好的单">' +
-                  '＋ ' + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
+                  (f.type === 'cleared' ? '收 ' : '＋ ') + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
               }).join('') +
               (s.fix.length > 6 ? '<span class="wz-fixmore">还有 ' + (s.fix.length - 6) + ' 家</span>' : '') +
               '</div>' : '') + '</div>' +
@@ -151,7 +158,7 @@
             (s.fix && s.fix.length ? '<div class="wz-fix">' +
               s.fix.slice(0, 6).map(function (f, fi) {
                 return '<button type="button" class="wz-fixc" data-fix="' + fi + '" title="点一下开一张已经填好的单">' +
-                  '＋ ' + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
+                  (f.type === 'cleared' ? '收 ' : '＋ ') + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
               }).join('') +
               (s.fix.length > 6 ? '<span class="wz-fixmore">还有 ' + (s.fix.length - 6) + ' 家</span>' : '') +
               '</div>' : '') + '</div>' +
