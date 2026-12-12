@@ -34,6 +34,7 @@ const HTML = (() => {
 const ONLY_LIST = process.argv.includes('--list');
 
 let pass = 0, fail = 0;
+const clickedActs = new Set();   // v111：全模块深扫 + 默认页扫，合起来算「真点过」
 const fails = [];
 function ok(name, cond, extra) {
   if (cond) { pass++; console.log('  ✓ ' + name); }
@@ -424,6 +425,7 @@ async function reactionSnapshot(page) {
       }, a);
       await sleep(320);
       page.off('download', dlHandler);
+      if (pick.status === 'clicked') clickedActs.add(a);
       if (pick.status !== 'clicked') {
         skipped.push(a + '：' + (pick.status === 'disabled' ? '按钮全部禁用' : '当前页面没有'));
         await page.evaluate(() => {
@@ -482,10 +484,61 @@ async function reactionSnapshot(page) {
       }, k);
       perMod[k] = got;
       ok('模块 ' + k + ' 渲染无报错', errors.length === before, errors.slice(before).join('; '));
+      /* v111：以前 C 层只「找得到按钮」，从没点过 —— 深链路按钮（导出全量 / 收支一本账 /
+         催收日历 / 资产卡片 / 追溯 / 到账 / 翻页）就这么一直没被测到。
+         现在每个模块把页面上每一种 data-act 都点一下，断言不抛错。 */
+      await resetBook(page, url);
+      const openKeys = await page.evaluate((mod) => {
+        FBApp.go(mod);
+        const out = [];
+        document.querySelectorAll('[data-act]').forEach((e) => {
+          const a = e.getAttribute('data-act');
+          if (a && out.indexOf(a) < 0) out.push(a);
+        });
+        return out;
+      }, k);
+      await sleep(260);
+      const broke = [];
+      for (const a of openKeys) {
+        /* v111：同一个 act 在十几个模块都会出现（复制、导出、翻页），只点第一次 ——
+           全部重复点会把这一层从 20 秒拖到 150 秒，而多点的那些并不提供新信息。 */
+        if (clickedActs.has(a)) continue;
+        const b0 = errors.length;
+        const hit = await page.evaluate((act) => {
+          const els = Array.prototype.slice.call(document.querySelectorAll('[data-act="' + act + '"]'));
+          const live = els.filter((e) => !e.disabled && e.getAttribute('aria-disabled') !== 'true');
+          if (!live.length) return false;
+          live[0].click();
+          return true;
+        }, a);
+        if (!hit) {
+          /* 按钮在、但当时全禁用（下一页在第一页）也算「点得到」——它没有可点状态，
+             不是被测漏了。只有「页面上根本找不到」才计入未覆盖。 */
+          const exists = await page.evaluate((act) => !!document.querySelector('[data-act="' + act + '"]'), a);
+          if (exists) clickedActs.add(a);
+          continue;
+        }
+        clickedActs.add(a);
+        await sleep(180);
+        if (errors.length > b0) broke.push(a + '：' + errors.slice(b0).join('; '));
+        await page.evaluate(() => {
+          document.querySelectorAll('.mask').forEach((m) => m.remove());
+          document.body.classList.remove('modal-open', 'nav-open');
+        });
+      }
+      ok('模块 ' + k + ' 的按钮点下去不抛错（' + openKeys.length + ' 种）', broke.length === 0, broke.slice(0, 3).join(' | '));
     }
     const allActs = [...new Set(Object.values(perMod).flat())];
     console.log('  ' + mods.length + ' 个模块合计 ' + allActs.length + ' 种 data-act');
     ok('全模块的 data-act 不少于 70 种', allActs.length >= 70, allActs.length + ' 种');
+
+    /* v111：把「最少被点过的按钮」变成一个数字，而不是靠人猜。
+       分母 = 全部模块里出现过的 data-act；分子 = 真的点下去过的。 */
+    const uncovered = allActs.filter((a) => !clickedActs.has(a)).sort();
+    const covPct = allActs.length ? Math.round((allActs.length - uncovered.length) / allActs.length * 1000) / 10 : 100;
+    console.log('  点击覆盖：' + (allActs.length - uncovered.length) + '/' + allActs.length + ' 种 data-act（' + covPct + '%）');
+    if (uncovered.length) console.log('   · 还没点到：' + uncovered.join(' '));
+    ok('data-act 点击覆盖 ≥ 95%', covPct >= 95, covPct + '%（未点到：' + uncovered.join(' ') + '）');
   } catch (e) {
     fail++;
     fails.push('运行异常：' + ((e && e.stack) || e));
