@@ -1205,6 +1205,38 @@
       '到该单上打开认领明细逐条核对',
       'fail');
 
+    /* v104：收入单的实收 ↔ 真正挂在它名下的流水
+       以前这个等式没人守：从 Excel 粘改实收、或认领/撤销中途出错，账不会自己报。
+       按 sourceId 精确配对（不只看 source 标记），两种来路都能罩住：
+       「填实收自动生成的流水」和「先有流水再认成实收」。 */
+    var incBad = [], incChecked = 0, incWant = 0, incGot = 0;
+    var fundByInc = {};
+    (db.records.fund || []).forEach(function (f) {
+      if (!live(f) || String(f.status || '') === '已作废') return;
+      var sid = String(f.sourceId || '');
+      if (!sid) return;
+      fundByInc[sid] = round2((fundByInc[sid] || 0) + Math.abs(+f.amount || 0));
+    });
+    (db.records.income || []).forEach(function (r) {
+      if (!live(r) || String(r.status || '') === '已作废') return;
+      var want = round2(+r.actualIn || 0), got = round2(fundByInc[r.id] || 0);
+      if (want <= 0.005 && got <= 0.005) return;
+      incChecked++;
+      incWant = round2(incWant + want);
+      incGot = round2(incGot + got);
+      if (Math.abs(want - got) > 0.011) {
+        incBad.push((partyOf(r) || r.id) + ' 写 ' + num(want) + '／流水 ' + num(got));
+      }
+    });
+    add('28', '收入单的实收 ↔ 挂在收入单上的流水（全库合计）', incWant, incGot, 0.01,
+      incBad.length
+        ? ('有 ' + incBad.length + ' 张收入单的实收和流水对不上（' + incBad.slice(0, 3).join('；') + '）')
+        : ('核过 ' + incChecked + ' 张有实收的收入单，实收与流水一致'),
+      '先到「资金流水」看这几笔钱的来源还在不在：流水被删/被作废，实收就得跟着减；' +
+      '反过来，实收被从 Excel 粘改过，就打开该收入单核对「实际到账金额」。' +
+      '（认领过的单实收由流水说了算，手改会被下一次认领覆盖）',
+      'fail');
+
     return {
       month: month, ok: issues.length === 0, items: items, issues: issues, warns: warns,
       identity: items.filter(function (it) { return it.kind === 'identity'; }),

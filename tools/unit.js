@@ -384,8 +384,8 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
   const rc = FB.reconcile('2026-08');
-  ok('勾稽项目数 = 27', rc.total === 27, rc.total);
-  eq('跨模块真核对 15 项', rc.cross.length, 15);
+  ok('勾稽项目数 = 28', rc.total === 28, rc.total);
+  eq('跨模块真核对 16 项', rc.cross.length, 16);
   eq('定义性恒等 9 项', rc.identity.length, 9);
   eq('提示项 2 项', rc.warns.length, 2);
   ok('定义性恒等全部成立', rc.identity.every((it) => it.ok));
@@ -7558,6 +7558,24 @@ var inc103b = FB.records('income').filter(function (r) { return r.id === inc103.
 eq('整批撤销后实收归零', (+inc103b.actualIn || 0), 0);
 eq('整批撤销后锁清掉', inc103b.actualLocked || '', '');
 eq('整批撤销后流水恢复', FB.records('fund').filter(function (f) { return f.id === fl103.id; })[0].source || '', '');
+
+
+// ============================================================
+group('v104 · 勾稽第 28 项：收入单实收 ↔ 挂在单上的流水');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v104 收入实收勾稽' });
+FB.setSettings({ bookName: 'v104 收入实收勾稽' });
+var inc104 = FB.addRecord('income', { date: '2026-05-06', title: '零星维修', customer: '散客周', amount: 3000, status: '处理中' });
+var rc104a = FB.reconcile('2026-05');
+var it28a = rc104a.items.filter(function (x) { return String(x.no) === '28'; })[0];
+ok('第 28 项存在', !!it28a);
+ok('还没有实收时，该项按 0=0 通过', it28a.ok === true, JSON.stringify(it28a));
+// 认领过的单（实收由流水说了算），再从 Excel 粘改成 5000 —— syncActualFlow 不会改流水，等式就破了
+var fl104 = FB.addRecord('fund', { date: '2026-05-07', title: '收到 散客周 维修费', direction: '流入', amount: 3000, status: '已完成', account: '微信' });
+FB.claimIncome(fl104.id, inc104.id, 3000);
+FB.updateRecord('income', inc104.id, { actualIn: 5000 });
+var it28b = FB.reconcile('2026-05').items.filter(function (x) { return String(x.no) === '28'; })[0];
+ok('手改实收后第 28 项报出来', it28b.ok === false, JSON.stringify(it28b));
+eq('差额 = 流水 3000 − 实收 5000', it28b.diff, -2000);
 
 })();
 
