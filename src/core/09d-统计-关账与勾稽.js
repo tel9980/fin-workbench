@@ -560,6 +560,13 @@
       } else if (it.key === 'ar' && dun.count) {
         push('ar', '逾期应收', 'dunning', '生成催收清单', dun.bad || dun.count, dun.badAmount || dun.amount, 'warn',
           dun.bad + ' 笔该重点催，其中 ' + dun.noAction + ' 笔一次都没催过');
+      } else if (it.key === 'noflow') {
+        /* v114：体检里直接给「一键补流水」—— 看见问题就能当场处理，
+           不用再跳到「报表 → 钱在哪」里找按钮。 */
+        var pn114 = paidNoFlow(m), rn114 = recvNoFlow(m);
+        push('noflow', '单清了钱没动', 'backfill', '一键补流水', pn114.count + rn114.count,
+          (pn114.total || 0) + (rn114.total || 0), 'warn',
+          '补之前先预演，日期默认取单据日期；整批一条撤销');
       } else if (it.key === 'dupin') {
         var dp = dupPairs(m);
         push('dupin', '重复录入', 'dupcheck', '去核对', dp.length, dp.reduce(function (a, x) { return a + (+x.amount || 0); }, 0), 'warn',

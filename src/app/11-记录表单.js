@@ -77,6 +77,7 @@
     }
     if (kind === 'dunning') { closeModal(mk); openDunning(m); return; }
     if (kind === 'claim') { closeModal(mk); openClaimAuto(''); return; }
+    if (kind === 'backfill') { closeModal(mk); openBackfill(m); return; }
     if (kind === 'pnl') { closeModal(mk); openWizard(m); return; }
     if (kind === 'reconcile') { closeModal(mk); openReconcile(m); return; }
     if (kind === 'budget') { closeModal(mk); openBudgetAlert(m); return; }

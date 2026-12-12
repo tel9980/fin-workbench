@@ -7746,6 +7746,13 @@ eq('撤完应收又报出来', FB.recvNoFlow('2026-10').count, 1);
 eq('撤完应收余额还是 4,000', byId113('receivable', r113.id).openAmt, 4000);
 eq('撤完单据上的关系也退了', (byId113('receivable', r113.id).settledBy || []).length, 0);
 
+/* v114：体检那一行直接带「一键补流水」的入口（不用再跳到报表里找按钮）
+   放在撤销之后断言：这时候两张单又回到「单清了钱没动」的状态 */
+var ca114 = FB.closeActions('2026-10').list.filter(function (x) { return x.key === 'noflow'; })[0];
+ok('体检给「一键补流水」动作', !!ca114 && ca114.kind === 'backfill', JSON.stringify(ca114));
+eq('动作上写着要补几张', ca114 && ca114.count, 2);
+eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
+
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
