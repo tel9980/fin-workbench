@@ -1217,6 +1217,26 @@
               '<button class="btn ghost sm" data-goto="payable">去应付账款核对</button></div>';
           })() +
           (function () {
+            // v109：「已收、但钱还没进账」—— 应收侧对称清单（只提示，不拦）
+            var rn = (FB.recvNoFlow ? FB.recvNoFlow(prm.to) : null);
+            if (!rn || !rn.count) return '';
+            var rrow = rn.list.slice(0, 5).map(function (x) {
+              return '<tr><td>' + esc(x.date || '') + '</td><td>' + esc(x.customer || '（没写客户）') + '</td>' +
+                '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+                '<td class="num">' + moneyFmt(x.got) + '</td>' +
+                '<td class="num strong up">' + moneyFmt(x.unbanked) + '</td></tr>';
+            }).join('');
+            return '<div class="rpt-head mt"><h3>已收、但钱还没进账</h3>' +
+              '<span>' + rn.count + ' 张单，合计 ' + moneyFmt(rn.total) + '</span></div>' +
+              '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr><th>日期</th><th>客户</th>' +
+              '<th class="num">单金额</th><th class="num">标了已收</th><th class="num">其中没走流水</th></tr></thead>' +
+              '<tbody>' + rrow + '</tbody></table></div>' +
+              '<div class="rpt-note-s">和上面那节正好对称：这些单在账上已经结清，可卡里没有这笔钱进来。' +
+              '对账单导入的「本期已收」、期初导入、手填已收都会留成这样。钱确实收到了，去「资金流水」补一笔收款再认领；' +
+              '没收到就把「已收金额」改回去 —— 不然「本月收回来多少」会虚高。' +
+              '<button class="btn ghost sm" data-goto="receivable">去应收账款核对</button></div>';
+          })() +
+          (function () {
             // v46：净利润 → 现金 的桥表（一行一行把账面利润调成卡里净增）
             var bg = FB.cashBridge(prm.to);   // 这里在 money 分支里，期间变量是 prm（sp 只在经营摘要分支）
             var trows = bg.terms.map(function (t, i) {

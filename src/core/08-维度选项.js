@@ -355,6 +355,11 @@
     out.push({ k: 'paidflow', mod: 'payable', name: month + ' 有单标了已付、钱没走流水', count: pnf.count,
       amount: pnf.total,
       hint: pnf.count ? ('最大一笔 ' + pnf.list[0].supplier + ' ' + money(pnf.list[0].unbanked) + '；对账单导入或手填已付的单会进这里') : '' });
+    // 11 已收、但钱还没进账（v109）—— 与上面那条对称
+    var rnf = recvNoFlow(month);
+    out.push({ k: 'recvflow', mod: 'receivable', name: month + ' 有单标了已收、钱没进账', count: rnf.count,
+      amount: rnf.total,
+      hint: rnf.count ? ('最大一笔 ' + rnf.list[0].customer + ' ' + money(rnf.list[0].unbanked) + '；否则「本月收回来多少」会虚高') : '' });
     // v66：待办只列「当前模式里真的打得开」的项。原来「待认证进项」固定出现，
     // 但基本模式没有 verify 模块 → 点进去是空白页/回总览，用户以为坏了。
     return out.filter(function (x) {

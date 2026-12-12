@@ -555,6 +555,38 @@
     return { month: m, label: mLabel(m), count: cnt, total: round2(total), list: list };
   }
 
+  /* v109：「已收、但钱还没进账」—— 应收侧和 paidNoFlow 完全对称
+     来源一样：对账单导入的「本期已收」、期初导入、手填已收。单清了，现金没进来。
+     老板看「这个月收回来多少」时最容易漏掉这一类。只提示、不拦。 */
+  function recvNoFlow(month) {
+    var m = month || DATA_END;
+    var claimOf = {};
+    (db.records.fund || []).forEach(function (f) {
+      if (!live(f) || String(f.status || '') === '已作废') return;
+      (f.claims || []).forEach(function (c) {
+        if (c.kind !== 'receivable') return;
+        claimOf[c.id] = round2((claimOf[c.id] || 0) + (+c.amount || 0));
+      });
+    });
+    var list = [], total = 0, cnt = 0;
+    monthly('receivable', m).forEach(function (r) {
+      if (String(r.status || '') === '已作废') return;
+      var amt = round2(+r.amount || 0);
+      var open = r.openAmt == null ? amt : round2(+r.openAmt || 0);
+      var got = round2(amt - open);
+      if (got <= 0.005) return;
+      var claimed = round2(claimOf[r.id] || 0);
+      var un = round2(got - claimed);
+      if (un <= 0.005) return;
+      cnt++;
+      total = round2(total + un);
+      list.push({ id: r.id, date: r.date, customer: partyOf(r) || '', title: String(r.title || ''),
+        amount: amt, got: got, claimed: claimed, unbanked: un, status: r.status || '' });
+    });
+    list.sort(function (a, b) { return b.unbanked - a.unbanked; });
+    return { month: m, label: mLabel(m), count: cnt, total: round2(total), list: list };
+  }
+
   /* ---------- v46：预收 / 预付（钱到了、单还没开） ----------
      以前这两个词只出现在提示文案里：认领面板会说「可能是这笔钱还没开单（预收/预付）」，
      但账上没有地方落。结果就是「现金多了、负债没多」，全落进资产负债表那行

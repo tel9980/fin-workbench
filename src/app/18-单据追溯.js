@@ -423,6 +423,7 @@
         if (tk === 'coverage') { openCoverage(); return; }
         if (tk === 'claims') { openClaims(''); return; }
         if (tk === 'paidflow') { go('payable'); return; }   // v108：单清了钱没动，去应付账款核
+        if (tk === 'recvflow') { go('receivable'); return; }   // v109：单清了钱没进来，去应收账款核
         if (tk === 'promise') { openPromise(); return; }
         if (tk === 'chase') { openChase(); return; }
         // v71：待认证进项现在是发票台账里的事，直接开认证清单，别跳去发票列表让人自己找

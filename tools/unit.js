@@ -7657,6 +7657,25 @@ eq('笔数是 1 张单', td108.count, 1);
 eq('金额 2500', td108.amount, 2500);
 ok('提示点名供应商', String(td108.hint).indexOf('鑫源') >= 0, td108.hint);
 
+
+// ============================================================
+group('v109 · 已收但钱没进账（应收侧对称）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v109 已收无流水' });
+FB.setSettings({ bookName: 'v109 已收无流水' });
+FB.addRecord('receivable', { date: '2026-08-04', title: '货款', customer: '华东商贸', amount: 12000, openAmt: 5000, status: '处理中' });
+var rn109 = FB.recvNoFlow('2026-08');
+eq('1 张单标了已收但没流水', rn109.count, 1);
+eq('未进账 7000', rn109.total, 7000);
+eq('客户写在清单里', rn109.list[0].customer, '华东商贸');
+var r109b = FB.addRecord('receivable', { date: '2026-08-05', title: '货款 2', customer: '恒达', amount: 9000, openAmt: 9000, status: '处理中' });
+var f109 = FB.addRecord('fund', { date: '2026-08-06', title: '收 恒达 货款', direction: '流入', amount: 9000, status: '已完成', account: 'G 银行' });
+FB.claimFlow(f109.id, 'receivable', r109b.id, 9000);
+eq('走流水的那张不进清单', FB.recvNoFlow('2026-08').list.filter(function (x) { return x.id === r109b.id; }).length, 0);
+eq('清单里只剩手填已收那张', FB.recvNoFlow('2026-08').count, 1);
+var td109 = FB.todoSummary('2026-08').filter(function (x) { return x.k === 'recvflow'; })[0];
+ok('待办里有这条', !!td109);
+eq('待办笔数 1', td109.count, 1);
+
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
