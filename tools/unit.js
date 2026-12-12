@@ -7538,6 +7538,27 @@ var fl102d = FB.addRecord('fund', { date: '2026-03-22', title: '对账单已收 
 var r102e = FB.claimIncome(fl102d.id, inc102.id, null);
 ok('对账单流水不许再认', r102e.ok === false, r102e.msg);
 
+
+// ============================================================
+group('v103 · 批量认领也能认到收入单（预演 → 一次认 → 一条撤销）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v103 批量收入认领' });
+FB.setSettings({ bookName: 'v103 批量收入认领' });
+var inc103 = FB.addRecord('income', { date: '2026-04-05', title: '零星安装费', customer: '散客李', amount: 2000, status: '处理中' });
+var fl103 = FB.addRecord('fund', { date: '2026-04-06', title: '收到 散客李 安装费', direction: '流入', amount: 2000, status: '已完成', account: '微信' });
+var plan103 = FB.claimPlan('2026-04', {});
+eq('预演认出了 1 笔', plan103.count, 1);
+eq('这笔认到的是收入单', plan103.items[0].docKind, 'income');
+eq('认领额 2000', plan103.items[0].take, 2000);
+var ap103 = FB.claimApplyMany([{ fundId: fl103.id, docId: inc103.id, docKind: 'income', take: 2000 }]);
+ok('批量执行成功', ap103.ok === true, JSON.stringify(ap103.failed));
+eq('收入单实收变 2000', FB.records('income').filter(function (r) { return r.id === inc103.id; })[0].actualIn, 2000);
+eq('流水挂到了收入单', FB.records('fund').filter(function (f) { return f.id === fl103.id; })[0].sourceId, inc103.id);
+FB.undo();
+var inc103b = FB.records('income').filter(function (r) { return r.id === inc103.id; })[0];
+eq('整批撤销后实收归零', (+inc103b.actualIn || 0), 0);
+eq('整批撤销后锁清掉', inc103b.actualLocked || '', '');
+eq('整批撤销后流水恢复', FB.records('fund').filter(function (f) { return f.id === fl103.id; })[0].source || '', '');
+
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

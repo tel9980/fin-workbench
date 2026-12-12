@@ -339,11 +339,14 @@
     var items = [], skipped = [];
     flows.forEach(function (fl) {
       var t = claimTargets(fl.id);
-      if (!t.ok || !t.list.length) {
+      /* v103：应收应付单一条都没对上时，再看是不是「零星收入的实收」——以前这种流水一律被跳过 */
+      var pool = (t.ok && t.list.length) ? t.list : ((t.ok && t.income && t.income.list.length) ? t.income.list : null);
+      var poolKind = (t.ok && t.list.length) ? t.kind : 'income';
+      if (!pool || !pool.length) {
         skipped.push({ fundId: fl.id, date: fl.date, title: fl.title, amount: fl.amount, why: '找不到对得上的单据' });
         return;
       }
-      var best = t.list[0];
+      var best = pool[0];
       var whyTxt = (best.why || []).join('；');
       var nameHit = whyTxt.indexOf('流水里出现了') >= 0;
       var habitHit = whyTxt.indexOf('上次你把') >= 0;
@@ -358,7 +361,7 @@
         return;
       }
       // 同一分数有多个候选时说明证据不够排他，交给人挑
-      var same = t.list.filter(function (x) { return x.score === best.score; }).length;
+      var same = pool.filter(function (x) { return x.score === best.score; }).length;
       if (same > 1) {
         skipped.push({ fundId: fl.id, date: fl.date, title: fl.title, amount: fl.amount, why: '有 ' + same + ' 张单一样可疑，自己挑' });
         return;
@@ -367,7 +370,7 @@
       if (!(take > 0.005)) return;
       items.push({
         fundId: fl.id, date: fl.date, title: fl.title, amount: round2(+fl.amount || 0), left: round2(t.left),
-        docKind: t.kind, docId: best.id, docParty: best.party || '', docDate: best.date, docOpen: best.open,
+        docKind: poolKind, docId: best.id, docParty: best.party || '', docDate: best.date, docOpen: best.open,
         take: take, why: best.why || [], conf: conf, habit: habitHit
       });
     });
@@ -389,19 +392,34 @@
       var f = recOf('fund', it.fundId);
       if (!f) { failed.push({ fundId: it.fundId, msg: '找不到这笔流水' }); return; }
       if (String(f.status || '') === '已作废') { failed.push({ fundId: it.fundId, msg: '流水已作废' }); return; }
-      var kind = flowDirOf(f) === 'out' ? 'payable' : 'receivable';
+      var kind = (it.docKind === 'income') ? 'income' : (flowDirOf(f) === 'out' ? 'payable' : 'receivable');
       var rec = recOf(kind, it.docId);
       if (!rec) { failed.push({ fundId: it.fundId, msg: '找不到单据' }); return; }
       if (String(rec.status || '') === '已作废') { failed.push({ fundId: it.fundId, msg: '单据已作废' }); return; }
       if (!guardClosed(kind, rec.date, '认领')) { failed.push({ fundId: it.fundId, msg: String(rec.date || '').slice(0, 7) + ' 已关账' }); return; }
       var fc = flowClaims(f);
-      var open = rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0);
+      /* v103：收入单的「还没收到」= 单金额 − 实收，不是 openAmt */
+      var open = kind === 'income'
+        ? round2((+rec.amount || 0) - (+rec.actualIn || 0))
+        : (rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0));
       var take = round2(Math.min((+it.take || fc.left), fc.left, open));
       if (!(take > 0.005)) { failed.push({ fundId: it.fundId, msg: '已经认领完 / 单据已结清' }); return; }
-      var status0 = claimCore(f, kind, rec, take);
+      var status0 = null, prevSource = '', prevSourceId = null;
+      if (kind === 'income') {
+        /* 与 claimIncome 同一套动作，但不单独落撤销 —— 整批由 claimBatch 一起退 */
+        prevSource = f.source || ''; prevSourceId = f.sourceId || null;
+        f.source = 'income'; f.sourceId = rec.id;
+        rec.actualIn = round2((+rec.actualIn || 0) + take);
+        rec.actualLocked = 1;
+        if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
+        rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
+      } else {
+        status0 = claimCore(f, kind, rec, take);
+      }
       learnHabit(f, rec);
       months[String(rec.date || '').slice(0, 7)] = 1;
-      done.push({ fundId: f.id, mod: kind, docId: rec.id, take: take, status0: status0, party: partyOf(rec) || '' });
+      done.push({ fundId: f.id, mod: kind, docId: rec.id, take: take, status0: status0,
+        prevSource: prevSource, prevSourceId: prevSourceId, party: partyOf(rec) || '' });
     });
     if (done.length) {
       var total = 0;

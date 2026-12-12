@@ -182,6 +182,18 @@
           bf.claimedAmt = round2(flowClaims(bf).sum);
         }
         var br = recOf(c.mod, c.docId);
+        if (br && c.mod === 'income') {
+          /* v103：批量里混着「认成收入单实收」的，退回方式与单笔 claimIncome 一样 */
+          if (bf) { bf.source = c.prevSource || ''; bf.sourceId = c.prevSourceId || null; }
+          br.actualIn = round2(Math.max(0, (+br.actualIn || 0) - (+c.take || 0)));
+          if (!(br.actualIn > 0.005)) br.actualLocked = '';
+          var bsb2 = Array.isArray(br.settledBy) ? br.settledBy : [];
+          for (var bk = bsb2.length - 1; bk >= 0; bk--) {
+            if (String(bsb2[bk].fund) === String(c.fundId) && Math.abs((+bsb2[bk].amt || 0) - (+c.take || 0)) < 0.005) { bsb2.splice(bk, 1); break; }
+          }
+          br.settledBy = bsb2;
+          return;
+        }
         if (br) {
           var bsb = Array.isArray(br.settledBy) ? br.settledBy : [];
           for (var bj = bsb.length - 1; bj >= 0; bj--) {

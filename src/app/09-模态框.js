@@ -136,7 +136,8 @@
         '<td>' + esc(x.date || '') + '</td>' +
         '<td>' + esc(x.title || '') + '</td>' +
         '<td class="num">' + moneyFmt(x.amount) + '</td>' +
-        '<td>' + esc(x.docParty || '（没写对方）') + '<span class="dim"> · ' + esc(x.docDate || '') + '</span></td>' +
+        '<td>' + (x.docKind === 'income' ? '<span class="cl-why">收入单</span> ' : '') +
+          esc(x.docParty || '（没写对方）') + '<span class="dim"> · ' + esc(x.docDate || '') + '</span></td>' +
         '<td class="num">' + moneyFmt(x.docOpen) + '</td>' +
         '<td class="num strong">' + moneyFmt(x.take) + '</td>' +
         '<td>' + (x.habit ? '<span class="cl-why habit">按上次认法</span>'
