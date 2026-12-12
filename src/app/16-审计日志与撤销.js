@@ -2,6 +2,14 @@
   function openClosing() {
     var op = FB.opening();
     var closed = FB.isClosed(ST.month);
+    /* v124：关账只该有一套标准。这个入口以前绕过了体检 —— 从这里能关，
+       会计会以为「那就是没问题」。现在把体检结论摆在门口，点关账也走同一套检查。 */
+    var ck = closed ? null : FB.closeCheck(ST.month);
+    var ckLine = closed ? ''
+      : '<div class="rpt-note" style="margin:0 0 10px">关账前体检：' +
+        (ck.pass ? '<b>通过</b>（可以关）' : '<b>' + ck.fail + ' 项不过，先处理</b>') +
+        (ck.warn ? '；另有 ' + ck.warn + ' 项待确认' : '') +
+        ' <button class="btn ghost sm" id="doCheck" style="margin-left:6px">看看哪不过</button></div>';
     var body =
       '<div class="close-banner ' + (closed ? 'closed' : '') + '">' +
       '<div class="cb-main"><b>' + U.mLabel(ST.month) + '</b> ' + (closed ? '已关账' + (FB.db.closings[ST.month] && FB.db.closings[ST.month].at ? '（' + new Date(FB.db.closings[ST.month].at).toLocaleString('zh-CN') + '）' : '') : '尚未关账') + '</div>' +
@@ -9,6 +17,7 @@
         ? '<button class="btn ghost sm" id="doReopen">重新开启本月</button>'
         : '<button class="btn primary sm" id="doClose">关闭本月账目</button>') + '</div>' +
       '</div>' +
+      ckLine +
       '<p class="modal-text">关账后该月默认<b>不允许再改数</b>（新增 / 编辑 / 删除 / 导入都会被拦下），确认无误再关；要改先「重新开启本月」，或在下面打开强制修改。</p>' +
       '<label class="chk" style="margin:2px 0 10px"><input type="checkbox" id="allowClosed"' + (FB.settings().allowClosedEdit ? ' checked' : '') + '> 允许修改已关账月份（不推荐，会让已定稿的报表变数）</label>' +
       '<div class="opening-title">年末结转</div>' + yearCloseHTML() +
@@ -90,8 +99,14 @@
       });
     } else {
       mask.querySelector('#doClose').addEventListener('click', function () {
-        FB.closeMonth(ST.month); closeModal(mask); toast(U.mLabel(ST.month) + ' 已关账'); render();
+        var c = FB.closeCheck(ST.month);
+        if (!c.pass) { toast('还有 ' + c.fail + ' 项不过，不能关账。点「看看哪不过」逐项处理', 'err'); return; }
+        var warnTip = c.warn ? '\n\n另有 ' + c.warn + ' 项待确认（关完还能重新开启再改）。' : '';
+        if (!window.confirm('关账后 ' + U.mLabel(ST.month) + ' 的数据会被锁定（可随时重新开启）。确定关账？' + warnTip)) return;
+        FB.closeMonth(ST.month); closeModal(mask); toast(U.mLabel(ST.month) + ' 已关账', 'ok'); render();
       });
+      var ckb = mask.querySelector('#doCheck');
+      if (ckb) ckb.addEventListener('click', function () { closeModal(mask); openCloseCheck(ST.month); });
     }
     mask.querySelector('#allowClosed').addEventListener('change', function (e) {
       FB.setSettings({ allowClosedEdit: e.target.checked });

@@ -128,6 +128,31 @@ ok('允许强制修改后放行', !!FB.addRecord('receivable', { date: '2026-08-
 FB.setSettings({ allowClosedEdit: false });
 FB.reopenMonth('2026-08');
 
+group('关账生命周期（v124）：拦住 → 重开 → 再改');
+const lcRec = FB.addRecord('income', { date: '2026-08-12', title: '关账前的一笔', party: '甲客户', amount: 8000, status: '已确认' });
+ok('关账前能正常记一笔', !!lcRec);
+FB.closeMonth('2026-08');
+ok('关账后 closings 里有这个月', !!(FB.db.closings && FB.db.closings['2026-08']));
+ok('关账记了时间戳', !!(FB.db.closings['2026-08'] || {}).at);
+ok('关账顺手留了责任预算快照', !!(FB.db.ownerSnaps && FB.db.ownerSnaps['2026-08']));
+FB.clearClosedBlock();
+eq('关账后 updateRecord 返回 null（不是 false）', FB.updateRecord('income', lcRec.id, { amount: 1 }), null);
+eq('关账后 updateRecord 近实时被拦', (FB.lastClosedBlock() || {}).month, '2026-08');
+FB.clearClosedBlock();
+eq('关账后 deleteRecord 返回 false', FB.deleteRecord('income', lcRec.id), false);
+eq('关账后 deleteMany 直接返回 false（一条都不删）', FB.deleteMany('income', [lcRec.id]), false);
+eq('拦了以后金额原封不动', FB.records('income', '2026-08').filter((r) => r.id === lcRec.id)[0].amount, 8000);
+FB.reopenMonth('2026-08');
+ok('重开以后 closings 里没这个月了', !(FB.db.closings['2026-08']));
+ok('重开后能改', !!FB.updateRecord('income', lcRec.id, { amount: 9000 }));
+eq('改完是 9000', FB.records('income', '2026-08').filter((r) => r.id === lcRec.id)[0].amount, 9000);
+FB.reopenMonth('2026-11');
+ok('重开一个没关过的月也不留痕迹', !(FB.db.closings && FB.db.closings['2026-11']));
+const acts124 = (FB.auditLog() || []).map((x) => x.action).slice(0, 12);
+ok('日志里有 close', acts124.indexOf('close') >= 0, acts124.join(','));
+ok('日志里有 reopen', acts124.indexOf('reopen') >= 0, acts124.join(','));
+FB.deleteRecord('income', lcRec.id);
+
 group('收款冲销（收款单 → 应收）');
 const target = FB.openBook('receivable', '2026-08')[0];
 const openBefore = target.openAmt;

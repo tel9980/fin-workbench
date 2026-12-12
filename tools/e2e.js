@@ -6208,6 +6208,155 @@ function loadPlaywright() {
   });
   await settle(page, 600);
 
+  console.log('\n— 20c. v124 关账：体检不过关不上 · 关完能改？不能 · 重开以后能改');
+  try {
+    const nb124 = await page.evaluate(() => {
+      FB.newBook('e2e v124 关账重开');
+      const m = FB.latestMonth();
+      FB.addRecord('income', { date: m + '-05', title: '服务费', party: '甲客户', amount: 50000, status: '已确认' });
+      window.FBApp.state.month = m;
+      window.FBApp.state.mod = 'income';
+      window.FBApp.go('income');
+      return { m: m, n: FB.records('income', m).length };
+    });
+    ok('v124 临时账套已建好', nb124.n === 1, JSON.stringify(nb124));
+
+    const openClosingVia = async () => {
+      /* 先把上一层的弹窗关干净 —— 否则 #doCheck 会解析到两个，点的是被盖住的那个 */
+      await page.evaluate(() => { try { window.FBApp.closeAllModals(); } catch (e) { } });
+      await settle(page, 200);
+      await page.evaluate((m) => { window.FBApp.openWizard(m); }, nb124.m);
+      await settle(page, 500);
+      await page.evaluate(() => {
+        const b = Array.from(document.querySelectorAll('[data-go]')).filter((x) => x.getAttribute('data-go') === 'close')[0];
+        if (b) b.click();
+      });
+      await settle(page, 600);
+    };
+
+    /* 一、体检不过就不许关 —— 这个入口以前能绕过体检，两条路两套标准 */
+    await openClosingVia();
+    const c1 = await page.evaluate(() => {
+      const bk = document.querySelector('.close-banner');
+      const note = Array.from(document.querySelectorAll('.modal .rpt-note')).map((x) => x.textContent.replace(/\s+/g, ' '));
+      return {
+        hasClose: !!document.querySelector('#doClose'),
+        hasCheck: !!document.querySelector('#doCheck'),
+        banner: bk ? bk.textContent.replace(/\s+/g, ' ') : '',
+        notes: note
+      };
+    });
+    ok('v124 向导能点进「关闭本月账目」', c1.hasClose === true, JSON.stringify(c1).slice(0, 120));
+    ok('v124 进来先说「尚未关账」', /尚未关账/.test(c1.banner), c1.banner.slice(0, 60));
+    ok('v124 门口就写着体检结论', c1.notes.join(' ').indexOf('关账前体检') >= 0, c1.notes.join(' | ').slice(0, 160));
+    ok('v124 给一个「看看哪不过」的按钮', c1.hasCheck === true);
+
+    /* 体检不过的月，点关账必须关不上 */
+    await page.click('#doClose');
+    await settle(page, 700);
+    const c2 = await page.evaluate((m) => ({ closed: FB.isClosed(m) }), nb124.m);
+    ok('v124 体检不过时点关账关不上', c2.closed === false, JSON.stringify(c2));
+
+    /* 「看看哪不过」真的把体检单拉出来 */
+    await openClosingVia();
+    await page.click('#doCheck');
+    await settle(page, 700);
+    const c3 = await page.evaluate(() => {
+      const mk = Array.from(document.querySelectorAll('.modal')).pop();
+      return { rows: mk ? mk.querySelectorAll('.cc-row').length : 0, verdict: mk ? (mk.querySelector('.cc-verdict') || {}).textContent || '' : '' };
+    });
+    ok('v124 「看看哪不过」拉出体检单', c3.rows >= 10, JSON.stringify(c3));
+    ok('v124 体检单给了结论', (c3.verdict || '').length > 0, c3.verdict);
+    await page.evaluate(() => { try { window.FBApp.closeAllModals(); } catch (e) { } });
+
+    /* 二、关账（核心层）→ 回界面看：横幅变了、按钮变「重新开启」、改数被拦 */
+    await page.evaluate((m) => { FB.closeMonth(m); window.FBApp.render(); }, nb124.m);
+    await settle(page, 500);
+    await openClosingVia();
+    const c4 = await page.evaluate(() => {
+      const bk = document.querySelector('.close-banner');
+      return { hasReopen: !!document.querySelector('#doReopen'), banner: bk ? bk.textContent.replace(/\s+/g, ' ') : '' };
+    });
+    ok('v124 关账后横幅显示「已关账」', /已关账/.test(c4.banner), c4.banner.slice(0, 80));
+    ok('v124 关账后按钮变成「重新开启本月」', c4.hasReopen === true);
+
+    const c5 = await page.evaluate((m) => {
+      FB.clearClosedBlock();
+      const added = FB.addRecord('income', { date: m + '-20', title: '关账后补的一笔', party: '甲客户', amount: 9999, status: '已确认' });
+      const blkAdd = FB.lastClosedBlock();
+      const rec = FB.records('income', m).filter((r) => r.title === '服务费')[0];
+      const upd = FB.updateRecord('income', rec.id, { amount: 1 });
+      const blkUpd = FB.lastClosedBlock();
+      return {
+        added: added === null, blkAdd: blkAdd && blkAdd.month,
+        upd: upd === null, blkUpd: blkUpd && blkUpd.month,
+        n: FB.records('income', m).length,
+        amt: (FB.records('income', m).filter((r) => r.title === '服务费')[0] || {}).amount
+      };
+    }, nb124.m);
+    ok('v124 关账后新增被拦', c5.added === true, JSON.stringify(c5));
+    ok('v124 拦住时记下了是哪个月（新增）', c5.blkAdd === nb124.m, String(c5.blkAdd));
+    ok('v124 关账后修改也被拦', c5.upd === true, JSON.stringify(c5));
+    ok('v124 拦住时记下了是哪个月（修改）', c5.blkUpd === nb124.m, String(c5.blkUpd));
+    ok('v124 数据没被偷偷改掉', c5.n === 1 && c5.amt === 50000, JSON.stringify(c5));
+
+    /* 三、点「重新开启本月」，改数立刻恢复 */
+    await page.click('#doReopen');
+    await settle(page, 700);
+    const c6 = await page.evaluate((m) => ({
+      closed: FB.isClosed(m),
+      added: !!FB.addRecord('income', { date: m + '-21', title: '重开以后补的', party: '甲客户', amount: 12000, status: '已确认' }),
+      upd: !!FB.updateRecord('income', FB.records('income', m).filter((r) => r.title === '服务费')[0].id, { amount: 60000 }),
+      n: FB.records('income', m).length
+    }), nb124.m);
+    ok('v124 点「重新开启」后不再是关账状态', c6.closed === false, JSON.stringify(c6));
+    ok('v124 重开后能补单', c6.added === true && c6.n === 2, JSON.stringify(c6));
+    ok('v124 重开后能改单', c6.upd === true, JSON.stringify(c6));
+
+    /* 四、「允许修改已关账月份」开关：勾上就放行，但仍标着已关账 */
+    await page.evaluate((m) => { FB.closeMonth(m); window.FBApp.render(); }, nb124.m);
+    await settle(page, 400);
+    await openClosingVia();
+    await page.evaluate(() => { const b = document.querySelector('#allowClosed'); if (b) b.click(); });
+    await settle(page, 500);
+    const c7 = await page.evaluate((m) => ({
+      setting: !!(FB.settings() || {}).allowClosedEdit,
+      added: !!FB.addRecord('income', { date: m + '-22', title: '开开关后补的', party: '甲客户', amount: 3000, status: '已确认' }),
+      closed: FB.isClosed(m)
+    }), nb124.m);
+    ok('v124 勾上开关后设置生效', c7.setting === true, JSON.stringify(c7));
+    ok('v124 勾上后已关账月份能改', c7.added === true, JSON.stringify(c7));
+    ok('v124 但那个月仍然算关账', c7.closed === true, JSON.stringify(c7));
+
+    await page.evaluate(() => { const b = document.querySelector('#allowClosed'); if (b) b.click(); });
+    await settle(page, 400);
+    const c8 = await page.evaluate((m) => {
+      FB.clearClosedBlock();
+      const added = FB.addRecord('income', { date: m + '-23', title: '关掉开关后补的', party: '甲客户', amount: 100, status: '已确认' });
+      return { added: added === null, setting: !!FB.settings().allowClosedEdit };
+    }, nb124.m);
+    ok('v124 取消勾选后拦截恢复', c8.added === true && c8.setting === false, JSON.stringify(c8));
+
+    const c9 = await page.evaluate(() => {
+      const log = (FB.auditLog() || []).map((x) => x.action);
+      return { close: log.filter((a) => a === 'close').length, reopen: log.filter((a) => a === 'reopen').length };
+    });
+    ok('v124 审计日志记了关账', c9.close >= 1, JSON.stringify(c9));
+    ok('v124 审计日志记了重开', c9.reopen >= 1, JSON.stringify(c9));
+  } catch (e) {
+    ok('v124 关账/重开真流程', false, e && e.message);
+  }
+  await page.evaluate(() => {
+    try {
+      FB.setSettings({ allowClosedEdit: false });
+      FB.openBook('main');
+      window.FBApp.state.month = FB.latestMonth();
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.go('overview');
+    } catch (e) { }
+  });
+  await settle(page, 600);
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
