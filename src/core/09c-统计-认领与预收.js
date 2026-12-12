@@ -516,6 +516,36 @@
     };
   }
 
+  /* v106：「已付无流水」—— 单据上标了已付，但没有一笔付款流水认给它
+     合法场景很多（对账单导入的已付、期初导入、老板口头说付了），所以只提示、不拦。
+     老板最容易误读的是它：余额表上「应付」已经清了，账上的钱却一分没少。 */
+  function paidNoFlow(month) {
+    var m = month || DATA_END;
+    var claimOf = {};
+    (db.records.fund || []).forEach(function (f) {
+      if (!live(f) || String(f.status || '') === '已作废') return;
+      (f.claims || []).forEach(function (c) {
+        if (c.kind !== 'payable') return;
+        claimOf[c.id] = round2((claimOf[c.id] || 0) + (+c.amount || 0));
+      });
+    });
+    var list = [], total = 0, cnt = 0;
+    monthly('payable', m).forEach(function (r) {
+      if (String(r.status || '') === '已作废') return;
+      var paid = round2(+r.paid || 0);
+      if (paid <= 0.005) return;
+      var claimed = round2(claimOf[r.id] || 0);
+      var un = round2(paid - claimed);
+      if (un <= 0.005) return;
+      cnt++;
+      total = round2(total + un);
+      list.push({ id: r.id, date: r.date, supplier: partyOf(r) || '', title: String(r.title || ''),
+        amount: round2(+r.amount || 0), paid: paid, claimed: claimed, unbanked: un });
+    });
+    list.sort(function (a, b) { return b.unbanked - a.unbanked; });
+    return { month: m, label: mLabel(m), count: cnt, total: round2(total), list: list };
+  }
+
   /* ---------- v46：预收 / 预付（钱到了、单还没开） ----------
      以前这两个词只出现在提示文案里：认领面板会说「可能是这笔钱还没开单（预收/预付）」，
      但账上没有地方落。结果就是「现金多了、负债没多」，全落进资产负债表那行

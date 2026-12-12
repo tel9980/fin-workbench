@@ -1198,6 +1198,25 @@
               '认完以后应收应付余额直接减、不会再挂一遍，勾稽也会跟着对上。</div>';
           })() +
           (function () {
+            // v106：「已付无流水」—— 单据标了已付，但没有付款流水认给它（只提示，不拦）
+            var pn = (FB.paidNoFlow ? FB.paidNoFlow(prm.to) : null);
+            if (!pn || !pn.count) return '';
+            var prow = pn.list.slice(0, 5).map(function (x) {
+              return '<tr><td>' + esc(x.date || '') + '</td><td>' + esc(x.supplier || '（没写供应商）') + '</td>' +
+                '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+                '<td class="num">' + moneyFmt(x.paid) + '</td>' +
+                '<td class="num strong cl-out">' + moneyFmt(x.unbanked) + '</td></tr>';
+            }).join('');
+            return '<div class="rpt-head mt"><h3>已付、但账上没见着钱</h3>' +
+              '<span>' + pn.count + ' 张单，合计 ' + moneyFmt(pn.total) + '</span></div>' +
+              '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr><th>日期</th><th>供应商</th>' +
+              '<th class="num">单金额</th><th class="num">标了已付</th><th class="num">其中没走流水</th></tr></thead>' +
+              '<tbody>' + prow + '</tbody></table></div>' +
+              '<div class="rpt-note-s">这些人对账单导入、期初导入或手工填「已支付金额」时留下的 —— 欠供应商的钱是按单据清的，' +
+              '可账上的现金还没动。如果钱确实付了，去「资金流水」补一笔付款再认领到该单；如果还没付，把「已支付金额」改回去。' +
+              '<button class="btn ghost sm" data-goto="payable">去应付账款核对</button></div>';
+          })() +
+          (function () {
             // v46：净利润 → 现金 的桥表（一行一行把账面利润调成卡里净增）
             var bg = FB.cashBridge(prm.to);   // 这里在 money 分支里，期间变量是 prm（sp 只在经营摘要分支）
             var trows = bg.terms.map(function (t, i) {

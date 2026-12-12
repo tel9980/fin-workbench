@@ -7612,6 +7612,23 @@ ok('第二次同类摘要有收入单候选', !!hTop.id);
 ok('习惯加成把分数顶到 250 以上', (+hTop.score || 0) >= 250, hTop.score);
 ok('理由里写了「上次你把…认给了…」', (hTop.why || []).some(function (w) { return w.indexOf('上次你把') >= 0; }), JSON.stringify(hTop.why));
 
+
+// ============================================================
+group('v106 · 已付无流水：只提示、不拦');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v106 已付无流水' });
+FB.setSettings({ bookName: 'v106 已付无流水' });
+var p106 = FB.addRecord('payable', { date: '2026-03-03', title: '进料', supplier: '鑫源', amount: 5000, paid: 2000, openAmt: 3000, status: '处理中' });
+var pn106 = FB.paidNoFlow('2026-03');
+eq('1 张单标了已付但没流水', pn106.count, 1);
+eq('未走流水合计 2000', pn106.total, 2000);
+eq('供应商写在清单里', pn106.list[0].supplier, '鑫源');
+var p106b = FB.addRecord('payable', { date: '2026-03-04', title: '进料 2', supplier: '恒达', amount: 4000, paid: 0, openAmt: 4000, status: '处理中' });
+var f106 = FB.addRecord('fund', { date: '2026-03-05', title: '付 恒达 货款', direction: '流出', amount: 4000, status: '已完成', account: 'G 银行' });
+FB.claimFlow(f106.id, 'payable', p106b.id, 4000);
+eq('走流水的那张不进清单', FB.paidNoFlow('2026-03').list.filter(function (x) { return x.id === p106b.id; }).length, 0);
+eq('清单里只剩手填已付那张', FB.paidNoFlow('2026-03').count, 1);
+ok('勾稽不为它报错（只提示不拦）', FB.reconcile('2026-03').items.filter(function (x) { return String(x.no) === '29'; })[0].ok);
+
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
