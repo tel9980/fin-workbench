@@ -7795,6 +7795,31 @@ eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
 
 
 
+
+/* ================= v123 · 认到收入单上的流水也算「挂上了」 ================= */
+(function () {
+  FB.init();
+  FB.newBook('v123 认领口径');
+  var m = FB.MONTHS[0];
+  var inc = FB.addRecord('income', { date: m + '-05', title: '服务费', party: '乙客户', amount: 30000, status: '已确认' });
+  var fund = FB.addRecord('fund', { date: m + '-08', title: '收 乙客户 服务费', dir: 'in', amount: 30000, status: '已确认' });
+  var before = FB.claimSummary(m);
+  eq('认领前：这笔算没挂', before.nIn, 1);
+  eq('认领前：已挂 0', before.inClaimed, 0);
+
+  var plan = FB.claimPlan(m, { dir: 'in' });
+  eq('能自动认到收入单', plan.count, 1);
+  eq('认的是收入单', plan.items[0].docKind, 'income');
+  var r = FB.claimApplyMany(plan.items);
+  eq('认领成功', r.ok, true);
+  eq('收入单实收 30000', Math.round((FB.records('income').filter(function (x) { return x.id === inc.id; })[0] || {}).actualIn), 30000);
+
+  var after = FB.claimSummary(m);
+  eq('认领后：不算没挂', after.nIn, 0);
+  eq('认领后：已挂 30000', after.inClaimed, 30000);
+  eq('认领后：未挂 0', after.inLeft, 0);
+  eq('流水带上 source', (FB.records('fund').filter(function (x) { return x.id === fund.id; })[0] || {}).source, 'income');
+})();
 /* ================= v122 · 交给代账的一段话 ================= */
 (function () {
   FB.init();

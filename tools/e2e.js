@@ -2766,8 +2766,20 @@ function loadPlaywright() {
   ok('v50 体检含勾稽/现金/挂单/上月', ['reconcile', 'cash', 'claims', 'prev'].every(k => v50a.keys.indexOf(k) >= 0), v50a.keys);
   ok('v50 体检给结论', (v50a.verdict || '').length > 0, v50a.verdict);
 
-  // 从月结向导里点「关账前体检」
-  await page.evaluate(() => { window.FBApp.openWizard('2026-06'); });
+  /* v123：前面几节会把演示账套的流水都认领掉，最新月份也可能「全绿」，
+     那样就没有「去处理」按钮可点。这里先造一笔谁都没认的流水，
+     保证体检里必有「收付挂单」这一项。 */
+  await page.evaluate(() => {
+    const m = FB.latestMonth();
+    FB.addRecord('fund', { date: m + '-28', title: 'e2e 未认领的一笔', dir: 'in', amount: 12345, status: '已确认' });
+  });
+  await settle(page, 300);
+
+  /* 从月结向导里点「关账前体检」。
+     月份用 latestMonth 而不是写死 2026-06：前面几节会把 6 月的流水都认领掉，
+     6 月于是变成「全绿」——一条待处理都没有，就点不到「去处理」按钮。
+     最新月份有演示账套里没认领的流水，才测得到按钮。 */
+  await page.evaluate(() => { window.FBApp.openWizard(window.FB.latestMonth()); });
   await settle(page, 500);
   const v50b = await page.evaluate(() => {
     const b = document.querySelector('#wzCheck');
@@ -2792,7 +2804,9 @@ function loadPlaywright() {
   ok('v50 每行都有结果标签', v50c.tags === 12, String(v50c.tags));
   ok('v50 弹窗有结论', (v50c.verdict || '').length > 0, v50c.verdict);
   ok('v50 有「去处理」按钮', v50c.hasGo === true);
-  ok('v50 关账按钮文案跟结论一致', (v50c.closeTxt || '').indexOf('关账') >= 0, v50c.closeTxt);
+  /* 文案只有两种：能关 →「体检通过，关账」；不能关 →「还有 N 项不过」。
+     两者都算「跟结论一致」，不能只认「关账」二字。 */
+  ok('v50 关账按钮文案跟结论一致', /关账|不过/.test(v50c.closeTxt || ''), v50c.closeTxt);
 
   // 点一个「去处理」应该跳到对应弹窗/模块，不报错
   const v50d = await page.evaluate(() => {
@@ -6084,6 +6098,115 @@ function loadPlaywright() {
   if (claim.ok || /没有认领按钮/.test(claim.why)) console.log('    （认领弹窗：' + (claim.ok ? '已打开' : claim.why) + '）');
   else ok('v100.3 缺口专项：流水行上的「认领」能打开认领弹窗', false, claim.why);
   await page.keyboard.press('Escape').catch(() => { });
+
+  console.log('\n— 20b. v123 互抵与认领：真的抵一笔、真的认一笔');
+  /* 上一节只保证「门能打开」。门开着不等于里面能办事 ——
+     这一节在一个干净的临时账套里真的做一笔对冲、真的做一次自动认领，
+     再核对台账与未结余额。 */
+  try {
+    /* ST 在闭包里，但 window.FBApp.state 就是它 —— 不用 #debug、不用 reload。
+       （reload 会把 V8 覆盖率计数清零，前面所有章节的覆盖率全丢，实测 43% → 19.9%。） */
+    const nb = await page.evaluate(() => {
+      FB.newBook('e2e v123 互抵认领');
+      /* 界面的当前月份（ST.month）跟账套月份可能不一致，铺数据时每个月都铺一份 ——
+         临时账套，不怕脏。 */
+      const months = FB.MONTHS.slice();
+      months.forEach((m) => {
+        FB.addRecord('receivable', { date: m + '-05', title: '销售A', party: '甲客户', amount: 100000, status: '已确认' });
+        FB.addRecord('payable', { date: m + '-06', title: '采购A', party: '甲客户', amount: 60000, status: '已确认' });
+        FB.addRecord('income', { date: m + '-05', title: '销售A', party: '甲客户', amount: 100000, status: '已确认' });
+        FB.addRecord('fund', { date: m + '-20', title: '收 甲客户 货款', dir: 'in', amount: 100000, status: '已确认' });
+        /* 认领那一步单独用另一家：甲客户的单刚被对冲掉一部分，未结额变了，认领会判「对不上」 */
+        FB.addRecord('income', { date: m + '-08', title: '服务费', party: '乙客户', amount: 30000, status: '已确认' });
+        FB.addRecord('fund', { date: m + '-21', title: '收 乙客户 服务费', dir: 'in', amount: 30000, status: '已确认' });
+      });
+      window.FBApp.state.month = FB.latestMonth();
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.state.page = 1;
+      window.FBApp.go('receivable');
+      return { m: FB.latestMonth(), months: months.length, book: FB.bookId() };
+    });
+    ok('v123 临时账套已建好', !!nb.m, JSON.stringify(nb));
+
+    /* —— 对冲 —— */
+    await page.click('#nav [data-mod="receivable"]');
+    await settle(page, 500);
+    await page.click('[data-act="netting"]');
+    await settle(page, 600);
+    const picked = await page.evaluate((m) => {
+      const rc = document.querySelector('#ntRc'), py = document.querySelector('#ntPy'), dt = document.querySelector('#ntDate');
+      if (!rc || !py) return { ok: false, why: '对冲弹窗没开' };
+      const pick = (sel) => {
+        const opt = Array.from(sel.options).find((o) => o.value);
+        if (!opt) return '';
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        return opt.value;
+      };
+      const rid = pick(rc);
+      const pid = pick(py);
+      /* 日期用弹窗默认的今天：对冲落在哪个月由日期决定，断言按「全部月份」查 */
+      return { ok: !!(rid && pid), rid: rid, pid: pid, date: dt ? dt.value : '' };
+    }, nb.m);
+    ok('v123 对冲：两张单都选上了', picked.ok, JSON.stringify(picked));
+    await settle(page, 300);
+    await page.click('#ntGo');
+    await settle(page, 700);
+    const nt = await page.evaluate(() => {
+      const log = FB.nettingLog('');
+      const r = FB.openCustomers('receivable').filter((x) => x.party === '甲客户')[0];
+      const p = FB.openCustomers('payable').filter((x) => x.party === '甲客户')[0];
+      return { n: log.length, amt: log[0] && log[0].amount, recvOpen: r ? r.open : null, payOpen: p ? p.open : null };
+    });
+    ok('v123 对冲：台账多了 1 笔', nt.n === 1, JSON.stringify(nt));
+    ok('v123 对冲：抵的是两边未结里小的那个（60000）', nt.amt === 60000, String(nt.amt));
+    ok('v123 对冲：应收剩 40000', nt.recvOpen === 40000, String(nt.recvOpen));
+    ok('v123 对冲：应付已结清', !nt.payOpen, String(nt.payOpen));
+    await page.keyboard.press('Escape').catch(() => { });
+    await settle(page, 300);
+
+    /* —— 流水认领 —— */
+    await page.click('#nav [data-mod="fund"]');
+    await settle(page, 500);
+    await page.click('[data-act="claims"]');
+    await settle(page, 600);
+    const hasAuto = await page.evaluate(() => !!document.querySelector('#clAuto'));
+    ok('v123 认领：弹窗给出了「自动认领」', hasAuto);
+    if (hasAuto) {
+      await page.click('#clAuto');
+      await settle(page, 700);
+      await page.click('#clGoAll');
+      await settle(page, 900);
+      const cl = await page.evaluate(() => {
+        let claimed = 0, left = 0, n = 0;
+        FB.MONTHS.forEach((m) => {
+          const s = FB.claimSummary(m);
+          claimed += s.inClaimed || 0; left += s.inLeft || 0; n += s.count || 0;
+        });
+        return { claimed: claimed, left: left, n: n };
+      });
+      /* 乙客户那笔（金额与收入单一分不差）能自动认；
+         甲客户那笔认不上是对的 —— 它的应收刚被对冲掉 60000，未结 40000 跟 100000 对不上，
+         系统不肯硬认，留给人自己挑。 */
+      ok('v123 认领：乙客户 30000 认到收入单上', cl.claimed === 30000, JSON.stringify(cl));
+      ok('v123 认领：甲客户那笔证据不够，留着没硬认', cl.left === 100000 && cl.n === 1, JSON.stringify(cl));
+    }
+    await page.keyboard.press('Escape').catch(() => { });
+  } catch (e) {
+    ok('v123 互抵/认领真流程', false, e && e.message);
+  }
+  /* 收尾：回到主账套，后面的章节仍按演示账套跑。
+     这里**不能** reload —— 一刷新，V8 的覆盖率计数就从头开始，
+     前面所有章节的覆盖率全丢（实测整体从 43% 掉到 19.9%）。 */
+  await page.evaluate(() => {
+    try {
+      FB.openBook('main');
+      window.FBApp.state.month = FB.latestMonth();
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.go('overview');
+    } catch (e) { }
+  });
+  await settle(page, 600);
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

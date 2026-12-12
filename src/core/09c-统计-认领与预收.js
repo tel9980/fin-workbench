@@ -603,6 +603,13 @@
     flows.forEach(function (f) {
       var d = flowDirOf(f);
       var amt = +f.amount || 0;
+      /* v123：认到「收入单」上的流水不写 claims（写的是 f.source/sourceId + 单据 actualIn），
+         以前这里只数 claims，于是这笔钱明明挂好了，挂接率还说它没挂 —— 与 unclaimedFlows
+         的 v66 排除规则自相矛盾。带 source+sourceId 的流水视为已挂满。 */
+      if (f.source && f.sourceId) {
+        if (d === 'out') { outAll += amt; outClaimed += amt; } else { inAll += amt; inClaimed += amt; }
+        return;
+      }
       var c = flowClaims(f);
       if (d === 'out') { outAll += amt; outClaimed += c.sum; } else { inAll += amt; inClaimed += c.sum; }
       if (c.left > 0.005) {
