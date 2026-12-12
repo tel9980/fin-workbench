@@ -2850,3 +2850,7 @@ body.theme-dark .un-chk.bad { background: #3a1d1c; color: #ff9b93; }
 
 /* v100：微信账单导入的预演明细 */
 .wx-more{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);color:var(--ink-2);line-height:1.7}
+
+/* v120：「一段话」留底列表 —— 几个小按钮横排，窄屏自己换行 */
+.dg-log { display: flex; flex-wrap: wrap; gap: 6px; }
+.dg-log .btn.sm { font-size: 12.5px; padding: 3px 8px; }

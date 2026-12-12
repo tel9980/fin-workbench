@@ -189,12 +189,34 @@ function report(res, source) {
       });
       return out;
     });
+    /* 弹窗里的按钮也得点：智能认款 / 互抵 / 客户账期这些挂在「对账」「应付」弹窗内部，
+       只开弹窗不点里面，那些文件的函数照样一个都不会编译。备份类跳过（会触发下载）。 */
+    const SKIP_INNER = { backup: 1, backupZip: 1, books: 1, initBook: 1, shareholder: 1 };
     for (const a of navActs) {
       await page.evaluate((act) => {
         const el = document.querySelector('#nav [data-act="' + act + '"]');
         if (el) { try { el.click(); } catch (e) { } }
       }, a);
       await sleep(220);
+      if (!SKIP_INNER[a]) {
+        const inner = await page.evaluate(() => {
+          const out = [];
+          document.querySelectorAll('.mask [data-act], [role="dialog"] [data-act]').forEach((e) => {
+            const x = e.getAttribute('data-act');
+            if (x && out.indexOf(x) < 0) out.push(x);
+          });
+          return out.slice(0, 8);
+        });
+        for (const k of inner) {
+          await page.evaluate((act) => {
+            const el = document.querySelector('.mask [data-act="' + act + '"], [role="dialog"] [data-act="' + act + '"]');
+            if (el) { try { el.click(); } catch (e) { } }
+          }, k);
+          await sleep(160);
+          await page.keyboard.press('Escape');
+          await sleep(90);
+        }
+      }
       await page.keyboard.press('Escape');
       await sleep(120);
     }

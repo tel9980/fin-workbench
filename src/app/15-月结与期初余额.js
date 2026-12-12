@@ -745,11 +745,23 @@
     var m = month || (ST.month || (FB.months().length ? FB.months()[FB.months().length - 1] : ''));
     var withCmp = true;
     var d = FB.digestText(m, { compare: withCmp });
+
+    function logHtml() {
+      var list = FB.digestLog(m);
+      if (!list.length) return '<p class="hint" id="dgLogEmpty">还没有留底。发出去之前点「存一份」，以后老板问「上个月你怎么说的」能翻出来。</p>';
+      return '<div class="dg-log">' + list.slice(0, 5).map(function (x) {
+        var t = String(x.at || '').replace('T', ' ').slice(5, 16);
+        return '<button class="btn ghost sm" data-dgload="' + x.id + '" title="把这一版放回上面的框里">' +
+          esc(t) + ' · ' + (x.len || 0) + ' 字</button>';
+      }).join(' ') + '</div>';
+    }
+
     var body =
       '<div class="fld"><label>直接复制，粘到微信 / 邮件都行</label>' +
       '<textarea id="dgText" rows="16" readonly style="width:100%;font:13px/1.7 var(--mono,monospace);white-space:pre;overflow:auto">' + esc(d.text) + '</textarea></div>' +
       '<label class="chk" style="display:flex;gap:6px;align-items:center;margin:8px 0">' +
       '<input type="checkbox" id="dgCmp" checked> <span>带上与上月的对比（老板常问「比上个月好在哪」）</span></label>' +
+      '<div class="fld"><label>留底（每个月的最后发出去那版，只存本机）</label><div id="dgLogBox">' + logHtml() + '</div></div>' +
       '<p class="hint">口径与月报包完全一致（收入/利润取利润表，现金取现金流量表，应收应付取未结清单据）。' +
       '要改数就回去改单，这里不提供编辑 —— 免得发出去的和账上不是一套。</p>';
     var mk = modal({
@@ -757,12 +769,13 @@
       eyebrow: '经营小结',
       body: body,
       footer: '<button class="btn ghost" data-k="close" type="button">关闭</button>' +
+        '<button class="btn ghost" data-k="save" type="button">存一份</button>' +
         '<button class="btn primary" data-k="copy" type="button">复制</button>'
     });
     var ta = mk.querySelector('#dgText');
     var cb = mk.querySelector('#dgCmp');
+    var lb = mk.querySelector('#dgLogBox');
     if (ta) { ta.focus(); ta.setSelectionRange(0, 0); ta.scrollTop = 0; }
-    /* 勾掉对比就重算一遍文本 —— 不发第二次请求，纯本地算，点一下就换。 */
     if (cb) {
       cb.addEventListener('change', function () {
         withCmp = !!cb.checked;
@@ -770,12 +783,28 @@
         if (ta) { ta.value = nd.text; ta.scrollTop = 0; }
       });
     }
+    if (lb) {
+      lb.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-dgload]');
+        if (!b) return;
+        var id = b.getAttribute('data-dgload');
+        var one = FB.digestLog(m).filter(function (x) { return x.id === id; })[0];
+        if (one && ta) { ta.value = one.text; ta.scrollTop = 0; toast('已放回上面的框（' + String(one.at || '').slice(0, 10) + ' 那版）'); }
+      });
+    }
     mk.addEventListener('click', function (e) {
       var b = e.target.closest('[data-k]');
       if (!b) return;
-      if (b.getAttribute('data-k') === 'close') { closeModal(mk); return; }
-      if (b.getAttribute('data-k') !== 'copy') return;
+      var k = b.getAttribute('data-k');
+      if (k === 'close') { closeModal(mk); return; }
       var txt = ta ? ta.value : FB.digestText(m, { compare: withCmp }).text;
+      if (k === 'save') {
+        var e2 = FB.digestSave(m, txt);
+        if (lb) lb.innerHTML = logHtml();
+        toast(e2 ? '已留底（' + d.label + '）' : '这段是空的，没存', e2 ? 'ok' : 'warn');
+        return;
+      }
+      if (k !== 'copy') return;
       /* 先试标准 API（在线/https 下可用），不行退回 execCommand —— 单文件是 file:// 打开的，
          clipboard API 在部分浏览器里不可用。两条都失败就把文本全选，让用户自己 Ctrl+C。 */
       var done = function (how) {
@@ -789,14 +818,14 @@
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(txt).then(function () { done('api'); }, function () {
             var okc = false;
-            try { if (ta) { ta.focus(); ta.select(); okc = document.execCommand('copy'); } } catch (e2) { okc = false; }
+            try { if (ta) { ta.focus(); ta.select(); okc = document.execCommand('copy'); } } catch (e3) { okc = false; }
             if (okc) done('exec'); else fail();
           });
           return;
         }
-      } catch (e3) { }
+      } catch (e4) { }
       var ok2 = false;
-      try { if (ta) { ta.focus(); ta.select(); ok2 = document.execCommand('copy'); } } catch (e4) { ok2 = false; }
+      try { if (ta) { ta.focus(); ta.select(); ok2 = document.execCommand('copy'); } } catch (e5) { ok2 = false; }
       if (ok2) done('exec'); else fail();
     });
     return mk;

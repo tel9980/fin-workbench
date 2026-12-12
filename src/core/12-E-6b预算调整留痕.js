@@ -206,6 +206,36 @@
     };
   }
 
+  /* v120：发出去的这段话得留底。月底老板问「上个月你怎么说的」，会计翻微信记录翻不到，
+     这里按账套存一份（只存文本，一条几百字，上限 60 条自动淘汰最老的）。 */
+  function digestSave(month, text) {
+    month = month || DATA_END;
+    var txt = String(text == null ? '' : text).trim();
+    if (!txt) return null;
+    db.digestLog = Array.isArray(db.digestLog) ? db.digestLog : [];
+    var e = {
+      id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      month: month, at: new Date().toISOString(), text: txt, len: txt.length
+    };
+    /* 同一个月重复存：只留最新一条，免得一屏全是 8 月的三个版本 */
+    db.digestLog = db.digestLog.filter(function (x) { return x && x.month !== month; });
+    db.digestLog.push(e);
+    db.digestLog.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+    if (db.digestLog.length > 60) db.digestLog = db.digestLog.slice(0, 60);
+    dropIndex(); save();
+    return e;
+  }
+  function digestLog(month) {
+    var list = Array.isArray(db.digestLog) ? db.digestLog.slice() : [];
+    if (month) list = list.filter(function (x) { return x && x.month === month; });
+    return list.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+  }
+  function digestLogClear() {
+    db.digestLog = [];
+    dropIndex(); save();
+    return true;
+  }
+
   /* v118：月报包「经营摘要」表末尾要留一段话 —— 存档时只有表格，事后没人说得清当月结论。
      行结构放在 core 里，是为了 unit 能直接验（app 那边只负责塞进工作表）。 */
   function packDigestRows(month) {

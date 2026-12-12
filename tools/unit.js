@@ -7792,6 +7792,37 @@ eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
 
 
 
+
+/* ================= v120 · 发出去的话要留底 ================= */
+(function () {
+  FB.init();
+  FB.newBook('v120 留底');
+  var m = FB.MONTHS[0];
+  eq('初始没有留底', FB.digestLog().length, 0);
+  var e1 = FB.digestSave(m, '第一版小结');
+  ok('存成功返回记录', !!e1 && !!e1.id);
+  eq('存完有一条', FB.digestLog().length, 1);
+  eq('按月筛得到', FB.digestLog(m).length, 1);
+  eq('别的月筛不到', FB.digestLog(FB.MONTHS[1]).length, 0);
+
+  var e2 = FB.digestSave(m, '第二版小结');
+  eq('同月重复存只留最新一条', FB.digestLog(m).length, 1);
+  eq('留下的是第二版', FB.digestLog(m)[0].text, '第二版小结');
+  ok('两条 id 不同', e1.id !== e2.id);
+
+  eq('空文本不存', FB.digestSave(m, '   '), null);
+  eq('空文本不改变条数', FB.digestLog(m).length, 1);
+
+  /* 上限 60 条：第 61 个月进来时淘汰最老的 */
+  for (var i = 1; i <= 62; i++) {
+    FB.digestSave('2026-' + (i < 10 ? '0' + i : i), 'x' + i);
+  }
+  ok('最多留 60 条', FB.digestLog().length <= 60, String(FB.digestLog().length));
+  ok('最新的在里面', FB.digestLog().some(function (x) { return x.text === 'x62'; }));
+
+  FB.digestLogClear();
+  eq('清空后为 0', FB.digestLog().length, 0);
+})();
 /* ================= v119 · 小结里带预算执行 ================= */
 (function () {
   FB.init();
