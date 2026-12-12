@@ -359,7 +359,7 @@
     budgetActual: budgetActual, budgetActualOf: budgetActualOf, budgetAutoActual: budgetAutoActual,
     forecastAccuracy: forecastAccuracy,
     // v4 新增：月结向导 / 收付款批量导入 / 常用单据模板
-    wizardState: wizardState, wizardTick: wizardTick, wizardReset: wizardReset, wizardDefs: WIZ_DEF,
+    wizardState: wizardState, stmtCoverage: stmtCoverage, wizardTick: wizardTick, wizardReset: wizardReset, wizardDefs: WIZ_DEF,
     batchDocImport: batchDocImport, docSig: docSig, normDate: normDate, parseAmt: parseAmt,
     templates: templates, addTemplate: addTemplate, removeTemplate: removeTemplate,
     useTemplate: useTemplate, recentCombos: recentCombos, partyOptions: partyOptions,

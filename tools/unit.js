@@ -128,6 +128,33 @@ ok('允许强制修改后放行', !!FB.addRecord('receivable', { date: '2026-08-
 FB.setSettings({ allowClosedEdit: false });
 FB.reopenMonth('2026-08');
 
+group('对账单家数 vs 账上家数（v126）：12 家里只录了 3 家不算做完');
+FB.db.stmt = { receivable: { '2026-08': { parties: [
+  { party: '华东商贸', added: 12000, cleared: 0, open: 0 },
+  { party: '乙客户', added: 0, cleared: 3000, open: 8000 },
+  { party: '新锐科技', added: 8000, cleared: 0, open: 0 },
+  { party: '丙客户', added: 5000, cleared: 0, open: 0 }
+] } }, payable: {} };
+const cv126 = FB.stmtCoverage('2026-08');
+ok('导了对账单就算 anyStmt', cv126.anyStmt === true);
+eq('对账单 4 家', cv126.kinds.receivable.stmt, 4);
+eq('只有「本月新增」的 3 家需要在账上建单', cv126.kinds.receivable.need, 3);
+ok('缺的那几家被点出来', cv126.missing.length >= 1, JSON.stringify(cv126.missing.map((x) => x.party)));
+ok('「本期已收」那家不算缺', cv126.missing.every((x) => x.party !== '乙客户'), JSON.stringify(cv126.missing));
+const w126 = FB.wizardState('2026-08');
+eq('第 1 步不再显示绿灯', w126.steps[0].status, 'warn');
+ok('第 1 步说清缺几家', /家没录/.test(w126.steps[0].detail), w126.steps[0].detail);
+ok('第 1 步点名缺的是谁', /新锐科技|丙客户/.test(w126.steps[0].detail), w126.steps[0].detail);
+
+FB.addRecord('income', { date: '2026-08-10', title: '补录', party: '新锐科技', amount: 8000, status: '已确认' });
+FB.addRecord('income', { date: '2026-08-11', title: '补录', party: '丙客户', amount: 5000, status: '已确认' });
+FB.addRecord('income', { date: '2026-08-12', title: '补录', party: '华东商贸', amount: 12000, status: '已确认' });
+const cv126b = FB.stmtCoverage('2026-08');
+eq('补录齐了以后就不缺了', cv126b.missing.length, 0);
+ok('多录的家数也报出来（对账单里没有）', cv126b.extra.length > 0, JSON.stringify(cv126b.extra));
+delete FB.db.stmt.receivable['2026-08'];
+FB.db.stmt.receivable = {};
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

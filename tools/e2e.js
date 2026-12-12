@@ -6391,6 +6391,62 @@ function loadPlaywright() {
   });
   await settle(page, 600);
 
+  console.log('\n— 20d. v126 对账单导了 12 家、账上只录了 3 家 —— 第 1 步还给绿灯吗');
+  {
+    const nb = await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v126 对账单家数');
+      const m = '2026-06';
+      FB.addRecord('income', { date: m + '-05', title: '已录客户货款', party: '已录客户', amount: 5000, status: '已完成' });
+      FB.addRecord('expense', { date: m + '-06', title: '办公费', amount: 300, status: '已完成' });
+      /* 对账单导了 4 家：3 家本月有新增，账上只录了 1 家 */
+      FB.db.stmt = {
+        receivable: { [m]: { parties: [
+          { party: '已录客户', added: 5000, cleared: 0, open: 0 },
+          { party: '漏录客户', added: 9000, cleared: 0, open: 0 },
+          { party: '待补客户', added: 1200, cleared: 0, open: 0 },
+          { party: '只还旧账', added: 0, cleared: 8000, open: 30000 }
+        ] } },
+        payable: {}
+      };
+      FB.save(true);
+      return { m };
+    });
+    await page.evaluate((m) => { window.FBApp.state.month = m; window.FBApp.openWizard(m); }, nb.m);
+    await settle(page, 600);
+    const r1 = await page.evaluate(() => {
+      const row = document.querySelector('.modal .wz-row');
+      return {
+        cls: row ? row.className : '',
+        tag: row && row.querySelector('.wz-tag') ? row.querySelector('.wz-tag').textContent : '',
+        detail: row && row.querySelector('.wz-detail') ? row.querySelector('.wz-detail').textContent : ''
+      };
+    });
+    ok('v126 第 1 步从「绿灯」变成「待确认」', /warn/.test(r1.cls), r1.cls);
+    ok('v126 文案说清还差几家', /还有 2 家没录/.test(r1.detail), r1.detail);
+    ok('v126 点名缺的那几家', /漏录客户/.test(r1.detail), r1.detail);
+    ok('v126 「本期已收」那家不算缺', r1.detail.indexOf('只还旧账') < 0, r1.detail);
+
+    /* 把缺的补上，绿灯要回来 */
+    await page.evaluate((m) => {
+      FB.addRecord('income', { date: m + '-12', title: '漏录客户货款', party: '漏录客户', amount: 9000, status: '已完成' });
+      FB.addRecord('income', { date: m + '-13', title: '待补客户货款', party: '待补客户', amount: 1200, status: '已完成' });
+    }, nb.m);
+    await page.evaluate((m) => { window.FBApp.closeAllModals(); window.FBApp.openWizard(m); }, nb.m);
+    await settle(page, 600);
+    const r2 = await page.evaluate(() => {
+      const row = document.querySelector('.modal .wz-row');
+      return {
+        cls: row ? row.className : '',
+        detail: row && row.querySelector('.wz-detail') ? row.querySelector('.wz-detail').textContent : ''
+      };
+    });
+    ok('v126 补齐以后第 1 步还给绿灯', /\bok\b|已手动/.test(r2.cls) && !/warn/.test(r2.cls), r2.cls);
+    ok('v126 补齐以后文案说「都录上了」', /都录上了/.test(r2.detail), r2.detail);
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

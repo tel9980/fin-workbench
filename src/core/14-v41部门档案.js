@@ -17,6 +17,49 @@
      把「月底该做的 8 件事」做成一条清单：每项自动判状态（绿=已达成、红=差东西、黄=需人判断），
      点一下直接跳到对应页面处理；判断不了或已人工确认的，可以手动打勾。
      打勾状态按月份存在 db.wizard 里，跟着数据落盘，换电脑恢复备份也还在。 */
+  /* v126：对账单转了 12 家，账上只录了 3 单 —— 以前月结第 1 步照样显示「绿」。
+     这一步的真实判据不是「有没有单」，而是「对账单上本月新增的那几家，账上是不是都录了」。
+     只比对「新增」那部分：期初挂账和本期已收是银行/对账口径，不需要在账上逐笔建单。 */
+  function stmtCoverage(month) {
+    var out = { month: month, kinds: {}, missing: [], extra: [], anyStmt: false };
+    ['receivable', 'payable'].forEach(function (kind) {
+      var ent = ((db.stmt || {})[kind] || {})[month] || null;
+      if (!ent) { out.kinds[kind] = null; return; }
+      out.anyStmt = true;
+      var parties = ent.parties || [];
+      var need = parties.filter(function (p) { return (+p.added || 0) > 0.005; });
+      /* 这里按「业务日期所在月」扫原始单据，不查 monthly() 索引 ——
+         索引的月份桶是按结算口径归集的，一张还没结算的单不会出现在当月桶里，
+         用它比会误判成「这家没录」。 */
+      /* 对账单的 receivable 落成的是「收入」单，payable 落成的是「应付」单 ——
+         kind 和模块不是同一个名字，直接拿 kind 当模块名会永远查不到。 */
+      var modOf126 = kind === 'receivable' ? 'income' : 'payable';
+      var have = {};
+      (db.records[modOf126] || []).forEach(function (r) {
+        if (!r || r.status === '已作废') return;
+        if (String(r.date || '').slice(0, 7) !== month) return;
+        var n = normParty(r.party || r.supplier || '');
+        if (n) have[n] = 1;
+      });
+      var missing = [], extra = 0;
+      need.forEach(function (p) {
+        var n = normParty(p.party || '');
+        if (n && !have[n]) missing.push(p.party || n);
+      });
+      var needSet = {};
+      need.forEach(function (p) { var n = normParty(p.party || ''); if (n) needSet[n] = 1; });
+      Object.keys(have).forEach(function (n) { if (!needSet[n]) extra++; });
+      out.kinds[kind] = {
+        stmt: parties.length, need: need.length, book: Object.keys(have).length,
+        missing: missing, extra: extra
+      };
+      missing.forEach(function (p) { out.missing.push({ kind: kind, party: p }); });
+      if (extra) out.extra.push({ kind: kind, n: extra });
+    });
+    out.ok = out.missing.length === 0;
+    return out;
+  }
+
   var WIZ_DEF = [
     { id: 'docs', name: '补齐本月单据', desc: '收入、应付、报销三类业务都已录入本月', mod: 'income' },
     { id: 'bank', name: '银行对账清零', desc: '对账单与账面差额逐笔查清，没有未达账项', mod: 'bankrec' },
@@ -102,9 +145,30 @@
     var stIn = (((db.stmt || {}).receivable || {})[month] || null);
     var stAp = (((db.stmt || {}).payable || {})[month] || null);
     var stCnt = (stIn ? (stIn.parties || []).length : 0) + (stAp ? (stAp.parties || []).length : 0);
-    push('docs', (cIn && (cAp || cEx)) ? 'ok' : (stCnt ? 'warn' : (cIn ? 'warn' : 'bad')),
-      '收入 ' + cIn + ' 笔 · 应付 ' + cAp + ' 笔 · 报销 ' + cEx + ' 笔' +
-      (stCnt ? (' · 对账单 ' + stCnt + ' 家') : ' · 本月还没导对账单（应收 / 应付各导一次更省事）'));
+    /* v126：导了对账单就以对账单为准 —— 只看「有没有单」会漏掉「12 家里只录了 3 家」 */
+    var cov = stmtCoverage(month);
+    var covTip = '';
+    if (cov.anyStmt) {
+      var parts126 = [];
+      ['receivable', 'payable'].forEach(function (k) {
+        var c = cov.kinds[k];
+        if (!c) return;
+        parts126.push((k === 'receivable' ? '应收' : '应付') + '对账单 ' + c.stmt + ' 家');
+      });
+      covTip = ' · 对账单 ' + parts126.join(' / ');
+      if (cov.missing.length) {
+        var names126 = cov.missing.map(function (x) { return x.party; });
+        var show126 = names126.slice(0, 3).join('、');
+        covTip += ' · 还有 ' + names126.length + ' 家没录：' + show126 + (names126.length > 3 ? ' 等' : '');
+      } else {
+        covTip += ' · 本月新增的家都录上了';
+      }
+    } else {
+      covTip = ' · 本月还没导对账单（应收 / 应付各导一次更省事）';
+    }
+    var docsOk = cIn && (cAp || cEx) && (!cov.anyStmt || cov.ok);
+    push('docs', docsOk ? 'ok' : ((cIn || cov.anyStmt) ? 'warn' : 'bad'),
+      '收入 ' + cIn + ' 笔 · 应付 ' + cAp + ' 笔 · 报销 ' + cEx + ' 笔' + covTip);
 
     var bankRows = liveRows('bankrec', month);
     var bankTodo = bankRows.filter(function (r) { return Math.abs(+r.diff || 0) > 0.005; });
