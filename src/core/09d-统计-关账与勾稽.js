@@ -736,6 +736,24 @@
       cs.count ? cs.count + ' 笔没挂到单上' + (csParts.length ? '（' + csParts.join(' / ') + '）' : '') : '都挂上了',
       cs.count ? '这些钱没对到自己的单，账上差额就解释不清。点「去处理」直接进自动核销（先预演再认）' : '', 'claims');
 
+    /* v112：单清了、钱没动（收付两侧对称）—— 只提示，不拦关账。
+       这一项和上面「收付挂单」正好是一对：那个说「钱到了单没对上」，
+       这个说「单清了钱没动」。两头都看见，账和钱才对得上。 */
+    if (m) {
+      var pnf112 = paidNoFlow(m);
+      var rnf112 = recvNoFlow(m);
+      var nf112 = rnf112.count + pnf112.count;
+      if (nf112 > 0) {
+        var nfParts = [];
+        if (rnf112.count) nfParts.push('已收未进账 ' + rnf112.count + ' 张 ' + moneyShort(rnf112.total));
+        if (pnf112.count) nfParts.push('已付未走流水 ' + pnf112.count + ' 张 ' + moneyShort(pnf112.total));
+        add('noflow', '单清了钱没动', 'warn', nfParts.join(' · '),
+          '这些单在账上已经结清，但现金没动（对账单导入、期初导入、手填已收/已付都会这样）。' +
+          '钱确实动了就补一笔流水再认领；没动就把已收/已付改回去 —— 不然「本月收回/付了多少」会虚高',
+          'receivable');
+      }
+    }
+
     var ob = m ? _overdueOf('receivable', m) : { amt: 0, n: 0 };
     add('ar', '逾期应收', ob.amt > 0.005 ? 'warn' : 'ok',
       ob.amt > 0.005 ? money(ob.amt) + ' · ' + ob.n + ' 笔' : '没有逾期',

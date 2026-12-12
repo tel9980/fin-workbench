@@ -4802,7 +4802,10 @@ group('v69 · 基本模式三轮优化（红字票 / 重复录入 / 不开票 / 
   var it = cc.items.filter(function (x) { return x.key === 'dupin'; })[0];
   ok('体检有「重复录入」项', !!it);
   eq('体检判 warn', it.sev, 'warn');
-  eq('基本模式体检 10 项（预算/成本被模式挡住）', cc.count, 10);
+  /* v112：这一项只在「本月真有单清了钱没动」时出现，所以项数跟数据有关，不能再写死。
+     基本模式该挡住的仍然是预算/成本两项。 */
+  ok('基本模式挡住预算与成本两项', !cc.items.some(function (x) { return x.key === 'budget' || x.key === 'cost'; }));
+  ok('体检项数 10~12 之间（v112 的「单清了钱没动」按数据出现）', cc.count >= 10 && cc.count <= 12, String(cc.count));
   var act = (FB.closeActions('2026-08').list || []).filter(function (x) { return x.key === 'dupin'; })[0];
   ok('体检有去核对的按钮', !!act && act.kind === 'dupcheck');
 })();
@@ -7675,6 +7678,24 @@ eq('清单里只剩手填已收那张', FB.recvNoFlow('2026-08').count, 1);
 var td109 = FB.todoSummary('2026-08').filter(function (x) { return x.k === 'recvflow'; })[0];
 ok('待办里有这条', !!td109);
 eq('待办笔数 1', td109.count, 1);
+
+
+// ============================================================
+group('v112 · 关账前体检多了「单清了钱没动」');
+FB.initBook({ mode: 'blank', start: '2026-09', name: 'v112 体检' });
+FB.setSettings({ bookName: 'v112 体检' });
+var no112 = FB.closeCheck('2026-09').items.filter(function (x) { return x.key === 'noflow'; })[0];
+ok('没有这类单时不出这一项', !no112);
+FB.addRecord('receivable', { date: '2026-09-03', title: '货款', customer: '华东商贸', amount: 9000, openAmt: 4000, status: '处理中' });
+FB.addRecord('payable', { date: '2026-09-04', title: '进料', supplier: '鑫源', amount: 6000, paid: 2500, openAmt: 3500, status: '处理中' });
+var cc112 = FB.closeCheck('2026-09');
+var it112 = cc112.items.filter(function (x) { return x.key === 'noflow'; })[0];
+ok('有这类单时出这一项', !!it112);
+eq('判 warn（只提示不拦）', it112.sev, 'warn');
+ok('收付两侧都写进值里', String(it112.value).indexOf('已收未进账') >= 0 && String(it112.value).indexOf('已付未走流水') >= 0, it112.value);
+/* 这一项自己不制造硬伤：失败项里不许出现 noflow（演示数据里损益联动本来就会 fail，不关它的事） */
+ok('这一项自己不制造硬伤', !cc112.items.some(function (x) { return x.key === 'noflow' && x.sev === 'fail'; }));
+ok('体检给出去处理的入口', it112.go === 'receivable');
 
 })();
 
