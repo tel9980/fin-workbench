@@ -738,10 +738,13 @@
      这里把同一套口径压成十几行纯文本，点一下就复制。 */
   function openDigest(month) {
     var m = month || (ST.month || (FB.months().length ? FB.months()[FB.months().length - 1] : ''));
-    var d = FB.digestText(m);
+    var withCmp = true;
+    var d = FB.digestText(m, { compare: withCmp });
     var body =
       '<div class="fld"><label>直接复制，粘到微信 / 邮件都行</label>' +
       '<textarea id="dgText" rows="16" readonly style="width:100%;font:13px/1.7 var(--mono,monospace);white-space:pre;overflow:auto">' + esc(d.text) + '</textarea></div>' +
+      '<label class="chk" style="display:flex;gap:6px;align-items:center;margin:8px 0">' +
+      '<input type="checkbox" id="dgCmp" checked> <span>带上与上月的对比（老板常问「比上个月好在哪」）</span></label>' +
       '<p class="hint">口径与月报包完全一致（收入/利润取利润表，现金取现金流量表，应收应付取未结清单据）。' +
       '要改数就回去改单，这里不提供编辑 —— 免得发出去的和账上不是一套。</p>';
     var mk = modal({
@@ -752,13 +755,22 @@
         '<button class="btn primary" data-k="copy" type="button">复制</button>'
     });
     var ta = mk.querySelector('#dgText');
+    var cb = mk.querySelector('#dgCmp');
     if (ta) { ta.focus(); ta.setSelectionRange(0, 0); ta.scrollTop = 0; }
+    /* 勾掉对比就重算一遍文本 —— 不发第二次请求，纯本地算，点一下就换。 */
+    if (cb) {
+      cb.addEventListener('change', function () {
+        withCmp = !!cb.checked;
+        var nd = FB.digestText(m, { compare: withCmp });
+        if (ta) { ta.value = nd.text; ta.scrollTop = 0; }
+      });
+    }
     mk.addEventListener('click', function (e) {
       var b = e.target.closest('[data-k]');
       if (!b) return;
       if (b.getAttribute('data-k') === 'close') { closeModal(mk); return; }
       if (b.getAttribute('data-k') !== 'copy') return;
-      var txt = ta ? ta.value : d.text;
+      var txt = ta ? ta.value : FB.digestText(m, { compare: withCmp }).text;
       /* 先试标准 API（在线/https 下可用），不行退回 execCommand —— 单文件是 file:// 打开的，
          clipboard API 在部分浏览器里不可用。两条都失败就把文本全选，让用户自己 Ctrl+C。 */
       var done = function (how) {

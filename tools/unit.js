@@ -7754,6 +7754,42 @@ eq('动作上写着要补几张', ca114 && ca114.count, 2);
 eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
 
 
+/* ================= v117 · 小结带环比 ================= */
+(function () {
+  FB.init();
+  FB.newBook('v117 环比');
+  var m0 = FB.MONTHS[0], m1 = FB.MONTHS[1];
+  FB.addRecord('income', { date: m0 + '-05', title: '销售', amount: 100000, status: '已确认' });
+  FB.addRecord('income', { date: m1 + '-05', title: '销售', amount: 120000, status: '已确认' });
+  FB.addRecord('expense', { date: m0 + '-08', title: '房租', amount: 20000, status: '已确认' });
+  FB.addRecord('expense', { date: m1 + '-08', title: '房租', amount: 20000, status: '已确认' });
+
+  var cm = FB.digestCompare(m1);
+  ok('能算出环比', !!cm, JSON.stringify(cm));
+  eq('基数取上月收入', cm && cm.rev.base, 100000);
+  eq('本月收入', cm && cm.rev.cur, 120000);
+  ok('收入变化率 +20%', cm && Math.abs(cm.rev.chg - 0.2) < 1e-9, cm && cm.rev.chg);
+  ok('上月标签带月份', cm && /年/.test(cm.prevLabel), cm && cm.prevLabel);
+
+  var d1 = FB.digestText(m1);
+  ok('默认带环比行', d1.lines.some(function (x) { return /^环比上月（/.test(x); }), d1.lines.join('|').slice(0, 160));
+  var d2 = FB.digestText(m1, { compare: false });
+  ok('可以关掉环比', !d2.lines.some(function (x) { return /^环比上月（/.test(x); }));
+  ok('关掉后少一行', d2.lines.length === d1.lines.length - 1, d1.lines.length + ' vs ' + d2.lines.length);
+
+  /* 账套第一个月的「上月」被 mShift 钳回自己 —— 不能比出 +0.0% 这种假数 */
+  var d0 = FB.digestText(m0);
+  ok('第一个月不出现环比行', !d0.lines.some(function (x) { return /^环比上月（/.test(x); }), d0.lines.join('|'));
+  eq('第一个月没有环比数据', FB.digestCompare(m0), null);
+
+  /* 上月净利正好为 0 时不编变化率（收入有数，所以环比行还得在） */
+  FB.addRecord('expense', { date: m1 + '-20', title: '补充成本', amount: 100000, status: '已确认' });
+  FB.addRecord('income', { date: FB.MONTHS[2] + '-05', title: '销售', amount: 50000, status: '已确认' });
+  var d3 = FB.digestText(FB.MONTHS[2]);
+  var line3 = d3.lines.filter(function (x) { return /^环比上月（/.test(x); })[0] || '';
+  ok('上月净利为 0 时说明「不算变化率」', line3.indexOf('上月为 0，不算变化率') >= 0, line3);
+})();
+
 /* ================= v116 · 发给老板的一段话 ================= */
 (function () {
   FB.init();

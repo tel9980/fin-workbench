@@ -181,8 +181,34 @@
      收入利润多少、钱够不够、谁欠着、这周要付什么、有没有要他决定的。
      取数全部走既有口径（onePager / openBook / overdueInfo），不新造算法 —— 
      否则「报表里的数」和「发出去的数」迟早对不上。 */
-  function digestText(month) {
+  /* v117：老板第二句一定是「比上个月好在哪」。
+     这里把本月/上月三个主指标并排放，变化率按「上月为基数」算（上月为 0 时不编变化率）。 */
+  function digestCompare(month) {
     month = month || DATA_END;
+    var prevM = mShift(month, -1);
+    /* mShift 会把月份钳在账套区间内：第一个月减一个月还是它自己，
+       这时「上月」就是本月，比出来的 +0.0% 是假数，直接不出。 */
+    if (MONTHS.indexOf(prevM) < 0 || prevM === month) return null;
+    var a = monthFigures(month), b = monthFigures(prevM);
+    var ca = cashFlow(month), cb = cashFlow(prevM);
+    /* 上月一个数都没有（新账套、或上月没录过东西）就别硬凑一行「0 → X」：
+       老板会以为上个月真的一分钱没进。这种情况直接不出环比。 */
+    if (Math.abs(b.rev) < 0.005 && Math.abs(b.netProfit) < 0.005 &&
+      Math.abs(cb.net) < 0.005 && Math.abs(cb.end) < 0.005) return null;
+    function row(cur, base) {
+      var chg = Math.abs(+base || 0) < 0.005 ? null : (cur - base) / Math.abs(base);
+      return { cur: r2(cur), base: r2(base), chg: chg };
+    }
+    return {
+      prevMonth: prevM, prevLabel: mLabel(prevM),
+      rev: row(a.rev, b.rev), net: row(a.netProfit, b.netProfit),
+      cashNet: row(ca.net, cb.net), cashEnd: row(ca.end, cb.end)
+    };
+  }
+
+  function digestText(month, opt) {
+    month = month || DATA_END;
+    opt = opt || {};
     var one = onePager(month);
     var byK = {};
     (one.items || []).forEach(function (it) { byK[it.k] = it; });
@@ -204,6 +230,23 @@
     var cf = cashFlow(month);
     L.push('现金：月末 ' + w(cf.end) + '，本月净增 ' + wSigned(cf.net) +
       (cf.opNet != null ? '（经营 ' + wSigned(cf.opNet) + '）' : ''));
+    /* v117：环比上月（默认带，opt.compare===false 可关）。老板第二句问的就是这个。 */
+    if (opt.compare !== false) {
+      var cm = digestCompare(month);
+      if (cm) {
+        function chgTxt(r) {
+          if (r.chg == null) return '上月为 0，不算变化率';
+          /* +787% 这种在微信里读不出量级，超过 3 倍就换成「是上月的 N 倍」 */
+          if (Math.abs(r.chg) >= 3) return '是上月的 ' + (1 + r.chg).toFixed(1).replace(/\.0$/, '') + ' 倍';
+          return (r.chg >= 0 ? '+' : '') + pct(r.chg, 1);
+        }
+        function seg(label, r) {
+          return label + ' ' + w(r.base) + ' → ' + w(r.cur) + '（' + chgTxt(r) + '）';
+        }
+        L.push('环比上月（' + cm.prevLabel + '）：' + seg('收入', cm.rev) + '；' +
+          seg('净利润', cm.net) + '；' + seg('现金净增', cm.cashNet));
+      }
+    }
 
     /* 应收：总额 + 逾期 + 最该催的两家 —— 「谁欠着」是老板第一句会问的。 */
     var arRows = openBook('receivable', month);
@@ -255,7 +298,7 @@
     } else {
       L.push('要你决定：本月没有需要你拍板的事');
     }
-    L.push('（口径与月报包一致；金额为不含税，四舍五入到万位）');
+    L.push('（口径与月报包一致；金额为不含税，四舍五入到万位；环比以上月为基数）');
     return { month: month, label: mLabel(month), bookName: one.bookName || '', text: L.join('\n'), lines: L };
   }
 
