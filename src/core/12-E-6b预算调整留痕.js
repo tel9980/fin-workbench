@@ -230,6 +230,14 @@
     if (month) list = list.filter(function (x) { return x && x.month === month; });
     return list.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
   }
+  function digestDel(id) {
+    if (!Array.isArray(db.digestLog)) return false;
+    var before = db.digestLog.length;
+    db.digestLog = db.digestLog.filter(function (x) { return x && x.id !== id; });
+    if (db.digestLog.length === before) return false;
+    dropIndex(); save();
+    return true;
+  }
   function digestLogClear() {
     db.digestLog = [];
     dropIndex(); save();

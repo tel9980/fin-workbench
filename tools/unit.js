@@ -7793,6 +7793,20 @@ eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
 
 
 
+
+/* ================= v121 · 留底能翻、能删 ================= */
+(function () {
+  FB.init();
+  FB.newBook('v121 留底管理');
+  var a = FB.digestSave(FB.MONTHS[0], '一月版');
+  FB.digestSave(FB.MONTHS[1], '二月版');
+  eq('两条留底', FB.digestLog().length, 2);
+  eq('删不存在的返回 false', FB.digestDel('nope'), false);
+  eq('删不存在的条数不变', FB.digestLog().length, 2);
+  eq('删掉一月版返回 true', FB.digestDel(a.id), true);
+  eq('剩一条', FB.digestLog().length, 1);
+  eq('剩的是二月版', FB.digestLog()[0].text, '二月版');
+})();
 /* ================= v120 · 发出去的话要留底 ================= */
 (function () {
   FB.init();

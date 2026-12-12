@@ -769,6 +769,7 @@
       eyebrow: '经营小结',
       body: body,
       footer: '<button class="btn ghost" data-k="close" type="button">关闭</button>' +
+        '<button class="btn ghost" data-k="all" type="button">全部留底</button>' +
         '<button class="btn ghost" data-k="save" type="button">存一份</button>' +
         '<button class="btn primary" data-k="copy" type="button">复制</button>'
     });
@@ -798,6 +799,7 @@
       var k = b.getAttribute('data-k');
       if (k === 'close') { closeModal(mk); return; }
       var txt = ta ? ta.value : FB.digestText(m, { compare: withCmp }).text;
+      if (k === 'all') { closeModal(mk); openDigestLog(); return; }
       if (k === 'save') {
         var e2 = FB.digestSave(m, txt);
         if (lb) lb.innerHTML = logHtml();
@@ -827,6 +829,67 @@
       var ok2 = false;
       try { if (ta) { ta.focus(); ta.select(); ok2 = document.execCommand('copy'); } } catch (e5) { ok2 = false; }
       if (ok2) done('exec'); else fail();
+    });
+    return mk;
+  }
+
+  /* v121：留底全部列出来 —— 弹窗里只给最近 5 条（当月），跨月找「三月怎么说的」得到这儿。 */
+  function openDigestLog() {
+    var list = FB.digestLog();
+    function rows() {
+      if (!list.length) return '<p class="hint">还没有留底。在「发给老板的一段话」里点「存一份」就会记在这里。</p>';
+      return '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>月份</th><th>存的时间</th><th>字数</th><th>摘要</th><th></th></tr></thead><tbody>' +
+        list.map(function (x) {
+          var t = String(x.at || '').replace('T', ' ').slice(0, 16);
+          var first = String(x.text || '').split('\n').filter(function (l) { return l && l.indexOf('【') < 0; })[0] || '';
+          return '<tr><td>' + esc(x.month || '') + '</td><td>' + esc(t) + '</td><td>' + (x.len || 0) + '</td>' +
+            '<td class="dim">' + esc(first.slice(0, 40)) + '</td>' +
+            '<td class="nowrap"><button class="btn ghost sm" data-dgcopy="' + x.id + '">复制</button> ' +
+            '<button class="btn ghost sm" data-dgdel="' + x.id + '">删除</button></td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    var mk = modal({
+      title: '小结留底（' + list.length + ' 条）',
+      eyebrow: '历史',
+      body: '<div id="dgLogAll">' + rows() + '</div>' +
+        '<p class="hint">只存本机浏览器（跟账套一起备份）。同一月份只留最后一次存的版本。</p>',
+      footer: '<button class="btn ghost" data-k="close" type="button">关闭</button>' +
+        '<button class="btn ghost" data-k="clear" type="button">全部清空</button>'
+    });
+    mk.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-k],[data-dgcopy],[data-dgdel]');
+      if (!b) return;
+      var k = b.getAttribute('data-k');
+      if (k === 'close') { closeModal(mk); return; }
+      if (k === 'clear') {
+        if (!list.length) { toast('本来就是空的'); return; }
+        if (!window.confirm('清空全部 ' + list.length + ' 条留底？清了就找不回来。')) return;
+        FB.digestLogClear(); list = []; mk.querySelector('#dgLogAll').innerHTML = rows(); toast('已清空');
+        return;
+      }
+      var cid = b.getAttribute('data-dgcopy');
+      if (cid) {
+        var one = list.filter(function (x) { return x.id === cid; })[0];
+        if (!one) return;
+        var t2 = one.text || '';
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(t2).then(function () { toast('已复制 ' + one.month + ' 那版'); }, function () { toast('浏览器不让自动复制，请到「发给老板的一段话」里打开再复制', 'warn'); });
+            return;
+          }
+        } catch (e2) { }
+        toast('浏览器不让自动复制，请到「发给老板的一段话」里打开再复制', 'warn');
+        return;
+      }
+      var did = b.getAttribute('data-dgdel');
+      if (did) {
+        var one0 = list.filter(function (x) { return x.id === did; })[0];
+        if (!window.confirm('删掉 ' + (one0 && one0.month ? one0.month + ' 的' : '这一条') + '留底？')) return;
+        FB.digestDel(did);
+        list = FB.digestLog();
+        mk.querySelector('#dgLogAll').innerHTML = rows();
+        toast('已删除');
+      }
     });
     return mk;
   }
