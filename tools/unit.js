@@ -979,7 +979,7 @@ eq('每组带 open 标记', ng.every(function (g) { return typeof g.open === 'bo
 var tg = FB.toolGroups('2026-08');
 eq('工具分成 3 组', tg.length, 3);
 eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
-eq('填报与核对 7 项（v68 加现金预测）', tg[0].items.length, 7);
+eq('填报与核对 8 项（v116 加发给老板的一段话）', tg[0].items.length, 8);
 eq('查找与往来 4 项', tg[1].items.length, 4);
 eq('账套与设置 9 项', tg[2].items.length, 9);
 var tgKeys = [];
@@ -987,9 +987,9 @@ var tgBadges = '';
 tg.forEach(function (g) {
   g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
 });
-eq('20 个工具都在（v68 加现金预测）', tgKeys.length, 20);
-eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 20);
-eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 20);
+eq('21 个工具都在（v116 加发给老板的一段话）', tgKeys.length, 21);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 21);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 21);
 eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
 
 var nc = FB.navCounts('2026-08', { fresh: true });
@@ -7752,6 +7752,41 @@ var ca114 = FB.closeActions('2026-10').list.filter(function (x) { return x.key =
 ok('体检给「一键补流水」动作', !!ca114 && ca114.kind === 'backfill', JSON.stringify(ca114));
 eq('动作上写着要补几张', ca114 && ca114.count, 2);
 eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
+
+
+/* ================= v116 · 发给老板的一段话 ================= */
+(function () {
+  FB.init();
+  FB.newBook('v116 小结');
+  var M = '2026-11';
+  FB.addRecord('income', { date: M + '-05', title: '产品销售', amount: 126000, status: '已确认' });
+  FB.addRecord('expense', { date: M + '-08', title: '房租', amount: 20000, status: '已确认' });
+  var r1 = FB.addRecord('receivable', { date: M + '-02', title: '华东商贸 / 货款', customer: '华东商贸', amount: 50000, status: '处理中', dueDate: M + '-10' });
+  var r2 = FB.addRecord('receivable', { date: M + '-03', title: '新锐科技 / 服务款', customer: '新锐科技', amount: 20000, status: '处理中', dueDate: M + '-20' });
+  FB.addRecord('payable', { date: M + '-04', title: '原料', supplier: '南方五金', amount: 30000, status: '处理中', dueDate: M + '-28' });
+
+  var d = FB.digestText(M);
+  ok('小结有标题行', /【v116 小结 · 2026年11月 经营小结】/.test(d.text), d.lines[0]);
+  ok('小结写了收入', d.lines.some(function (x) { return /^收入 /.test(x); }), d.lines[1]);
+  ok('小结写了净利润', d.lines.some(function (x) { return /^净利润 /.test(x); }));
+  ok('小结写了现金月末', d.lines.some(function (x) { return /^现金：月末 /.test(x); }), d.lines.join('|').slice(0, 200));
+  ok('小结写了应收未收', d.lines.some(function (x) { return /^应收未收 /.test(x); }));
+  ok('小结写了应付未付', d.lines.some(function (x) { return /^应付未付 /.test(x); }));
+  ok('小结里要有「最该催」', d.lines.some(function (x) { return /最该催：/.test(x); }));
+  var chase = d.lines.filter(function (x) { return /最该催：/.test(x); })[0] || '';
+  ok('催收点名到客户，不带摘要', chase.indexOf('华东商贸') >= 0 && chase.indexOf(' / ') < 0, chase);
+  ok('金额上万用「万」，不用七位数', d.lines.some(function (x) { return /万/.test(x); }) && !/126000/.test(d.text));
+  ok('有「要你决定」段', d.lines.some(function (x) { return /^要你决定：/.test(x); }));
+  ok('行数控制在 20 行内（微信一屏）', d.lines.length <= 20, 'lines=' + d.lines.length);
+  ok('末尾注明口径', /口径与月报包一致/.test(d.text));
+
+  /* 空账套：不能冒出「应收未收 0 元」这种噪音，要明确说没有 */
+  FB.newBook('v116 空账');
+  var d2 = FB.digestText(M);
+  ok('空账套明说没有未收', d2.lines.some(function (x) { return x === '应收：本月没有未收的单'; }), d2.lines.join('|'));
+  ok('空账套不出现应付行', !d2.lines.some(function (x) { return /^应付未付 /.test(x); }));
+  ok('空账套也给结论行', d2.lines.some(function (x) { return /^要你决定：/.test(x); }));
+})();
 
 })();
 

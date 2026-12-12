@@ -294,6 +294,7 @@
       case 'paycmp': openPayCompare(); break;
       case 'paywait': openPayWait(); break;
       case 'cashfc': openForecast(); break;
+      case 'digest': openDigest(); break;
       case 'batchPay': openBatchPay(); break;
       case 'materials': openMaterials(); break;
       case 'owners': openOwners(); break;

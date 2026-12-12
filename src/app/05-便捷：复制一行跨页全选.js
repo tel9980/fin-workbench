@@ -258,6 +258,7 @@
       case 'backup': openBackup(); break;
       case 'openingImport': openOpeningImport({}); break;
       case 'reports': openReports(); break;
+      case 'digest': openDigest(); break;
       case 'closing': openClosing(); break;
       case 'audit': openAudit(); break;
       case 'search': openSearch(); break;

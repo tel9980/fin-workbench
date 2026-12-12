@@ -80,7 +80,7 @@
       name: '基本模式',
       sub: '一个人做账：收、付、票、税、报表，够用就好',
       mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset'],
-      tools: ['todo', 'reports', 'reconcile', 'wizard', 'monthEnd', 'closing', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
+      tools: ['todo', 'reports', 'digest', 'reconcile', 'wizard', 'monthEnd', 'closing', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
       btns: ['netpos', 'shareholder']
     },
     full: {
@@ -189,6 +189,8 @@
     // v68：现金预测原来是隐藏模块，基本模式里根本点不进去 —— 而「这个月钱够不够花」
     // 恰恰是一人做账最想知道的一句话。改成工具入口，不占模块位。
     { k: 'cashfc', label: '现金预测', badge: '预', group: 'rpt' },
+    // v116：「发给老板的一段话」—— 月报包是存档用的，微信里发的其实是几句话
+    { k: 'digest', label: '发给老板的一段话', badge: '话', group: 'rpt' },
     { k: 'search', label: '全局搜索', badge: '搜', group: 'find' },
     { k: 'parties', label: '客户与供应商', badge: '户', group: 'find' },
     { k: 'batchImport', label: '收付款批量导入', badge: '批', group: 'find' },

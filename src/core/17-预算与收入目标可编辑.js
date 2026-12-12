@@ -272,7 +272,7 @@
     budgetLookup: budgetLookup, todayLine: todayLine,
     partyTagOf: partyTagOf, setPartyTag: setPartyTag, partyTagValues: partyTagValues,
     partyTagSummary: partyTagSummary, partyProfile: partyProfile, PARTY_TAG_DIMS: PARTY_TAG_DIMS,
-    onePager: onePager, bossSheet: bossSheet, dayBook: dayBook, noBillFact: noBillFact, citAddBack: citAddBack, taxProfile: taxProfile, taxSimple: taxSimple, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
+    onePager: onePager, digestText: digestText, bossSheet: bossSheet, dayBook: dayBook, noBillFact: noBillFact, citAddBack: citAddBack, taxProfile: taxProfile, taxSimple: taxSimple, ownerBudgetYoY: ownerBudgetYoY, ownerBudgetYoYRange: ownerBudgetYoYRange, dimSummary: dimSummary,
     ownerHeads: ownerHeads, ownerHead: ownerHead, setOwnerHead: setOwnerHead,
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,

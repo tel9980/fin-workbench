@@ -176,6 +176,89 @@
      老板不会翻 9 张表。这里给 8 个关键数 + 几句话，一屏看完。
      每个数字都从既有口径算（利润表 / 现金流量表 / 未结清单据 / 责任预算 /
      成本差异 / 勾稽），不引入新口径 —— 「摘要跟报表对不上」是最难受的那种 bug。 */
+  /* v116：一段话发给老板。
+     月报包是给「要签字/要存档」的人，微信里发给老板的其实是几句话：
+     收入利润多少、钱够不够、谁欠着、这周要付什么、有没有要他决定的。
+     取数全部走既有口径（onePager / openBook / overdueInfo），不新造算法 —— 
+     否则「报表里的数」和「发出去的数」迟早对不上。 */
+  function digestText(month) {
+    month = month || DATA_END;
+    var one = onePager(month);
+    var byK = {};
+    (one.items || []).forEach(function (it) { byK[it.k] = it; });
+    /* 万元口径：>= 1 万按「X.X 万」，否则按元。微信里没人想看 126000.00。 */
+    function w(v) {
+      var n = +v || 0, a = Math.abs(n);
+      if (a >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + ' 万';
+      return num(n, 0) + ' 元';
+    }
+    function wSigned(v) { var n = +v || 0; return (n > 0 ? '+' : (n < 0 ? '-' : '')) + w(Math.abs(n)); }
+    var L = [];
+    L.push('【' + (one.bookName || '财务工作台') + ' · ' + mLabel(month) + ' 经营小结】');
+
+    var rev = byK.rev, net = byK.net;
+    if (rev) L.push('收入 ' + w(rev.value) + '（' + rev.sub + '）');
+    if (net) L.push('净利润 ' + w(net.value) + '（' + net.sub + '）');
+    /* 现金自己拼：onePager 的 sub 是「期末余额 1,414,200 · 经营净额 +466,600」，
+       微信里看这种七位数最费劲，这里统一换成万。 */
+    var cf = cashFlow(month);
+    L.push('现金：月末 ' + w(cf.end) + '，本月净增 ' + wSigned(cf.net) +
+      (cf.opNet != null ? '（经营 ' + wSigned(cf.opNet) + '）' : ''));
+
+    /* 应收：总额 + 逾期 + 最该催的两家 —— 「谁欠着」是老板第一句会问的。 */
+    var arRows = openBook('receivable', month);
+    var arOpen = 0, arOd = 0, arList = [];
+    arRows.forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      arOpen += v;
+      var info = overdueInfo(r, month);
+      if (!info.notDue && info.overdue > 0) {
+        arOd += v;
+        /* partyOf 有时返回「客户 / 摘要」的拼串，微信里只要客户名 */
+        arList.push({ party: String(r.customer || String(r.title || '').split(' / ')[0] || partyOf('receivable', r) || '（没写客户）'), amt: v, days: info.overdue });
+      }
+    });
+    if (arOpen > 0.005) {
+      var line = '应收未收 ' + w(arOpen);
+      if (arOd > 0.005) line += '，其中逾期 ' + w(arOd) + '（' + arList.length + ' 家）';
+      L.push(line);
+      arList.sort(function (a, b) { return b.amt - a.amt || b.days - a.days; });
+      if (arList.length) {
+        L.push('  最该催：' + arList.slice(0, 2).map(function (x) {
+          return x.party + ' ' + w(x.amt) + '（逾期 ' + x.days + ' 天）';
+        }).join('、'));
+      }
+    } else {
+      L.push('应收：本月没有未收的单');
+    }
+
+    /* 应付：总额 + 7 天内到期 —— 「这周要付多少」是第二句。 */
+    var apRows = openBook('payable', month);
+    var apOpen = 0, apSoon = 0, apSoonN = 0;
+    apRows.forEach(function (r) {
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (v <= 0.005) return;
+      apOpen += v;
+      var info2 = overdueInfo(r, month);
+      if (!info2.notDue && info2.leftDays > 0 && info2.leftDays <= 7) { apSoon += v; apSoonN++; }
+    });
+    if (apOpen > 0.005) {
+      L.push('应付未付 ' + w(apOpen) + (apSoon > 0.005 ? '，7 天内到期 ' + w(apSoon) + '（' + apSoonN + ' 笔）' : ''));
+    }
+
+    var vs = (one.verdicts || []).map(function (v) { return v.text; }).filter(Boolean);
+    if (vs.length) {
+      L.push('要你决定：');
+      vs.slice(0, 3).forEach(function (t, i) { L.push('  ' + (i + 1) + '. ' + t); });
+      if (vs.length > 3) L.push('  …另有 ' + (vs.length - 3) + ' 条，见月报包');
+    } else {
+      L.push('要你决定：本月没有需要你拍板的事');
+    }
+    L.push('（口径与月报包一致；金额为不含税，四舍五入到万位）');
+    return { month: month, label: mLabel(month), bookName: one.bookName || '', text: L.join('\n'), lines: L };
+  }
+
   function onePager(month) {
     month = month || DATA_END;
     var f = monthFigures(month);

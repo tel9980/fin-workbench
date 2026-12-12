@@ -732,6 +732,59 @@
     paint();
   }
 
+  /* v116：发给老板的一段话。
+     月报包（Excel）是存档、签字、给会计事务所看的；
+     真正每天发生的是：月底了，老板在微信里问「这个月怎么样」。
+     这里把同一套口径压成十几行纯文本，点一下就复制。 */
+  function openDigest(month) {
+    var m = month || (ST.month || (FB.months().length ? FB.months()[FB.months().length - 1] : ''));
+    var d = FB.digestText(m);
+    var body =
+      '<div class="fld"><label>直接复制，粘到微信 / 邮件都行</label>' +
+      '<textarea id="dgText" rows="16" readonly style="width:100%;font:13px/1.7 var(--mono,monospace);white-space:pre;overflow:auto">' + esc(d.text) + '</textarea></div>' +
+      '<p class="hint">口径与月报包完全一致（收入/利润取利润表，现金取现金流量表，应收应付取未结清单据）。' +
+      '要改数就回去改单，这里不提供编辑 —— 免得发出去的和账上不是一套。</p>';
+    var mk = modal({
+      title: '发给老板的一段话 · ' + d.label,
+      eyebrow: '经营小结',
+      body: body,
+      footer: '<button class="btn ghost" data-k="close" type="button">关闭</button>' +
+        '<button class="btn primary" data-k="copy" type="button">复制</button>'
+    });
+    var ta = mk.querySelector('#dgText');
+    if (ta) { ta.focus(); ta.setSelectionRange(0, 0); ta.scrollTop = 0; }
+    mk.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-k]');
+      if (!b) return;
+      if (b.getAttribute('data-k') === 'close') { closeModal(mk); return; }
+      if (b.getAttribute('data-k') !== 'copy') return;
+      var txt = ta ? ta.value : d.text;
+      /* 先试标准 API（在线/https 下可用），不行退回 execCommand —— 单文件是 file:// 打开的，
+         clipboard API 在部分浏览器里不可用。两条都失败就把文本全选，让用户自己 Ctrl+C。 */
+      var done = function (how) {
+        toast(how === 'api' ? '已复制，粘到微信里就能发' : '已复制（兼容模式）', 'ok');
+      };
+      var fail = function () {
+        if (ta) { ta.focus(); ta.select(); }
+        toast('浏览器不让自动复制，文本已全选，按 Ctrl+C 即可', 'warn');
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(function () { done('api'); }, function () {
+            var okc = false;
+            try { if (ta) { ta.focus(); ta.select(); okc = document.execCommand('copy'); } } catch (e2) { okc = false; }
+            if (okc) done('exec'); else fail();
+          });
+          return;
+        }
+      } catch (e3) { }
+      var ok2 = false;
+      try { if (ta) { ta.focus(); ta.select(); ok2 = document.execCommand('copy'); } } catch (e4) { ok2 = false; }
+      if (ok2) done('exec'); else fail();
+    });
+    return mk;
+  }
+
   function openReports() {
     var tab = 'summary', range = 'month';
     // v66：成本差异 / 预算执行两个 tab 依赖成本、预算模块。基本模式里没有这两个模块，
