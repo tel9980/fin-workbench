@@ -159,6 +159,21 @@ ok('多录的家数也报出来（对账单里没有）', cv126b.extra.length > 
 delete FB.db.stmt.receivable['2026-08'];
 FB.db.stmt.receivable = {};
 
+group('银行对账那一步（v129）：会说差在哪，也能点开调节表');
+const m129 = '2026-09';
+const f129a = FB.addRecord('fund', { date: m129 + '-05', title: '回款', party: '甲客户', amount: 12000, direction: '流入', account: '基本户' });
+const f129b = FB.addRecord('fund', { date: m129 + '-08', title: '付房租', amount: 3000, direction: '流出', account: '基本户' });
+const bk129 = () => FB.wizardState(m129).steps.filter((s) => s.id === 'bank')[0];
+const w129a = bk129();
+eq('没对账记录、但有没勾的流水 → 待确认（不是绿灯）', w129a.status, 'warn');
+ok('说得清有几笔没勾', /还有 2 笔流水没勾对/.test(w129a.detail), w129a.detail);
+ok('给一个能点的「看调节表」', !!(w129a.fix && w129a.fix[0] && w129a.fix[0].act === 'bankRecon'), JSON.stringify(w129a.fix));
+const br129 = FB.addRecord('bankrec', { date: m129 + '-28', title: '基本户月度对账', party: '基本户', amount: 10000, bookAmt: 9000, diff: 1000, status: '已完成' });
+const w129b = bk129();
+eq('有未达账项 → 待处理', w129b.status, 'bad');
+ok('同时说清调节表那边', /笔流水没勾对/.test(w129b.detail), w129b.detail);
+FB.deleteRecord('bankrec', br129.id); FB.deleteRecord('fund', f129a.id); FB.deleteRecord('fund', f129b.id);
+
 group('对账单「本期已收」vs 账上收款单（v128）：说收了 3 万，账上一笔没收');
 FB.db.stmt = { receivable: { '2026-08': { parties: [
   { party: '甲客户', added: 0, cleared: 10000, open: 30000 },

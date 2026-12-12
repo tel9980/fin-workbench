@@ -6531,6 +6531,51 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20f. v129 第 2 步「银行对账」能点开调节表');
+  {
+    const nb = await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v129 银行对账');
+      const m = '2026-06';
+      FB.addRecord('income', { date: m + '-05', title: '货款', party: '甲客户', amount: 30000, status: '已完成' });
+      FB.addRecord('fund', { date: m + '-10', title: '回款', party: '甲客户', amount: 30000, direction: '流入', account: '基本户' });
+      FB.addRecord('fund', { date: m + '-12', title: '付房租', amount: 3000, direction: '流出', account: '基本户' });
+      FB.save(true);
+      return { m };
+    });
+    await page.evaluate((m) => { window.FBApp.state.month = m; window.FBApp.openWizard(m); }, nb.m);
+    await settle(page, 600);
+    const s1 = await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'bank');
+      const rows = document.querySelectorAll('.modal .wz-row');
+      const row = rows[i];
+      return {
+        status: w.steps[i].status,
+        detail: row ? row.querySelector('.wz-detail').textContent : '',
+        chips: row ? Array.from(row.querySelectorAll('.wz-fixc')).map((b) => b.textContent.trim()) : []
+      };
+    });
+    ok('v129 没勾对流水时第 2 步不是绿灯', s1.status === 'warn', s1.status);
+    ok('v129 说清有几笔没勾', /还有 2 笔流水没勾对/.test(s1.detail), s1.detail);
+    ok('v129 给一个「看调节表」', s1.chips.length === 1 && s1.chips[0] === '看调节表', JSON.stringify(s1.chips));
+
+    await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'bank');
+      document.querySelectorAll('.modal .wz-row')[i].querySelector('.wz-fixc').click();
+    });
+    await settle(page, 800);
+    const s2 = await page.evaluate(() => {
+      const mods = [...document.querySelectorAll('.modal')];
+      const t = mods.map((m) => (m.querySelector('.md-title, .modal-title, h3') || {}).textContent || '').join(' | ');
+      return { titles: t, hasRecon: /调节表/.test(t) };
+    });
+    ok('v129 点下去真的打开了银行余额调节表', s2.hasRecon, s2.titles);
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

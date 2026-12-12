@@ -141,6 +141,8 @@
             '<div class="wz-detail">' + esc(s.detail || '') + '</div>' +
             (s.fix && s.fix.length ? '<div class="wz-fix">' +
               s.fix.slice(0, 6).map(function (f, fi) {
+                if (f.act) return '<button type="button" class="wz-fixc" data-act="' + f.act + '" title="点一下打开">' + esc(f.label || '去处理') + '</button>';
+                if (f.act) return '<button type="button" class="wz-fixc" data-act="' + f.act + '" title="点一下打开">' + esc(f.label || '去处理') + '</button>';
                 return '<button type="button" class="wz-fixc" data-fix="' + fi + '" title="点一下开一张已经填好的单">' +
                   (f.type === 'cleared' ? '收 ' : '＋ ') + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
               }).join('') +
@@ -157,6 +159,7 @@
           '<div class="wz-detail">' + esc(s.detail || '') + '</div>' +
             (s.fix && s.fix.length ? '<div class="wz-fix">' +
               s.fix.slice(0, 6).map(function (f, fi) {
+                if (f.act) return '<button type="button" class="wz-fixc" data-act="' + f.act + '" title="点一下打开">' + esc(f.label || '去处理') + '</button>';
                 return '<button type="button" class="wz-fixc" data-fix="' + fi + '" title="点一下开一张已经填好的单">' +
                   (f.type === 'cleared' ? '收 ' : '＋ ') + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
               }).join('') +

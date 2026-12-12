@@ -220,9 +220,31 @@
     var bankTodo = bankRows.filter(function (r) { return Math.abs(+r.diff || 0) > 0.005; });
     var bankDiff = 0;
     bankTodo.forEach(function (r) { bankDiff = r2(bankDiff + (+r.diff || 0)); });
-    push('bank', !bankRows.length ? 'warn' : (bankTodo.length ? 'bad' : 'ok'),
-      !bankRows.length ? '本月没有对账记录，如无银行账户变动可忽略'
-        : (bankTodo.length ? bankTodo.length + ' 笔未达账项，合计差额 ' + money(bankDiff, 2) : '全部 ' + bankRows.length + ' 笔账实一致'));
+    /* v129：原来这一行只会说「N 笔未达」或「账实一致」，不说差在哪、也没有入口。
+       调节表（bankReconSheet）早就算出「银行未达 / 企业未达」了，接到这一行上，并给一个「看调节表」。 */
+    var sheet129 = bankReconSheet(db, { month: month });
+    var uncleared129 = sheet129.items.length;
+    var reconChip = null;
+    if (bankTodo.length || sheet129.ok === false || (!bankRows.length && uncleared129)) {
+      reconChip = { fix: [{ type: 'recon', act: 'bankRecon', label: '看调节表' }] };
+    }
+    var bankDetail129;
+    if (!bankRows.length) {
+      bankDetail129 = uncleared129
+        ? '本月没有对账记录，但 ' + sheet129.account + ' 还有 ' + uncleared129 + ' 笔流水没勾对（流入 '
+          + money(sheet129.inUncleared, 0) + ' / 流出 ' + money(sheet129.outUncleared, 0) + '）'
+        : '本月没有对账记录，如无银行账户变动可忽略';
+    } else if (bankTodo.length) {
+      bankDetail129 = bankTodo.length + ' 笔未达账项，合计差额 ' + money(bankDiff, 2)
+        + ' · ' + sheet129.account + ' 还有 ' + uncleared129 + ' 笔流水没勾对';
+    } else if (sheet129.ok === false) {
+      bankDetail129 = bankRows.length + ' 笔账实一致，但调节表对不上：调节后 ' + money(sheet129.adjusted, 0)
+        + '，账面 ' + money(sheet129.book, 0) + '，差 ' + money(sheet129.diff, 0) + '（可能有流水还没录）';
+    } else {
+      bankDetail129 = '全部 ' + bankRows.length + ' 笔账实一致';
+    }
+    push('bank', !bankRows.length ? 'warn' : (bankTodo.length ? 'bad' : (sheet129.ok === false ? 'warn' : 'ok')),
+      bankDetail129, reconChip);
 
     // v67：开票进度（已开票 / 待开票）已作废，这里改成「票面金额、税额、进销项」的台账体检。
     var invRows = liveRows('invoice', month);
