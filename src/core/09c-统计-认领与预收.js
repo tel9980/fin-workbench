@@ -245,7 +245,14 @@
       rec.openAmt = 0;
       rec.status = '已完成';
     }
-    if (kind === 'payable') rec.paid = round2((+rec.paid || 0) + take);
+    /* v107：paid 是「已付总额」，不能把「手填的已付」和「流水认领」相加 ——
+       先手填 paid=2000、再认领 2000，会让它变 4000，清单永远报 2000 没走流水。
+       改成：至少取「手填的部分」，至少取「流水认领额」，再封顶在单据金额。 */
+    if (kind === 'payable') {
+      var sbSum = 0;
+      rec.settledBy.forEach(function (x) { if (x.fund) sbSum += (+x.amt || 0); });
+      rec.paid = round2(Math.min(+rec.amount || 0, Math.max(+rec.paid || 0, sbSum)));
+    }
     return status0;
   }
 
@@ -276,10 +283,11 @@
       return { ok: false, msg: (fc.left <= 0.005) ? '这笔流水已经认领完了' : '这张单已经结清了' };
     }
     // status0 一定要记：演示/老数据的应收单本来就写着「已完成」，撤销时不能一律改回「处理中」
+    var paid0 = (kind === 'payable') ? round2(+rec.paid || 0) : null;
     var status0 = claimCore(f, kind, rec, take);
 
     // 认领跨两张记录（流水 + 单据），用 update 型撤销只能退回一边，必须自己记一条双向的
-    pushUndo({ type: 'claim', mod: kind, docId: rec.id, fundId: f.id, take: take, status0: status0,
+    pushUndo({ type: 'claim', mod: kind, docId: rec.id, fundId: f.id, take: take, status0: status0, paid0: paid0,
       label: '认领流水 ' + money(take) + ' → ' + (partyOf(rec) || rec.id) });
     learnHabit(f, rec);   // v48：记住「这类摘要 → 这家」，下次优先推荐
     logAudit('claim', kind, rec, { note: '流水 ' + f.id + '（' + (f.title || '') + '）认领 ' + money(take) });
@@ -405,6 +413,7 @@
       var take = round2(Math.min((+it.take || fc.left), fc.left, open));
       if (!(take > 0.005)) { failed.push({ fundId: it.fundId, msg: '已经认领完 / 单据已结清' }); return; }
       var status0 = null, prevSource = '', prevSourceId = null;
+      var paid0b = (kind === 'payable') ? round2(+rec.paid || 0) : null;
       if (kind === 'income') {
         /* 与 claimIncome 同一套动作，但不单独落撤销 —— 整批由 claimBatch 一起退 */
         prevSource = f.source || ''; prevSourceId = f.sourceId || null;
@@ -418,7 +427,7 @@
       }
       learnHabit(f, rec);
       months[String(rec.date || '').slice(0, 7)] = 1;
-      done.push({ fundId: f.id, mod: kind, docId: rec.id, take: take, status0: status0,
+      done.push({ fundId: f.id, mod: kind, docId: rec.id, take: take, status0: status0, paid0: paid0b,
         prevSource: prevSource, prevSourceId: prevSourceId, party: partyOf(rec) || '' });
     });
     if (done.length) {

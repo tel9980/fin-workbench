@@ -7629,6 +7629,22 @@ eq('走流水的那张不进清单', FB.paidNoFlow('2026-03').list.filter(functi
 eq('清单里只剩手填已付那张', FB.paidNoFlow('2026-03').count, 1);
 ok('勾稽不为它报错（只提示不拦）', FB.reconcile('2026-03').items.filter(function (x) { return String(x.no) === '29'; })[0].ok);
 
+
+// ============================================================
+group('v107 · 手填已付 与 流水认领 不再相加');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v107 已付不重复计' });
+FB.setSettings({ bookName: 'v107 已付不重复计' });
+var p107 = FB.addRecord('payable', { date: '2026-06-02', title: '进料', supplier: '鑫源', amount: 5000, paid: 2000, openAmt: 3000, status: '处理中' });
+var f107 = FB.addRecord('fund', { date: '2026-06-03', title: '付 鑫源 货款', direction: '流出', amount: 2000, status: '已完成', account: 'G 银行' });
+FB.claimFlow(f107.id, 'payable', p107.id, 2000);
+var p107b = FB.records('payable').filter(function (r) { return r.id === p107.id; })[0];
+eq('paid 仍是 2000（不相加）', p107b.paid, 2000);
+eq('已付无流水归零', FB.paidNoFlow('2026-06').count, 0);
+FB.undo();
+var p107c = FB.records('payable').filter(function (r) { return r.id === p107.id; })[0];
+eq('撤销回 paid 2000', p107c.paid, 2000);
+eq('撤销后重新进清单', FB.paidNoFlow('2026-06').count, 1);
+
 })();
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

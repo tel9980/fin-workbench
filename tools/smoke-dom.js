@@ -483,7 +483,8 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v45 · 方向判定', /function flowDirOf\(r\)/.test(html) && /流入\|收入\|收款/.test(html));
   ok('v45 · 认领写 settledBy 带 fund 字段', /\{ fund: f\.id, at:/.test(html));
   ok('v45 · 认领扣未结余额并结清改状态', /rec\.openAmt = round2\(open - take\)/.test(html) && /rec\.openAmt <= 0\.005/.test(html));
-  ok('v45 · 应付侧同步累计已付', /rec\.paid = round2\(\(\+rec\.paid \|\| 0\) \+ take\)/.test(html));
+  // v107：认领应付单时 paid 不再直接加 take —— 手填已付与流水认领取大者后再封顶
+  ok('v45 · 应付侧同步累计已付（v107：取大者不叠加）', /rec\.paid = round2\(Math\.min\(\+rec\.amount \|\| 0, Math\.max\(\+rec\.paid \|\| 0, sbSum\)\)\)/.test(html));
   ok('v45 · 撤销认领独立实现（不复用 revertSettlement）', !/claimFlow[\s\S]{0,1200}revertSettlement/.test(html));
   ok('v45 · 认领用双向撤销类型', /type: 'claim'/.test(html) && /type: 'unclaim'/.test(html) && /e\.type === 'claim' \|\| e\.type === 'unclaim'/.test(html));
   ok('v45 · 撤销后重算全部序列', /e\.type === 'claim' \|\| e\.type === 'unclaim' \|\| e\.type === 'claimBatch' \|\| e\.type === 'claimIncome'\) rebuildAllSeries\(\)/.test(html));

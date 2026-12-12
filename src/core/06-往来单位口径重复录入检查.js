@@ -203,7 +203,15 @@
           br.openAmt = round2((br.openAmt == null ? 0 : +br.openAmt || 0) + c.take);
           if (c.status0 != null) br.status = c.status0;
           else if (br.openAmt > 0.005 && br.status === '已完成') br.status = '处理中';
-          if (c.mod === 'payable') br.paid = round2(Math.max(0, (+br.paid || 0) - c.take));
+          if (c.mod === 'payable') {
+            if (c.paid0 != null) {
+              var ss1 = 0;
+              (br.settledBy || []).forEach(function (x) { if (x.fund) ss1 += (+x.amt || 0); });
+              br.paid = round2(Math.min(+br.amount || 0, Math.max(+c.paid0 || 0, ss1)));
+            } else {
+              br.paid = round2(Math.max(0, (+br.paid || 0) - c.take));
+            }
+          }
         }
       });
     } else if (e.type === 'claimIncome') {
@@ -250,9 +258,17 @@
         }
         ur.settledBy = usb;
         if (e.mod === 'payable') {
-          ur.paid = e.type === 'claim'
-            ? round2(Math.max(0, (+ur.paid || 0) - e.take))
-            : round2((+ur.paid || 0) + e.take);
+          /* v107：paid 不再是「加减 take」的简单算术 —— 手填的已付与流水认领要分开取大者。
+             撤销时优先回到认领前记下的 paid0，再按「手填 vs 在册流水」取大者、封顶单据金额。 */
+          if (e.paid0 != null) {
+            var ss0 = 0;
+            (ur.settledBy || []).forEach(function (x) { if (x.fund) ss0 += (+x.amt || 0); });
+            ur.paid = round2(Math.min(+ur.amount || 0, Math.max(+e.paid0 || 0, ss0)));
+          } else {
+            ur.paid = e.type === 'claim'
+              ? round2(Math.max(0, (+ur.paid || 0) - e.take))
+              : round2((+ur.paid || 0) + e.take);
+          }
         }
       }
     } else if (e.type === 'settle') {
