@@ -743,6 +743,8 @@
         setTimeout(function () { toast(U.mLabel(recMonth) + ' 已关账，本次改动会让该月报表与已关账口径不一致', 'warn'); }, 260);
       }
       closeModal(mask);
+      /* v127：月结向导还开着的话，把「还缺哪几家」重画一遍 —— 刚补完的那家应该少掉 */
+      wzRefresh();
       // P0-2：录入的日期不在当前查看月份时，自动跳到该月，避免「录完就找不到」
       if (recMonth && recMonth !== ST.month && /^\d{4}-\d{2}$/.test(recMonth)) {
         ST.month = recMonth; ST.page = 1; ST.sel = {};

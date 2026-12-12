@@ -44,7 +44,7 @@
       var missing = [], extra = 0;
       need.forEach(function (p) {
         var n = normParty(p.party || '');
-        if (n && !have[n]) missing.push(p.party || n);
+        if (n && !have[n]) missing.push({ party: p.party || n, added: round2(+p.added || 0) });
       });
       var needSet = {};
       need.forEach(function (p) { var n = normParty(p.party || ''); if (n) needSet[n] = 1; });
@@ -53,7 +53,7 @@
         stmt: parties.length, need: need.length, book: Object.keys(have).length,
         missing: missing, extra: extra
       };
-      missing.forEach(function (p) { out.missing.push({ kind: kind, party: p }); });
+      missing.forEach(function (p) { out.missing.push({ kind: kind, party: p.party, added: p.added }); });
       if (extra) out.extra.push({ kind: kind, n: extra });
     });
     out.ok = out.missing.length === 0;
@@ -124,7 +124,7 @@
     month = month || DATA_END;
     var tick = (db.wizard && db.wizard[month]) || {};
     var steps = [];
-    function push(id, status, detail) {
+    function push(id, status, detail, extra) {
       var def = WIZ_DEF.filter(function (x) { return x.id === id; })[0];
       // v66：这一步属于当前模式里没有的模块（基本模式没有 bankrec/cost/payroll）→ 标 skip 不参与判定。
       // 原来这些步会报 bad，导致基本模式永远 ready=false、永远关不了账，用户还不知道为什么。
@@ -132,10 +132,12 @@
         status = 'skip';
         detail = '当前模式不含「' + moduleName(def.mod) + '」，这步不需要做';
       }
-      steps.push({
+      var st4 = {
         id: id, name: def.name, desc: def.desc, mod: def.mod, act: def.act || null,
         status: status, detail: detail, ticked: !!tick[id]
-      });
+      };
+      if (extra) Object.keys(extra).forEach(function (kk4) { st4[kk4] = extra[kk4]; });
+      steps.push(st4);
     }
 
     var cIn = liveRows('income', month).length;
@@ -168,7 +170,9 @@
     }
     var docsOk = cIn && (cAp || cEx) && (!cov.anyStmt || cov.ok);
     push('docs', docsOk ? 'ok' : ((cIn || cov.anyStmt) ? 'warn' : 'bad'),
-      '收入 ' + cIn + ' 笔 · 应付 ' + cAp + ' 笔 · 报销 ' + cEx + ' 笔' + covTip);
+      '收入 ' + cIn + ' 笔 · 应付 ' + cAp + ' 笔 · 报销 ' + cEx + ' 笔' + covTip,
+      /* v127：缺的那几家做成可点的 —— 点一下直接开一张填好客户名/金额的单 */
+      { fix: cov.missing.map(function (x) { return { kind: x.kind, party: x.party, added: x.added }; }) });
 
     var bankRows = liveRows('bankrec', month);
     var bankTodo = bankRows.filter(function (r) { return Math.abs(+r.diff || 0) > 0.005; });

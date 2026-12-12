@@ -145,6 +145,10 @@ const w126 = FB.wizardState('2026-08');
 eq('第 1 步不再显示绿灯', w126.steps[0].status, 'warn');
 ok('第 1 步说清缺几家', /家没录/.test(w126.steps[0].detail), w126.steps[0].detail);
 ok('第 1 步点名缺的是谁', /新锐科技|丙客户/.test(w126.steps[0].detail), w126.steps[0].detail);
+const fix126 = w126.steps[0].fix || [];
+ok('v127 缺的那几家挂在步骤上（可点）', fix126.length === w126.steps[0].detail.match(/还有 (\d+) 家/)[1] * 1, JSON.stringify(fix126));
+ok('v127 点它要带得出金额', fix126.length > 0 && fix126.every((x) => typeof x.added === 'number' && x.added > 0), JSON.stringify(fix126));
+ok('v127 点它要带得出是应收还是应付', fix126.every((x) => x.kind === 'receivable' || x.kind === 'payable'), JSON.stringify(fix126.map((x) => x.kind)));
 
 FB.addRecord('income', { date: '2026-08-10', title: '补录', party: '新锐科技', amount: 8000, status: '已确认' });
 FB.addRecord('income', { date: '2026-08-11', title: '补录', party: '丙客户', amount: 5000, status: '已确认' });

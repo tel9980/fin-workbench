@@ -81,6 +81,28 @@
     });
   }
 
+  /* v127：补单回来要能看见「少了一家」—— 向导不关，单据保存后把它重画一遍 */
+  function wzRefresh() {
+    if (typeof window.__wzRefresh === 'function') {
+      try { window.__wzRefresh(); } catch (e) { }
+    }
+  }
+
+  /* v127：对账单上缺的那一家 → 直接开一张填好的单（客户名、金额、月末日期） */
+  function openStmtFix(m, it) {
+    var mod = it.kind === 'receivable' ? 'income' : 'payable';
+    var d = new Date(+m.slice(0, 4), +m.slice(5, 7), 0);
+    var day = m + '-' + (d.getDate() < 10 ? '0' + d.getDate() : '' + d.getDate());
+    ST.mod = mod; ST.page = 1; ST.q = ''; ST.sel = {};
+    render();
+    openRecord(null, {
+      date: day, amount: it.added || '',
+      party: it.party, customer: it.party, supplier: it.party,
+      title: it.party + (it.kind === 'receivable' ? ' 货款' : ' 采购款')
+    });
+    toast('已按对账单填好「' + it.party + '」，核对金额后保存', 'info');
+  }
+
   function openWizard(month) {
     var m = month || ST.month;
     var mask = modal({
@@ -96,6 +118,11 @@
         '<button class="btn primary" id="wzDone">全部完成，去关账</button>'
     });
 
+    window.__wzRefresh = function () {
+      if (!document.body.contains(mask)) { window.__wzRefresh = null; return; }
+      draw();
+    };
+
     function draw() {
       var w = FB.wizardState(m);
       var rows = w.steps.map(function (s, i) {
@@ -104,7 +131,14 @@
           return '<div class="wz-row skip">' +
             '<span class="wz-tick wz-tick-off" title="当前模式不需要">—</span>' +
             '<div class="wz-main"><div class="wz-name">' + esc(s.name) + '<span class="wz-tag">本模式跳过</span></div>' +
-            '<div class="wz-detail">' + esc(s.detail || '') + '</div></div>' +
+            '<div class="wz-detail">' + esc(s.detail || '') + '</div>' +
+            (s.fix && s.fix.length ? '<div class="wz-fix">' +
+              s.fix.slice(0, 6).map(function (f, fi) {
+                return '<button type="button" class="wz-fixc" data-fix="' + fi + '" title="点一下开一张已经填好的单">' +
+                  '＋ ' + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
+              }).join('') +
+              (s.fix.length > 6 ? '<span class="wz-fixmore">还有 ' + (s.fix.length - 6) + ' 家</span>' : '') +
+              '</div>' : '') + '</div>' +
             '<span class="wz-skip-note">切完整模式可用</span></div>';
         }
         var cls = s.ticked ? 'ok' : s.status;
@@ -113,7 +147,14 @@
           '<button class="wz-tick" data-tick="' + s.id + '" aria-pressed="' + (s.ticked ? 'true' : 'false') + '" title="手动打勾">' +
           (s.ticked ? '✓' : (i + 1)) + '</button>' +
           '<div class="wz-main"><div class="wz-name">' + esc(s.name) + '<span class="wz-tag">' + tag + '</span></div>' +
-          '<div class="wz-detail">' + esc(s.detail || '') + '</div></div>' +
+          '<div class="wz-detail">' + esc(s.detail || '') + '</div>' +
+            (s.fix && s.fix.length ? '<div class="wz-fix">' +
+              s.fix.slice(0, 6).map(function (f, fi) {
+                return '<button type="button" class="wz-fixc" data-fix="' + fi + '" title="点一下开一张已经填好的单">' +
+                  '＋ ' + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
+              }).join('') +
+              (s.fix.length > 6 ? '<span class="wz-fixmore">还有 ' + (s.fix.length - 6) + ' 家</span>' : '') +
+              '</div>' : '') + '</div>' +
           '<button class="btn sm ghost" data-go="' + s.id + '">去处理</button></div>';
       }).join('');
       $('#wzBody', mask).innerHTML =
@@ -121,6 +162,14 @@
         '<div class="wz-count"><b>' + w.done + '</b> / ' + w.total + ' 步完成' + (w.skipped ? '（本模式跳过 ' + w.skipped + ' 步）' : '') + (w.ready ? ' · 可以关账了' : '') + '</div></div>' +
         '<div class="wz-list">' + rows + '</div>' +
         '<div class="wz-note">打勾只记在本机，用来提醒自己走到哪一步；「已就绪」是系统按本月数据实时判的，不靠手点。</div>';
+      $$('[data-fix]', mask).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var d2 = FB.wizardState(m).steps.filter(function (x) { return x.id === 'docs'; })[0] || {};
+          var it = (d2.fix || [])[+b.getAttribute('data-fix')];
+          if (!it) return;
+          openStmtFix(m, it);
+        });
+      });
       $$('[data-tick]', mask).forEach(function (b) {
         b.addEventListener('click', function () {
           var id = b.getAttribute('data-tick');

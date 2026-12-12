@@ -6427,9 +6427,37 @@ function loadPlaywright() {
     ok('v126 点名缺的那几家', /漏录客户/.test(r1.detail), r1.detail);
     ok('v126 「本期已收」那家不算缺', r1.detail.indexOf('只还旧账') < 0, r1.detail);
 
-    /* 把缺的补上，绿灯要回来 */
+    /* v127：点名字 → 直接开一张填好的单；保存后向导自己少一家 */
+    const chips = await page.$$eval('.modal .wz-fixc', (bs) => bs.map((b) => b.textContent.trim()));
+    ok('v127 缺的那几家做成了可点的', chips.length === 2 && /漏录客户/.test(chips[0]), JSON.stringify(chips));
+    await page.click('.modal .wz-fixc');
+    await settle(page, 700);
+    const pf = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const g = (k) => { const el = mk.querySelector('[data-k="' + k + '"]'); return el ? el.value : null; };
+      return { title: (mk.querySelector('.md-title, .modal-title, h3') || {}).textContent || '', party: g('party'), amount: g('amount'), date: g('date') };
+    });
+    ok('v127 开出的单已填好客户名', pf.party === '漏录客户', JSON.stringify(pf));
+    ok('v127 金额按对账单填好', String(pf.amount) === '9000', JSON.stringify(pf));
+    ok('v127 日期落在被修的那个月', String(pf.date).slice(0, 7) === nb.m, JSON.stringify(pf));
+
+    await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const btn = [...mk.querySelectorAll('button')].filter((b) => /保存/.test(b.textContent) && !/下一条|继续/.test(b.textContent))[0];
+      if (btn) btn.click();
+    });
+    await settle(page, 900);
+    const r1b = await page.evaluate(() => ({
+      detail: (document.querySelector('.modal .wz-row .wz-detail') || {}).textContent || '',
+      chips: document.querySelectorAll('.modal .wz-fixc').length,
+      formOpen: [...document.querySelectorAll('.modal')].filter((m) => /新增|编辑/.test(m.textContent)).length
+    }));
+    ok('v127 保存后向导还开着', r1b.formOpen === 0, JSON.stringify(r1b));
+    ok('v127 保存后「还差几家」当场少掉一家', /还有 1 家没录/.test(r1b.detail), r1b.detail);
+    ok('v127 可点的名字也跟着少一个', r1b.chips === 1, JSON.stringify(r1b));
+
+    /* 把最后缺的补上，绿灯要回来 */
     await page.evaluate((m) => {
-      FB.addRecord('income', { date: m + '-12', title: '漏录客户货款', party: '漏录客户', amount: 9000, status: '已完成' });
       FB.addRecord('income', { date: m + '-13', title: '待补客户货款', party: '待补客户', amount: 1200, status: '已完成' });
     }, nb.m);
     await page.evaluate((m) => { window.FBApp.closeAllModals(); window.FBApp.openWizard(m); }, nb.m);

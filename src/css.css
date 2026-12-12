@@ -1155,6 +1155,10 @@ html[data-theme="night"] .wz-row.skip{background:transparent}
 .wz-row.warn .wz-tag{background:#fbe9cf;color:#8a5a12}
 .wz-row.bad .wz-tag{background:var(--red-100);color:#9d3330}
 .wz-detail{font-size:12px;color:var(--ink-3);margin-top:2px;overflow:hidden;text-overflow:ellipsis}
+.wz-fix{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.wz-fixc{font-size:12px;line-height:22px;padding:0 8px;border:1px solid var(--line-green);background:var(--green-050);color:var(--brand-text);border-radius:11px;cursor:pointer}
+.wz-fixc:hover{background:var(--green-100)}
+.wz-fixmore{font-size:12px;color:var(--ink-4);line-height:22px}
 .wz-note{margin:12px 0 0;font-size:12px;color:var(--ink-3);line-height:1.6}
 
 /* ---- 批量导入 ---- */
