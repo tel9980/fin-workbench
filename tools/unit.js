@@ -553,6 +553,45 @@ delete FB.db.stmt.receivable['2026-03'];
 delete FB.db.stmt.payable['2026-03'];
 FB.save(true);
 
+group('流水与对账单勾对（v152）：只给候选，不替你认定');
+FB.db.stmt = { receivable: {}, payable: {} };
+eq('没批次时没有候选', FB.stmtFlowMatch('receivable', '2026-02').pairs.length, 0);
+FB.db.stmt.receivable['2026-02'] = { batch: 'b152', at: '', detail: true,
+  raw: [
+    { party: '流152甲', date: '2026-02-10', cleared: 5000, added: 5000, open: 0, close: 0 },
+    { party: '流152乙', date: '2026-02-20', cleared: 3000, added: 3000, open: 0, close: 0 },
+    { party: '流152丙', date: '2026-02-28', cleared: 800, added: 800, open: 0, close: 0 }
+  ],
+  parties: [{ party: '流152甲', open: 0, added: 5000, cleared: 5000, close: 0 }] };
+const fA = FB.addRecord('fund', { date: '2026-02-10', title: '收流152甲', dim: '流入', amount: 5000, status: '已完成' });
+const fB = FB.addRecord('fund', { date: '2026-02-20', title: '收款', dim: '流入', amount: 2999, status: '已完成' });
+const fC = FB.addRecord('fund', { date: '2026-01-20', title: '早太久了', dim: '流入', amount: 800, status: '已完成' });
+const fm1 = FB.stmtFlowMatch('receivable', '2026-02');
+eq('对上两笔（一笔一分不差，一笔抹零差 1 元）', fm1.pairs.length, 2);
+eq('先排一分不差的那笔', fm1.pairs[0].party + ',' + fm1.pairs[0].exact, '流152甲,true');
+eq('抹零那笔差 1 元', fm1.pairs[1].party + ',' + Math.abs(fm1.pairs[1].flowAmount - fm1.pairs[1].amount), '流152乙,1');
+eq('差超过 7 天的不配', fm1.unmatched.map((x) => x.party).join(','), '流152丙');
+/* 已认领的流水不参与 */
+fA.claims = [{ kind: 'receivable', id: 'R-x', amount: 5000 }];
+FB.dropIndex(); FB.save(true);
+const fm2 = FB.stmtFlowMatch('receivable', '2026-02');
+ok('已认领的流水不再当候选', !fm2.pairs.some((p) => p.flowId === fA.id), fm2.pairs.map((p) => p.flowId).join(','));
+delete fA.claims;
+/* 没有逐笔行时按合计匹配（同月、金额相等） */
+FB.db.stmt.receivable['2026-02'].raw = [];
+const fm3 = FB.stmtFlowMatch('receivable', '2026-02');
+eq('合计口径也能出候选', fm3.pairs.length >= 1, true);
+/* 付款方向 */
+FB.db.stmt.payable['2026-02'] = { batch: 'b152p', at: '', detail: true,
+  raw: [{ party: '流152付', date: '2026-02-15', cleared: 1200, added: 1200, open: 0, close: 0 }], parties: [] };
+FB.addRecord('fund', { date: '2026-02-15', title: '付出', dim: '流出', amount: 1200, status: '已完成' });
+eq('应付看流出', FB.stmtFlowMatch('payable', '2026-02').pairs[0].party, '流152付');
+ok('应付里不会拿收款流水来配', FB.stmtFlowMatch('payable', '2026-02').pairs.every((p) => p.flowId !== fB.id), '');
+FB.deleteRecord(fA.id); FB.deleteRecord(fB.id); FB.deleteRecord(fC.id);
+delete FB.db.stmt.receivable['2026-02'];
+delete FB.db.stmt.payable['2026-02'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

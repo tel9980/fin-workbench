@@ -7567,6 +7567,53 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V3. v152 台账里「流水勾对」只给候选');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: { '2026-11': { batch: 'b-e2e152', at: '', detail: true,
+        raw: [{ party: '流152甲公司', date: '2026-11-12', cleared: 7700, added: 7700, open: 0, close: 0 }],
+        parties: [{ party: '流152甲公司', open: 0, added: 7700, cleared: 7700, close: 0 }] } }, payable: {} };
+      FB.addRecord('fund', { date: '2026-11-12', title: '收流152甲公司货款', dim: '流入', amount: 7700, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-11';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    const fm152 = await page.evaluate(() => {
+      const r = FB.stmtFlowMatch('receivable', '2026-11');
+      return { n: r.pairs.length, first: r.pairs[0] ? r.pairs[0].party + '|' + r.pairs[0].exact + '|' + r.pairs[0].days : '' };
+    });
+    ok('v152 核到一笔一分不差的', fm152.n >= 1, String(fm152.n));
+    ok('v152 户名/精确/同天都对', /流152甲公司\|true\|0/.test(fm152.first), fm152.first);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 700);
+    const hasSec = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? { s: /流水勾对（2026年11月）/.test(mk.innerText), c: !!mk.querySelector('#slFlow152'), note: /只是候选/.test(mk.innerText) } : null;
+    });
+    ok('v152 台账里有「流水勾对」一节', !!hasSec && hasSec.s === true, '');
+    ok('v152 有「去认领」入口', !!hasSec && hasSec.c === true, '');
+    ok('v152 写明只是候选', !!hasSec && hasSec.note === true, '');
+    await page.evaluate(() => document.querySelector('#slFlow152').click());
+    await settle(page, 700);
+    const claimOpen = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? /流水认领/.test(mk.innerText) : false;
+    });
+    ok('v152 点进的是老的认领弹窗', claimOpen === true, '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable['2026-11'];
+      (FB.db.records.fund || []).filter((f) => /流152/.test(String(f.title || ''))).forEach((f) => FB.deleteRecord(f.id));
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

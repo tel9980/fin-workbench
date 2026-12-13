@@ -1146,6 +1146,67 @@
     return res;
   }
 
+  /* v152：对账单说收了钱，那笔钱在流水里是哪一笔？
+     只给候选、只给按天的接近程度，**不自动认领** —— 金额接近不等于同一笔
+     （两家客户同一天都打 5,000 很常见），认错了要拆开很麻烦。 */
+  function stmtFlowMatch(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var m = month || (db.meta && db.meta.dataEnd) || '';
+    var want = k === 'receivable' ? '流入' : '流出';
+    var res = { month: m, kind: k, pairs: [], unmatched: [], freeFlows: 0, claimed: 0 };
+    var e = ((db.stmt || {})[k] || {})[m];
+    if (!e) return res;
+    var lines = [];
+    (e.raw || []).forEach(function (l) {
+      if (!l || !(+l.cleared > 0.005)) return;
+      lines.push({ party: String(l.party || ''), date: String(l.date || ''), amt: round2(+l.cleared || 0), note: String(l.note || '') });
+    });
+    if (!lines.length) {
+      (e.parties || []).forEach(function (p) {
+        if (!(+p.cleared > 0.005)) return;
+        lines.push({ party: String(p.party || ''), date: '', amt: round2(+p.cleared || 0), note: '' });
+      });
+    }
+    var flows = (db.records.fund || []).filter(function (f) {
+      if (!live(f) || String(f.status || '') === '已作废') return false;
+      if (String(f.dim || '') !== want) return false;
+      return String(f.date || '').slice(0, 7) === m;
+    });
+    var used = {};
+    res.freeFlows = flows.length;
+    flows.forEach(function (f) { if (f.claims && f.claims.length) res.claimed++; });
+    var dnum = function (d) { return Math.round(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000); };
+    var cands = [];
+    lines.forEach(function (l, i) {
+      flows.forEach(function (f) {
+        if (f.claims && f.claims.length) return;
+        var fa = round2(+f.amount || 0);
+        var da = Math.abs(round2(fa - l.amt));
+        var dday = null;
+        if (l.date && f.date && /^\d{4}-\d{2}-\d{2}/.test(l.date)) {
+          dday = Math.abs(dnum(l.date) - dnum(String(f.date).slice(0, 10)));
+          if (dday > 7) return;
+        }
+        if (da > 0.005 && !(da <= 1 && Math.min(fa, l.amt) >= 1)) return; // 只认「一分不差」或「抹零差 1 元以内」
+        cands.push({ i: i, id: f.id, party: l.party, ldate: l.date, amt: l.amt, note: l.note,
+          fid: f.id, fdate: String(f.date || '').slice(0, 10), famt: fa, ftitle: String(f.title || ''),
+          days: dday, score: (da > 0.005 ? 10 : 0) + (dday == null ? 5 : dday) });
+      });
+    });
+    cands.sort(function (a, b) { return a.score - b.score; });
+    var takenLine = {};
+    cands.forEach(function (c) {
+      if (used[c.fid] || takenLine[c.i]) return;
+      used[c.fid] = 1; takenLine[c.i] = 1;
+      res.pairs.push({ party: c.party, date: c.ldate, amount: c.amt, note: c.note,
+        flowId: c.fid, flowDate: c.fdate, flowAmount: c.famt, flowTitle: c.ftitle, days: c.days,
+        exact: Math.abs(c.famt - c.amt) <= 0.005 });
+    });
+    lines.forEach(function (l, i) { if (!takenLine[i]) res.unmatched.push(l); });
+    res.freeFlows = flows.filter(function (f) { return !used[f.id] && !(f.claims && f.claims.length); }).length;
+    return res;
+  }
+
   /* v151：账龄表也得有「谁和对方对不上」—— 催收的人和核账的人看的是同一批客户。
      aoa 放在 core 里，是为了能被单测直接验（app 层只负责塞进工作簿）。 */
   function stmtDiffAoa(kind, month) {

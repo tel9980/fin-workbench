@@ -493,9 +493,31 @@
           + moneyFmt(badSum143) + '</b>）'
           + '<button class="btn sm ghost" id="slOnlyDiff" style="margin-left:8px">' + (onlyDiff143 ? '看全部' : '只看对不上的') + '</button></div>'
         : '<div class="sl-sum sl-ok143">每家都对得上（对账单期末 = 账上余额）</div>';
+      /* v152：对账单说收了钱，那笔钱在流水里是哪一笔 —— 只给候选，不自动认领 */
+      var fm152 = null, fmMon152 = (list.some(function (x) { return x.month === ST.month; }) ? ST.month : list[0].month);
+      try { fm152 = FB.stmtFlowMatch(kind, fmMon152); } catch (e) { fm152 = null; }
+      var flowSec152 = '';
+      if (fm152 && (fm152.pairs.length || fm152.unmatched.length)) {
+        var rows152 = fm152.pairs.map(function (t) {
+          return '<tr><td>' + esc(t.party) + '</td>' +
+            '<td>' + esc(t.date || '（无日期）') + ' <span class="dim">' + moneyFmt(t.amount) + '</span></td>' +
+            '<td>' + esc(t.flowDate) + ' · ' + esc(t.flowTitle || '') + ' <span class="dim">' + moneyFmt(t.flowAmount) + '</span></td>' +
+            '<td class="num">' + (t.days == null ? '同月' : (t.days === 0 ? '同一天' : t.days + ' 天')) +
+            (t.exact ? ' · <b>一分不差</b>' : ' · 差 ' + moneyFmt(Math.abs(t.flowAmount - t.amount)) + '（抹零？）') + '</td></tr>';
+        }).join('');
+        var un152 = fm152.unmatched.map(function (l) {
+          return '<tr><td>' + esc(l.party) + '</td><td>' + esc(l.date || '（无日期）') + ' <span class="dim">' + moneyFmt(l.amt) + '</span></td>' +
+            '<td colspan="2" class="dim">本月流水里没找到金额对得上的</td></tr>';
+        }).join('');
+        flowSec152 = '<div class="sl-sum" style="margin-top:10px">流水勾对（' + U.mLabel(fmMon152) + '）：对得上 <b>' + fm152.pairs.length + '</b> 笔，没对上 <b>' + fm152.unmatched.length + '</b> 笔' +
+          '<button class="btn sm ghost" id="slFlow152" style="margin-left:8px">去认领</button></div>' +
+          '<table class="data sl-tbl"><thead><tr><th>' + who + '</th><th>对账单说已' + (isPay ? '付' : '收') + '</th><th>流水里的那一笔</th><th class="ta-r">差</th></tr></thead><tbody>' +
+          rows152 + un152 + '</tbody></table>' +
+          '<div class="rpt-note-s">只是候选：金额接近不等于同一笔（两家同一天都打 5,000 很常见）。要认领请点「去认领」，认完账上余额才对得上。</div>';
+      }
       box.innerHTML = '<div class="sl-sum">共 <b>' + list.length + '</b> 个批次（按月，每月保留最近一次）｜' +
         '新增合计 <b>' + moneyFmt(totA) + '</b>｜已' + (isPay ? '付' : '收') + '合计 <b>' + moneyFmt(totC) + '</b></div>'
-        + badLine143 +
+        + badLine143 + flowSec152 +
         list.map(function (x) {
           var when = x.at ? String(x.at).slice(0, 10) : '';
           return '<div class="sl-item" data-month="' + esc(x.month) + '">' +
@@ -550,6 +572,9 @@
     mask.addEventListener('click', function (e) {
       var ob = e.target.closest ? e.target.closest('#slOnlyDiff') : null;
       if (ob) { onlyDiff143 = !onlyDiff143; draw(); return; }
+      /* v152：流水勾对里的「去认领」—— 走的是老的认领弹窗，不新造一套 */
+      var fb152 = e.target.closest ? e.target.closest('#slFlow152') : null;
+      if (fb152) { closeModal(mask); openClaims(isPay ? 'out' : 'in'); return; }
       var tg = e.target.closest ? e.target.closest('[data-sl],[data-reimport],[data-pay],[data-diff]') : null;
       if (!tg) return;
       if (tg.hasAttribute('data-pay')) {
