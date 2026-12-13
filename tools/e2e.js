@@ -7185,6 +7185,53 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20t. v143 台账顶上先报「几家对不上、合计差多少」+ 只看对不上的');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-10': { batch: 'b-e2e143', at: '', parties: [
+        { party: '对143丙', open: 0, added: 10000, cleared: 0, close: 10000 },
+        { party: '对143丁', open: 0, added: 5000, cleared: 0, close: 5000 }
+      ] } } };
+      FB.addRecord('payable', { date: '2026-10-10', title: '采购货款', supplier: '对143丙', amount: 6000, status: '已完成' });
+      FB.addRecord('payable', { date: '2026-10-12', title: '采购货款', supplier: '对143丁', amount: 5000, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-10';
+      window.FBApp.state.mod = 'payable';
+      window.FBApp.render();
+    });
+    await settle(page, 500);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 600);
+    const top143 = await page.evaluate(() => document.querySelector('#slBox').innerText.replace(/\s+/g, ' '));
+    ok('v143 顶上报「几家对不上」', /对不上 1 家/.test(top143), top143.slice(0, 120));
+    ok('v143 顶上报合计差', /合计差 ¥4,000/.test(top143), top143.slice(0, 120));
+    await page.evaluate(() => document.querySelector('.sl-toggle').click());
+    await settle(page, 300);
+    const rows143 = await page.evaluate(() =>
+      [...document.querySelectorAll('.sl-tbl tbody tr')].map((t) => t.innerText.replace(/\s+/g, ' ').trim().slice(0, 24)));
+    ok('v143 展开是两家', rows143.length === 2, JSON.stringify(rows143));
+    await page.evaluate(() => document.querySelector('#slOnlyDiff').click());
+    await settle(page, 300);
+    const rows143b = await page.evaluate(() =>
+      [...document.querySelectorAll('.sl-tbl tbody tr')].map((t) => t.innerText.replace(/\s+/g, ' ').trim().slice(0, 24)));
+    ok('v143 只看对不上的：剩一家', rows143b.length === 1 && /对143丙/.test(rows143b[0]), JSON.stringify(rows143b));
+    const btnTxt143 = await page.evaluate(() => (document.querySelector('#slOnlyDiff') || {}).textContent || '');
+    ok('v143 按钮变成「看全部」', /看全部/.test(btnTxt143), btnTxt143);
+    await page.evaluate(() => document.querySelector('#slOnlyDiff').click());
+    await settle(page, 300);
+    const rows143c = await page.evaluate(() => document.querySelectorAll('.sl-tbl tbody tr').length);
+    ok('v143 再点回到两家', rows143c === 2, String(rows143c));
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-10'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

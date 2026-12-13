@@ -381,6 +381,7 @@
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn" id="slNew">导入新的</button>'
     });
+    var onlyDiff143 = false;
     function draw() {
       var list = FB.stmtLedger(kind);
       var box = mask.querySelector('#slBox');
@@ -390,8 +391,24 @@
       }
       var totA = 0, totC = 0;
       list.forEach(function (x) { totA += x.added; totC += x.cleared; });
+      /* v143：台账顶上先报「几家对不上、合计差多少」——
+         逐月展开才有差额，人不知道这个月到底要不要管 */
+      var bad143 = [];
+      list.forEach(function (x) {
+        x.list.forEach(function (p) {
+          if (Math.abs(+p.diff || 0) > 0.005) bad143.push({ month: x.month, party: p.party, diff: +p.diff });
+        });
+      });
+      var badSum143 = 0;
+      bad143.forEach(function (b) { badSum143 = Math.round((badSum143 + b.diff) * 100) / 100; });
+      var badLine143 = bad143.length
+        ? '<div class="sl-sum sl-bad143">对不上 <b>' + bad143.length + '</b> 家（' + bad143.length + ' 条 · 合计差 <b>'
+          + moneyFmt(badSum143) + '</b>）'
+          + '<button class="btn sm ghost" id="slOnlyDiff" style="margin-left:8px">' + (onlyDiff143 ? '看全部' : '只看对不上的') + '</button></div>'
+        : '<div class="sl-sum sl-ok143">每家都对得上（对账单期末 = 账上余额）</div>';
       box.innerHTML = '<div class="sl-sum">共 <b>' + list.length + '</b> 个批次（按月，每月保留最近一次）｜' +
-        '新增合计 <b>' + moneyFmt(totA) + '</b>｜已' + (isPay ? '付' : '收') + '合计 <b>' + moneyFmt(totC) + '</b></div>' +
+        '新增合计 <b>' + moneyFmt(totA) + '</b>｜已' + (isPay ? '付' : '收') + '合计 <b>' + moneyFmt(totC) + '</b></div>'
+        + badLine143 +
         list.map(function (x) {
           var when = x.at ? String(x.at).slice(0, 10) : '';
           return '<div class="sl-item" data-month="' + esc(x.month) + '">' +
@@ -413,7 +430,8 @@
             '<th class="ta-r">账上</th><th class="ta-r">差</th>' +
             /* v138：应付这边「已付」有数时给一个入口 —— 由人自己决定这一笔是不是这家付的 */
             (isPay ? '<th>操作</th>' : '') + '</tr></thead><tbody>' +
-            x.list.map(function (p) {
+            x.list.filter(function (p) { return !onlyDiff143 || Math.abs(+p.diff || 0) > 0.005; })
+              .map(function (p) {
               return '<tr><td>' + esc(p.party) + '</td>' +
                 '<td class="ta-r">' + moneyFmt(p.open) + '</td>' +
                 '<td class="ta-r">' + moneyFmt(p.added) + '</td>' +
@@ -443,6 +461,8 @@
     }
     draw();
     mask.addEventListener('click', function (e) {
+      var ob = e.target.closest ? e.target.closest('#slOnlyDiff') : null;
+      if (ob) { onlyDiff143 = !onlyDiff143; draw(); return; }
       var tg = e.target.closest ? e.target.closest('[data-sl],[data-reimport],[data-pay],[data-diff]') : null;
       if (!tg) return;
       if (tg.hasAttribute('data-pay')) {
