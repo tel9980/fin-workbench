@@ -342,9 +342,22 @@
       Math.abs(r2(is2.grossProfit - is2.expense - is2.payroll - is2.taxSurcharge - is2.opProfit)) < 0.02 &&
       Math.abs(r2(is2.sell + is2.admin + is2.rd + is2.fin - is2.expense)) < 0.02 &&
       Math.abs(r2(is2.opProfit - is2.incomeTax - is2.netProfit)) < 0.02;
+    /* v133：以前这步只在「资产 = 负债 + 权益」时给绿灯 —— 可这个等式是**构造出来的**：
+       报表里有一行「平衡差额（未联动损益）」专门把差塞进权益，所以它几乎永远成立。
+       绿灯看着安心，其实藏着真正想问的那个数：差额多大。所以现在把差额说出来。 */
+    var adj133 = r2(bs.equityAdjust || 0);
+    var adjTip133 = '';
+    if (Math.abs(adj133) > 0.005) {
+      adjTip133 = '；平衡差额 ' + money(Math.abs(adj133), 0)
+        + (bs.totalAssets > 0.005 ? '（占资产 ' + (Math.abs(adj133) / bs.totalAssets * 100).toFixed(1) + '%）' : '')
+        + '，报表上单列在权益里（不走损益的开支/收入都算在这）';
+    }
+    var balGap133 = r2(bs.totalAssets - bs.totalLiab - bs.totalEquity);
     push('reports', isBal && isMath ? 'ok' : 'bad',
-      isBal ? '资产 ' + money(bs.totalAssets, 0) + ' = 负债 + 权益' + (isMath ? '，利润表自洽' : '，利润表算术不符')
-        : '资产 ' + money(bs.totalAssets, 0) + ' ≠ 负债 ' + money(bs.totalLiab, 0) + ' + 权益 ' + money(bs.totalEquity, 0));
+      isBal
+        ? '资产 ' + money(bs.totalAssets, 0) + ' = 负债 + 权益' + (isMath ? '，利润表自洽' : '，利润表算术不符') + adjTip133
+        : '资产 ' + money(bs.totalAssets, 0) + ' ≠ 负债 ' + money(bs.totalLiab, 0) + ' + 权益 ' + money(bs.totalEquity, 0)
+          + '（差 ' + money(Math.abs(balGap133), 0) + '）');
 
     var rc = reconcile(month);
     push('reconcile', rc.ok ? 'ok' : 'bad',

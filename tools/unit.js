@@ -182,6 +182,16 @@ const w131b = cw131();
 ok('都摊完以后不再报', w131b.status === 'ok' && !/未分摊/.test(w131b.detail), w131b.status + ' / ' + w131b.detail);
 FB.deleteRecord('cost', c131a.id); FB.deleteRecord('cost', c131b.id); FB.deleteRecord('cost', c131c.id); FB.deleteRecord('payroll', p131.id);
 
+group('报表那一步（v133）：「资产=负债+权益」是构造出来的，要把差额说出来');
+const rp133 = (m) => FB.wizardState(m).steps.filter((s) => s.id === 'reports')[0];
+const bs133 = FB.balanceSheet('2026-06');
+const w133a = rp133('2026-06');
+ok('绿灯照旧（等式本来就成立）', w133a.status === 'ok', w133a.status);
+ok('把平衡差额那个数说出来', /平衡差额 ¥/.test(w133a.detail), w133a.detail);
+ok('带上占资产的比例', /占资产 [\d.]+%/.test(w133a.detail), w133a.detail);
+const w133z = rp133('2026-07');
+ok('v133 每月都能给出差额（不是只算一次）', typeof w133z.detail === 'string' && w133z.detail.length > 10, w133z.detail);
+
 group('工资那一步（v132）：新账套不再永红，「上月有本月无」才叫漏');
 const bk132 = (m) => FB.wizardState(m || '2025-03').steps.filter((s) => s.id === 'payroll')[0];
 const w132a = bk132('2031-05');

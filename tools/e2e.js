@@ -6740,6 +6740,31 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20j. v133 第 6 步「三大报表平衡」把平衡差额说出来');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v133 报表');
+      const m = '2026-06';
+      FB.addRecord('income', { date: m + '-05', title: '货款', party: '甲客户', amount: 30000, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = m;
+      window.FBApp.openWizard(m);
+    });
+    await settle(page, 700);
+    const s1 = await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'reports');
+      const row = document.querySelectorAll('.modal .wz-row')[i];
+      return { status: w.steps[i].status, detail: row.querySelector('.wz-detail').textContent };
+    });
+    ok('v133 第 6 步仍是绿灯（等式本来就成立）', s1.status === 'ok', s1.status);
+    ok('v133 说出平衡差额的金额', /平衡差额 ¥[\d,]+/.test(s1.detail), s1.detail);
+    ok('v133 说清它放在权益里', /单列在权益里/.test(s1.detail), s1.detail);
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
