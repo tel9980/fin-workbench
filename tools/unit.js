@@ -353,6 +353,32 @@ ok('明细里能看出已付', d140d.rows.some((x) => x.settled > 0.005), JSON.s
 delete FB.db.stmt.payable['2026-10'];
 FB.save(true);
 
+group('代账版也交代对账单（v144）：你们账和客户对得上吗');
+FB.db.stmt = { receivable: {}, payable: {} };
+const ag0 = FB.digestForAgent('2026-05');
+ok('没导对账单时说清「还没导」', /对账单：本月还没导/.test(ag0.text), ag0.text.split('\n').filter((x) => /对账单/.test(x))[0]);
+FB.db.stmt = { receivable: { '2026-05': { batch: 'b144', at: '', parties: [
+  { party: '甲144', open: 0, added: 8000, cleared: 0, close: 8000 },
+  { party: '乙144', open: 0, added: 0, cleared: 5000, close: 0 }
+] } }, payable: { '2026-05': { batch: 'b144', at: '', parties: [
+  { party: '丙144', open: 0, added: 0, cleared: 10000, close: 0 }
+] } } };
+const ag1 = FB.digestForAgent('2026-05');
+const line144 = ag1.text.split('\n').filter((x) => /^对账单：/.test(x))[0] || '';
+ok('说清应收/应付各几家', /应收 2 家 \/ 应付 1 家/.test(line144), line144);
+ok('说清几家对不上', /对不上 1 家/.test(line144), line144);
+ok('点名对不上的那家', /甲144/.test(line144), line144);
+const ag2 = FB.digestForAgent('2026-05');
+ok('「说收了但没记账」也交代', /对账单说本月收了/.test(ag2.text) && /乙144/.test(ag2.text), ag2.text.split('\n').filter((x) => /说本月收了/.test(x))[0]);
+/* 全部对平 */
+FB.db.stmt.receivable['2026-05'].parties[0].close = 0;
+FB.save(true);
+const ag3 = FB.digestForAgent('2026-05');
+ok('都对平时给肯定句', /每家都对得上/.test(ag3.text), ag3.text.split('\n').filter((x) => /^对账单：/.test(x))[0]);
+delete FB.db.stmt.receivable['2026-05'];
+delete FB.db.stmt.payable['2026-05'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

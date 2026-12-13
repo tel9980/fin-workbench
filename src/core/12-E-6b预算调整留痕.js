@@ -299,6 +299,41 @@
         '（两家不相干的户相互抵账，对账单已注明与谁对冲）');
     }
 
+    /* v144：对账单落地了没有 —— 代账最先问的就是这句「你们账和客户对得上吗」。
+       家数、合计差额，以及「对账单说收了但账上没记」的那部分，都在这里交代。 */
+    try {
+      var led = { receivable: stmtLedger('receivable'), payable: stmtLedger('payable') };
+      var stCnt = { receivable: 0, payable: 0 }, bad = [], badGap = 0;
+      ['receivable', 'payable'].forEach(function (k) {
+        (led[k] || []).forEach(function (x) {
+          if (x.month !== month) return;
+          stCnt[k] = x.parties || 0;
+          (x.list || []).forEach(function (p) {
+            if (Math.abs(+p.diff || 0) > 0.005) {
+              bad.push(p.party);
+              badGap = Math.round((badGap + (+p.diff || 0)) * 100) / 100;
+            }
+          });
+        });
+      });
+      if (stCnt.receivable || stCnt.payable) {
+        L.push('对账单：应收 ' + stCnt.receivable + ' 家 / 应付 ' + stCnt.payable + ' 家；'
+          + (bad.length
+            ? '对不上 ' + bad.length + ' 家（合计差 ' + w(badGap) + '）：' + bad.slice(0, 3).join('、')
+              + (bad.length > 3 ? ' 等' : '')
+            : '每家都对得上（期末 = 账上余额）'));
+      } else {
+        L.push('对账单：本月还没导（客户/供应商的对账单到手后导一次，账才和对方对得上）');
+      }
+    } catch (e) { }
+    try {
+      var g144 = stmtClearedGap(month);
+      if (g144.rows.length) {
+        L.push('对账单说本月收了 ' + w(g144.total) + '，其中 ' + g144.rows.length + ' 家账上还没记收款'
+          + '（' + g144.rows.slice(0, 2).map(function (x) { return x.party; }).join('、') + '）');
+      }
+    } catch (e) { }
+
     /* 单据张数：代账要按张核对，给个总账 */
     var cnt = { income: 0, payable: 0, expense: 0, fund: 0 };
     Object.keys(cnt).forEach(function (k) {

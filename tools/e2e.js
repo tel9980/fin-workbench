@@ -7232,6 +7232,44 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20u. v144 代账版小结里交代对账单');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: { '2026-12': { batch: 'b-e2e144', at: '', parties: [
+        { party: '代144甲公司', open: 0, added: 8000, cleared: 0, close: 8000 }
+      ] } }, payable: {} };
+      FB.save(true);
+      window.FBApp.state.month = '2026-12';
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    await page.evaluate(() => document.querySelector('[data-act="digest"]').click());
+    await settle(page, 700);
+    const dg144 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return { hasWho: !!mk.querySelector('#dgWho'), text: (mk.querySelector('#dgText') || {}).value || '' };
+    });
+    ok('v144 小结弹窗打开', dg144.hasWho === true, '');
+    await page.evaluate(() => document.querySelector('[data-who="agent"]').click());
+    await settle(page, 500);
+    const ag144 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return (mk.querySelector('#dgText') || {}).value || '';
+    });
+    ok('v144 代账版带对账单一行', /对账单：应收 1 家/.test(ag144), ag144.split('\n').filter((x) => /对账单/.test(x))[0] || '(无)');
+    ok('v144 代账版点名对不上的那家', /代144甲公司/.test(ag144), '');
+    ok('v144 代账版仍保留原有关键行', /销项税|纳税人/.test(ag144), '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable['2026-12'];
+      FB.save(true);
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
