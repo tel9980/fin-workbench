@@ -379,6 +379,34 @@ delete FB.db.stmt.receivable['2026-05'];
 delete FB.db.stmt.payable['2026-05'];
 FB.save(true);
 
+group('对账结论一段话（v145）：能直接粘给客户/供应商');
+FB.db.stmt = { receivable: {}, payable: {} };
+const t0 = FB.stmtLedgerText('payable', {});
+ok('没导过对账单时说清', /还没有导过供应商对账单/.test(t0.text), t0.text.split('\n')[1]);
+FB.db.stmt.payable['2026-04'] = { batch: 'b145', at: '', parties: [
+  { party: '发145甲', open: 0, added: 10000, cleared: 0, close: 10000 },
+  { party: '发145乙', open: 0, added: 2000, cleared: 0, close: 2000 }
+] };
+FB.addRecord('payable', { date: '2026-04-10', title: '采购', supplier: '发145甲', amount: 6000, status: '已完成' });
+FB.addRecord('payable', { date: '2026-04-11', title: '采购', supplier: '发145乙', amount: 2000, status: '已完成' });
+const t1 = FB.stmtLedgerText('payable', {});
+ok('标题带月份和方向', /【2026年4月 对账结果 · 应付】/.test(t1.text), t1.lines[0]);
+ok('说清几家、两边合计', /共 2 家：对账单期末 ¥12,000，我们账上 ¥8,000，差 \+¥4,000/.test(t1.text), t1.lines[1]);
+ok('只把对不上的点名', /对不上 1 家/.test(t1.text) && /发145甲/.test(t1.text) && !/· 发145乙/.test(t1.text), '');
+ok('差额带正号且是千分位整数', /差 \+¥4,000/.test(t1.text), '');
+ok('结尾请对方核', /麻烦供应商核一下/.test(t1.text), t1.lines[t1.lines.length - 1]);
+/* 全对平时给「不用回」 */
+FB.db.stmt.payable['2026-04'].parties[0].close = 6000;
+FB.db.stmt.payable['2026-04'].parties[1].close = 2000;
+const t2 = FB.stmtLedgerText('payable', {});
+ok('都对平时说每家都对得上', /每家都对得上/.test(t2.text), '');
+ok('都对平时说不用回', /不用回/.test(t2.text), t2.lines[t2.lines.length - 1]);
+/* 限月 */
+const t3 = FB.stmtLedgerText('payable', { month: '2026-03' });
+ok('指定的月没批次就说不存在', /还没有导过/.test(t3.text), '');
+delete FB.db.stmt.payable['2026-04'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

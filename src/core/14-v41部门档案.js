@@ -1091,6 +1091,55 @@
     out.sort(function (a, b) { return a.month < b.month ? 1 : (a.month > b.month ? -1 : 0); });
     return out;
   }
+  /* v145：把台账结论压成一段能直接发出去的话。
+     小公司对完账要跟客户确认，客户问的从来不是「合计多少」，是「差的那几千是怎么差的」。
+     所以按批次一行、对不上的逐家点名，最后一句请对方核对。 */
+  function stmtLedgerText(kind, opt) {
+    opt = opt || {};
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var isPay = k === 'payable';
+    var who = isPay ? '供应商' : '客户';
+    var all = stmtLedger(k);
+    var list = opt.month ? all.filter(function (x) { return x.month === opt.month; }) : all;
+    /* 整数就不带 .00 —— 对账话术里「¥15,000」比「¥15,000.00」好读；有小数才保留两位 */
+    var m2 = function (v) {
+      var n = Math.round((+v || 0) * 100) / 100;
+      var whole = Math.abs(n - Math.round(n)) < 0.005;
+      return (n < 0 ? '-' : '') + num(Math.abs(whole ? Math.round(n) : n), whole ? 0 : 2);
+    };
+    var sg = function (v) { var n = Math.round((+v || 0) * 100) / 100; return (n > 0 ? '+' : '') + '¥' + m2(n); };
+    var L = [];
+    if (!list.length) {
+      L.push('【' + (opt.month ? mLabel(opt.month) + ' ' : '') + '对账结果 · ' + (isPay ? '应付' : '应收') + '】');
+      L.push('本月还没有导过' + who + '对账单。等' + who + '把对账单发来，粘进来核一次，账才和对方对得上。');
+      return { label: opt.month ? mLabel(opt.month) : '全部', month: opt.month || '', lines: L, text: L.join('\n') };
+    }
+    list.forEach(function (x) {
+      var book = 0, close = 0, bad = [];
+      x.list.forEach(function (p) {
+        book = round2(book + (+p.book || 0));
+        close = round2(close + (+p.close || 0));
+        if (Math.abs(+p.diff || 0) > 0.005) bad.push(p);
+      });
+      var gap = round2(close - book);
+      L.push('【' + mLabel(x.month) + ' 对账结果 · ' + (isPay ? '应付' : '应收') + '】');
+      L.push('共 ' + x.parties + ' 家：对账单期末 ¥' + m2(close) + '，我们账上 ¥' + m2(book)
+        + '，差 ' + (Math.abs(gap) <= 0.005 ? '0（对得上）' : sg(gap)));
+      if (bad.length) {
+        L.push('对不上 ' + bad.length + ' 家：');
+        bad.forEach(function (p) {
+          L.push('  · ' + p.party + ' 对账单 ¥' + m2(p.close) + ' / 账上 ¥' + m2(p.book) + ' / 差 ' + sg(p.diff));
+        });
+      } else {
+        L.push('每家都对得上。');
+      }
+    });
+    L.push(list.some(function (x) { return x.list.some(function (p) { return Math.abs(+p.diff || 0) > 0.005; }); })
+      ? '麻烦' + who + '核一下上面几家，有出入回我，我这边再查单。'
+      : '这几个月都对得上，不用回。');
+    return { label: opt.month ? mLabel(opt.month) : '全部', month: opt.month || '', lines: L, text: L.join('\n') };
+  }
+
   // 取回某月某类的原始行（重导用）；没有原始行时按 parties 反推一份能导的行
   function stmtLedgerRows(kind, month) {
     var k = kind === 'payable' ? 'payable' : 'receivable';

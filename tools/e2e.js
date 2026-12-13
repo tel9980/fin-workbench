@@ -7270,6 +7270,51 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20v. v145 台账「复制结论」发给客户/供应商');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-12': { batch: 'b-e2e145', at: '', parties: [
+        { party: '抄145甲公司', open: 0, added: 9000, cleared: 0, close: 9000 }
+      ] } } };
+      FB.addRecord('payable', { date: '2026-12-08', title: '采购', supplier: '抄145甲公司', amount: 5000, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-12';
+      window.FBApp.state.mod = 'payable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 600);
+    const has145 = await page.evaluate(() => {
+      const b = document.querySelector('#slCopy');
+      return { has: !!b, txt: b ? b.textContent : '' };
+    });
+    ok('v145 台账底部有复制结论', has145.has === true, has145.txt);
+    ok('v145 按钮写明发给谁', /发给供应商/.test(has145.txt), has145.txt);
+    await page.evaluate(() => document.querySelector('#slCopy').click());
+    await settle(page, 700);
+    const toast145 = await page.evaluate(() => {
+      const els = [...document.querySelectorAll('.toast,.tk-toast,.toast-wrap div')];
+      return els.map((e) => e.innerText.trim()).join(' | ');
+    });
+    ok('v145 点完提示已复制', /已复制/.test(toast145), toast145);
+    /* 复制不到时不能静默：兼容分支会弹一个可选中的框 */
+    const t145 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? mk.innerText.replace(/\s+/g, ' ').slice(0, 60) : '';
+    });
+    ok('v145 要么复制成功要么给可抄的框', /已复制/.test(toast145) || /对账结论/.test(t145), t145);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-12'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

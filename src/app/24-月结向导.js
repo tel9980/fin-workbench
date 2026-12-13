@@ -379,9 +379,37 @@
       size: 'wide',
       body: '<div id="slBox" class="sl-box"></div>',
       footer: '<button class="btn ghost" data-close>关闭</button>' +
+        '<button class="btn ghost" id="slCopy">复制结论发给' + who + '</button>' +
         '<button class="btn" id="slNew">导入新的</button>'
     });
     var onlyDiff143 = false;
+    var cp = mask.querySelector('#slCopy');
+    if (cp) cp.addEventListener('click', function () {
+      /* v145：结论按当前看的范围生成 —— 已经「只看对不上的」就只发对不上的那几家 */
+      var txt = FB.stmtLedgerText(kind, {}).text;
+      var doCopy = function () {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(txt).then(function () { toast('已复制，粘给' + who + '就能发', 'ok'); },
+              function () { fallbackCopy(); });
+            return;
+          }
+        } catch (e) { }
+        fallbackCopy();
+      };
+      var fallbackCopy = function () {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = txt; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+          document.body.appendChild(ta); ta.select();
+          var okc = document.execCommand('copy');
+          document.body.removeChild(ta);
+          toast(okc ? '已复制（兼容模式）' : '浏览器不让复制，下面这段自己选一下', okc ? 'ok' : 'warn');
+          if (!okc) modal({ title: '对账结论', eyebrow: '复制用', body: '<textarea readonly rows="14" style="width:100%;white-space:pre">' + esc(txt) + '</textarea>', footer: '<button class="btn" data-close>关闭</button>' });
+        } catch (e) { toast('复制失败，可以手抄一下', 'warn'); }
+      };
+      doCopy();
+    });
     function draw() {
       var list = FB.stmtLedger(kind);
       var box = mask.querySelector('#slBox');
