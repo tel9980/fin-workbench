@@ -317,9 +317,31 @@
         : '<div class="bc2-empty">这家到 ' + esc(month) + ' 月末，账上一张单都没有 —— '
           + '对账单说欠 ' + moneyFmt(closeAmt) + '，说明这几张单还没录进来。</div>')
         + '<div class="rpt-note-s">只列 ' + esc(month) + ' 月末之前的单；之后月份的单不算进来，'
-        + '否则差额会跟着后面的月份一直变。</div>',
+        + '否则差额会跟着后面的月份一直变。'
+        + (diff > 0.005 ? ' 差 ' + moneyFmt(diff) + ' 说明账上少了，多半是这几张单还没录 —— 右下可以按差额补一张。'
+          : (diff < -0.005 ? ' 账上比对账单多 ' + moneyFmt(-diff) + '：多半是多记了或记重了，去原来那几张单上改，别用补单去抵。' : ''))
+        + '</div>',
       footer: '<button class="btn ghost" data-close>关闭</button>'
+        /* v141：账上少了（diff > 0）→ 给「补一张差额单」；账上多了（diff < 0）不给，
+           多记的那种要人去原来的单上改，不能靠再记一张把它抵掉。 */
+        + (diff > 0.005 ? '<button class="btn" id="spdAdd">补一张 ' + moneyFmt(diff) + ' 的单</button>' : '')
         + (isPay ? '<button class="btn" id="spdPay">按对账单记付款</button>' : '')
+    });
+    var ab = mask.querySelector('#spdAdd');
+    if (ab) ab.addEventListener('click', function () {
+      /* 补单：金额取差额、日期取月末、往来单位填好 —— 剩下的事项、税率由人填 */
+      var dd2 = new Date(+month.slice(0, 4), +month.slice(5, 7), 0);
+      var endDay2 = month + '-' + (dd2.getDate() < 10 ? '0' + dd2.getDate() : '' + dd2.getDate());
+      closeModal(mask);
+      ST.mod = d.kind === 'payable' ? 'payable' : 'receivable';
+      ST.page = 1; ST.q = ''; ST.sel = {};
+      render();
+      openRecord(null, {
+        date: endDay2, amount: diff,
+        party: party, customer: party, supplier: party,
+        title: party + (d.kind === 'payable' ? ' 采购款（对账单补录）' : ' 货款（对账单补录）')
+      });
+      toast('已按差额填好，事项和税率按实际改完保存', 'info');
     });
     var pb = mask.querySelector('#spdPay');
     if (pb) pb.addEventListener('click', function () {

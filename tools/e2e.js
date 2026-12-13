@@ -6958,7 +6958,7 @@ function loadPlaywright() {
     ok('v138 标题写成「某某 付款」', /供应商甲 付款/.test(f138.title), f138.title);
     await page.evaluate(() => {
       window.FBApp.closeAllModals();
-      delete FB.db.stmt.payable['2026-06'];
+      delete FB.db.stmt.payable['2026-12'];
       FB.save(true);
       window.FBApp.state.mod = 'overview';
       window.FBApp.render();
@@ -7038,6 +7038,69 @@ function loadPlaywright() {
     ok('v140 7 月的单没进来', !/9,999|9999/.test(r140.body), r140.body.slice(0, 160));
     ok('v140 合计 8,000', /8,000/.test(r140.body), '');
     ok('v140 应付出「按对账单记付款」', r140.pay === true, '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-06'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
+  console.log('\n— 20r. v141 账上少了给「补一张差额单」，账上多了不给');
+  {
+    const openDetail = async (rows, closeAmt, who) => {
+      await page.evaluate(([rowsJson, close, pname]) => {
+        window.FBApp.closeAllModals();
+        FB.db.stmt = { receivable: {}, payable: { '2026-12': { batch: 'b-e2e141', at: '', parties: [
+          { party: pname, open: 0, added: close, cleared: 0, close: close }
+        ] } } };
+        rowsJson.forEach((r) => {
+          FB.addRecord('payable', { date: r[0], title: r[1], supplier: pname, amount: r[2], status: '已完成' });
+        });
+        FB.save(true);
+        window.FBApp.state.month = '2026-12';
+        window.FBApp.state.mod = 'payable';
+        window.FBApp.render();
+      }, [rows, closeAmt, who]);
+      await settle(page, 500);
+      await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+      await settle(page, 600);
+      await page.evaluate(() => { const t = document.querySelector('.sl-toggle'); if (t) t.click(); });
+      await settle(page, 300);
+      await page.evaluate(() => document.querySelector('[data-diff]').click());
+      await settle(page, 600);
+      return page.evaluate(() => {
+        const mks = [...document.querySelectorAll('.modal')];
+        const mk = mks[mks.length - 1];
+        const ab = mk.querySelector('#spdAdd');
+        return { add: !!ab, addTxt: ab ? ab.textContent : '', body: mk.innerText.replace(/\s+/g, ' ') };
+      });
+    };
+
+    /* 账上少 4,000：给补单 */
+    const s1 = await openDetail([['2026-12-10', '采购货款', 6000]], 10000, '补141甲公司');
+    ok('v141 差 4,000 时出补单按钮', s1.add === true, s1.addTxt);
+    ok('v141 按钮写着差额', /补一张 ¥4,000 的单/.test(s1.addTxt), s1.addTxt);
+    await page.evaluate(() => document.querySelector('#spdAdd').click());
+    await settle(page, 800);
+    const f141 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const g = (id) => { const el = mk.querySelector('#' + id); return el ? el.value : ''; };
+      return { mod: window.FBApp.state.mod, date: g('fld_date'), amount: g('fld_amount'), party: g('fld_party'), title: g('fld_title') };
+    });
+    ok('v141 补单切到应付', f141.mod === 'payable', f141.mod);
+    ok('v141 日期是月末', f141.date === '2026-12-31', f141.date);
+    ok('v141 金额是差额', f141.amount === '4000', f141.amount);
+    ok('v141 供应商填好', f141.party === '补141甲公司', f141.party);
+    ok('v141 标题标明是补录', /对账单补录/.test(f141.title), f141.title);
+
+    /* 账上多 1,000：不给补单，并说明去改原来的单 */
+    const s2 = await openDetail([['2026-12-10', '采购货款', 6000], ['2026-12-20', '运费', 5000]], 10000, '补141乙公司');
+    ok('v141 账上多了就不给补单', s2.add === false, s2.addTxt);
+    ok('v141 并说清别用补单去抵', /别用补单去抵/.test(s2.body), s2.body.slice(-120));
+
     await page.evaluate(() => {
       window.FBApp.closeAllModals();
       delete FB.db.stmt.payable['2026-06'];
