@@ -1091,6 +1091,61 @@
     out.sort(function (a, b) { return a.month < b.month ? 1 : (a.month > b.month ? -1 : 0); });
     return out;
   }
+  /* v150：对账单在账套之间搬 —— 老板一本、代账一本，对账单不用重录。
+     只搬「对账单说了什么」（期初/新增/已收付/期末），不搬「账上余额」：
+     余额是各自账本算出来的，搬过去就假了。 */
+  function stmtLedgerPkg(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var book = (db.stmt || {})[k] || {};
+    var out = [];
+    Object.keys(book).forEach(function (m) {
+      var e = book[m];
+      if (!e || !e.batch) return;
+      if (month && month !== m) return;
+      out.push({
+        month: m, batch: e.batch, at: e.at || '',
+        parties: (e.parties || []).map(function (p) {
+          return { party: p.party, open: +p.open || 0, added: +p.added || 0, cleared: +p.cleared || 0,
+            close: +p.close || 0, term: p.term, net: +p.net || 0, tax: +p.tax || 0, noBill: !!p.noBill };
+        })
+      });
+    });
+    out.sort(function (a, b) { return a.month < b.month ? -1 : (a.month > b.month ? 1 : 0); });
+    return { v: 150, kind: k, from: (db.meta && (db.meta.bookName || db.meta.name)) || '', exportedAt: new Date().toISOString(), batches: out };
+  }
+  /* 合并：按批次号去重。同名批次默认不覆盖（replace 才覆盖）—— 覆盖会把人家的原始行冲掉。 */
+  function stmtLedgerMerge(kind, pkg, opt) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var o = opt || {};
+    var res = { ok: false, added: [], skipped: [], replaced: [], bad: [], kind: k };
+    if (!pkg || typeof pkg !== 'object' || !Array.isArray(pkg.batches)) { res.bad.push('文件不是对账单包（缺 batches）'); return res; }
+    if (pkg.kind && pkg.kind !== k) { res.bad.push('这是' + (pkg.kind === 'payable' ? '应付' : '应收') + '的对账单包，当前台账是' + (k === 'payable' ? '应付' : '应收')); return res; }
+    db.stmt = db.stmt || { receivable: {}, payable: {} };
+    db.stmt[k] = db.stmt[k] || {};
+    var seen = {};
+    Object.keys(db.stmt[k]).forEach(function (m) { var e = db.stmt[k][m]; if (e && e.batch) seen[e.batch] = m; });
+    pkg.batches.forEach(function (b) {
+      if (!b || !b.batch || !b.month || !Array.isArray(b.parties)) { res.bad.push('有一条缺批次号/月份/明细，跳过'); return; }
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(b.month)) { res.bad.push('批次 ' + b.batch + ' 的月份「' + b.month + '」不规范，跳过'); return; }
+      if (seen[b.batch] && !o.replace) { res.skipped.push(b.batch); return; }
+      var parties = b.parties.filter(function (p) { return p && p.party; }).map(function (p) {
+        var x = { party: String(p.party), open: +p.open || 0, added: +p.added || 0, cleared: +p.cleared || 0, close: +p.close || 0 };
+        if (p.term != null) x.term = +p.term || 0;
+        if (p.net) x.net = +p.net || 0;
+        if (p.tax) x.tax = +p.tax || 0;
+        if (p.noBill) x.noBill = true;
+        return x;
+      });
+      if (!parties.length) { res.bad.push('批次 ' + b.batch + ' 明细是空的，跳过'); return; }
+      if (seen[b.batch]) { res.replaced.push(b.batch); delete db.stmt[k][seen[b.batch]]; }
+      db.stmt[k][b.month] = { batch: b.batch, at: b.at || '', parties: parties };
+      res.added.push(b.batch);
+    });
+    res.ok = res.added.length > 0;
+    if (res.ok) { dropIndex(); save(); logAudit('stmtimport', k, null, { batches: res.added.length }); }
+    return res;
+  }
+
   /* v149：台账导成表 —— 会计要的不是一段话，是一张能贴进自己底稿的表。
      一个批次一段表头（月份写进第一行），不并表：并了以后「哪个月」这一维就丢了。 */
   function stmtLedgerAoa(kind, month) {

@@ -381,6 +381,8 @@
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn ghost" id="slCopy">复制结论发给' + who + '</button>' +
         '<button class="btn ghost" id="slXls">导出 Excel</button>' +
+        '<button class="btn ghost" id="slPkg">导出给别的账套</button>' +
+        '<button class="btn ghost" id="slImp">从文件导入</button>' +
         '<button class="btn" id="slNew">导入新的</button>'
     });
     var onlyDiff143 = false;
@@ -400,6 +402,45 @@
         writeXlsx(wb, (isPay ? '应付' : '应收') + '对账单台账_' + tag149 + '.xlsx');
         toast('已导出 ' + aoa.length + ' 行，月份按批次分开，不并表', 'ok');
       } catch (e) { toast('导出失败：' + (e && e.message || e), 'err'); }
+    });
+    /* v150：对账单在账套之间搬 —— 老板一本、代账一本，不用重录 */
+    var pk150 = mask.querySelector('#slPkg');
+    if (pk150) pk150.addEventListener('click', function () {
+      try {
+        var pack = FB.stmtLedgerPkg(kind);
+        if (!pack.batches.length) { toast('这个账套还没导过对账单，没东西可导', 'warn'); return; }
+        download(new Blob([JSON.stringify(pack, null, 1)], { type: 'application/json' }),
+          (isPay ? '应付' : '应收') + '对账单包_' + pack.batches.length + '批.json');
+        toast('已导出 ' + pack.batches.length + ' 个批次；到另一个账套点「从文件导入」', 'ok');
+      } catch (e) { toast('导出失败：' + (e && e.message || e), 'err'); }
+    });
+    var imp150 = mask.querySelector('#slImp');
+    if (imp150) imp150.addEventListener('click', function () {
+      var fi = document.createElement('input');
+      fi.type = 'file'; fi.accept = '.json,application/json';
+      fi.style.display = 'none';
+      document.body.appendChild(fi);
+      fi.addEventListener('change', function () {
+        var f = fi.files && fi.files[0];
+        if (!f) { fi.remove(); return; }
+        var rd = new FileReader();
+        rd.onload = function () {
+          var res;
+          try { res = FB.stmtLedgerMerge(kind, JSON.parse(String(rd.result || ''))); }
+          catch (e) { toast('文件读不了：' + (e && e.message || e), 'err'); fi.remove(); return; }
+          fi.remove();
+          var msg = [];
+          if (res.added.length) msg.push('导入 ' + res.added.length + ' 批');
+          if (res.replaced.length) msg.push('覆盖 ' + res.replaced.length + ' 批');
+          if (res.skipped.length) msg.push('跳过已有 ' + res.skipped.length + ' 批');
+          if (res.bad.length) msg.push('读不了 ' + res.bad.length + ' 条');
+          toast(msg.length ? msg.join('，') : '这个文件里没有能导入的批次', res.ok ? 'ok' : 'warn');
+          if (res.bad.length) console.warn('[对账单导入]', res.bad);
+          closeModal(mask); openStmtLedger(kind);
+        };
+        rd.readAsText(f, 'utf-8');
+      });
+      fi.click();
     });
     var cp = mask.querySelector('#slCopy');
     if (cp) cp.addEventListener('click', function () {

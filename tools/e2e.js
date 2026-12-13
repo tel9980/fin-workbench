@@ -7471,6 +7471,66 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20W2. v150 对账单包在两个账套之间搬');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-12': { batch: 'b-e2e150', at: '', parties: [
+        { party: '搬150甲公司', open: 0, added: 7000, cleared: 1000, close: 6000 }
+      ] } } };
+      FB.save(true);
+      window.FBApp.state.month = '2026-12';
+      window.FBApp.state.mod = 'payable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 600);
+    const dlp = page.waitForEvent('download', { timeout: 15000 }).catch(() => null);
+    await page.evaluate(() => document.querySelector('#slPkg').click());
+    const dp = await dlp;
+    ok('v150 能导出对账单包', !!dp && /json$/.test(dp.suggestedFilename()), dp ? dp.suggestedFilename() : '(none)');
+    /* 清空后从文件导回来 —— 走真实 file input */
+    await page.evaluate(() => {
+      delete FB.db.stmt.payable['2026-12'];
+      FB.save(true);
+    });
+    const fc = page.waitForEvent('filechooser', { timeout: 8000 }).catch(() => null);
+    await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const b = mk && mk.querySelector('#slImp');
+      if (b) b.click();
+    });
+    const ch = await fc;
+    if (ch) {
+      await ch.setFiles({
+        name: '应付对账单包_1批.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({
+          v: 150, kind: 'payable',
+          batches: [{ month: '2026-12', batch: 'b-e2e150', at: '', parties: [
+            { party: '搬150甲公司', open: 0, added: 7000, cleared: 1000, close: 6000 }
+          ] }]
+        }), 'utf8')
+      });
+    }
+    await settle(page, 900);
+    const after150 = await page.evaluate(() => {
+      const e = (FB.db.stmt.payable || {})['2026-12'];
+      return e ? { batch: e.batch, close: e.parties[0].close } : null;
+    });
+    ok('v150 导入后批次回来了', !!after150 && after150.batch === 'b-e2e150', after150 ? after150.batch : '(none)');
+    ok('v150 期末金额没变', !!after150 && Math.abs(after150.close - 6000) < 0.01, String(after150 && after150.close));
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-12'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

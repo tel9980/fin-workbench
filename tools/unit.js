@@ -504,6 +504,32 @@ ok('末尾一句说几家对不上', /对不上 1 家（表149甲）/.test(a149[
 delete FB.db.stmt.payable['2026-06'];
 FB.save(true);
 
+group('对账单在账套之间搬（v150）：只搬对账单说了什么');
+FB.db.stmt = { receivable: {}, payable: {} };
+FB.db.stmt.payable['2026-11'] = { batch: 'bY150', at: '', parties: [
+  { party: '搬150甲', open: 0, added: 7000, cleared: 1000, close: 6000, term: 30, noBill: true }
+] };
+const pkg150 = FB.stmtLedgerPkg('payable');
+eq('包里一个批次', pkg150.batches.length, 1);
+eq('包版本', pkg150.v, 150);
+eq('包里不写账上余额', Object.keys(pkg150.batches[0].parties[0]).indexOf('book'), -1);
+eq('账期与不开票跟着走', pkg150.batches[0].parties[0].term + ',' + (pkg150.batches[0].parties[0].noBill ? '1' : '0'), '30,1');
+const m150a = FB.stmtLedgerMerge('payable', pkg150);
+eq('同批次默认不覆盖', m150a.skipped.join(','), 'bY150');
+eq('没新增', m150a.added.length, 0);
+delete FB.db.stmt.payable['2026-11'];
+const m150b = FB.stmtLedgerMerge('payable', pkg150);
+eq('删掉后能导进来', m150b.added.join(','), 'bY150');
+eq('金额原样落地', FB.db.stmt.payable['2026-11'].parties[0].close, 6000);
+const x150 = FB.stmtLedgerPkg('receivable');
+eq('另一侧是空的', x150.batches.length, 0);
+const m150c = FB.stmtLedgerMerge('receivable', pkg150);
+ok('拿应付包往应收导会被挡', /应付的对账单包/.test(m150c.bad[0] || ''), m150c.bad[0]);
+ok('坏月份被挡', FB.stmtLedgerMerge('payable', { batches: [{ batch: 'bZ', month: '2026-13', parties: [{ party: 'x' }] }] }).bad.length === 1, '');
+ok('坏结构被挡', FB.stmtLedgerMerge('payable', { nope: 1 }).bad.length === 1, '');
+delete FB.db.stmt.payable['2026-11'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');
