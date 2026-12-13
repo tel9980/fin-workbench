@@ -1060,13 +1060,31 @@
         added += +p.added || 0;
         cleared += +p.cleared || 0;
       });
+      /* v139：台账每家再带上「账上余额」和「差」——
+         余额是能比的（对账单说欠 4.6 万、账上 3.2 万，这就是差），
+         跟「已付」不一样：已付逐笔比不了（付款不一一对应），余额比得了。 */
+      var idx139 = {};
+      (db.records.collect || []).forEach(function (c) { idx139[c.id] = String(c.date || '').slice(0, 7); });
+      var bookOf = function (party) {
+        var b = 0;
+        (db.records[k] || []).forEach(function (r) {
+          if (r.status === '已作废') return;
+          if (arApName(k, r) !== party) return;
+          var mk = String(r.date || '').slice(0, 7);
+          if (!mk || mk > m) return;
+          b += openAtMonth(r, m, idx139);
+        });
+        return round2(b);
+      };
       out.push({
         month: m, batch: e.batch, at: e.at || '', rows: e.rows || (e.parties || []).length,
         parties: (e.parties || []).length, added: round2(added), cleared: round2(cleared),
         detail: !!e.detail, hasRaw: !!(e.raw && e.raw.length), hist: e.hist || [],
         list: (e.parties || []).map(function (p) {
+          var bk = bookOf(p.party);
           return { party: p.party, open: +p.open || 0, added: +p.added || 0, cleared: +p.cleared || 0,
-            close: +p.close || 0, term: p.term, net: +p.net || 0, tax: +p.tax || 0, noBill: !!p.noBill };
+            close: +p.close || 0, term: p.term, net: +p.net || 0, tax: +p.tax || 0, noBill: !!p.noBill,
+            book: bk, diff: round2((+p.close || 0) - bk) };
         })
       });
     });

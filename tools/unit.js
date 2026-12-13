@@ -302,6 +302,29 @@ ok('清零后不再提「付了」', !/对账单说本月付了/.test(w137b.deta
 delete FB.db.stmt.payable['2026-08'];
 FB.save(true);
 
+group('对账单台账带上「账上余额」（v139）：余额比得了，逐笔付款比不了');
+FB.db.stmt = { receivable: {}, payable: { '2026-08': { batch: 'b139', at: '', parties: [
+  { party: '华东商贸', open: 0, added: 10000, cleared: 0, close: 10000 },
+  { party: '新锐科技', open: 0, added: 0, cleared: 0, close: 8000 }
+] } } };
+FB.addRecord('payable', { date: '2026-08-10', title: '采购货款', supplier: '华东商贸', amount: 6000, status: '已完成' });
+const led139 = FB.stmtLedger('payable').filter((x) => x.month === '2026-08')[0];
+const p139 = led139.list.filter((x) => x.party === '华东商贸')[0];
+eq('账上余额取得到（应付单 6000）', p139.book, 6000);
+eq('差额 = 对账单期末 − 账上', p139.diff, 4000);
+const p139b = led139.list.filter((x) => x.party === '新锐科技')[0];
+eq('账上没这家就是 0', p139b.book, 0);
+eq('整笔都对不上就是期末全额', p139b.diff, 8000);
+FB.addRecord('payable', { date: '2026-08-15', title: '补齐', supplier: '新锐科技', amount: 8000, status: '已完成' });
+const p139c = FB.stmtLedger('payable').filter((x) => x.month === '2026-08')[0].list.filter((x) => x.party === '新锐科技')[0];
+eq('补上以后差为 0', p139c.diff, 0);
+/* 关键边界：9 月的单不该算进 8 月末余额 */
+FB.addRecord('payable', { date: '2026-09-03', title: '下月才欠', supplier: '华东商贸', amount: 5000, status: '已完成' });
+const p139d = FB.stmtLedger('payable').filter((x) => x.month === '2026-08')[0].list.filter((x) => x.party === '华东商贸')[0];
+eq('9 月的单不算进 8 月末', p139d.book, 6000);
+delete FB.db.stmt.payable['2026-08'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

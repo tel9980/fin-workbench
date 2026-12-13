@@ -6966,6 +6966,41 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20p. v139 台账里能看到「账上」和「差」');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-06': { batch: 'b-e2e139', at: '', parties: [
+        { party: '供应商甲', open: 0, added: 10000, cleared: 0, close: 10000 }
+      ] } } };
+      FB.save(true);
+      window.FBApp.state.month = '2026-06';
+      window.FBApp.state.mod = 'payable';
+      window.FBApp.render();
+    });
+    await settle(page, 500);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 600);
+    await page.evaluate(() => { const t = document.querySelector('.sl-toggle'); if (t) t.click(); });
+    await settle(page, 300);
+    const t139 = await page.evaluate(() => {
+      const tb = document.querySelector('.sl-tbl');
+      const head = tb ? tb.querySelector('thead').innerText.replace(/\s+/g, ' ').trim() : '';
+      const row = tb ? tb.querySelector('tbody tr').innerText.replace(/\s+/g, ' ').trim() : '';
+      return { head, row };
+    });
+    ok('v139 表头有「账上」和「差」', /账上/.test(t139.head) && /差/.test(t139.head), t139.head);
+    ok('v139 这一行差是 10,000', /10,000/.test(t139.row), t139.row);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-06'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

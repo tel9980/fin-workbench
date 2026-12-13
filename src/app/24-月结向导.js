@@ -329,6 +329,8 @@
             '<table class="data sl-tbl"><thead><tr><th>' + who + '</th><th class="ta-r">期初</th><th class="ta-r">新增</th>' +
             '<th class="ta-r">已' + (isPay ? '付' : '收') + '</th><th class="ta-r">期末</th><th class="ta-r">账期</th>' +
             '<th class="ta-r">不含税</th><th class="ta-r">税额</th><th>不开票</th>' +
+            /* v139：余额比得了，逐笔付款比不了 —— 这里只比余额 */
+            '<th class="ta-r">账上</th><th class="ta-r">差</th>' +
             /* v138：应付这边「已付」有数时给一个入口 —— 由人自己决定这一笔是不是这家付的 */
             (isPay ? '<th>操作</th>' : '') + '</tr></thead><tbody>' +
             x.list.map(function (p) {
@@ -341,10 +343,15 @@
                 '<td class="ta-r">' + moneyFmt(p.net) + '</td>' +
                 '<td class="ta-r">' + (p.tax > 0.005 ? moneyFmt(p.tax) : '—') + '</td>' +
                 '<td>' + (p.noBill ? '不开票' : '') + '</td>' +
+                '<td class="ta-r">' + moneyFmt(p.book) + '</td>' +
+                '<td class="ta-r">' + (Math.abs(p.diff) <= 0.005 ? '—'
+                  : '<b class="' + (p.diff > 0 ? 'c-red' : 'c-green') + '">' + moneyFmt(p.diff) + '</b>') + '</td>' +
                 (isPay ? '<td>' + (p.cleared > 0.005
                   ? '<button class="btn sm ghost" data-pay="' + esc(x.month) + '|' + x.list.indexOf(p) + '">按这条记付款</button>'
                   : '') + '</td>' : '') + '</tr>';
             }).join('') + '</tbody></table>' +
+            '<div class="rpt-note-s">「账上」= 到本月末为止、这家在账上的应收/应付余额；「差」= 对账单期末 − 账上余额，'
+              + '非零说明对账单和账面对不上（正数：账上少了；负数：账上多了）。余额比得了，逐笔付款比不了。</div>' +
             (isPay ? '<div class="rpt-note-s">「按这条记付款」只帮你把金额、日期、供应商填好 —— 哪笔钱对应哪家由你自己判断（付款不一一对应是常事）。</div>' : '') +
             (x.hist.length ? '<div class="sl-hist">历史批次：' + x.hist.map(function (h) {
               return (h.at ? String(h.at).slice(0, 10) : '') + '（' + (h.rows || 0) + ' 行）';
