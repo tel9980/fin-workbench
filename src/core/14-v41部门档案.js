@@ -1146,6 +1146,29 @@
     return res;
   }
 
+  /* v151：账龄表也得有「谁和对方对不上」—— 催收的人和核账的人看的是同一批客户。
+     aoa 放在 core 里，是为了能被单测直接验（app 层只负责塞进工作簿）。 */
+  function stmtDiffAoa(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var isPay = k === 'payable';
+    var sd = stmtDiffRows(k, month);
+    var other = stmtDiffRows(isPay ? 'receivable' : 'payable', month);
+    var aoa = [[isPay ? '对账单差（应付）' : '对账单差（应收）', mLabel(sd.month)],
+      [isPay ? '供应商' : '客户', '对账单期末', '账上余额', '差', '说明']];
+    sd.rows.forEach(function (r) {
+      aoa.push([r.party, r.stmt, r.book, r.diff, r.diff > 0 ? (isPay ? '账上少了（可能漏记采购）' : '账上少了（多半漏单）') : (isPay ? '账上多了（可能多记）' : '账上多了（可能多记或重复录入）')]);
+    });
+    if (sd.count) aoa.push(['合计 ' + sd.count + ' 家', '', '', sd.total, '']);
+    else aoa.push([isPay ? '本月应付对账单每家都对得上' : '本月应收对账单每家都对得上', '', '', 0, '']);
+    if (other.count) {
+      aoa.push([]);
+      aoa.push(['另：' + (isPay ? '应收' : '应付') + '还有 ' + other.count + ' 家对不上（合计差 ' + other.total + '），见' + (isPay ? '应收' : '应付') + '账龄 / 对账单台账']);
+    }
+    aoa.push([]);
+    aoa.push(['说明：差额 = 对账单期末 − 账上余额。为正说明账上少了（可能漏单），为负说明账上多了。只列对不上的，对得上的不在表里。']);
+    return aoa;
+  }
+
   /* v149：台账导成表 —— 会计要的不是一段话，是一张能贴进自己底稿的表。
      一个批次一段表头（月份写进第一行），不并表：并了以后「哪个月」这一维就丢了。 */
   function stmtLedgerAoa(kind, month) {

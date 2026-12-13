@@ -530,6 +530,29 @@ ok('坏结构被挡', FB.stmtLedgerMerge('payable', { nope: 1 }).bad.length === 
 delete FB.db.stmt.payable['2026-11'];
 FB.save(true);
 
+group('账龄导出里也带对账单差（v151）');
+FB.db.stmt = { receivable: {}, payable: {} };
+const da0 = FB.stmtDiffAoa('receivable', '2026-03');
+ok('没批次时说每家都对得上', /每家都对得上/.test(da0[2][0]), da0[2][0]);
+FB.db.stmt.receivable['2026-03'] = { batch: 'b151', at: '', parties: [
+  { party: '龄151甲', open: 0, added: 5000, cleared: 0, close: 5000 }
+] };
+FB.addRecord('receivable', { date: '2026-03-03', title: '货款', customer: '龄151甲', amount: 1000, status: '已完成' });
+const da1 = FB.stmtDiffAoa('receivable', '2026-03');
+ok('标题写方向和月份', /对账单差（应收）\|2026年3月/.test(da1[0].join('|')), da1[0].join('|'));
+eq('表头 5 列', da1[1].length, 5);
+eq('点名那家与差额', da1[2].slice(0, 4).join(','), '龄151甲,5000,1000,4000');
+ok('说明写「账上少了」', /账上少了/.test(da1[2][4]), da1[2][4]);
+ok('合计行', /合计 1 家/.test(da1[3][0]) && da1[3][3] === 4000, da1[3].join(','));
+FB.db.stmt.payable['2026-03'] = { batch: 'b151b', at: '', parties: [
+  { party: '龄151付', open: 0, added: 800, cleared: 0, close: 800 }
+] };
+const da2 = FB.stmtDiffAoa('receivable', '2026-03');
+ok('另一侧有差时提一句', /应付还有 1 家对不上/.test(da2.map((r) => r.join('|')).join('|')), '');
+delete FB.db.stmt.receivable['2026-03'];
+delete FB.db.stmt.payable['2026-03'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

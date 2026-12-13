@@ -153,8 +153,20 @@
             mig.rows.map(function (r) { return [r.label].concat(r.cells).concat([r.total]); })
           ).concat([['合计'].concat(mig.totals).concat([mig.total])])
         ), '账龄迁徙');
+        /* v151：账龄表里也得有「谁和对方对不上」—— 催收的人和核账的人看的是同一批客户 */
+        var sheets151 = 4;
+        try {
+          var aoa151 = FB.stmtDiffAoa('receivable', m);
+          var has151 = aoa151[2] && (aoa151[2].length === 5);
+          if (has151) {
+            XL().utils.book_append_sheet(wb, XL().utils.aoa_to_sheet(aoa151), '对账单差');
+            var ws151 = wb.Sheets['对账单差'];
+            if (ws151) ws151['!cols'] = [{ wch: 22 }, { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 26 }];
+            sheets151 = 5;
+          }
+        } catch (e) { }
         writeXlsx(wb, '账龄分析_' + m + '.xlsx');
-        toast('已导出账龄分析（4 个工作表）');
+        toast('已导出账龄分析（' + sheets151 + ' 个工作表' + (sheets151 > 4 ? '，含对账单差' : '') + '）');
       } catch (e) { toast('导出失败：' + e.message, 'err'); }
     });
   }

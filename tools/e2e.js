@@ -7531,6 +7531,42 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V2. v151 账龄导出第五张表：对账单差');
+  {
+    const d151 = await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: { '2026-11': { batch: 'b-e2e151', at: '', parties: [
+        { party: '龄151甲公司', open: 0, added: 6800, cleared: 0, close: 6800 }
+      ] } }, payable: {} };
+      FB.addRecord('receivable', { date: '2026-11-09', title: '货款', customer: '龄151甲公司', amount: 800, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-11';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+      const aoa = FB.stmtDiffAoa('receivable', '2026-11');
+      return { head: aoa[0].join('|'), row: (aoa[2] || []).join('|'), n: aoa.length };
+    });
+    ok('v151 aoa 标题与月份对', /对账单差（应收）\|2026年11月/.test(d151.head), d151.head);
+    ok('v151 aoa 点名与差额对', /龄151甲公司\|6800\|800\|6000/.test(d151.row), d151.row);
+    await settle(page, 300);
+    await page.evaluate(() => document.querySelector('[data-act="aging"]').click());
+    await settle(page, 600);
+    const dl151 = page.waitForEvent('download', { timeout: 15000 }).catch(() => null);
+    await page.evaluate(() => document.querySelector('#agExport').click());
+    const f151 = await dl151;
+    ok('v151 账龄导出仍能下载', !!f151 && /账龄分析_2026-11\.xlsx$/.test(f151.suggestedFilename()), f151 ? f151.suggestedFilename() : '(none)');
+    const t151 = await page.evaluate(() => [...document.querySelectorAll('.toast,.tk-toast')].map((t) => t.innerText).join(' | '));
+    ok('v151 提示写明 5 个工作表', /5 个工作表/.test(t151) && /对账单差/.test(t151), t151);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable['2026-11'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
