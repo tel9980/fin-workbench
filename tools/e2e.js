@@ -6919,6 +6919,53 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20o. v138 对账单台账里「按这条记付款」→ 付款单填好金额/日期/供应商');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-06': { batch: 'b-e2e', at: '2026-07-02T10:00:00', parties: [
+        { party: '供应商甲', open: 0, added: 30000, cleared: 46000, close: 0 },
+        { party: '供应商乙', open: 0, added: 0, cleared: 0, close: 12000 }
+      ] } } };
+      FB.save(true);
+      window.FBApp.state.month = '2026-06';
+      window.FBApp.state.mod = 'payable';
+      window.FBApp.render();
+    });
+    await settle(page, 500);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 600);
+    await page.evaluate(() => { const t = document.querySelector('.sl-toggle'); if (t) t.click(); });
+    await settle(page, 300);
+    const l138 = await page.evaluate(() => {
+      const btns = Array.from(document.querySelectorAll('[data-pay]'));
+      const rows = Array.from(document.querySelectorAll('.sl-tbl tbody tr')).map((tr) => tr.innerText.replace(/\s+/g, ' ').trim());
+      return { btns: btns.length, rows };
+    });
+    ok('v138 有「已付」的那家才有按钮', l138.btns === 1, JSON.stringify(l138.rows));
+    await page.evaluate(() => document.querySelector('[data-pay]').click());
+    await settle(page, 800);
+    const f138 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const g = (id) => { const el = mk.querySelector('#' + id); return el ? el.value : ''; };
+      return { mod: window.FBApp.state.mod, date: g('fld_date'), title: g('fld_title'), party: g('fld_party'), amount: g('fld_amount'), dir: g('fld_direction') };
+    });
+    ok('v138 切到资金管理', f138.mod === 'fund', f138.mod);
+    ok('v138 日期是那个月的月末', f138.date === '2026-06-30', f138.date);
+    ok('v138 金额是对账单的已付', f138.amount === '46000', f138.amount);
+    ok('v138 供应商填好了', f138.party === '供应商甲', f138.party);
+    ok('v138 方向是流出', f138.dir === '流出', f138.dir);
+    ok('v138 标题写成「某某 付款」', /供应商甲 付款/.test(f138.title), f138.title);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-06'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

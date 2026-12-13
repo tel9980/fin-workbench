@@ -328,7 +328,9 @@
             '<div class="sl-body" id="slb-' + esc(x.month) + '" hidden>' +
             '<table class="data sl-tbl"><thead><tr><th>' + who + '</th><th class="ta-r">期初</th><th class="ta-r">新增</th>' +
             '<th class="ta-r">已' + (isPay ? '付' : '收') + '</th><th class="ta-r">期末</th><th class="ta-r">账期</th>' +
-            '<th class="ta-r">不含税</th><th class="ta-r">税额</th><th>不开票</th></tr></thead><tbody>' +
+            '<th class="ta-r">不含税</th><th class="ta-r">税额</th><th>不开票</th>' +
+            /* v138：应付这边「已付」有数时给一个入口 —— 由人自己决定这一笔是不是这家付的 */
+            (isPay ? '<th>操作</th>' : '') + '</tr></thead><tbody>' +
             x.list.map(function (p) {
               return '<tr><td>' + esc(p.party) + '</td>' +
                 '<td class="ta-r">' + moneyFmt(p.open) + '</td>' +
@@ -338,8 +340,12 @@
                 '<td class="ta-r">' + (p.term == null || p.term === '' ? '—' : p.term + ' 天') + '</td>' +
                 '<td class="ta-r">' + moneyFmt(p.net) + '</td>' +
                 '<td class="ta-r">' + (p.tax > 0.005 ? moneyFmt(p.tax) : '—') + '</td>' +
-                '<td>' + (p.noBill ? '不开票' : '') + '</td></tr>';
+                '<td>' + (p.noBill ? '不开票' : '') + '</td>' +
+                (isPay ? '<td>' + (p.cleared > 0.005
+                  ? '<button class="btn sm ghost" data-pay="' + esc(x.month) + '|' + x.list.indexOf(p) + '">按这条记付款</button>'
+                  : '') + '</td>' : '') + '</tr>';
             }).join('') + '</tbody></table>' +
+            (isPay ? '<div class="rpt-note-s">「按这条记付款」只帮你把金额、日期、供应商填好 —— 哪笔钱对应哪家由你自己判断（付款不一一对应是常事）。</div>' : '') +
             (x.hist.length ? '<div class="sl-hist">历史批次：' + x.hist.map(function (h) {
               return (h.at ? String(h.at).slice(0, 10) : '') + '（' + (h.rows || 0) + ' 行）';
             }).join('、') + '</div>' : '') +
@@ -348,8 +354,26 @@
     }
     draw();
     mask.addEventListener('click', function (e) {
-      var tg = e.target.closest ? e.target.closest('[data-sl],[data-reimport]') : null;
+      var tg = e.target.closest ? e.target.closest('[data-sl],[data-reimport],[data-pay]') : null;
       if (!tg) return;
+      if (tg.hasAttribute('data-pay')) {
+        var pv = String(tg.getAttribute('data-pay')).split('|');
+        var pm = pv[0], pi = +pv[1];
+        var led = FB.stmtLedger(kind).filter(function (x) { return x.month === pm; })[0];
+        var pp = led && led.list ? led.list[pi] : null;
+        if (!pp || !(pp.cleared > 0.005)) { toast('这条没有「已付」金额', 'info'); return; }
+        var dd = new Date(+pm.slice(0, 4), +pm.slice(5, 7), 0);
+        var endDay = pm + '-' + (dd.getDate() < 10 ? '0' + dd.getDate() : '' + dd.getDate());
+        closeModal(mask);
+        ST.mod = 'fund'; ST.page = 1; ST.q = ''; ST.sel = {};
+        render();
+        openRecord(null, {
+          date: endDay, amount: pp.cleared, party: pp.party,
+          title: pp.party + ' 付款', direction: '流出'
+        });
+        toast('已按对账单填好付款，账户核对一下再保存', 'info');
+        return;
+      }
       if (tg.hasAttribute('data-reimport')) {
         var mv = tg.getAttribute('data-reimport');
         var rows = FB.stmtLedgerRows(kind, mv);
