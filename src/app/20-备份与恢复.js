@@ -78,6 +78,13 @@
     rebind();
   }
 
+  /* v135：哪一项对不上，大致该去哪个模块查 —— 只列有明确归属的，拿不准的不硬给按钮 */
+  var REC_GO = {
+    '1': 'receivable', '2': 'payable', '3': 'fund',
+    '9': 'invoice', '10': 'tax', '11': 'receivable', '12': 'payable',
+    '13': 'collect', '15': 'collect', '20': 'tax', '22': 'fund',
+    '26': 'tax', '27': 'collect', '28': 'income', '29': 'payable'
+  };
   function openReconcile() {
     var month = ST.month;
     var r = FB.reconcileCached(month);
@@ -95,6 +102,8 @@
         (it.note ? '<span class="rec-note">' + esc(it.note) + '</span>' : '') +
         (it.hint ? '<span class="rec-hint">' + esc(it.hint) + '</span>' : '') +
         (it.fix ? '<span class="rec-fix">处理：' + esc(it.fix) + '</span>' : '') +
+        ((!it.ok && it.kind === 'fail' && REC_GO[String(it.no)])
+          ? '<button class="btn xs ghost rec-go" data-go-mod="' + REC_GO[String(it.no)] + '">去处理</button>' : '') +
         '</div>';
     };
     var crossRows = r.cross.map(rowHTML).join('');
@@ -137,6 +146,13 @@
       openReconcile();
       render();
     };
+    $$('.rec-go', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        closeModal(mask);
+        ST.mod = b.getAttribute('data-go-mod'); ST.page = 1; ST.q = ''; ST.sel = {};
+        render();
+      });
+    });
     mask.querySelector('#recPrev').addEventListener('click', function () { go(-1); });
     mask.querySelector('#recNext').addEventListener('click', function () { go(1); });
   }

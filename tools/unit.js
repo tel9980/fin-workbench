@@ -201,6 +201,22 @@ FB.setOpening({ cash: (op0.cash || 0) + 50000000 });
 ok('差额占比降到 5% 以下 → 不再给按钮', !rp133('2026-06').fix, JSON.stringify(rp133('2026-06').fix));
 FB.setOpening(op0);
 
+group('勾稽那一步（v135）：对不上时给一个能点开的入口');
+const rc135 = () => FB.wizardState('2026-06').steps.filter((s) => s.id === 'reconcile')[0];
+ok('演示账套全对得上 → 不给按钮', rc135().status === 'ok' && !rc135().fix, JSON.stringify(rc135().fix));
+const inc135 = FB.db.records.income[0];
+const keep135 = inc135.actualIn;
+inc135.actualIn = (keep135 || 0) + 5000;
+FB.save(true);
+const bad135 = rc135();
+ok('改坏一张收入单的实收 → 这一步变红', bad135.status === 'bad', bad135.status);
+ok('说清有几项、头两项是什么', /项对不上：\d+\. /.test(bad135.detail), bad135.detail);
+ok('给「看哪几项」入口', !!(bad135.fix && bad135.fix[0] && bad135.fix[0].label === '看哪几项'), JSON.stringify(bad135.fix));
+ok('多于两项时带「等」字', /等$/.test(bad135.detail), bad135.detail);
+inc135.actualIn = keep135;
+FB.save(true);
+ok('改回去 → 恢复绿灯、按钮消失', rc135().status === 'ok' && !rc135().fix, rc135().status);
+
 group('工资那一步（v132）：新账套不再永红，「上月有本月无」才叫漏');
 const bk132 = (m) => FB.wizardState(m || '2025-03').steps.filter((s) => s.id === 'payroll')[0];
 const w132a = bk132('2031-05');

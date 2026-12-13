@@ -6797,6 +6797,62 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20l. v135 第 7 步勾稽不通过 → 「看哪几项」→ 面板里能跳到对应模块');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      window.FBApp.state.month = '2026-06';
+      const inc = FB.db.records.income[0];
+      window.__keep135 = inc.actualIn;
+      inc.actualIn = (inc.actualIn || 0) + 5000;
+      FB.save(true);
+      window.FBApp.openWizard('2026-06');
+    });
+    await settle(page, 600);
+    const s1 = await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'reconcile');
+      const row = document.querySelectorAll('.modal .wz-row')[i];
+      return { status: w.steps[i].status, chips: Array.from(row.querySelectorAll('.wz-fixc')).map((b) => b.textContent.trim()) };
+    });
+    ok('v135 勾稽不过时第 7 步变红', s1.status === 'bad', s1.status);
+    ok('v135 给「看哪几项」', s1.chips.indexOf('看哪几项') >= 0, JSON.stringify(s1.chips));
+
+    await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'reconcile');
+      const btns = Array.from(document.querySelectorAll('.modal .wz-row')[i].querySelectorAll('.wz-fixc'));
+      btns.filter((b) => b.textContent.trim() === '看哪几项')[0].click();
+    });
+    await settle(page, 700);
+    const s2 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return {
+        title: mk ? mk.innerText.split('\n').slice(0, 3).join(' | ') : '',
+        rows: mk ? mk.querySelectorAll('.rec-row').length : 0,
+        goes: mk ? Array.from(mk.querySelectorAll('.rec-go')).map((b) => b.textContent.trim()) : []
+      };
+    });
+    ok('v135 点开的是数据勾稽校验面板', /勾稽/.test(s2.title), s2.title);
+    ok('v135 面板里列出各项', s2.rows >= 20, s2.rows);
+    ok('v135 对不上的项有「去处理」', s2.goes.length >= 1, JSON.stringify(s2.goes));
+
+    await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      mk.querySelector('.rec-go').click();
+    });
+    await settle(page, 700);
+    const s3 = await page.evaluate(() => ({ mod: window.FBApp.state.mod }));
+    ok('v135 点「去处理」跳到对应模块', ['income', 'payable', 'receivable', 'fund', 'tax', 'collect', 'invoice'].indexOf(s3.mod) >= 0, s3.mod);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      const inc = FB.db.records.income[0];
+      if (window.__keep135 !== undefined) inc.actualIn = window.__keep135;
+      FB.save(true);
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

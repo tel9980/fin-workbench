@@ -367,8 +367,14 @@
           + '（差 ' + money(Math.abs(balGap133), 0) + '）', openChip134);
 
     var rc = reconcile(month);
+    /* v135：以前只列两个名字，人看完不知道去哪个模块改。给一个能点开的入口 ——
+       勾稽面板里每一项都写着「差多少」，而且对不上的那几项能直接跳到对应模块。 */
+    var rcBad135 = rc.items.filter(function (x) { return !x.ok; });
     push('reconcile', rc.ok ? 'ok' : 'bad',
-      rc.ok ? rc.total + ' 项全部对得上' : rc.failed + ' 项对不上：' + rc.items.filter(function (x) { return !x.ok; }).map(function (x) { return x.no + '. ' + x.name; }).slice(0, 2).join('；'));
+      rc.ok ? rc.total + ' 项全部对得上'
+        : rc.failed + ' 项对不上：' + rcBad135.slice(0, 2).map(function (x) { return x.no + '. ' + x.name; }).join('；')
+          + (rcBad135.length > 2 ? ' 等' : ''),
+      rc.ok ? null : { fix: [{ type: 'reconcile', label: '看哪几项' }] });
 
     push('close', isClosed(month) ? 'ok' : 'warn',
       isClosed(month) ? '已关账 ' + (db.closings[month] && db.closings[month].at ? new Date(db.closings[month].at).toLocaleDateString('zh-CN') : '') : '尚未关账，确认无误后点这里');

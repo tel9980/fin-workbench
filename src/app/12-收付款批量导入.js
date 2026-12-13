@@ -102,6 +102,12 @@
     var day = m + '-' + (d.getDate() < 10 ? '0' + d.getDate() : '' + d.getDate());
     ST.mod = mod; ST.page = 1; ST.q = ''; ST.sel = {};
     render();
+    if (it.type === 'reconcile') {
+      /* v135：直接开勾稽面板（对不上的排在最上面，每项都写着差多少） */
+      window.FBApp.closeAllModals();
+      openReconcile();
+      return;
+    }
     if (it.type === 'opening') {
       /* v134：直接进「月结与期初余额」，让人当场改期初 */
       window.FBApp.closeAllModals();
