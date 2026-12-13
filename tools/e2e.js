@@ -7111,6 +7111,80 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20s. v142 明细里点那张单 → 直接打开它改');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-12': { batch: 'b-e2e142', at: '', parties: [
+        { party: '改142公司', open: 0, added: 10000, cleared: 0, close: 10000 }
+      ] } } };
+      FB.addRecord('payable', { date: '2026-12-10', title: '采购货款', supplier: '改142公司', amount: 6000, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-12';
+      window.FBApp.state.mod = 'payable';
+      window.FBApp.render();
+    });
+    await settle(page, 500);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 600);
+    await page.evaluate(() => { const t = document.querySelector('.sl-toggle'); if (t) t.click(); });
+    await settle(page, 300);
+    await page.evaluate(() => document.querySelector('[data-diff]').click());
+    await settle(page, 600);
+    const d142 = await page.evaluate(() => {
+      const mks = [...document.querySelectorAll('.modal')];
+      const mk = mks[mks.length - 1];
+      const btns = [...mk.querySelectorAll('[data-docid]')];
+      return { n: btns.length, txt: btns.map((b) => b.textContent), body: mk.innerText.replace(/\s+/g, ' ') };
+    });
+    ok('v142 每张单都是可点的', d142.n === 1 && d142.txt[0] === '采购货款', JSON.stringify(d142.txt));
+    await page.evaluate(() => document.querySelector('[data-docid]').click());
+    await settle(page, 900);
+    const e142 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const g = (id) => { const el = mk.querySelector('#' + id); return el ? el.value : ''; };
+      return { mod: window.FBApp.state.mod, title: g('fld_title'), amount: g('fld_amount'), date: g('fld_date') };
+    });
+    ok('v142 点完切到应付', e142.mod === 'payable', e142.mod);
+    ok('v142 打开的就是那张单', e142.title === '采购货款' && e142.amount === '6000', JSON.stringify(e142));
+    ok('v142 日期还是原单的', e142.date === '2026-12-10', e142.date);
+
+    /* 账上多了：文案要指到「点上面那几行」 */
+    if (!/点上面那几行里的单/.test(d142.body)) {
+      /* 这个场景 diff > 0，取不到那句；单独再造一个多的场景 */
+      await page.evaluate(() => {
+        window.FBApp.closeAllModals();
+        FB.addRecord('payable', { date: '2026-12-20', title: '运费', supplier: '改142公司', amount: 5000, status: '已完成' });
+        FB.save(true);
+        window.FBApp.state.month = '2026-12';
+        window.FBApp.state.mod = 'payable';
+        window.FBApp.render();
+      });
+      await settle(page, 500);
+      await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+      await settle(page, 600);
+      await page.evaluate(() => { const t = document.querySelector('.sl-toggle'); if (t) t.click(); });
+      await settle(page, 300);
+      await page.evaluate(() => document.querySelector('[data-diff]').click());
+      await settle(page, 600);
+      const neg = await page.evaluate(() => {
+        const mks = [...document.querySelectorAll('.modal')];
+        const mk = mks[mks.length - 1];
+        return { body: mk.innerText.replace(/\s+/g, ' '), add: !!mk.querySelector('#spdAdd') };
+      });
+      ok('v142 多了的时候指回原单', /点上面那几行里的单/.test(neg.body), neg.body.slice(-100));
+      ok('v142 多了就不出补单', neg.add === false, '');
+    }
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-12'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

@@ -306,7 +306,9 @@
           + '<th class="ta-r">还欠</th></tr></thead><tbody>'
           + d.rows.map(function (x) {
               return '<tr><td>' + esc(x.date) + '</td><td>' + esc(x.no || '—') + '</td>'
-                + '<td>' + esc(x.title || '—') + (x.note ? ' <span class="tag">' + esc(x.note) + '</span>' : '') + '</td>'
+                /* v142：点这一行就打开那张单 —— 「多了 1,000」时得能退回去改原来那张 */
+                + '<td><button class="btn sm ghost" data-docid="' + esc(x.id) + '">' + esc(x.title || '—') + '</button>'
+                + (x.note ? ' <span class="tag">' + esc(x.note) + '</span>' : '') + '</td>'
                 + '<td class="ta-r">' + moneyFmt(x.amount) + '</td>'
                 + '<td class="ta-r">' + (x.settled > 0.005 ? moneyFmt(x.settled) : '—') + '</td>'
                 + '<td class="ta-r">' + moneyFmt(x.open) + '</td></tr>';
@@ -319,13 +321,23 @@
         + '<div class="rpt-note-s">只列 ' + esc(month) + ' 月末之前的单；之后月份的单不算进来，'
         + '否则差额会跟着后面的月份一直变。'
         + (diff > 0.005 ? ' 差 ' + moneyFmt(diff) + ' 说明账上少了，多半是这几张单还没录 —— 右下可以按差额补一张。'
-          : (diff < -0.005 ? ' 账上比对账单多 ' + moneyFmt(-diff) + '：多半是多记了或记重了，去原来那几张单上改，别用补单去抵。' : ''))
+          : (diff < -0.005 ? ' 账上比对账单多 ' + moneyFmt(-diff) + '：多半是多记了或记重了 —— 点上面那几行里的单，改金额或作废，别用补单去抵。' : ''))
         + '</div>',
       footer: '<button class="btn ghost" data-close>关闭</button>'
         /* v141：账上少了（diff > 0）→ 给「补一张差额单」；账上多了（diff < 0）不给，
            多记的那种要人去原来的单上改，不能靠再记一张把它抵掉。 */
         + (diff > 0.005 ? '<button class="btn" id="spdAdd">补一张 ' + moneyFmt(diff) + ' 的单</button>' : '')
         + (isPay ? '<button class="btn" id="spdPay">按对账单记付款</button>' : '')
+    });
+    mask.addEventListener('click', function (e) {
+      var tg = e.target.closest ? e.target.closest('[data-docid]') : null;
+      if (!tg) return;
+      var rid = tg.getAttribute('data-docid');
+      closeModal(mask);
+      ST.mod = d.kind === 'payable' ? 'payable' : 'receivable';
+      ST.page = 1; ST.q = ''; ST.sel = {};
+      render();
+      openRecord(rid);
     });
     var ab = mask.querySelector('#spdAdd');
     if (ab) ab.addEventListener('click', function () {
