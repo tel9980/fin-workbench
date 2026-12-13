@@ -7315,6 +7315,51 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20w. v146 关账体检里看得到对账单，并一键开到台账');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-12': { batch: 'b-e2e146', at: '', parties: [
+        { party: '检146乙公司', open: 0, added: 6000, cleared: 0, close: 6000 }
+      ] } } };
+      FB.addRecord('payable', { date: '2026-12-09', title: '采购', supplier: '检146乙公司', amount: 2000, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-12';
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    await page.evaluate(() => window.FBApp.openCloseCheck('2026-12'));
+    await settle(page, 700);
+    const cc146 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const rows = [...mk.querySelectorAll('tr.cc-row')].map((r) => r.innerText.replace(/\s+/g, ' ').trim());
+      const stmt = rows.filter((r) => /对账单/.test(r))[0] || '';
+      return { n: rows.length, stmt: stmt };
+    });
+    ok('v146 体检里出现「对账单」一行', /对账单/.test(cc146.stmt), cc146.stmt.slice(0, 80));
+    ok('v146 结果是待确认', /待确认/.test(cc146.stmt), cc146.stmt.slice(0, 80));
+    ok('v146 实测写几家对不上', /1 家对不上/.test(cc146.stmt), cc146.stmt.slice(0, 80));
+    await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const b = [...mk.querySelectorAll('[data-ccdo]')].filter((x) => /stmtledger/.test(x.getAttribute('data-ccdo')))[0];
+      if (b) b.click();
+    });
+    await settle(page, 800);
+    const led146 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return { t: mk ? mk.innerText.split('\n').slice(0, 3).join(' / ') : '' };
+    });
+    ok('v146 点完打开对账单台账', /对账单台账/.test(led146.t) && /应付/.test(led146.t), led146.t);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-12'];
+      FB.save(true);
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

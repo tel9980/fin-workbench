@@ -82,6 +82,19 @@
     if (kind === 'reconcile') { closeModal(mk); openReconcile(m); return; }
     if (kind === 'budget') { closeModal(mk); openBudgetAlert(m); return; }
     if (kind === 'prev') { closeModal(mk); openWizard(m); return; }
+    /* v146：哪边对不上就开哪边的台账 */
+    if (kind === 'stmtledger') {
+      var side = 'receivable';
+      try {
+        var hasR = FB.stmtLedger('receivable').some(function (x) {
+          return x.month === m && (x.list || []).some(function (p) { return Math.abs(+p.diff || 0) > 0.005; });
+        });
+        side = hasR ? 'receivable' : 'payable';
+      } catch (e) { }
+      closeModal(mk);
+      openStmtLedger(side);
+      return;
+    }
     closeModal(mk);
   }
 

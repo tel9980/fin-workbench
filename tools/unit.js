@@ -407,6 +407,32 @@ ok('指定的月没批次就说不存在', /还没有导过/.test(t3.text), '');
 delete FB.db.stmt.payable['2026-04'];
 FB.save(true);
 
+group('关账体检也看对账单（v146）');
+FB.db.stmt = { receivable: {}, payable: {} };
+const ck0 = FB.closeCheck('2026-07');
+ok('没导对账单就不出这一项', !ck0.items.some((x) => x.key === 'stmtledger'), ck0.items.map((x) => x.key).join(','));
+FB.db.stmt.payable['2026-07'] = { batch: 'b146', at: '', parties: [
+  { party: '检146甲', open: 0, added: 6000, cleared: 0, close: 6000 }
+] };
+FB.addRecord('payable', { date: '2026-07-10', title: '采购', supplier: '检146甲', amount: 2000, status: '已完成' });
+const ck1 = FB.closeCheck('2026-07');
+const it146 = ck1.items.filter((x) => x.key === 'stmtledger')[0];
+ok('对不上时体检里有这一项', !!it146, '');
+ok('只提示、不拦关账（warn）', it146 && it146.sev === 'warn', it146 && it146.sev);
+ok('实测写「1 家对不上」', it146 && it146.value === '1 家对不上', it146 && it146.value);
+ok('说明里点名那家', it146 && /检146甲/.test(it146.note), it146 && it146.note);
+const acts146 = FB.closeActions('2026-07').list.filter((x) => x.key === 'stmtledger')[0];
+ok('体检给「看对账单台账」入口', acts146 && acts146.kind === 'stmtledger', acts146 && acts146.kind);
+ok('入口带家数', acts146 && acts146.count === 1, acts146 && acts146.count);
+/* 对平后转 ok */
+FB.db.stmt.payable['2026-07'].parties[0].close = 2000;
+const ck2 = FB.closeCheck('2026-07');
+const it146b = ck2.items.filter((x) => x.key === 'stmtledger')[0];
+ok('对平后转「每家都对得上」', it146b && it146b.sev === 'ok' && /每家都对得上/.test(it146b.value), it146b && it146b.value);
+ok('对平后不给动作', !FB.closeActions('2026-07').list.some((x) => x.key === 'stmtledger'), '');
+delete FB.db.stmt.payable['2026-07'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

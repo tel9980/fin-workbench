@@ -567,6 +567,16 @@
         push('noflow', '单清了钱没动', 'backfill', '一键补流水', pn114.count + rn114.count,
           (pn114.total || 0) + (rn114.total || 0), 'warn',
           '补之前先预演，日期默认取单据日期；整批一条撤销');
+      } else if (it.key === 'stmtledger') {
+        /* v146：体检里直接给「看对账单台账」，不用先去侧栏找 */
+        var badSide146 = 'receivable';
+        try {
+          var r146 = stmtLedger('receivable').filter(function (x) { return x.month === m; });
+          var has146 = r146.some(function (x) { return (x.list || []).some(function (p) { return Math.abs(+p.diff || 0) > 0.005; }); });
+          badSide146 = has146 ? 'receivable' : 'payable';
+        } catch (e) { }
+        push('stmtledger', '对账单', 'stmtledger', '看对账单台账', it.value.indexOf('家对不上') > 0 ? parseInt(it.value, 10) || 0 : 0, 0, 'warn',
+          '台账里点「差」看这几家的明细；少了就补单，多了就点开原单改（改的是 ' + (badSide146 === 'receivable' ? '应收' : '应付') + '）');
       } else if (it.key === 'dupin') {
         var dp = dupPairs(m);
         push('dupin', '重复录入', 'dupcheck', '去核对', dp.length, dp.reduce(function (a, x) { return a + (+x.amount || 0); }, 0), 'warn',
@@ -705,6 +715,41 @@
       Math.abs(gap) <= 1 ? ''
         : (Math.abs(gapNew) <= 1 ? '这是以前月份留下的差额，本月没再增加；本月新增的差额才是硬伤'
           : '本月又新增了差额，去「月末处理 → 损益联动」把本月损益补上（费用没付钱的，先在费用页点「未付费用转应付」）'), 'pnl');
+
+    /* v146：对账单对上了没有 —— 关账前最该问的一句。
+          只提示、不拦关账：对小公司来说「账自洽」比「和对方一致」更硬；
+          但对不上就意味着可能有漏单/多记，得让人在关账前看见。 */
+    if (m) {
+      try {
+        var st146 = { receivable: { n: 0, bad: [], gap: 0 }, payable: { n: 0, bad: [], gap: 0 } };
+        ['receivable', 'payable'].forEach(function (k) {
+          stmtLedger(k).forEach(function (x) {
+            if (x.month !== m) return;
+            var b = st146[k];
+            b.n += x.parties;
+            (x.list || []).forEach(function (p) {
+              if (Math.abs(+p.diff || 0) > 0.005) {
+                b.bad.push(p.party);
+                b.gap = r2(b.gap + (+p.diff || 0));
+              }
+            });
+          });
+        });
+        var tot146 = st146.receivable.n + st146.payable.n;
+        var bad146 = st146.receivable.bad.length + st146.payable.bad.length;
+        if (tot146) {
+          add('stmtledger', '对账单', bad146 ? 'warn' : 'ok',
+            bad146 ? bad146 + ' 家对不上' : '每家都对得上',
+            bad146
+              ? ('应收 ' + st146.receivable.n + ' 家 / 应付 ' + st146.payable.n + ' 家；对不上：'
+                + st146.receivable.bad.concat(st146.payable.bad).slice(0, 3).join('、')
+                + (bad146 > 3 ? ' 等' : '') + '（差 ' + money(r2(st146.receivable.gap + st146.payable.gap)) + '）'
+                + ' —— 多半是漏单或多记，到台账点「差」看明细，能补单也能点开原单改')
+              : '应收 ' + st146.receivable.n + ' 家 / 应付 ' + st146.payable.n + ' 家，都和账上余额一致',
+            'stmtledger');
+        }
+      } catch (e) { }
+    }
 
     // v69：同一笔钱录两遍的护栏（收入/费用/应收/应付四类）。只提示，不拦关账
     var dups = m ? dupPairs(m) : [];
