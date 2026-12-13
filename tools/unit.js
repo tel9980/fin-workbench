@@ -658,6 +658,37 @@ eq('没有批次的月份确认失败', FB.stmtFlowConfirm('receivable', '2026-0
 delete FB.db.stmt.receivable['2026-04'];
 FB.save(true);
 
+group('对账单差额趋势（v155）：看是收敛还是扩大');
+FB.db.stmt = { receivable: {}, payable: {} };
+eq('没有批次时没有趋势', FB.stmtDiffTrend('receivable', 6).rows.length, 0);
+const setTrend155 = function (list) {
+  FB.db.stmt.receivable = {};
+  list.forEach(function (v, i) {
+    FB.db.stmt.receivable[v[0]] = { batch: 'bt' + i, at: '', detail: false,
+      parties: [{ party: '趋155甲', open: 0, added: v[1], cleared: 0, close: v[1] }] };
+  });
+  FB.save(true);
+};
+FB.addRecord('receivable', { date: '2026-11-05', title: '货款', customer: '趋155甲', amount: 1000, status: '已完成' });
+setTrend155([['2026-09', 2000], ['2026-10', 1500], ['2026-11', 1100]]);
+const tr1 = FB.stmtDiffTrend('receivable', 6);
+eq('三个月都在', tr1.rows.map(function (r) { return r.month; }).join(','), '2026-09,2026-10,2026-11');
+eq('差额在收窄', tr1.dir, 'better');
+eq('首月合计差', tr1.first.sum, 2000);
+eq('末月合计差', tr1.last.sum, 100);
+setTrend155([['2026-09', 1000], ['2026-10', 1500], ['2026-11', 3000]]);
+const tr2 = FB.stmtDiffTrend('receivable', 6);
+eq('差额在扩大', tr2.dir, 'worse');
+setTrend155([['2026-09', 1000], ['2026-10', 1000], ['2026-11', 2000]]);
+eq('不变时说持平', FB.stmtDiffTrend('receivable', 6).dir, 'flat');
+setTrend155([['2026-01', 1100], ['2026-02', 1100], ['2026-03', 1100], ['2026-04', 1100], ['2026-05', 1100], ['2026-06', 1100], ['2026-07', 1100]]);
+const tr3 = FB.stmtDiffTrend('receivable', 6);
+eq('最多 6 个月', tr3.rows.length, 6);
+eq('从最近的往前取', tr3.rows[tr3.rows.length - 1].month, '2026-07');
+eq('没批次的月份不出现', FB.stmtDiffTrend('receivable', 12).rows.length, 7);
+setTrend155([]);
+delete FB.db.stmt.receivable;
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

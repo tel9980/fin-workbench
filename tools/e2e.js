@@ -7726,6 +7726,47 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V6. v155 台账顶部差额趋势');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: {} };
+      [['2026-09', 1000], ['2026-10', 1500], ['2026-11', 2000]].forEach(([m, v], i) => {
+        FB.db.stmt.receivable[m] = { batch: 'b-e2e155' + i, at: '', detail: false,
+          parties: [{ party: '趋155甲公司', open: 0, added: v, cleared: 0, close: v }] };
+      });
+      FB.addRecord('receivable', { date: '2026-11-05', title: '货款', customer: '趋155甲公司', amount: 1200, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-11';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    const tr155 = await page.evaluate(() => {
+      const t = FB.stmtDiffTrend('receivable', 6);
+      return { n: t.rows.length, dir: t.dir, last: t.rows[t.rows.length - 1].month };
+    });
+    ok('v155 趋势取 3 个月且末月是 2026-11', tr155.n === 3 && tr155.last === '2026-11', JSON.stringify(tr155));
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 800);
+    const ui155 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return { bars: mk.querySelectorAll('.sl-bar155').length, txt: mk.innerText };
+    });
+    ok('v155 台账顶部有三根柱子', ui155.bars === 3, String(ui155.bars));
+    ok('v155 写明「在收敛」', /在收敛/.test(ui155.txt), '');
+    ok('v155 写明家数与合计差的变化', /对不上 1 → 1 家/.test(ui155.txt), '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable;
+      (FB.db.records.fund || []).filter((f) => /趋155/.test(String(f.title || ''))).forEach((f) => FB.deleteRecord(f.id));
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

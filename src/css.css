@@ -2872,3 +2872,11 @@ body.theme-dark .un-chk.bad { background: #3a1d1c; color: #ff9b93; }
 /* v120：「一段话」留底列表 —— 几个小按钮横排，窄屏自己换行 */
 .dg-log { display: flex; flex-wrap: wrap; gap: 6px; }
 .dg-log .btn.sm { font-size: 12.5px; padding: 3px 8px; }
+
+/* v155：对账单差额趋势（台账顶部的小柱状图） */
+.sl-trend155{display:flex;align-items:flex-end;gap:14px;margin:10px 0 2px;padding:8px 10px;background:#f7f9fa;border-radius:6px}
+.sl-bars155{display:flex;align-items:flex-end;gap:8px}
+.sl-bar155{display:flex;flex-direction:column;align-items:center;gap:2px;width:34px}
+.sl-bar155>div{width:100%;border-radius:2px}
+.sl-bar155>span{font-size:11px;color:#7a8a93}
+.sl-trend-txt155{font-size:12px;color:#3d4a52;line-height:1.6}

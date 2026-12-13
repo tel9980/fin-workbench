@@ -583,9 +583,27 @@
           rows152 + un152 + '</tbody></table>' +
           '<div class="rpt-note-s">只是候选：金额接近不等于同一笔（两家同一天都打 5,000 很常见）。要认领请点「去认领」，认完账上余额才对得上。</div>';
       }
+      /* v155：近 6 个月的差额趋势 —— 光看这个月不知道是在收敛还是在扩大 */
+      var tr155 = null;
+      try { tr155 = FB.stmtDiffTrend(kind, 6); } catch (e) { tr155 = null; }
+      var trend155 = '';
+      if (tr155 && tr155.rows.length >= 2) {
+        var mx155 = 1;
+        tr155.rows.forEach(function (r) { mx155 = Math.max(mx155, Math.abs(r.sum)); });
+        var bars155 = tr155.rows.map(function (r) {
+          var h = Math.round(6 + Math.abs(r.sum) / mx155 * 26);
+          return '<div class="sl-bar155" title="' + esc(r.label) + '：对不上 ' + r.bad + ' 家 · 合计差 ' + moneyFmt(r.sum) + '">' +
+            '<div style="height:' + h + 'px;background:' + (r.bad ? (Math.abs(r.sum) > 0 ? '#e8b04b' : '#4b9e6a') : '#cfd8dd') + '"></div>' +
+            '<span>' + esc(String(r.month).slice(5)) + '月</span></div>';
+        }).join('');
+        var dir155 = tr155.dir === 'worse' ? '<b class="c-red">在扩大</b>' : tr155.dir === 'better' ? '<b class="c-green">在收敛</b>' : '基本持平';
+        trend155 = '<div class="sl-trend155"><div class="sl-bars155">' + bars155 + '</div>' +
+          '<div class="sl-trend-txt155">近 ' + tr155.rows.length + ' 个月：对不上 <b>' + tr155.first.bad + ' → ' + tr155.last.bad + '</b> 家，' +
+          '合计差 <b>' + moneyFmt(tr155.first.sum) + ' → ' + moneyFmt(tr155.last.sum) + '</b> · ' + dir155 + '</div></div>';
+      }
       box.innerHTML = '<div class="sl-sum">共 <b>' + list.length + '</b> 个批次（按月，每月保留最近一次）｜' +
         '新增合计 <b>' + moneyFmt(totA) + '</b>｜已' + (isPay ? '付' : '收') + '合计 <b>' + moneyFmt(totC) + '</b></div>'
-        + badLine143 + flowSec152 +
+        + badLine143 + trend155 + flowSec152 +
         list.map(function (x) {
           var when = x.at ? String(x.at).slice(0, 10) : '';
           return '<div class="sl-item" data-month="' + esc(x.month) + '">' +

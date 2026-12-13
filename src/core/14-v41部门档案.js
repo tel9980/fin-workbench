@@ -1239,6 +1239,31 @@
     logAudit('stmtflow', k, null, { note: '流水勾对批量确认：核对 ' + done + ' 笔，其中认领 ' + res.claimed + ' 笔（' + month + '）' });
     return res;
   }
+  /* v155：差额趋势 —— 近 6 个月「对不上家数 / 合计差」，看是在收敛还是在扩大
+     只算有对账单批次的月份：没有批次的月份不是「对上了」，是「还没对」。 */
+  function stmtDiffTrend(kind, nBack) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var n = Math.max(2, Math.min(12, nBack || 6));
+    var months = Object.keys((db.stmt || {})[k] || {}).sort();
+    var use = months.slice(-n);
+    var ledger = use.length ? stmtLedger(k) : [];
+    var rows = use.map(function (m) {
+      var x = ledger.filter(function (y) { return y.month === m; })[0];
+      var bad = 0, sum = 0, parties = 0;
+      if (x) {
+        parties = x.parties || (x.list || []).length;
+        (x.list || []).forEach(function (p) {
+          if (Math.abs(+p.diff || 0) > 0.005) { bad++; sum = round2(sum + (+p.diff || 0)); }
+        });
+      }
+      return { month: m, label: mLabel(m), parties: parties, bad: bad, sum: sum };
+    });
+    var first = rows[0] || { bad: 0, sum: 0 }, last = rows[rows.length - 1] || { bad: 0, sum: 0 };
+    var worse = rows.length >= 2 && (last.bad > first.bad || Math.abs(last.sum) > Math.abs(first.sum) + 0.005);
+    var better = rows.length >= 2 && (last.bad < first.bad || Math.abs(last.sum) < Math.abs(first.sum) - 0.005);
+    return { kind: k, rows: rows, first: first, last: last,
+      dir: !rows.length ? 'none' : (worse ? 'worse' : (better ? 'better' : 'flat')) };
+  }
   /* v152：对账单说收了钱，那笔钱在流水里是哪一笔？
      只给候选、只给按天的接近程度，**不自动认领** —— 金额接近不等于同一笔
      （两家客户同一天都打 5,000 很常见），认错了要拆开很麻烦。 */
