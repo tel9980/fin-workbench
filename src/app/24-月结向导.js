@@ -599,7 +599,22 @@
           '<button class="btn sm primary" id="slFlow154" style="margin-left:6px">一次认掉勾选的</button></div>' +
           '<table class="data sl-tbl"><thead><tr><th><input type="checkbox" id="slfAll154" checked title="全选"></th><th>' + who + '</th><th>对账单说已' + (isPay ? '付' : '收') + '</th><th>流水里的那一笔</th><th class="ta-r">差</th></tr></thead><tbody>' +
           rows152 + un152 + '</tbody></table>' +
-          '<div class="rpt-note-s">只是候选：金额接近不等于同一笔（两家同一天都打 5,000 很常见）。要认领请点「去认领」，认完账上余额才对得上。</div>';
+          '<div class="rpt-note-s">只是候选：金额接近不等于同一笔（两家同一天都打 5,000 很常见）。要认领请点「去认领」，认完账上余额才对得上。</div>' +
+          (function () {
+            var cx = null;
+            try { cx = FB.stmtFlowCross(kind, fmMon152); } catch (e) { cx = null; }
+            if (!cx || !cx.items.length) return '';
+            var lines = cx.items.map(function (x) {
+              return '<tr><td>' + esc(x.party) + '</td><td>' + esc(x.date || '—') + ' <span class="dim">' + moneyFmt(x.amt) + '</span></td>' +
+                '<td>' + esc(x.flowDate) + ' · ' + esc(x.flowTitle) + ' <span class="dim">' + moneyFmt(x.flowAmount) + '</span></td>' +
+                '<td class="num">' + (x.days == null ? '' : x.days + ' 天后到') + '</td></tr>';
+            }).join('');
+            return '<div class="sl-cross157"><div class="sl-cross-top157">跨月到账 <b>' + cx.count + '</b> 笔 · 合计 <b>' + moneyFmt(cx.total) +
+              '</b>：对账单说这个月已' + (isPay ? '付' : '收') + '，钱下个月才' + (isPay ? '出' : '到') + '</div>' +
+              '<table class="data sl-tbl"><thead><tr><th>' + who + '</th><th>对账单</th><th>下月流水</th><th class="ta-r">差几天</th></tr></thead><tbody>' +
+              lines + '</tbody></table>' +
+              '<div class="rpt-note-s">这些是「对账单对了、钱在路上」。不用手工调 —— 下个月流水进来时，认领会自动接上；这里只是让这两个数看着对得上。</div></div>';
+          })();
       }
       /* v155：近 6 个月的差额趋势 —— 光看这个月不知道是在收敛还是在扩大 */
       var tr155 = null;

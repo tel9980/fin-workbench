@@ -7807,6 +7807,42 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V8. v157 跨月到账点名');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: { '2027-04': { batch: 'b-e2e157', at: '', detail: true,
+        raw: [{ party: '跨157甲公司', date: '2027-04-29', cleared: 3300, added: 0, open: 0, close: 0 }], parties: [] } }, payable: {} };
+      FB.addRecord('fund', { date: '2027-05-06', title: '收跨157甲公司', dim: '流入', amount: 3300, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2027-04';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    const cx157 = await page.evaluate(() => FB.stmtFlowCross('receivable', '2027-04'));
+    ok('v157 点名 1 笔 3300', cx157.count === 1 && cx157.total === 3300, JSON.stringify({ c: cx157.count, t: cx157.total }));
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 800);
+    const ui157 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const c = mk.querySelector('.sl-cross157');
+      return c ? c.innerText : '';
+    });
+    ok('v157 台账里有跨月块', /跨月到账 1 笔 · 合计 ¥3,300/.test(ui157), ui157.slice(0, 90));
+    ok('v157 写出「5 天后到」', /天|天后到/.test(ui157) && /跨157甲公司/.test(ui157), '');
+    ok('v157 写明不用手工调', /不用手工调/.test(ui157), '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable;
+      (FB.db.records.fund || []).filter((f) => /跨157/.test(String(f.title || ''))).forEach((f) => FB.deleteRecord(f.id));
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

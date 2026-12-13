@@ -713,6 +713,30 @@ eq('应付侧只看流出', FB.stmtFlowGap('payable', '2027-03').flowTotal, 333)
 delete FB.db.stmt.receivable['2027-03'];
 FB.save(true);
 
+group('跨月到账点名（v157）');
+FB.db.stmt = { receivable: {}, payable: {} };
+FB.db.stmt.receivable['2027-04'] = { batch: 'b157', at: '', detail: true, raw: [
+  { party: '跨157甲', date: '2027-04-29', cleared: 3000, added: 0, open: 0, close: 0 },
+  { party: '跨157乙', date: '2027-04-30', cleared: 880, added: 0, open: 0, close: 0 },
+  { party: '跨157丙', date: '2027-04-15', cleared: 500, added: 0, open: 0, close: 0 }
+], parties: [] };
+FB.addRecord('fund', { date: '2027-05-04', title: '收跨157甲', dim: '流入', amount: 3000, status: '已完成' });
+FB.addRecord('fund', { date: '2027-05-05', title: '收跨157乙抹零', dim: '流入', amount: 879, status: '已完成' });
+FB.addRecord('fund', { date: '2027-06-05', title: '太晚', dim: '流入', amount: 500, status: '已完成' });
+FB.save(true);
+const cx1 = FB.stmtFlowCross('receivable', '2027-04');
+eq('点名两家（下月对得上的）', cx1.count, 2);
+eq('合计按对账单金额 3880', cx1.total, 3880);
+eq('没对上的总数 3', cx1.unmatchedCount, 3);
+const by157 = {};
+cx1.items.forEach(function (x) { by157[x.party] = x; });
+eq('甲差 5 天', by157['跨157甲'].days, 5);
+eq('乙抹零 1 元也算', by157['跨157乙'].flowAmount - by157['跨157乙'].amt, -1);
+ok('丙隔了两个月不点名', !by157['跨157丙'], '');
+eq('没批次的月份为空', FB.stmtFlowCross('receivable', '2027-01').count, 0);
+delete FB.db.stmt.receivable['2027-04'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

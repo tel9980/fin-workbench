@@ -1296,6 +1296,41 @@
       flowTotal: flowTotal, flows: flows, fromStmt: fromStmt, other: round2(flowTotal - fromStmt),
       noFlow: noFlow, gap: gap };
   }
+  /* v157：跨月那一笔 —— 对账单说收了、本月流水里没有，下个月流水里对得上
+     「① 跨月」这句说了等于没说，人要知道是哪两家、哪天到账。 */
+  function stmtFlowCross(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var inSide = k === 'receivable';
+    var fm = stmtFlowMatch(k, month);
+    var next = mShift(month, 1);
+    var flows = [];
+    (db.records.fund || []).forEach(function (f) {
+      if (!live(f) || String(f.status || '') === '已作废') return;
+      if (String(f.date || '').slice(0, 7) !== next) return;
+      if (flowDirOf(f) !== (inSide ? 'in' : 'out')) return;
+      if ((f.claims || []).length) return;
+      flows.push(f);
+    });
+    var items = [], total = 0;
+    fm.unmatched.forEach(function (l) {
+      var hit = null;
+      for (var i = 0; i < flows.length; i++) {
+        var a = round2(+flows[i].amount || 0);
+        if (Math.abs(a - (+l.amt || 0)) <= 1) { hit = flows[i]; break; }
+      }
+      if (!hit) return;
+      var d0 = l.date ? new Date(l.date + 'T00:00:00') : null;
+      var d1 = new Date(String(hit.date).slice(0, 10) + 'T00:00:00');
+      var days = d0 && !isNaN(d0.getTime()) ? Math.round((d1 - d0) / 86400000) : null;
+      items.push({ party: l.party, date: l.date || '', amt: round2(+l.amt || 0),
+        flowId: hit.id, flowDate: String(hit.date).slice(0, 10), flowTitle: hit.title || '',
+        flowAmount: round2(+hit.amount || 0), days: days, nextMonth: next });
+      total = round2(total + (+l.amt || 0));
+    });
+    items.sort(function (a, b) { return Math.abs(+a.amt || 0) < Math.abs(+b.amt || 0) ? 1 : -1; });
+    return { kind: k, month: month, next: next, items: items, count: items.length, total: total,
+      unmatchedCount: fm.unmatched.length };
+  }
   /* v152：对账单说收了钱，那笔钱在流水里是哪一笔？
      只给候选、只给按天的接近程度，**不自动认领** —— 金额接近不等于同一笔
      （两家客户同一天都打 5,000 很常见），认错了要拆开很麻烦。 */
