@@ -102,6 +102,12 @@
     var day = m + '-' + (d.getDate() < 10 ? '0' + d.getDate() : '' + d.getDate());
     ST.mod = mod; ST.page = 1; ST.q = ''; ST.sel = {};
     render();
+    if (it.type === 'opening') {
+      /* v134：直接进「月结与期初余额」，让人当场改期初 */
+      window.FBApp.closeAllModals();
+      openClosing();
+      return;
+    }
     if (it.type === 'payroll') {
       /* v132：直接切到工资管理，并起一张本月末的工资计提单 */
       ST.mod = 'payroll'; ST.page = 1; ST.q = ''; ST.sel = {};

@@ -192,6 +192,15 @@ ok('带上占资产的比例', /占资产 [\d.]+%/.test(w133a.detail), w133a.det
 const w133z = rp133('2026-07');
 ok('v133 每月都能给出差额（不是只算一次）', typeof w133z.detail === 'string' && w133z.detail.length > 10, w133z.detail);
 
+group('期初入口（v134）：差额大才管，小就别打扰');
+const op0 = JSON.parse(JSON.stringify(FB.opening() || {}));
+ok('演示账套差额占比大 → 给「看期初」', !!(rp133('2026-06').fix && rp133('2026-06').fix[0]
+  && rp133('2026-06').fix[0].label === '看期初'), JSON.stringify(rp133('2026-06').fix));
+ok('文案说清为什么让你看期初', /多半是期初余额和实际对不上/.test(rp133('2026-06').detail), rp133('2026-06').detail);
+FB.setOpening({ cash: (op0.cash || 0) + 50000000 });
+ok('差额占比降到 5% 以下 → 不再给按钮', !rp133('2026-06').fix, JSON.stringify(rp133('2026-06').fix));
+FB.setOpening(op0);
+
 group('工资那一步（v132）：新账套不再永红，「上月有本月无」才叫漏');
 const bk132 = (m) => FB.wizardState(m || '2025-03').steps.filter((s) => s.id === 'payroll')[0];
 const w132a = bk132('2031-05');

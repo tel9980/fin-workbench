@@ -352,12 +352,19 @@
         + (bs.totalAssets > 0.005 ? '（占资产 ' + (Math.abs(adj133) / bs.totalAssets * 100).toFixed(1) + '%）' : '')
         + '，报表上单列在权益里（不走损益的开支/收入都算在这）';
     }
+    /* v134：差额超过资产的 5%，多半是期初与实际不符（或期初根本没填），
+       所以给一个能直接去改期初的按钮 —— 光报数没用，人不知道去哪改。 */
+    var openChip134 = null;
+    if (bs.totalAssets > 0.005 && Math.abs(adj133) / bs.totalAssets > 0.05) {
+      adjTip133 += ' —— 差这么多，多半是期初余额和实际对不上，点「看期初」改一改';
+      openChip134 = { fix: [{ type: 'opening', label: '看期初' }] };
+    }
     var balGap133 = r2(bs.totalAssets - bs.totalLiab - bs.totalEquity);
     push('reports', isBal && isMath ? 'ok' : 'bad',
       isBal
         ? '资产 ' + money(bs.totalAssets, 0) + ' = 负债 + 权益' + (isMath ? '，利润表自洽' : '，利润表算术不符') + adjTip133
         : '资产 ' + money(bs.totalAssets, 0) + ' ≠ 负债 ' + money(bs.totalLiab, 0) + ' + 权益 ' + money(bs.totalEquity, 0)
-          + '（差 ' + money(Math.abs(balGap133), 0) + '）');
+          + '（差 ' + money(Math.abs(balGap133), 0) + '）', openChip134);
 
     var rc = reconcile(month);
     push('reconcile', rc.ok ? 'ok' : 'bad',

@@ -6765,6 +6765,38 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20k. v134 第 6 步差额大 → 「看期初」一点就到月结与期初');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      window.FBApp.state.month = '2026-06';
+      window.FBApp.openWizard('2026-06');
+    });
+    await settle(page, 600);
+    const s1 = await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'reports');
+      const row = document.querySelectorAll('.modal .wz-row')[i];
+      return { chips: Array.from(row.querySelectorAll('.wz-fixc')).map((b) => b.textContent.trim()), detail: row.querySelector('.wz-detail').textContent };
+    });
+    ok('v134 差额大时给「看期初」', s1.chips.length === 1 && s1.chips[0] === '看期初', JSON.stringify(s1.chips));
+    ok('v134 说清为什么', /多半是期初余额和实际对不上/.test(s1.detail), s1.detail);
+
+    await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'reports');
+      document.querySelectorAll('.modal .wz-row')[i].querySelector('.wz-fixc').click();
+    });
+    await settle(page, 700);
+    const s2 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return { text: mk ? mk.innerText.slice(0, 400) : '' };
+    });
+    ok('v134 点开的是月结与期初（看得见期初余额）', /期初余额/.test(s2.text), s2.text.slice(0, 120));
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
