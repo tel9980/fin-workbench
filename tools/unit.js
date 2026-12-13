@@ -737,6 +737,30 @@ eq('没批次的月份为空', FB.stmtFlowCross('receivable', '2027-01').count, 
 delete FB.db.stmt.receivable['2027-04'];
 FB.save(true);
 
+group('老差户（v158）：不是这次差，是每个月都差');
+FB.db.stmt = { receivable: {}, payable: {} };
+[['2027-01', 500], ['2027-02', 900], ['2027-03', 400]].forEach(function (v, i) {
+  FB.db.stmt.receivable[v[0]] = { batch: 'ch' + i, at: '', detail: false, parties: [
+    { party: '老158甲', open: 0, added: v[1], cleared: 0, close: v[1] },
+    { party: '老158乙', open: 0, added: 1000, cleared: 0, close: 1000 }] };
+});
+FB.addRecord('receivable', { date: '2027-03-05', title: '货款', customer: '老158乙', amount: 1000, status: '已完成' });
+FB.addRecord('receivable', { date: '2027-01-05', title: '货款', customer: '老158丙', amount: 700, status: '已完成' });
+FB.save(true);
+const ch1 = FB.stmtChronic('receivable', 6);
+eq('只算 2 个月以上的', ch1.count, 2);
+eq('排第一的是每月都差的那家', ch1.rows[0].party, '老158甲');
+eq('3 个月都差', ch1.rows[0].months, 3);
+eq('累计绝对差 1800', ch1.rows[0].abs, 1800);
+eq('最近一次差 +400', ch1.rows[0].lastDiff, 400);
+eq('乙只差 2 个月（3 月已对上）', ch1.rows[1].months, 2);
+ok('单月差一次的不算老差户', !ch1.rows.some(function (o) { return o.party === '老158丙'; }), '');
+eq('月份窗口 3', ch1.months, 3);
+delete FB.db.stmt.receivable['2027-01'];
+delete FB.db.stmt.receivable['2027-02'];
+delete FB.db.stmt.receivable['2027-03'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

@@ -1331,6 +1331,34 @@
     return { kind: k, month: month, next: next, items: items, count: items.length, total: total,
       unmatchedCount: fm.unmatched.length };
   }
+  /* v158：老差户 —— 不是这个月对不上，是每个月都对不上
+     单月看是「这次差 4,000」，连起来看才是「这家一直都差」。 */
+  function stmtChronic(kind, nBack) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var n = Math.max(2, Math.min(12, nBack || 6));
+    var months = Object.keys((db.stmt || {})[k] || {}).sort().slice(-n);
+    var ledger = months.length ? stmtLedger(k) : [];
+    var map = {};
+    months.forEach(function (m) {
+      var x = ledger.filter(function (y) { return y.month === m; })[0];
+      if (!x) return;
+      (x.list || []).forEach(function (p) {
+        if (Math.abs(+p.diff || 0) <= 0.005) return;
+        var key = p.party || '(未填往来单位)';
+        var o = map[key] || (map[key] = { party: key, months: 0, sum: 0, abs: 0, last: '', lastDiff: 0, list: [] });
+        o.months++;
+        o.sum = round2(o.sum + (+p.diff || 0));
+        o.abs = round2(o.abs + Math.abs(+p.diff || 0));
+        o.list.push({ month: m, diff: round2(+p.diff || 0) });
+        if (!o.last || m >= o.last) { o.last = m; o.lastDiff = round2(+p.diff || 0); }
+      });
+    });
+    var rows = Object.keys(map).map(function (key) { return map[key]; })
+      .filter(function (o) { return o.months >= 2; })
+      .sort(function (a, b) { return (b.months - a.months) || (b.abs - a.abs); });
+    return { kind: k, months: months.length, rows: rows, count: rows.length,
+      chronicMonths: rows.length ? rows[0].months : 0 };
+  }
   /* v152：对账单说收了钱，那笔钱在流水里是哪一笔？
      只给候选、只给按天的接近程度，**不自动认领** —— 金额接近不等于同一笔
      （两家客户同一天都打 5,000 很常见），认错了要拆开很麻烦。 */

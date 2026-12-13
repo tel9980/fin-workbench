@@ -634,9 +634,25 @@
           '<div class="sl-trend-txt155">近 ' + tr155.rows.length + ' 个月：对不上 <b>' + tr155.first.bad + ' → ' + tr155.last.bad + '</b> 家，' +
           '合计差 <b>' + moneyFmt(tr155.first.sum) + ' → ' + moneyFmt(tr155.last.sum) + '</b> · ' + dir155 + '</div></div>';
       }
+      /* v158：老差户 —— 单月看是「这次差 4,000」，连起来看才是「这家一直都差」 */
+      var ch158 = null;
+      try { ch158 = FB.stmtChronic(kind, 6); } catch (e) { ch158 = null; }
+      var chSec158 = '';
+      if (ch158 && ch158.rows.length) {
+        var chRows = ch158.rows.slice(0, 5).map(function (o) {
+          return '<tr><td>' + esc(o.party) + '</td><td class="num">' + o.months + '/' + ch158.months + ' 个月</td>' +
+            '<td class="num"><b class="' + (o.lastDiff > 0 ? 'c-red' : 'c-green') + '">' + (o.lastDiff > 0 ? '+' : '') + moneyFmt(o.lastDiff) + '</b></td>' +
+            '<td class="num">' + moneyFmt(o.abs) + '</td></tr>';
+        }).join('');
+        chSec158 = '<div class="sl-chron158"><div class="sl-chron-top158">老是这几家（近 ' + ch158.months + ' 个月对不上的）：<b>' + ch158.count + '</b> 家' +
+          (ch158.count > 5 ? '，列出前 5' : '') + '</div>' +
+          '<table class="data sl-tbl"><thead><tr><th>' + who + '</th><th class="ta-r">对不上的月数</th><th class="ta-r">最近一次差</th><th class="ta-r">累计｜差｜</th></tr></thead><tbody>' +
+          chRows + '</tbody></table>' +
+          '<div class="rpt-note-s">每个月都差同一家，通常是同一类错在重复：对账单没导全、发票没开、或者这家的期初一开始就填错了。先修这一家，比每月对一次省事。</div></div>';
+      }
       box.innerHTML = '<div class="sl-sum">共 <b>' + list.length + '</b> 个批次（按月，每月保留最近一次）｜' +
         '新增合计 <b>' + moneyFmt(totA) + '</b>｜已' + (isPay ? '付' : '收') + '合计 <b>' + moneyFmt(totC) + '</b></div>'
-        + badLine143 + trend155 + flowSec152 +
+        + badLine143 + trend155 + chSec158 + flowSec152 +
         list.map(function (x) {
           var when = x.at ? String(x.at).slice(0, 10) : '';
           return '<div class="sl-item" data-month="' + esc(x.month) + '">' +

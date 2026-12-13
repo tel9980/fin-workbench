@@ -2890,3 +2890,7 @@ body.theme-dark .un-chk.bad { background: #3a1d1c; color: #ff9b93; }
 /* v157：跨月到账点名 */
 .sl-cross157{margin-top:10px;padding:9px 11px;background:#f3f7fb;border:1px solid #d8e4ef;border-radius:6px}
 .sl-cross-top157{font-size:13px;color:#3d4a52;margin-bottom:4px}
+
+/* v158：老差户 */
+.sl-chron158{margin-top:10px;padding:9px 11px;background:#fdf3f3;border:1px solid #f0d8d8;border-radius:6px}
+.sl-chron-top158{font-size:13px;color:#3d4a52;margin-bottom:4px}

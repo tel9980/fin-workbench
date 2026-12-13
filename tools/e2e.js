@@ -7843,6 +7843,46 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V9. v158 台账「老是这几家」');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: {} };
+      [['2027-01', 600], ['2027-02', 800], ['2027-03', 500]].forEach(([m, v], i) => {
+        FB.db.stmt.receivable[m] = { batch: 'ch-e2e' + i, at: '', detail: false,
+          parties: [{ party: '老158甲公司', open: 0, added: v, cleared: 0, close: v }] };
+      });
+      FB.save(true);
+      window.FBApp.state.month = '2027-03';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    const ch158 = await page.evaluate(() => {
+      const c = FB.stmtChronic('receivable', 6);
+      return { n: c.count, top: c.rows[0] ? c.rows[0].party + '|' + c.rows[0].months : '' };
+    });
+    ok('v158 核到 1 家 3 个月', ch158.n === 1 && /老158甲公司\|3/.test(ch158.top), JSON.stringify(ch158));
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 800);
+    const ui158 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const c = mk.querySelector('.sl-chron158');
+      return c ? c.innerText : '';
+    });
+    ok('v158 台账里有「老是这几家」', /老是这几家（近 3 个月对不上的）：1 家/.test(ui158), ui158.slice(0, 80));
+    ok('v158 写出 3/3 个月与累计', /3\/3 个月/.test(ui158) && /¥1,900/.test(ui158), '');
+    ok('v158 写明先修这一家', /先修这一家/.test(ui158), '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable;
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
