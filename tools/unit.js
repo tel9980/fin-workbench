@@ -616,6 +616,48 @@ delete FB.db.stmt.payable['2026-01'];
 delete FB.db.stmt.payable['2026-02'];
 FB.save(true);
 
+group('流水勾对批量确认（v154）：动账的与只留痕的分开');
+FB.db.stmt = { receivable: {}, payable: {} };
+eq('没批次时不给做法', FB.stmtFlowConfirmPlan('receivable', '2026-04', []).items.length, 0);
+FB.db.stmt.receivable['2026-04'] = { batch: 'b154', at: '', detail: true,
+  raw: [
+    { party: '批154甲', date: '2026-04-10', cleared: 5000, added: 0, open: 0, close: 0 },
+    { party: '批154乙', date: '2026-04-11', cleared: 2000, added: 0, open: 0, close: 0 },
+    { party: '批154丙', date: '2026-04-12', cleared: 900, added: 0, open: 0, close: 0 }
+  ], parties: [] };
+const dA = FB.addRecord('receivable', { date: '2026-04-05', title: '货款', customer: '批154甲', amount: 8000, status: '已完成' });
+FB.addRecord('receivable', { date: '2026-04-02', title: '货款', customer: '批154乙', amount: 1000, status: '已完成' });
+FB.addRecord('receivable', { date: '2026-04-03', title: '货款', customer: '批154乙', amount: 1000, status: '已完成' });
+FB.addRecord('fund', { date: '2026-04-10', title: '收甲', dim: '流入', amount: 5000, status: '已完成' });
+FB.addRecord('fund', { date: '2026-04-11', title: '收乙', dim: '流入', amount: 2000, status: '已完成' });
+FB.addRecord('fund', { date: '2026-04-12', title: '收丙', dim: '流入', amount: 900, status: '已完成', src: 'statement' });
+const pl = FB.stmtFlowConfirmPlan('receivable', '2026-04', []);
+const by = {};
+pl.items.forEach(function (x) { by[x.party] = x; });
+eq('只有一张未结单的走认领', by['批154甲'].mode, 'claim');
+ok('认领指向那张单', by['批154甲'].docId === dA.id, by['批154甲'].docId);
+eq('两张未结单的分不清，只记核对', by['批154乙'].mode, 'check');
+ok('理由说清张数', /2 张未结单/.test(by['批154乙'].why), by['批154乙'].why);
+eq('对账单来的流水只记核对', by['批154丙'].mode, 'check');
+ok('理由说冲两遍', /已经冲过往来/.test(by['批154丙'].why), by['批154丙'].why);
+eq('三种做法各一笔', [pl.claimCount, pl.checkCount].join(','), '1,2');
+const r154 = FB.stmtFlowConfirm('receivable', '2026-04', pl.items);
+ok('确认成功', r154.ok === true, '');
+eq('记了 3 笔核对', r154.checked, 3);
+eq('只认领 1 笔', r154.claimed, 1);
+const recA = FB.db.records.receivable.filter(function (x) { return x.id === dA.id; })[0];
+eq('那张单的未结变 3000', recA.openAmt, 3000);
+eq('核对标记 3 条', Object.keys(FB.db.stmt.receivable['2026-04'].checked).length, 3);
+const pl2 = FB.stmtFlowConfirmPlan('receivable', '2026-04', []);
+eq('认过的流水不再出现在候选里', pl2.items.length, 0);
+/* 撤销整批认领：回到 8000 */
+const u = FB.undo();
+ok('整批可撤销', !!(u && u.ok !== false), JSON.stringify(u && u.msg));
+eq('撤销后未结回 8000', FB.db.records.receivable.filter(function (x) { return x.id === dA.id; })[0].openAmt, 8000);
+eq('没有批次的月份确认失败', FB.stmtFlowConfirm('receivable', '2026-05', []).ok, false);
+delete FB.db.stmt.receivable['2026-04'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

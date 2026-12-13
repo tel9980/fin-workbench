@@ -7673,6 +7673,59 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V5. v154 流水勾对「一次认掉」');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: { '2026-11': { batch: 'b-e2e154', at: '', detail: true,
+        raw: [{ party: '批154甲公司', date: '2026-11-13', cleared: 6400, added: 0, open: 0, close: 0 }],
+        parties: [] } }, payable: {} };
+      FB.addRecord('receivable', { date: '2026-11-06', title: '货款', customer: '批154甲公司', amount: 9000, status: '已完成' });
+      FB.addRecord('fund', { date: '2026-11-13', title: '收批154甲公司', dim: '流入', amount: 6400, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-11';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    const pl154 = await page.evaluate(() => {
+      const p = FB.stmtFlowConfirmPlan('receivable', '2026-11', []);
+      return { n: p.items.length, claim: p.claimCount, mode: p.items[0] ? p.items[0].mode : '' };
+    });
+    ok('v154 预演给出 1 笔认领', pl154.n === 1 && pl154.claim === 1 && pl154.mode === 'claim', JSON.stringify(pl154));
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 700);
+    ok('v154 有勾选框', await page.evaluate(() => document.querySelectorAll('.slfk154').length) >= 1, '');
+    await page.evaluate(() => document.querySelector('#slFlow154').click());
+    await settle(page, 600);
+    const planTxt = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? mk.innerText : '';
+    });
+    ok('v154 预演写「会真正认领」', /会真正认领到单据/.test(planTxt), '');
+    ok('v154 预演写「只记核对」的口径', /冲两遍/.test(planTxt), '');
+    await page.evaluate(() => document.querySelector('#slfcGo').click());
+    await settle(page, 900);
+    const after154 = await page.evaluate(() => {
+      const rec = (FB.db.records.receivable || []).filter((x) => x.customer === '批154甲公司')[0];
+      const chk = Object.keys((FB.db.stmt.receivable['2026-11'].checked) || {}).length;
+      return { open: rec.openAmt, chk: chk };
+    });
+    ok('v154 认领后未结 9000-6400', after154.open === 2600, String(after154.open));
+    ok('v154 留了 1 条核对标记', after154.chk === 1, String(after154.chk));
+    const t154 = await page.evaluate(() => [...document.querySelectorAll('.toast,.tk-toast')].map((t) => t.innerText).join(' | '));
+    ok('v154 提示说可整批撤销', /可整批撤销/.test(t154), t154);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable['2026-11'];
+      (FB.db.records.fund || []).filter((f) => /批154/.test(String(f.title || ''))).forEach((f) => FB.deleteRecord(f.id));
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

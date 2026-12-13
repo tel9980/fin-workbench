@@ -368,6 +368,37 @@
     });
   }
 
+  /* v154：批量确认的预演 —— 先说清哪几笔会动账、哪几笔只留痕 */
+  function openStmtFlowConfirm(kind, month, ids) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var plan = FB.stmtFlowConfirmPlan(k, month, ids);
+    if (!plan.items.length) { toast('这几笔之前都核对过了', 'info'); return; }
+    var rows = plan.items.map(function (x, i) {
+      return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.party) + '</td>' +
+        '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+        '<td>' + (x.mode === 'claim' ? '<b>认领</b>（会冲这张单）' : '只记核对（不动余额）') + '</td>' +
+        '<td class="dim">' + esc(x.why) + '</td></tr>';
+    }).join('');
+    var mk = modal({
+      eyebrow: '流水勾对', title: '一次认掉这些',
+      sub: '勾了 ' + ids.length + ' 笔，其中 ' + plan.claimCount + ' 笔会真正认领到单据、' + plan.checkCount + ' 笔只记「核对过」',
+      size: 'wide',
+      body: '<table class="data"><thead><tr><th>#</th><th>' + (k === 'payable' ? '供应商' : '客户') +
+        '</th><th class="ta-r">金额</th><th>做法</th><th>为什么</th></tr></thead><tbody>' + rows + '</tbody>' +
+        '<tfoot><tr class="rpt-total"><td colspan="2">合计 ' + plan.items.length + ' 笔</td><td class="num">' + moneyFmt(plan.total) + '</td><td colspan="2"></td></tr></tfoot></table>' +
+        (plan.skipped.length ? '<div class="rpt-note-s">跳过 ' + plan.skipped.length + ' 笔：' + plan.skipped.slice(0, 4).map(function (x) { return esc(x.party) + '（' + esc(x.why) + '）'; }).join('；') + '</div>' : '') +
+        '<div class="rpt-note-s">「只记核对」不改任何余额 —— 对账单自己生成的流水已经冲过往来，再认领就冲两遍。核对过的那几笔下次不再出现在勾选里。</div>',
+      footer: '<button class="btn ghost" data-close>先不动</button><button class="btn primary" id="slfcGo">确认 ' + plan.items.length + ' 笔</button>'
+    });
+    mk.querySelector('#slfcGo').addEventListener('click', function () {
+      var r = FB.stmtFlowConfirm(k, month, plan.items);
+      closeModal(mk);
+      toast(r.ok
+        ? '核对 ' + r.checked + ' 笔' + (r.claimed ? '，其中认领 ' + r.claimed + ' 笔（可整批撤销）' : '（不动余额）')
+        : '没认成，刷新后再试', r.ok ? 'ok' : 'warn');
+      if (r.failed && r.failed.length) console.warn('[流水勾对] 认领失败', r.failed);
+    });
+  }
   /* v153：导入刚结束就报差 —— 一张小表，说清哪几家、差多少，一键到台账 */
   function openStmtImportReport(kind0, bad, total) {
     var kind = kind0 === 'payable' ? 'payable' : 'receivable';
@@ -397,6 +428,7 @@
     var kind = kind0 === 'payable' ? 'payable' : 'receivable';
     var isPay = kind === 'payable';
     var who = isPay ? '供应商' : '客户';
+    var fmMonCur = '';
     var mask = modal({
       eyebrow: isPay ? '应付' : '应收',
       title: '对账单台账',
@@ -530,22 +562,24 @@
       /* v152：对账单说收了钱，那笔钱在流水里是哪一笔 —— 只给候选，不自动认领 */
       var fm152 = null, fmMon152 = (list.some(function (x) { return x.month === ST.month; }) ? ST.month : list[0].month);
       try { fm152 = FB.stmtFlowMatch(kind, fmMon152); } catch (e) { fm152 = null; }
+      fmMonCur = fmMon152;
       var flowSec152 = '';
       if (fm152 && (fm152.pairs.length || fm152.unmatched.length)) {
         var rows152 = fm152.pairs.map(function (t) {
-          return '<tr><td>' + esc(t.party) + '</td>' +
+          return '<tr><td><input type="checkbox" class="slfk154" value="' + esc(t.flowId) + '"' + (t.exact ? ' checked' : '') + '></td><td>' + esc(t.party) + '</td>' +
             '<td>' + esc(t.date || '（无日期）') + ' <span class="dim">' + moneyFmt(t.amount) + '</span></td>' +
             '<td>' + esc(t.flowDate) + ' · ' + esc(t.flowTitle || '') + ' <span class="dim">' + moneyFmt(t.flowAmount) + '</span></td>' +
             '<td class="num">' + (t.days == null ? '同月' : (t.days === 0 ? '同一天' : t.days + ' 天')) +
             (t.exact ? ' · <b>一分不差</b>' : ' · 差 ' + moneyFmt(Math.abs(t.flowAmount - t.amount)) + '（抹零？）') + '</td></tr>';
         }).join('');
         var un152 = fm152.unmatched.map(function (l) {
-          return '<tr><td>' + esc(l.party) + '</td><td>' + esc(l.date || '（无日期）') + ' <span class="dim">' + moneyFmt(l.amt) + '</span></td>' +
+          return '<tr><td></td><td>' + esc(l.party) + '</td><td>' + esc(l.date || '（无日期）') + ' <span class="dim">' + moneyFmt(l.amt) + '</span></td>' +
             '<td colspan="2" class="dim">本月流水里没找到金额对得上的</td></tr>';
         }).join('');
         flowSec152 = '<div class="sl-sum" style="margin-top:10px">流水勾对（' + U.mLabel(fmMon152) + '）：对得上 <b>' + fm152.pairs.length + '</b> 笔，没对上 <b>' + fm152.unmatched.length + '</b> 笔' +
-          '<button class="btn sm ghost" id="slFlow152" style="margin-left:8px">去认领</button></div>' +
-          '<table class="data sl-tbl"><thead><tr><th>' + who + '</th><th>对账单说已' + (isPay ? '付' : '收') + '</th><th>流水里的那一笔</th><th class="ta-r">差</th></tr></thead><tbody>' +
+          '<button class="btn sm ghost" id="slFlow152" style="margin-left:8px">去认领</button>' +
+          '<button class="btn sm primary" id="slFlow154" style="margin-left:6px">一次认掉勾选的</button></div>' +
+          '<table class="data sl-tbl"><thead><tr><th><input type="checkbox" id="slfAll154" checked title="全选"></th><th>' + who + '</th><th>对账单说已' + (isPay ? '付' : '收') + '</th><th>流水里的那一笔</th><th class="ta-r">差</th></tr></thead><tbody>' +
           rows152 + un152 + '</tbody></table>' +
           '<div class="rpt-note-s">只是候选：金额接近不等于同一笔（两家同一天都打 5,000 很常见）。要认领请点「去认领」，认完账上余额才对得上。</div>';
       }
@@ -609,6 +643,20 @@
       /* v152：流水勾对里的「去认领」—— 走的是老的认领弹窗，不新造一套 */
       var fb152 = e.target.closest ? e.target.closest('#slFlow152') : null;
       if (fb152) { closeModal(mask); openClaims(isPay ? 'out' : 'in'); return; }
+      /* v154：批量确认 —— 勾了几笔就认几笔，先给预演 */
+      var all154 = e.target.closest ? e.target.closest('#slfAll154') : null;
+      if (all154) {
+        mask.querySelectorAll('.slfk154').forEach(function (cb) { cb.checked = all154.checked; });
+        return;
+      }
+      var go154 = e.target.closest ? e.target.closest('#slFlow154') : null;
+      if (go154) {
+        var ids154 = [].slice.call(mask.querySelectorAll('.slfk154')).filter(function (cb) { return cb.checked; })
+          .map(function (cb) { return cb.value; });
+        if (!ids154.length) { toast('先勾几笔再点', 'warn'); return; }
+        openStmtFlowConfirm(kind, fmMonCur || ST.month, ids154);
+        return;
+      }
       var tg = e.target.closest ? e.target.closest('[data-sl],[data-reimport],[data-pay],[data-diff]') : null;
       if (!tg) return;
       if (tg.hasAttribute('data-pay')) {

@@ -1164,6 +1164,81 @@
     return { kind: k, count: bad.length, total: total, rows: bad };
   }
 
+  /* v154：流水勾对批量确认 —— 「这几笔都对，一次认掉」
+     两种动作分开做，因为性质不同：
+     · 对账单自己生成的流水（src='statement'）已经冲过往来，再认领就是冲两遍 → 只记「核对过」
+     · 别的流水如果这户正好只有一张未结单、金额也够 → 顺手认领；否则也只记核对
+     核对标记写在 db.stmt[k][月].checked[流水id]，只是留痕，不改任何余额。 */
+  function stmtFlowCheckMap(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var e = ((db.stmt || {})[k] || {})[month];
+    if (!e) return {};
+    e.checked = e.checked || {};
+    return e.checked;
+  }
+  function stmtFlowConfirmPlan(kind, month, flowIds) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var ids = (flowIds || []).map(String);
+    var fm = stmtFlowMatch(k, month);
+    var checked = stmtFlowCheckMap(k, month);
+    var items = [], skipped = [];
+    fm.pairs.forEach(function (t) {
+      if (ids.length && ids.indexOf(String(t.flowId)) < 0) return;
+      if (checked[String(t.flowId)]) { skipped.push({ party: t.party, why: '之前已经核对过' }); return; }
+      var f = recOf('fund', t.flowId);
+      if (!f) { skipped.push({ party: t.party, why: '这笔流水找不到了' }); return; }
+      var mode = 'check', docId = null, why = '';
+      if (f.src === 'statement' || f.source === 'statement') {
+        why = '对账单自己生成的流水，已经冲过往来，只记核对';
+      } else if ((f.claims || []).length) {
+        why = '这笔流水已经认领过，只记核对';
+      } else {
+        var pool = (db.records[k] || []).filter(function (r) {
+          if (!live(r) || String(r.status || '') === '已作废') return false;
+          if (partyOf(r) !== t.party) return false;
+          var open = r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0);
+          return open > 0.005;
+        });
+        if (pool.length === 1) {
+          var open1 = pool[0].openAmt == null ? (+pool[0].amount || 0) : (+pool[0].openAmt || 0);
+          if (open1 + 0.01 >= t.amount) { mode = 'claim'; docId = pool[0].id; why = '这户只有一张未结单，金额够'; }
+          else why = '唯一一张单的未结金额不够，只记核对';
+        } else if (!pool.length) {
+          why = '这户账上没有未结单，只记核对';
+        } else {
+          why = '这户有 ' + pool.length + ' 张未结单，分不清是哪张，只记核对';
+        }
+      }
+      items.push({ flowId: String(t.flowId), party: t.party, amount: t.amount, flowDate: t.flowDate,
+        flowTitle: t.flowTitle, flowAmount: t.flowAmount, mode: mode, docId: docId, why: why });
+    });
+    return { month: month, kind: k, items: items, skipped: skipped,
+      checkCount: items.filter(function (x) { return x.mode === 'check'; }).length,
+      claimCount: items.filter(function (x) { return x.mode === 'claim'; }).length,
+      total: round2(items.reduce(function (a, x) { return a + (+x.amount || 0); }, 0)) };
+  }
+  function stmtFlowConfirm(kind, month, items) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var e = ((db.stmt || {})[k] || {})[month];
+    if (!e) return { ok: false, msg: '这个月还没有对账单批次', checked: 0, claimed: 0 };
+    var checked = stmtFlowCheckMap(k, month);
+    var claims = [], done = 0, sum = 0;
+    (items || []).forEach(function (x) {
+      if (!x || !x.flowId) return;
+      checked[String(x.flowId)] = { party: x.party || '', at: new Date().toISOString(), amount: round2(+x.amount || 0) };
+      done++; sum = round2(sum + (+x.amount || 0));
+      if (x.mode === 'claim' && x.docId) claims.push({ fundId: x.flowId, docKind: k, docId: x.docId, take: round2(+x.amount || 0) });
+    });
+    var res = { ok: done > 0, checked: done, claimed: 0, total: sum, failed: [] };
+    if (claims.length) {
+      var r = claimApplyMany(claims, {});
+      res.claimed = r.count || 0;
+      res.failed = r.failed || [];
+    }
+    dropIndex(); save(true);
+    logAudit('stmtflow', k, null, { note: '流水勾对批量确认：核对 ' + done + ' 笔，其中认领 ' + res.claimed + ' 笔（' + month + '）' });
+    return res;
+  }
   /* v152：对账单说收了钱，那笔钱在流水里是哪一笔？
      只给候选、只给按天的接近程度，**不自动认领** —— 金额接近不等于同一笔
      （两家客户同一天都打 5,000 很常见），认错了要拆开很麻烦。 */
