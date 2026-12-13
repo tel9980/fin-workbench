@@ -288,6 +288,52 @@
   }
   /* v71：对账单台账 —— 「上个月那张对账单导了什么、能不能翻出来重导」。
      导入是一次性的动作，原来导完就只剩单据；现在把每次导入的批次、行数、合计与原始行都留在这里。 */
+  /* v140：差额明细 —— 对账单说欠 close，账上是 total，差了 diff；
+     中间每一张单列出来（日期/单号/金额/已收付/到月末还欠），人一眼看得出是多记还是漏记。 */
+  function openStmtPartyDocs(kind, month, party, closeAmt) {
+    var d = FB.stmtPartyDocs(kind, month, party);
+    var isPay = d.kind === 'payable';
+    var diff = Math.round(((+closeAmt || 0) - d.total) * 100) / 100;
+    var mask = modal({
+      eyebrow: isPay ? '应付' : '应收',
+      title: party + ' · 到 ' + month + ' 月末的每一张单',
+      sub: '账上剩 ' + moneyFmt(d.total) + '，对账单说 ' + moneyFmt(closeAmt)
+        + '，差 ' + moneyFmt(diff) + '。逐张看，就知道多记了还是漏记了。',
+      size: 'wide',
+      body: (d.cnt
+        ? '<table class="data"><thead><tr><th>日期</th><th>单号</th><th>事项</th>'
+          + '<th class="ta-r">单据金额</th><th class="ta-r">已' + (isPay ? '付' : '收') + '</th>'
+          + '<th class="ta-r">还欠</th></tr></thead><tbody>'
+          + d.rows.map(function (x) {
+              return '<tr><td>' + esc(x.date) + '</td><td>' + esc(x.no || '—') + '</td>'
+                + '<td>' + esc(x.title || '—') + (x.note ? ' <span class="tag">' + esc(x.note) + '</span>' : '') + '</td>'
+                + '<td class="ta-r">' + moneyFmt(x.amount) + '</td>'
+                + '<td class="ta-r">' + (x.settled > 0.005 ? moneyFmt(x.settled) : '—') + '</td>'
+                + '<td class="ta-r">' + moneyFmt(x.open) + '</td></tr>';
+            }).join('')
+          + '<tr class="sl-total"><td colspan="5">账上合计（到 ' + esc(month) + ' 月末）</td>'
+          + '<td class="ta-r"><b>' + moneyFmt(d.total) + '</b></td></tr>'
+          + '</tbody></table>'
+        : '<div class="bc2-empty">这家到 ' + esc(month) + ' 月末，账上一张单都没有 —— '
+          + '对账单说欠 ' + moneyFmt(closeAmt) + '，说明这几张单还没录进来。</div>')
+        + '<div class="rpt-note-s">只列 ' + esc(month) + ' 月末之前的单；之后月份的单不算进来，'
+        + '否则差额会跟着后面的月份一直变。</div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+        + (isPay ? '<button class="btn" id="spdPay">按对账单记付款</button>' : '')
+    });
+    var pb = mask.querySelector('#spdPay');
+    if (pb) pb.addEventListener('click', function () {
+      if (!(closeAmt > 0.005)) { toast('对账单这家的期末是 0，没什么可付的', 'info'); return; }
+      var dd = new Date(+month.slice(0, 4), +month.slice(5, 7), 0);
+      var endDay = month + '-' + (dd.getDate() < 10 ? '0' + dd.getDate() : '' + dd.getDate());
+      closeModal(mask);
+      ST.mod = 'fund'; ST.page = 1; ST.q = ''; ST.sel = {};
+      render();
+      openRecord(null, { date: endDay, amount: closeAmt, party: party, title: party + ' 付款', direction: '流出' });
+      toast('已按对账单填好付款，账户核对一下再保存', 'info');
+    });
+  }
+
   function openStmtLedger(kind0) {
     var kind = kind0 === 'payable' ? 'payable' : 'receivable';
     var isPay = kind === 'payable';
@@ -345,13 +391,15 @@
                 '<td>' + (p.noBill ? '不开票' : '') + '</td>' +
                 '<td class="ta-r">' + moneyFmt(p.book) + '</td>' +
                 '<td class="ta-r">' + (Math.abs(p.diff) <= 0.005 ? '—'
-                  : '<b class="' + (p.diff > 0 ? 'c-red' : 'c-green') + '">' + moneyFmt(p.diff) + '</b>') + '</td>' +
+                  : '<button class="btn sm ghost" data-diff="' + esc(x.month) + '|' + x.list.indexOf(p) + '">'
+                    + '<b class="' + (p.diff > 0 ? 'c-red' : 'c-green') + '">' + moneyFmt(p.diff) + '</b></button>') + '</td>' +
                 (isPay ? '<td>' + (p.cleared > 0.005
                   ? '<button class="btn sm ghost" data-pay="' + esc(x.month) + '|' + x.list.indexOf(p) + '">按这条记付款</button>'
                   : '') + '</td>' : '') + '</tr>';
             }).join('') + '</tbody></table>' +
             '<div class="rpt-note-s">「账上」= 到本月末为止、这家在账上的应收/应付余额；「差」= 对账单期末 − 账上余额，'
-              + '非零说明对账单和账面对不上（正数：账上少了；负数：账上多了）。余额比得了，逐笔付款比不了。</div>' +
+              + '非零说明对账单和账面对不上（正数：账上少了；负数：账上多了）。余额比得了，逐笔付款比不了。'
+              + '点这个差额，能看这家到月末为止的每一张单。</div>' +
             (isPay ? '<div class="rpt-note-s">「按这条记付款」只帮你把金额、日期、供应商填好 —— 哪笔钱对应哪家由你自己判断（付款不一一对应是常事）。</div>' : '') +
             (x.hist.length ? '<div class="sl-hist">历史批次：' + x.hist.map(function (h) {
               return (h.at ? String(h.at).slice(0, 10) : '') + '（' + (h.rows || 0) + ' 行）';
@@ -361,7 +409,7 @@
     }
     draw();
     mask.addEventListener('click', function (e) {
-      var tg = e.target.closest ? e.target.closest('[data-sl],[data-reimport],[data-pay]') : null;
+      var tg = e.target.closest ? e.target.closest('[data-sl],[data-reimport],[data-pay],[data-diff]') : null;
       if (!tg) return;
       if (tg.hasAttribute('data-pay')) {
         var pv = String(tg.getAttribute('data-pay')).split('|');
@@ -379,6 +427,16 @@
           title: pp.party + ' 付款', direction: '流出'
         });
         toast('已按对账单填好付款，账户核对一下再保存', 'info');
+        return;
+      }
+      if (tg.hasAttribute('data-diff')) {
+        /* v140：点差额 → 这家到月末为止的每一张单，最后一行是账上余额合计 */
+        var dv = String(tg.getAttribute('data-diff')).split('|');
+        var dm = dv[0], di = +dv[1];
+        var dled = FB.stmtLedger(kind).filter(function (x) { return x.month === dm; })[0];
+        var dp = dled && dled.list ? dled.list[di] : null;
+        if (!dp) return;
+        openStmtPartyDocs(kind, dm, dp.party, dp.close);
         return;
       }
       if (tg.hasAttribute('data-reimport')) {

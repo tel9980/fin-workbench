@@ -1102,6 +1102,32 @@
         term: p.term, rate: p.tax ? '13%' : '', noBill: p.noBill ? '不开票' : '', date: '', note: '' };
     });
   }
+  /* v140：点差额看明细 —— 这家到月末为止的每一张单，最后一行是账上余额合计。
+     「差 4,000」到底是漏记一张、多记一张，还是把上月的算进来了，看这一张表就知道。 */
+  function stmtPartyDocs(kind0, month, party) {
+    var k = kind0 === 'payable' ? 'payable' : 'receivable';
+    var idx = {};
+    (db.records.collect || []).forEach(function (c) { idx[c.id] = String(c.date || '').slice(0, 7); });
+    var rows = [];
+    (db.records[k] || []).forEach(function (r) {
+      if (!r || r.status === '已作废') return;
+      if (String(arApName(k, r)) !== String(party)) return;
+      var mk = String(r.date || '').slice(0, 7);
+      if (!mk || mk > month) return;   /* 下个月的单不算进本月末 */
+      var amt = round2(+r.amount || 0);
+      var left = openAtMonth(r, month, idx);
+      rows.push({
+        id: r.id, date: String(r.date || ''), mk: mk,
+        title: r.title || r.note || '', no: r.no || '',
+        amount: amt, settled: round2(amt - left), open: round2(left),
+        note: r.status === '未完成' ? '未完成' : ''
+      });
+    });
+    rows.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+    var total = 0;
+    rows.forEach(function (x) { total = round2(total + x.open); });
+    return { kind: k, month: month, party: party, rows: rows, total: total, cnt: rows.length };
+  }
   // 对账单台账 vs 账面：月结体检用。返回有差异的单位清单（不含已对平）
   function stmtCheck(month, kind) {
     var st = (db.stmt || {})[kind || 'receivable'] || {};

@@ -7001,6 +7001,53 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20q. v140 点差额 → 这家到月末为止的每一张单');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-06': { batch: 'b-e2e140', at: '', parties: [
+        { party: '供应商甲', open: 0, added: 10000, cleared: 0, close: 10000 }
+      ] } } };
+      FB.addRecord('payable', { date: '2026-06-10', title: '采购货款', supplier: '供应商甲', amount: 6000, status: '已完成' });
+      FB.addRecord('payable', { date: '2026-06-20', title: '运费', supplier: '供应商甲', amount: 2000, status: '已完成' });
+      FB.addRecord('payable', { date: '2026-07-05', title: '下月的单', supplier: '供应商甲', amount: 9999, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-06';
+      window.FBApp.state.mod = 'payable';
+      window.FBApp.render();
+    });
+    await settle(page, 500);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 600);
+    await page.evaluate(() => { const t = document.querySelector('.sl-toggle'); if (t) t.click(); });
+    await settle(page, 300);
+    await page.evaluate(() => document.querySelector('[data-diff]').click());
+    await settle(page, 600);
+    const r140 = await page.evaluate(() => {
+      const mks = [...document.querySelectorAll('.modal')];
+      const mk = mks[mks.length - 1];
+      return {
+        title: mk.querySelector('.modal-title') ? mk.querySelector('.modal-title').innerText : mk.innerText.split('\n')[1],
+        body: mk.innerText.replace(/\s+/g, ' '),
+        rows: [...mk.querySelectorAll('tbody tr')].length,
+        pay: !!mk.querySelector('#spdPay')
+      };
+    });
+    ok('v140 弹窗标题是「这家 · 到某月末的每一张单」', /每一张单/.test(r140.title), r140.title);
+    ok('v140 两张 6 月的单 + 一行合计', r140.rows === 3, 'rows=' + r140.rows);
+    ok('v140 7 月的单没进来', !/9,999|9999/.test(r140.body), r140.body.slice(0, 160));
+    ok('v140 合计 8,000', /8,000/.test(r140.body), '');
+    ok('v140 应付出「按对账单记付款」', r140.pay === true, '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-06'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

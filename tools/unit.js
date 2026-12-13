@@ -325,6 +325,34 @@ eq('9 月的单不算进 8 月末', p139d.book, 6000);
 delete FB.db.stmt.payable['2026-08'];
 FB.save(true);
 
+group('差额明细（v140）：差 2,000 到底是哪几张单');
+/* 用独有的往来单位名 + 独有月份，免得被前面组的单串味 */
+const P140 = '戊140公司';
+FB.db.stmt = { receivable: {}, payable: { '2026-10': { batch: 'b140', at: '', parties: [
+  { party: P140, open: 0, added: 10000, cleared: 0, close: 10000 }
+] } } };
+FB.addRecord('payable', { date: '2026-10-10', title: '采购货款', supplier: P140, amount: 6000, status: '已完成' });
+FB.addRecord('payable', { date: '2026-10-20', title: '运费', supplier: P140, amount: 2000, status: '已完成' });
+const d140 = FB.stmtPartyDocs('payable', '2026-10', P140);
+eq('两张单都列出来', d140.cnt, 2);
+eq('合计等于台账里的账上余额', d140.total, 8000);
+ok('按日期排（早的在前）', d140.rows[0].date < d140.rows[1].date, d140.rows.map((x) => x.date).join(','));
+eq('单张金额对', d140.rows[0].amount, 6000);
+eq('没付款就是全额还欠', d140.rows[0].open, 6000);
+FB.addRecord('payable', { date: '2026-11-05', title: '下月的', supplier: P140, amount: 9999, status: '已完成' });
+const d140b = FB.stmtPartyDocs('payable', '2026-10', P140);
+eq('11 月的单不进 10 月明细', d140b.cnt, 2);
+eq('合计也不变', d140b.total, 8000);
+const d140c = FB.stmtPartyDocs('payable', '2026-10', '查无此人');
+eq('账上没有这家的单', d140c.cnt, 0);
+eq('合计就是 0', d140c.total, 0);
+FB.payInMonth(3000, '2026-10', P140);
+const d140d = FB.stmtPartyDocs('payable', '2026-10', P140);
+eq('付了 3000，合计少了 3000', d140d.total, 5000);
+ok('明细里能看出已付', d140d.rows.some((x) => x.settled > 0.005), JSON.stringify(d140d.rows.map((x) => x.settled)));
+delete FB.db.stmt.payable['2026-10'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');
