@@ -7391,6 +7391,49 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20y. v148 账龄分析里多一节「对账单差」');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: { '2026-12': { batch: 'b-e2e148', at: '', parties: [
+        { party: '龄148甲公司', open: 0, added: 5000, cleared: 0, close: 5000 }
+      ] } }, payable: {} };
+      FB.addRecord('receivable', { date: '2026-12-10', title: '货款', customer: '龄148甲公司', amount: 1000, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-12';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    await page.evaluate(() => document.querySelector('[data-act="aging"]').click());
+    await settle(page, 700);
+    const ag148 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const titles = [...mk.querySelectorAll('.ag-title')].map((x) => x.textContent);
+      const tbl = [...mk.querySelectorAll('table')].filter((t) => /对账单期末/.test(t.innerText))[0];
+      return { titles: titles, tbl: tbl ? tbl.innerText.replace(/\s+/g, ' ').trim() : '', btn: !!mk.querySelector('#agStmt149') };
+    });
+    ok('v148 账龄里出现「对账单差」一节', ag148.titles.some((x) => /对账单差/.test(x)), ag148.titles.join(' / '));
+    ok('v148 表里有对账单/账上/差三列', /对账单期末/.test(ag148.tbl) && /账上余额/.test(ag148.tbl), ag148.tbl.slice(0, 80));
+    ok('v148 点名那家并给差额', /龄148甲公司/.test(ag148.tbl) && /\+¥4,000/.test(ag148.tbl), ag148.tbl.slice(0, 120));
+    ok('v148 有「去对账单台账」按钮', ag148.btn === true, '');
+    await page.evaluate(() => document.querySelector('#agStmt149').click());
+    await settle(page, 700);
+    const led148 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? mk.innerText.split('\n').slice(0, 2).join(' / ') : '';
+    });
+    ok('v148 点完打开应收台账', /对账单台账/.test(led148) && /应收/.test(led148), led148);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable['2026-12'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

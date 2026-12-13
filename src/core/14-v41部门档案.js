@@ -1091,6 +1091,29 @@
     out.sort(function (a, b) { return a.month < b.month ? 1 : (a.month > b.month ? -1 : 0); });
     return out;
   }
+  /* v148：对账单差按家排出来 —— 账龄看的是「谁欠得久」，这里看的是「谁和对方对不上」。
+     两张表放在一起，才看得出「老账是不是因为压根没对上」。 */
+  function stmtDiffRows(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var m = month || (db.meta && db.meta.dataEnd) || (MONTHS[MONTHS.length - 1] || '');
+    var rows = [];
+    stmtLedger(k).forEach(function (x) {
+      if (m && x.month !== m) return;
+      (x.list || []).forEach(function (p) {
+        if (Math.abs(+p.diff || 0) <= 0.005) return;
+        rows.push({ party: p.party, stmt: round2(+p.close || 0), book: round2(+p.book || 0), diff: round2(+p.diff || 0), month: x.month });
+      });
+    });
+    rows.sort(function (a, b) { return Math.abs(b.diff) - Math.abs(a.diff); });
+    var total = 0;
+    rows.forEach(function (r) { total = round2(total + r.diff); });
+    return { month: m, kind: k, rows: rows, count: rows.length, total: total };
+  }
+  function stmtDiffSummary(month) {
+    var r = stmtDiffRows('receivable', month), p = stmtDiffRows('payable', month);
+    return { receivable: r, payable: p, count: r.count + p.count, total: round2(r.total + p.total) };
+  }
+
   /* v145：把台账结论压成一段能直接发出去的话。
      小公司对完账要跟客户确认，客户问的从来不是「合计多少」，是「差的那几千是怎么差的」。
      所以按批次一行、对不上的逐家点名，最后一句请对方核对。 */

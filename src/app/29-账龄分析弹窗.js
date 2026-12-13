@@ -77,6 +77,25 @@
     }).join('');
     var migFoot = '<tr class="rpt-total"><td>合计</td>' + mig.totals.map(function (v) { return '<td class="num">' + moneyFmt(v) + '</td>'; }).join('') + '<td class="num">' + moneyFmt(mig.total) + '</td></tr>';
 
+    /* v148：账龄看「谁欠得久」，对账单差看「谁和对方对不上」——
+       老账常常不是催不动，是压根没对上：对账单说 5,000、账上只记 1,000。 */
+    var sd148 = null;
+    try { sd148 = FB.stmtDiffRows('receivable', m); } catch (e) { sd148 = null; }
+    var stmtSec148 = '';
+    if (sd148 && sd148.count) {
+      stmtSec148 = '<div class="ag-sec"><div class="ag-title">对账单差（本月台账，按差额大小排）</div>' +
+        '<div class="preview-table"><table><thead><tr><th>客户</th><th class="num">对账单期末</th><th class="num">账上余额</th><th class="num">差</th></tr></thead><tbody>' +
+        sd148.rows.map(function (r) {
+          return '<tr><td>' + esc(r.party) + '</td><td class="num">' + moneyFmt(r.stmt) + '</td>' +
+            '<td class="num">' + moneyFmt(r.book) + '</td><td class="num ' + (r.diff > 0 ? 'bad' : '') + '">' +
+            (r.diff > 0 ? '+' : '') + moneyFmt(r.diff) + '</td></tr>';
+        }).join('') +
+        '</tbody><tfoot><tr class="rpt-total"><td>合计 ' + sd148.count + ' 家</td><td class="num">—</td><td class="num">—</td><td class="num">' +
+        (sd148.total > 0 ? '+' : '') + moneyFmt(sd148.total) + '</td></tr></tfoot></table></div>' +
+        '<div class="ag-hint">差额为正 = 对账单说对方欠得更多（账上少了，多半漏单）；为负 = 账上多记。' +
+        '<button class="btn sm ghost" id="agStmt149">去对账单台账</button></div></div>';
+    }
+
     var body =
       '<div class="ag-sec"><div class="ag-title">账龄结构（按约定回款日算逾期，与 KPI / 对账表 / PPT 同一口径）</div>' +
       '<div class="ag-list">' + bars + '</div>' +
@@ -86,6 +105,7 @@
       (ab.noDue ? '<div class="rpt-note-s">其中 ' + ab.noDue + ' 笔没填「约定回款日」，账龄是按开单日估的。到应收页点「客户账期」设好账期，导入对账单时会自动算出到期日。</div>' : '') +
       '</div></div>' +
 
+      stmtSec148 +
       '<div class="ag-sec"><div class="ag-title">到期分布（未来 30 / 60 / 90 天）</div>' +
       '<div class="ag-due"><div><span>已逾期</span><b class="bad">' + moneyFmt(dd.past) + '</b></div>' +
       '<div><span>未来 1–30 天</span><b>' + moneyFmt(dd.d30) + '</b></div>' +
@@ -107,6 +127,8 @@
       sub: '结构 / 到期 / 坏账 / 迁徙，四个视角看同一批应收', size: 'wide', body: body,
       footer: '<button class="btn ghost" data-close>关闭</button><button class="btn primary" id="agExport">导出账龄分析</button>'
     });
+    var ags = mask.querySelector('#agStmt149');
+    if (ags) ags.addEventListener('click', function () { closeModal(mask); openStmtLedger('receivable'); });
 
     mask.querySelector('#agExport').addEventListener('click', function () {
       try {

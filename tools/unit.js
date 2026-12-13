@@ -452,6 +452,35 @@ ok('只写有批次的那一侧', !/对账结果 · 应收/.test(flat1), '');
 delete FB.db.stmt.payable['2026-08'];
 FB.save(true);
 
+group('对账单差按家排（v148）：谁和对方对不上');
+FB.db.stmt = { receivable: {}, payable: {} };
+ok('没导对账单时是空的', FB.stmtDiffRows('receivable', '2026-09').count === 0, '');
+FB.db.stmt.receivable['2026-09'] = { batch: 'b148', at: '', parties: [
+  { party: '差148小', open: 0, added: 500, cleared: 0, close: 500 },
+  { party: '差148大', open: 0, added: 9000, cleared: 0, close: 9000 },
+  { party: '差148平', open: 0, added: 100, cleared: 0, close: 100 }
+] };
+FB.addRecord('receivable', { date: '2026-09-10', title: '货款', customer: '差148大', amount: 1000, status: '已完成' });
+FB.addRecord('receivable', { date: '2026-09-11', title: '货款', customer: '差148平', amount: 100, status: '已完成' });
+FB.addRecord('receivable', { date: '2026-09-12', title: '货款', customer: '差148小', amount: 400, status: '已完成' });
+const sd1 = FB.stmtDiffRows('receivable', '2026-09');
+eq('只列对不上的两家', sd1.count, 2);
+eq('按差额大的排前面', sd1.rows[0].party, '差148大');
+eq('大的差 8,000', sd1.rows[0].diff, 8000);
+eq('小的差 100', sd1.rows[1].diff, 100);
+eq('合计差额', sd1.total, 8100);
+ok('对得上的不进表', !sd1.rows.some((r) => r.party === '差148平'), sd1.rows.map((r) => r.party).join(','));
+FB.db.stmt.payable['2026-09'] = { batch: 'b148b', at: '', parties: [
+  { party: '差148付', open: 0, added: 3000, cleared: 0, close: 3000 }
+] };
+const sm1 = FB.stmtDiffSummary('2026-09');
+eq('两侧合起来数', sm1.count, 3);
+eq('两侧合起来差额', sm1.total, 11100);
+eq('应付那侧单独也对', sm1.payable.count, 1);
+delete FB.db.stmt.receivable['2026-09'];
+delete FB.db.stmt.payable['2026-09'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');
