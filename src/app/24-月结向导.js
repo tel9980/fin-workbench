@@ -576,7 +576,25 @@
           return '<tr><td></td><td>' + esc(l.party) + '</td><td>' + esc(l.date || '（无日期）') + ' <span class="dim">' + moneyFmt(l.amt) + '</span></td>' +
             '<td colspan="2" class="dim">本月流水里没找到金额对得上的</td></tr>';
         }).join('');
-        flowSec152 = '<div class="sl-sum" style="margin-top:10px">流水勾对（' + U.mLabel(fmMon152) + '）：对得上 <b>' + fm152.pairs.length + '</b> 笔，没对上 <b>' + fm152.unmatched.length + '</b> 笔' +
+        /* v156：口径对照 —— 两个数不一样是正常的，说清差在哪儿 */
+        var gap156 = null;
+        try { gap156 = FB.stmtFlowGap(kind, fmMon152); } catch (e) { gap156 = null; }
+        var gapSec156 = '';
+        if (gap156) {
+          var g = gap156, diffG = g.gap;
+          gapSec156 = '<div class="sl-gap156"><div class="sl-gap-top156">口径对照（' + U.mLabel(g.month) + '）：' +
+            '对账单说已' + (isPay ? '付' : '收') + ' <b>' + moneyFmt(g.stmtCleared) + '</b> ｜ ' +
+            '本月流水' + (isPay ? '付出' : '收到') + '合计 <b>' + moneyFmt(g.flowTotal) + '</b> ｜ ' +
+            '差 <b class="' + (Math.abs(diffG) <= 0.005 ? 'c-green' : 'c-amber') + '">' + (diffG > 0 ? '+' : '') + moneyFmt(diffG) + '</b></div>' +
+            '<div class="sl-gap-why156">这两个数<b>本来就不该相等</b>：对账单按对方记账日算「已' + (isPay ? '付' : '收') + '」、只算这一批对账单里的家；' +
+            '流水按银行到账日算「进出的钱」，谁打的都算。差通常来自三件事：<br>' +
+            '① 跨月 —— 月底对方记了账、钱下月才到（最常见；这月对账单有、这月流水没有）<br>' +
+            '② 抹零 / 手续费 / 一笔钱分几次打（金额对得上但笔数不同）<br>' +
+            '③ 不是这批对账单的钱 —— 预收、代收代付、别的户打进来的<br>' +
+            '按这份账：对账单导入自动生成的流水 <b>' + moneyFmt(g.fromStmt) + '</b>；其余流水 <b>' + moneyFmt(g.other) + '</b>' +
+            (g.noFlow > 0.005 ? '；单清了但钱没进账 <b class="c-amber">' + moneyFmt(g.noFlow) + '</b>（对账单说有、流水里没有）' : '') + '。</div></div>';
+        }
+        flowSec152 = gapSec156 + '<div class="sl-sum" style="margin-top:10px">流水勾对（' + U.mLabel(fmMon152) + '）：对得上 <b>' + fm152.pairs.length + '</b> 笔，没对上 <b>' + fm152.unmatched.length + '</b> 笔' +
           '<button class="btn sm ghost" id="slFlow152" style="margin-left:8px">去认领</button>' +
           '<button class="btn sm primary" id="slFlow154" style="margin-left:6px">一次认掉勾选的</button></div>' +
           '<table class="data sl-tbl"><thead><tr><th><input type="checkbox" id="slfAll154" checked title="全选"></th><th>' + who + '</th><th>对账单说已' + (isPay ? '付' : '收') + '</th><th>流水里的那一笔</th><th class="ta-r">差</th></tr></thead><tbody>' +

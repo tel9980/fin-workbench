@@ -1264,6 +1264,38 @@
     return { kind: k, rows: rows, first: first, last: last,
       dir: !rows.length ? 'none' : (worse ? 'worse' : (better ? 'better' : 'flat')) };
   }
+  /* v156：「对账单已收付」和「本月流水合计」口径对照
+     两个数本来就不该相等 —— 对账单按对方记账日、「已收/已付」；流水按银行到账日、「进出的钱」。
+     差在哪儿要能说出来，否则会计会以为哪边算错了。 */
+  function stmtFlowGap(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var inSide = k === 'receivable';
+    var e = ((db.stmt || {})[k] || {})[month];
+    var stmtCleared = 0, parties = 0;
+    if (e && e.parties) {
+      parties = e.parties.length;
+      e.parties.forEach(function (p) { stmtCleared = round2(stmtCleared + (+p.cleared || 0)); });
+    }
+    var flowTotal = 0, fromStmt = 0, flows = 0;
+    (db.records.fund || []).forEach(function (f) {
+      if (!live(f) || String(f.status || '') === '已作废') return;
+      if (String(f.date || '').slice(0, 7) !== month) return;
+      if (flowDirOf(f) !== (inSide ? "in" : "out")) return;
+      flows++;
+      var a = round2(+f.amount || 0);
+      flowTotal = round2(flowTotal + a);
+      if (f.src === 'statement' || f.source === 'statement') fromStmt = round2(fromStmt + a);
+    });
+    var noFlow = 0;
+    try {
+      var nf = inSide ? recvNoFlow(month) : paidNoFlow(month);
+      noFlow = round2(+nf.total || 0);
+    } catch (err) { noFlow = 0; }
+    var gap = round2(stmtCleared - flowTotal);
+    return { kind: k, month: month, parties: parties, stmtCleared: stmtCleared,
+      flowTotal: flowTotal, flows: flows, fromStmt: fromStmt, other: round2(flowTotal - fromStmt),
+      noFlow: noFlow, gap: gap };
+  }
   /* v152：对账单说收了钱，那笔钱在流水里是哪一笔？
      只给候选、只给按天的接近程度，**不自动认领** —— 金额接近不等于同一笔
      （两家客户同一天都打 5,000 很常见），认错了要拆开很麻烦。 */

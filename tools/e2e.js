@@ -7767,6 +7767,46 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V7. v156 台账「口径对照」');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: { '2027-06': { batch: 'b-e2e156', at: '', parties: [
+        { party: '对156甲公司', open: 0, added: 6000, cleared: 6000, close: 0 },
+        { party: '对156乙公司', open: 0, added: 2000, cleared: 0, close: 2000 }
+      ] } }, payable: {} };
+      FB.addRecord('fund', { date: '2027-06-10', title: '收对156甲公司', dim: '流入', amount: 6000, status: '已完成', src: 'statement' });
+      FB.addRecord('fund', { date: '2027-06-12', title: '收别的', dim: '流入', amount: 1500, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2027-06';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    const g156 = await page.evaluate(() => FB.stmtFlowGap('receivable', '2027-06'));
+    ok('v156 对账单 6000 流水 7500 差 -1500', g156.stmtCleared === 6000 && g156.flowTotal === 7500 && g156.gap === -1500, JSON.stringify(g156));
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 800);
+    const ui156 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const g = mk.querySelector('.sl-gap156');
+      return g ? g.innerText : '';
+    });
+    ok('v156 台账里有口径对照', /口径对照（2027年6月）/.test(ui156), ui156.slice(0, 80));
+    ok('v156 写明两个数本来就不该相等', /本来就不该相等/.test(ui156), '');
+    ok('v156 写出差额 -¥1,500', /-¥1,500/.test(ui156), '');
+    ok('v156 写出对账单生成的流水 6000', /自动生成的流水 ¥6,000/.test(ui156), '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable;
+      (FB.db.records.fund || []).filter((f) => /156/.test(String(f.title || ''))).forEach((f) => FB.deleteRecord(f.id));
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

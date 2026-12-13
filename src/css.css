@@ -2880,3 +2880,9 @@ body.theme-dark .un-chk.bad { background: #3a1d1c; color: #ff9b93; }
 .sl-bar155>div{width:100%;border-radius:2px}
 .sl-bar155>span{font-size:11px;color:#7a8a93}
 .sl-trend-txt155{font-size:12px;color:#3d4a52;line-height:1.6}
+
+/* v156：台账「口径对照」（对账单已收付 vs 本月流水） */
+.sl-gap156{margin:10px 0 2px;padding:9px 11px;background:#fbf7ee;border:1px solid #efe2c8;border-radius:6px}
+.sl-gap-top156{font-size:13px;color:#3d4a52}
+.sl-gap-why156{margin-top:5px;font-size:12px;line-height:1.75;color:#5b666d}
+.c-amber{color:#b8860b}

@@ -689,6 +689,30 @@ eq('没批次的月份不出现', FB.stmtDiffTrend('receivable', 12).rows.length
 setTrend155([]);
 delete FB.db.stmt.receivable;
 
+group('口径对照（v156）：对账单已收付 vs 本月流水');
+FB.db.stmt = { receivable: {}, payable: {} };
+eq('没批次时对账单侧为 0', FB.stmtFlowGap('receivable', '2027-03').stmtCleared, 0);
+FB.db.stmt.receivable['2027-03'] = { batch: 'b156', at: '', parties: [
+  { party: '对156甲', open: 0, added: 6000, cleared: 6000, close: 0 },
+  { party: '对156乙', open: 0, added: 2000, cleared: 0, close: 2000 }
+] };
+FB.addRecord('fund', { date: '2027-03-10', title: '收甲', dim: '流入', amount: 6000, status: '已完成', src: 'statement' });
+FB.addRecord('fund', { date: '2027-03-12', title: '收别的', dim: '流入', amount: 1500, status: '已完成' });
+FB.addRecord('fund', { date: '2027-03-13', title: '作废的', dim: '流入', amount: 999, status: '已作废' });
+FB.addRecord('fund', { date: '2027-02-28', title: '上月', dim: '流入', amount: 777, status: '已完成' });
+FB.addRecord('fund', { date: '2027-03-14', title: '付出', dim: '流出', amount: 333, status: '已完成' });
+FB.save(true);
+const g1 = FB.stmtFlowGap('receivable', '2027-03');
+eq('对账单已收 6000', g1.stmtCleared, 6000);
+eq('流水只算本月流入、剔除作废 7500', g1.flowTotal, 7500);
+eq('差额 -1500', g1.gap, -1500);
+eq('对账单生成的流水 6000', g1.fromStmt, 6000);
+eq('其余流水 1500', g1.other, 1500);
+eq('笔数 2 笔', g1.flows, 2);
+eq('应付侧只看流出', FB.stmtFlowGap('payable', '2027-03').flowTotal, 333);
+delete FB.db.stmt.receivable['2027-03'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');
