@@ -481,6 +481,29 @@ delete FB.db.stmt.receivable['2026-09'];
 delete FB.db.stmt.payable['2026-09'];
 FB.save(true);
 
+group('台账导表（v149）：会计要的是一张表');
+FB.db.stmt = { receivable: {}, payable: {} };
+const a149a = FB.stmtLedgerAoa('payable');
+eq('没批次时只一行提示', a149a.length, 2);
+ok('没批次时说清', /没有导入过对账单/.test(a149a[1][0]), a149a[1][0]);
+FB.db.stmt.payable['2026-06'] = { batch: 'bX149', at: '', parties: [
+  { party: '表149甲', open: 0, added: 9000, cleared: 0, close: 9000 },
+  { party: '表149乙', open: 0, added: 2000, cleared: 0, close: 2000 }
+] };
+FB.addRecord('payable', { date: '2026-06-05', title: '采购', supplier: '表149甲', amount: 8000, status: '已完成' });
+FB.addRecord('payable', { date: '2026-06-06', title: '采购', supplier: '表149乙', amount: 2000, status: '已完成' });
+const a149 = FB.stmtLedgerAoa('payable', '2026-06');
+ok('第一行带月份与批次', /2026年6月 · 应付对账单台账（批次 bX149）/.test(a149[0][0]), a149[0][0]);
+eq('表头 8 列', a149[1].length, 8);
+eq('第一家行', a149[2].slice(0, 7).join(','), '表149甲,0,9000,0,9000,8000,1000');
+ok('备注写「账上少了」', /账上少了/.test(a149[2][7]), a149[2][7]);
+eq('对得上那家没有备注', a149[3][7], '');
+ok('合计行带家数', /合计 2 家/.test(a149[4][0]), a149[4][0]);
+eq('合计差额', a149[4][6], 1000);
+ok('末尾一句说几家对不上', /对不上 1 家（表149甲）/.test(a149[5][0]), a149[5][0]);
+delete FB.db.stmt.payable['2026-06'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

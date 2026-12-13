@@ -1091,6 +1091,41 @@
     out.sort(function (a, b) { return a.month < b.month ? 1 : (a.month > b.month ? -1 : 0); });
     return out;
   }
+  /* v149：台账导成表 —— 会计要的不是一段话，是一张能贴进自己底稿的表。
+     一个批次一段表头（月份写进第一行），不并表：并了以后「哪个月」这一维就丢了。 */
+  function stmtLedgerAoa(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var isPay = k === 'payable';
+    var who = isPay ? '供应商' : '客户';
+    var all = stmtLedger(k);
+    var list = month ? all.filter(function (x) { return x.month === month; }) : all;
+    var aoa = [];
+    if (!list.length) {
+      aoa.push([isPay ? '应付对账单台账' : '应收对账单台账']);
+      aoa.push(['本月没有导入过对账单']);
+      return aoa;
+    }
+    list.forEach(function (x, i) {
+      if (i) aoa.push([]);
+      var book = 0, close = 0, added = 0;
+      x.list.forEach(function (p) { book = round2(book + (+p.book || 0)); close = round2(close + (+p.close || 0)); added = round2(added + (+p.added || 0)); });
+      aoa.push([mLabel(x.month) + ' · ' + (isPay ? '应付对账单台账' : '应收对账单台账') + '（批次 ' + x.batch + '）']);
+      aoa.push([who, '对账单期初', '本月新增', '对账单已' + (isPay ? '付' : '收'), '对账单期末', '账上余额', '差', '备注']);
+      x.list.forEach(function (p) {
+        var note = [];
+        if (p.noBill) note.push('不开票');
+        if (p.term) note.push('账期 ' + p.term + ' 天');
+        if (p.tax) note.push('含税');
+        if (Math.abs(+p.diff || 0) > 0.005) note.push(+p.diff > 0 ? '账上少了' : '账上多了');
+        aoa.push([p.party, +p.open || 0, +p.added || 0, +p.cleared || 0, +p.close || 0, +p.book || 0, +p.diff || 0, note.join('；')]);
+      });
+      aoa.push(['合计 ' + x.parties + ' 家', '', added, x.cleared, close, book, round2(close - book), '']);
+      var bad = x.list.filter(function (p) { return Math.abs(+p.diff || 0) > 0.005; });
+      aoa.push(['对不上 ' + bad.length + ' 家' + (bad.length ? '（' + bad.map(function (p) { return p.party; }).join('、') + '）' : '')]);
+    });
+    return aoa;
+  }
+
   /* v148：对账单差按家排出来 —— 账龄看的是「谁欠得久」，这里看的是「谁和对方对不上」。
      两张表放在一起，才看得出「老账是不是因为压根没对上」。 */
   function stmtDiffRows(kind, month) {

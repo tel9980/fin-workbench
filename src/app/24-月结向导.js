@@ -380,9 +380,27 @@
       body: '<div id="slBox" class="sl-box"></div>',
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn ghost" id="slCopy">复制结论发给' + who + '</button>' +
+        '<button class="btn ghost" id="slXls">导出 Excel</button>' +
         '<button class="btn" id="slNew">导入新的</button>'
     });
     var onlyDiff143 = false;
+    /* v149：会计要的是表，不是一段话 —— 导成 xlsx 才能贴进自己的底稿 */
+    var xb = mask.querySelector('#slXls');
+    if (xb) xb.addEventListener('click', function () {
+      try {
+        var aoa = FB.stmtLedgerAoa(kind);
+        var X = XL();
+        var wb = X.utils.book_new();
+        var ws = X.utils.aoa_to_sheet(aoa);
+        var cols = 8, wch = [22, 14, 14, 14, 14, 14, 14, 26];
+        ws['!cols'] = wch.map(function (w) { return { wch: w }; });
+        ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: cols - 1 } }];
+        X.utils.book_append_sheet(wb, ws, (isPay ? '应付' : '应收') + '对账单台账');
+        var tag149 = FB.stmtLedger(kind).length > 1 ? '全部' : (ST.month || '全部');
+        writeXlsx(wb, (isPay ? '应付' : '应收') + '对账单台账_' + tag149 + '.xlsx');
+        toast('已导出 ' + aoa.length + ' 行，月份按批次分开，不并表', 'ok');
+      } catch (e) { toast('导出失败：' + (e && e.message || e), 'err'); }
+    });
     var cp = mask.querySelector('#slCopy');
     if (cp) cp.addEventListener('click', function () {
       /* v145：结论按当前看的范围生成 —— 已经「只看对不上的」就只发对不上的那几家 */

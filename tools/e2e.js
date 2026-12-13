@@ -7434,6 +7434,43 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20z. v149 台账导成 Excel（会计贴底稿用）');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-12': { batch: 'b-e2e149', at: '', parties: [
+        { party: '表149甲公司', open: 0, added: 9000, cleared: 0, close: 9000 }
+      ] } } };
+      FB.addRecord('payable', { date: '2026-12-06', title: '采购', supplier: '表149甲公司', amount: 8000, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-12';
+      window.FBApp.state.mod = 'payable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    const aoa149 = await page.evaluate(() => FB.stmtLedgerAoa('payable', '2026-12').map((r) => r.join('|')));
+    ok('v149 导表第一行带月份与批次', /2026年12月 · 应付对账单台账（批次 b-e2e149）/.test(aoa149[0] || ''), aoa149[0]);
+    ok('v149 表头 8 列', (aoa149[1] || '').split('|').length === 8, aoa149[1]);
+    ok('v149 备注写账上少了', /账上少了/.test(aoa149[2] || ''), aoa149[2]);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 600);
+    const hasXls = await page.evaluate(() => !!document.querySelector('#slXls'));
+    ok('v149 台账底部有「导出 Excel」', hasXls === true, '');
+    const dl149 = page.waitForEvent('download', { timeout: 15000 }).catch(() => null);
+    await page.evaluate(() => document.querySelector('#slXls').click());
+    const d149 = await dl149;
+    ok('v149 真的下载了 xlsx', !!d149 && /xlsx$/.test(d149.suggestedFilename()), d149 ? d149.suggestedFilename() : '(none)');
+    ok('v149 文件名写明应付台账', !!d149 && /应付对账单台账/.test(d149.suggestedFilename()), d149 ? d149.suggestedFilename() : '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-12'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
