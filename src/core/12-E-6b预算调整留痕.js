@@ -351,6 +351,23 @@
     var rows = [['一段话（可直接复制发微信 / 邮件）'],
       ['', '—— 以下为纯文本，与侧栏「发给老板的一段话」同一口径 ——']];
     d.lines.forEach(function (ln) { rows.push(['', ln]); });
+    /* v147：存档里也要有「和对方对过账」的凭据 —— 月报包交出去以后，
+       代账/老板翻的时候最先问的就是「这月和客户对上了吗」。 */
+    try {
+      var has = { receivable: false, payable: false };
+      ['receivable', 'payable'].forEach(function (k) {
+        has[k] = stmtLedger(k).some(function (x) { return x.month === month; });
+      });
+      if (has.receivable || has.payable) {
+        rows.push([]);
+        rows.push(['对账结论（与客户/供应商对过账的那段）']);
+        ['receivable', 'payable'].forEach(function (k) {
+          if (!has[k]) return;
+          var tt = stmtLedgerText(k, { month: month });
+          tt.lines.forEach(function (ln) { rows.push(['', ln]); });
+        });
+      }
+    } catch (e) { }
     return { label: d.label, rows: rows, lines: d.lines };
   }
 

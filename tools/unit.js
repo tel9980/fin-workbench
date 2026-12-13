@@ -433,6 +433,25 @@ ok('对平后不给动作', !FB.closeActions('2026-07').list.some((x) => x.key =
 delete FB.db.stmt.payable['2026-07'];
 FB.save(true);
 
+group('月报包里留一份对账结论（v147）');
+FB.db.stmt = { receivable: {}, payable: {} };
+const pk0 = FB.packDigestRows('2026-08');
+ok('没导对账单时包里没有这一节', !pk0.rows.some((r) => r[0] === '对账结论（与客户/供应商对过账的那段）'), '');
+FB.db.stmt.payable['2026-08'] = { batch: 'b147', at: '', parties: [
+  { party: '包147甲', open: 0, added: 9900, cleared: 0, close: 9900 }
+] };
+FB.addRecord('payable', { date: '2026-08-10', title: '采购', supplier: '包147甲', amount: 9000, status: '已完成' });
+const pk1 = FB.packDigestRows('2026-08');
+const flat1 = pk1.rows.map((r) => r.join(' | ')).join('\n');
+ok('包里出现「对账结论」小节', /对账结论（与客户\/供应商对过账的那段）/.test(flat1), '');
+ok('小节里有应付的方向与差额', /【2026年8月 对账结果 · 应付】/.test(flat1) && /差 \+¥900/.test(flat1), '');
+ok('小节点名对不上的那家', /包147甲/.test(flat1), '');
+ok('原来的「一段话」还在', pk1.lines.length > 3, String(pk1.lines.length));
+/* 另一侧没有批次就不写那一侧 */
+ok('只写有批次的那一侧', !/对账结果 · 应收/.test(flat1), '');
+delete FB.db.stmt.payable['2026-08'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

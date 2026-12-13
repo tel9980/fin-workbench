@@ -7360,6 +7360,37 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20x. v147 月报包装订进对账结论');
+  {
+    const p147 = await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-12': { batch: 'b-e2e147', at: '', parties: [
+        { party: '包147甲公司', open: 0, added: 9900, cleared: 0, close: 9900 }
+      ] } } };
+      FB.addRecord('payable', { date: '2026-12-07', title: '采购', supplier: '包147甲公司', amount: 9000, status: '已完成' });
+      FB.save(true);
+      const r = FB.packDigestRows('2026-12');
+      const flat = r.rows.map((x) => x.join(' | ')).join('\n');
+      return {
+        has: /对账结论（与客户\/供应商对过账的那段）/.test(flat),
+        dir: /【2026年12月 对账结果 · 应付】/.test(flat),
+        gap: /差 \+¥900/.test(flat),
+        party: /包147甲公司/.test(flat),
+        lines: flat.length
+      };
+    });
+    ok('v147 包里带「对账结论」小节', p147.has === true, '');
+    ok('v147 小节里是当月应付', p147.dir === true, '');
+    ok('v147 差额与点名都在', p147.gap && p147.party, String(p147.lines));
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-12'];
+      FB.save(true);
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
