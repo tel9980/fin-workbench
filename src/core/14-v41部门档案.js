@@ -1146,6 +1146,24 @@
     return res;
   }
 
+  /* v153：刚导进来的那几批，有几家和账上对不上 —— 导完立刻说，别等人自己发现 */
+  function stmtImportDiff(kind, batchIds) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var want = {};
+    (batchIds || []).forEach(function (b) { want[b] = 1; });
+    var bad = [], total = 0;
+    stmtLedger(k).forEach(function (x) {
+      if (!want[x.batch]) return;
+      (x.list || []).forEach(function (p) {
+        if (Math.abs(+p.diff || 0) <= 0.005) return;
+        bad.push({ month: x.month, party: p.party, stmt: round2(+p.close || 0), book: round2(+p.book || 0), diff: round2(+p.diff || 0) });
+      });
+    });
+    bad.forEach(function (b) { total = round2(total + b.diff); });
+    bad.sort(function (a, b) { return Math.abs(b.diff) - Math.abs(a.diff); });
+    return { kind: k, count: bad.length, total: total, rows: bad };
+  }
+
   /* v152：对账单说收了钱，那笔钱在流水里是哪一笔？
      只给候选、只给按天的接近程度，**不自动认领** —— 金额接近不等于同一笔
      （两家客户同一天都打 5,000 很常见），认错了要拆开很麻烦。 */

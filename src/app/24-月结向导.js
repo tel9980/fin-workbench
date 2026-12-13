@@ -368,6 +368,31 @@
     });
   }
 
+  /* v153：导入刚结束就报差 —— 一张小表，说清哪几家、差多少，一键到台账 */
+  function openStmtImportReport(kind0, bad, total) {
+    var kind = kind0 === 'payable' ? 'payable' : 'receivable';
+    var isPay = kind === 'payable';
+    var who = isPay ? '供应商' : '客户';
+    var rows = bad.map(function (b) {
+      return '<tr><td>' + esc(b.month) + '</td><td>' + esc(b.party) + '</td>' +
+        '<td class="num">' + moneyFmt(b.stmt) + '</td><td class="num">' + moneyFmt(b.book) + '</td>' +
+        '<td class="num"><b class="' + (b.diff > 0 ? 'c-red' : 'c-green') + '">' + (b.diff > 0 ? '+' : '') + moneyFmt(b.diff) + '</b></td></tr>';
+    }).join('');
+    var mk = modal({
+      eyebrow: '对账单导入', title: '导进来了，但有对不上的',
+      sub: '刚导入的这批里，' + bad.length + ' 家的对账单期末和账上余额不一致',
+      size: 'wide',
+      body: '<table class="data"><thead><tr><th>月份</th><th>' + who + '</th><th class="ta-r">对账单期末</th>' +
+        '<th class="ta-r">账上余额</th><th class="ta-r">差</th></tr></thead><tbody>' + rows + '</tbody>' +
+        '<tfoot><tr class="rpt-total"><td colspan="4">合计 ' + bad.length + ' 家</td>' +
+        '<td class="num">' + (total > 0 ? '+' : '') + moneyFmt(total) + '</td></tr></tfoot></table>' +
+        '<div class="rpt-note-s">差额为正 = 对账单说对方欠得/我们欠得更多，账上少了（多半漏单）；为负 = 账上多记。<br>' +
+        '下一步：到台账点「差」看这几家的明细 —— 少了能补一张单，多了能点开原单改。</div>',
+      footer: '<button class="btn ghost" data-close>知道了</button>' +
+        '<button class="btn primary" id="slrGo">去台账看明细</button>'
+    });
+    mk.querySelector('#slrGo').addEventListener('click', function () { closeModal(mk); openStmtLedger(kind); });
+  }
   function openStmtLedger(kind0) {
     var kind = kind0 === 'payable' ? 'payable' : 'receivable';
     var isPay = kind === 'payable';
@@ -434,9 +459,18 @@
           if (res.replaced.length) msg.push('覆盖 ' + res.replaced.length + ' 批');
           if (res.skipped.length) msg.push('跳过已有 ' + res.skipped.length + ' 批');
           if (res.bad.length) msg.push('读不了 ' + res.bad.length + ' 条');
-          toast(msg.length ? msg.join('，') : '这个文件里没有能导入的批次', res.ok ? 'ok' : 'warn');
           if (res.bad.length) console.warn('[对账单导入]', res.bad);
-          closeModal(mask); openStmtLedger(kind);
+          /* v153：导完就说差多少 —— 不等人自己点开台账才发现对不上 */
+          var bad153 = [], sum153 = 0;
+          try {
+            var rp153 = FB.stmtImportDiff(kind, res.added.concat(res.replaced));
+            bad153 = rp153.rows; sum153 = rp153.total;
+          } catch (e) { }
+          if (bad153.length) msg.push('其中 ' + bad153.length + ' 家和账上对不上（合计差 ' + (sum153 > 0 ? '+' : '') + moneyFmt(sum153) + '）');
+          toast(msg.length ? msg.join('，') : '这个文件里没有能导入的批次', res.ok ? (bad153.length ? 'warn' : 'ok') : 'warn');
+          closeModal(mask);
+          if (bad153.length) { openStmtImportReport(kind, bad153, sum153); }
+          else { openStmtLedger(kind); }
         };
         rd.readAsText(f, 'utf-8');
       });

@@ -7614,6 +7614,65 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V4. v153 导完立刻报差，一点就到台账');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: {} };
+      FB.addRecord('payable', { date: '2026-12-09', title: '采购', supplier: '报153甲公司', amount: 900, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-12';
+      window.FBApp.state.mod = 'payable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 500);
+    const fc153 = page.waitForEvent('filechooser', { timeout: 8000 }).catch(() => null);
+    await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const b = mk && mk.querySelector('#slImp');
+      if (b) b.click();
+    });
+    const ch153 = await fc153;
+    if (ch153) {
+      await ch153.setFiles({
+        name: '应付对账单包_1批.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({
+          v: 150, kind: 'payable',
+          batches: [{ month: '2026-12', batch: 'b-e2e153', at: '', parties: [
+            { party: '报153甲公司', open: 0, added: 5000, cleared: 0, close: 5000 }
+          ] }]
+        }), 'utf8')
+      });
+    }
+    await settle(page, 1200);
+    const rep153 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      if (!mk) return null;
+      return { t: mk.innerText.replace(/\s+/g, ' '), go: !!mk.querySelector('#slrGo') };
+    });
+    ok('v153 弹「导进来了，但有对不上的」', !!rep153 && /导进来了，但有对不上的/.test(rep153.t), rep153 ? rep153.t.slice(0, 40) : '');
+    ok('v153 表里点名那家与差额', !!rep153 && /报153甲公司/.test(rep153.t) && /\+¥4,100/.test(rep153.t), '');
+    ok('v153 有「去台账看明细」', !!rep153 && rep153.go === true, '');
+    await page.evaluate(() => document.querySelector('#slrGo').click());
+    await settle(page, 600);
+    const back153 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? /对账单台账/.test(mk.innerText) : false;
+    });
+    ok('v153 点进去回到对账单台账', back153 === true, '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-12'];
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

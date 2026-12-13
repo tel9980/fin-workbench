@@ -592,6 +592,30 @@ delete FB.db.stmt.receivable['2026-02'];
 delete FB.db.stmt.payable['2026-02'];
 FB.save(true);
 
+group('导入完立刻报差（v153）：只报刚导的那几批');
+FB.db.stmt = { receivable: {}, payable: {} };
+FB.db.stmt.payable['2026-01'] = { batch: 'b153a', at: '', parties: [
+  { party: '报153甲', open: 0, added: 5000, cleared: 0, close: 5000 }
+] };
+FB.db.stmt.payable['2026-02'] = { batch: 'b153b', at: '', parties: [
+  { party: '报153乙', open: 0, added: 2000, cleared: 0, close: 2000 }
+] };
+FB.addRecord('payable', { date: '2026-01-09', title: '采购', supplier: '报153甲', amount: 900, status: '已完成' });
+FB.addRecord('payable', { date: '2026-02-09', title: '采购', supplier: '报153乙', amount: 2000, status: '已完成' });
+const r153a = FB.stmtImportDiff('payable', ['b153a']);
+eq('只报刚导的那批', r153a.count, 1);
+eq('差额对', r153a.rows[0].diff, 4100);
+ok('另一批对得上的不混进来', !r153a.rows.some((r) => r.party === '报153乙'), '');
+eq('合计', r153a.total, 4100);
+const r153b = FB.stmtImportDiff('payable', ['b153a', 'b153b']);
+eq('两批一起导时只报有差的那批', r153b.count, 1);
+eq('全对时是 0', FB.stmtImportDiff('payable', ['b153b']).count, 0);
+eq('批次号不存在时是 0', FB.stmtImportDiff('payable', ['nope']).count, 0);
+ok('按差额倒序', r153b.rows[0].party === '报153甲', r153b.rows[0].party);
+delete FB.db.stmt.payable['2026-01'];
+delete FB.db.stmt.payable['2026-02'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');
