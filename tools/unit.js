@@ -159,6 +159,29 @@ ok('多录的家数也报出来（对账单里没有）', cv126b.extra.length > 
 delete FB.db.stmt.receivable['2026-08'];
 FB.db.stmt.receivable = {};
 
+group('成本那一步（v131）：除了「余多少待分摊」，还说该摊哪几笔');
+const m131 = '2026-09';
+const c131a = FB.addRecord('cost', { date: m131 + '-05', title: '原材料', party: '甲供应商', amount: 12000, allocated: 5000, status: '已完成' });
+const c131b = FB.addRecord('cost', { date: m131 + '-08', title: '外协加工', party: '乙供应商', amount: 8000, allocated: 0, status: '已完成' });
+/* 口径：没填分摊额（allocated 为空）= 视为已全额分摊 —— 否则老账套一打开就满屏「待分摊」 */
+const c131c = FB.addRecord('cost', { date: m131 + '-09', title: '未填分摊', party: '丙供应商', amount: 3000, status: '已完成' });
+const w131c = FB.wizardState(m131).steps.filter((s2) => s2.id === 'cost')[0];
+ok('没填分摊额的当已摊完，不算待摊', (w131c.fix || []).every((x) => x.party !== '丙供应商'), JSON.stringify((w131c.fix || []).map((x) => x.party)));
+const p131 = FB.addRecord('payroll', { date: m131 + '-28', title: '工资', party: '生产部', amount: 9000, status: '已完成' });
+const cw131 = () => FB.wizardState(m131).steps.filter((s) => s.id === 'cost')[0];
+const w131a = cw131();
+eq('有没摊完的 → 待确认', w131a.status, 'warn');
+ok('说出未分摊几笔、是哪家', /未分摊 2 笔：甲供应商、乙供应商/.test(w131a.detail), w131a.detail);
+eq('每笔都给一个可点项', (w131a.fix || []).length, 2);
+eq('第一笔的余额 = 12000 − 5000', (w131a.fix || [])[0].added, 7000);
+ok('同时带着整单金额（点开时按全额分摊）', (w131a.fix || [])[0].full === 12000, JSON.stringify(w131a.fix));
+ok('可点项知道自己属于成本这步', (w131a.fix || []).every((x) => x.type === 'cost' && x.mod === 'cost' && x.id), JSON.stringify(w131a.fix));
+FB.updateRecord('cost', c131a.id, { allocated: 12000 });
+FB.updateRecord('cost', c131b.id, { allocated: 8000 });
+const w131b = cw131();
+ok('都摊完以后不再报', w131b.status === 'ok' && !/未分摊/.test(w131b.detail), w131b.status + ' / ' + w131b.detail);
+FB.deleteRecord('cost', c131a.id); FB.deleteRecord('cost', c131b.id); FB.deleteRecord('cost', c131c.id); FB.deleteRecord('payroll', p131.id);
+
 group('发票那一步（v130）：除了「票对不对」，也说「该开没开」');
 const m130 = '2026-09';
 const i130a = FB.addRecord('income', { date: m130 + '-05', title: '货款', party: '甲客户', amount: 30000, status: '已完成' });

@@ -6632,6 +6632,54 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20h. v131 第 4 步「成本结转」点名未摊的那几笔，点开就把分摊填好');
+  {
+    const nb = await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v131 成本分摊');
+      const m = '2026-06';
+      FB.addRecord('cost', { date: m + '-05', title: '原材料', party: '甲供应商', amount: 12000, allocated: 5000, status: '已完成' });
+      FB.addRecord('payroll', { date: m + '-28', title: '工资', party: '生产部', amount: 8000, status: '已完成' });
+      FB.save(true);
+      return { m };
+    });
+    await page.evaluate((m) => { window.FBApp.state.month = m; window.FBApp.openWizard(m); }, nb.m);
+    await settle(page, 700);
+    const s1 = await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'cost');
+      const row = document.querySelectorAll('.modal .wz-row')[i];
+      return {
+        status: w.steps[i].status,
+        detail: row.querySelector('.wz-detail').textContent,
+        chips: Array.from(row.querySelectorAll('.wz-fixc')).map((b) => b.textContent.trim())
+      };
+    });
+    ok('v131 有未摊完的成本，第 4 步待确认', s1.status === 'warn', s1.status);
+    ok('v131 点名是哪家没摊', /未分摊 1 笔：甲供应商/.test(s1.detail), s1.detail);
+    ok('v131 按钮写清余额', s1.chips.length === 1 && /^摊 甲供应商 ¥7,000/.test(s1.chips[0]), JSON.stringify(s1.chips));
+
+    await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'cost');
+      document.querySelectorAll('.modal .wz-row')[i].querySelector('.wz-fixc').click();
+    });
+    await settle(page, 900);
+    const s2 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const g = (k) => { const el = mk.querySelector('[data-k="' + k + '"]'); return el ? el.value : null; };
+      return {
+        title: (mk.querySelector('.md-title, .modal-title, h3') || {}).textContent || '',
+        party: g('party'), amount: g('amount'), allocated: g('allocated'),
+        mod: window.FBApp.state.mod
+      };
+    });
+    ok('v131 打开的是这条成本的分摊表单', /成本分摊/.test(s2.title), s2.title);
+    ok('v131 分摊金额按整单填好，人只需改小', s2.allocated === '12000' && s2.amount === '12000', JSON.stringify(s2));
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

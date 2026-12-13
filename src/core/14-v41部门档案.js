@@ -287,9 +287,28 @@
     var costRows = liveRows('cost', month);
     var costAmt = sum(costRows, function (r) { return r.amount; });
     var costAlloc = sum(costRows, function (r) { return r.allocated != null ? r.allocated : r.amount; });
+    /* v131：原来只说「余 X 待分摊」，不说该摊哪几笔、也不给入口。
+       未分摊的单据本身就在 db 里（allocated < amount），列出来做成可点的。 */
+    var costGap = costRows.map(function (r) {
+      var amt131 = r2(+r.amount || 0);
+      var al131 = r.allocated != null ? r2(+r.allocated) : amt131;
+      var remain131 = r2(amt131 - al131);
+      return remain131 > 0.005 ? { id: r.id, party: r.party || r.title || '（未填）', amount: amt131, remain: remain131 } : null;
+    }).filter(function (x) { return !!x; });
+    var costTip131 = '';
+    var costChip131 = null;
+    if (costGap.length) {
+      costTip131 = ' · 未分摊 ' + costGap.length + ' 笔：'
+        + costGap.slice(0, 2).map(function (x) { return x.party; }).join('、')
+        + (costGap.length > 2 ? ' 等' : '');
+      costChip131 = { fix: costGap.slice(0, 6).map(function (x) {
+        return { type: 'cost', mod: 'cost', id: x.id, party: x.party, added: x.remain, full: x.amount };
+      }) };
+    }
     push('cost', !costRows.length ? 'bad' : (costAmt - costAlloc > 0.005 ? 'warn' : 'ok'),
-      !costRows.length ? '本月没有成本归集记录'
-        : '归集 ' + money(costAmt, 0) + '，已分摊 ' + money(costAlloc, 0) + (costAmt - costAlloc > 0.005 ? '（余 ' + money(r2(costAmt - costAlloc), 0) + ' 待分摊）' : ''));
+      (!costRows.length ? '本月没有成本归集记录'
+        : '归集 ' + money(costAmt, 0) + '，已分摊 ' + money(costAlloc, 0) + (costAmt - costAlloc > 0.005 ? '（余 ' + money(r2(costAmt - costAlloc), 0) + ' 待分摊）' : ''))
+      + costTip131, costChip131);
 
     var payRows = liveRows('payroll', month);
     push('payroll', payRows.length ? 'ok' : 'bad',
