@@ -67,6 +67,24 @@
      v126/v127 只接了前一栏：客户说这个月还了 3 万，账上一笔没收，第 1 步照样绿。
      这一半只做「应收/已收」：付款不一一对应（A 付的是 B 的货款）是这家公司的常态，
      硬比对只会天天报假警；收款通常能对上具体客户。 */
+  /* v137：对账单「本期已付」只显示、不判定。
+     为什么不做核对：小公司付款不一一对应（A 付的可能是 B 的货款）、有对冲、有抹零，
+     拿对账单去比账上付款会天天报假警，最后人学会无视这一行（v128 的教训）。
+     但完全不显示也不行 —— 供应商说「我这边显示你只付了 4 万」时，账上得有个数能答。 */
+  function stmtPaidInfo(month) {
+    var out = { month: month, total: 0, cnt: 0, parties: [], hasStmt: false };
+    var ent = ((db.stmt || {}).payable || {})[month] || null;
+    if (!ent) return out;
+    out.hasStmt = true;
+    (ent.parties || []).forEach(function (p) {
+      var cl = round2(+p.cleared || 0);
+      if (cl <= 0.005) return;
+      out.total = round2(out.total + cl);
+      out.cnt++;
+      if (out.parties.length < 3) out.parties.push({ party: p.party || '', cleared: cl });
+    });
+    return out;
+  }
   function stmtClearedGap(month) {
     var out = { month: month, rows: [], total: 0, hasStmt: false, ok: true };
     var ent = ((db.stmt || {}).receivable || {})[month] || null;
@@ -208,6 +226,12 @@
     if (gap128.rows.length) {
       var g160 = gap128.rows.slice(0, 2).map(function (x) { return x.party + ' ' + money(x.gap, 0); }).join('、');
       covTip += ' · 对账单说收了 ' + money(gap128.total, 0) + '，账上少了：' + g160 + (gap128.rows.length > 2 ? ' 等' : '');
+    }
+    /* v137：应付「本期已付」—— 只报数，不参与任何判定 */
+    var paid137 = stmtPaidInfo(month);
+    if (paid137.total > 0.005) {
+      covTip += ' · 对账单说本月付了 ' + money(paid137.total, 0) + '（' + paid137.cnt + ' 家；'
+        + '付款不一一对应，不强制核对）';
     }
     var docsOk = cIn && (cAp || cEx) && (!cov.anyStmt || cov.ok) && gap128.ok;
     push('docs', docsOk ? 'ok' : ((cIn || cov.anyStmt) ? 'warn' : 'bad'),

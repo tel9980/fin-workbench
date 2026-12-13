@@ -281,6 +281,27 @@ ok('补齐以后不再报', FB.stmtClearedGap('2026-08').ok === true, JSON.strin
 delete FB.db.stmt.receivable['2026-08'];
 delete FB.db.stmt.payable['2026-08'];
 
+group('对账单「本期已付」（v137）：只显示，不判定');
+FB.db.stmt = { receivable: {}, payable: { '2026-08': { parties: [
+  { party: '供应商甲', added: 30000, cleared: 46000, open: 0 },
+  { party: '供应商乙', added: 0, cleared: 0, open: 12000 }
+] } } };
+const p137 = FB.stmtPaidInfo('2026-08');
+eq('合计已付 46000', p137.total, 46000);
+eq('只算真付了的那家', p137.cnt, 1);
+const w137 = FB.wizardState('2026-08').steps[0];
+ok('第 1 步说出「本月付了多少」', /对账单说本月付了/.test(w137.detail), w137.detail);
+ok('并且写明不强制核对', /不强制核对/.test(w137.detail), w137.detail);
+ok('这一行不生成可点项（不催人去改单）', !(w137.fix || []).some((x) => x.type === 'paid'), JSON.stringify((w137.fix || []).map((x) => x.type)));
+const st137 = w137.status;
+FB.db.stmt.payable['2026-08'].parties[0].cleared = 0;
+FB.save(true);
+const w137b = FB.wizardState('2026-08').steps[0];
+eq('把已付清零，判定一点不变', w137b.status, st137);
+ok('清零后不再提「付了」', !/对账单说本月付了/.test(w137b.detail), w137b.detail);
+delete FB.db.stmt.payable['2026-08'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

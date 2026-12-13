@@ -6895,6 +6895,30 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20n. v137 对账单「本期已付」只显示在第一步里');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {}, payable: { '2026-06': { parties: [{ party: '供应商甲', added: 30000, cleared: 46000, open: 0 }] } } };
+      FB.save(true);
+      window.FBApp.state.month = '2026-06';
+      window.FBApp.openWizard('2026-06');
+    });
+    await settle(page, 700);
+    const r137 = await page.evaluate(() => {
+      const rows = document.querySelectorAll('.modal .wz-row');
+      return rows.length ? rows[0].innerText : '';
+    });
+    ok('v137 第一步显示「本月付了多少」', /对账单说本月付了/.test(r137), r137.replace(/\n/g, ' ').slice(0, 120));
+    ok('v137 并写明不强制核对', /不强制核对/.test(r137), '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.payable['2026-06'];
+      FB.save(true);
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
