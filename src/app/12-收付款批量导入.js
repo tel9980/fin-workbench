@@ -102,6 +102,14 @@
     var day = m + '-' + (d.getDate() < 10 ? '0' + d.getDate() : '' + d.getDate());
     ST.mod = mod; ST.page = 1; ST.q = ''; ST.sel = {};
     render();
+    if (it.type === 'payroll') {
+      /* v132：直接切到工资管理，并起一张本月末的工资计提单 */
+      ST.mod = 'payroll'; ST.page = 1; ST.q = ''; ST.sel = {};
+      render();
+      openRecord(null, { date: day, title: '工资计提', party: '' });
+      toast('已打开工资单，按部门把人数和金额填上', 'info');
+      return;
+    }
     if (mod === 'collect') {
       /* v128：对账单说「收了」→ 开一张收款单。冲哪几张应收不用人挑：
          收款单保存时引擎会按到期日自己冲（settleInMonth）。 */
@@ -151,7 +159,8 @@
                 if (f.act) return '<button type="button" class="wz-fixc" data-act="' + f.act + '" title="点一下打开">' + esc(f.label || '去处理') + '</button>';
                 if (f.act) return '<button type="button" class="wz-fixc" data-act="' + f.act + '" title="点一下打开">' + esc(f.label || '去处理') + '</button>';
                 return '<button type="button" class="wz-fixc" data-fix="' + esc(s.id) + ':' + fi + '" title="' + (f.type === 'cost' ? '点一下打开这笔成本，把分摊金额填好' : '点一下开一张已经填好的单') + '">' +
-                  (f.type === 'cost' ? '摊 ' : (f.type === 'cleared' ? '收 ' : '＋ ')) + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
+                  (f.label ? esc(f.label)
+                    : (f.type === 'cost' ? '摊 ' : (f.type === 'cleared' ? '收 ' : '＋ ')) + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '')) + '</button>';
               }).join('') +
               (s.fix.length > 6 ? '<span class="wz-fixmore">还有 ' + (s.fix.length - 6) + ' 家</span>' : '') +
               '</div>' : '') + '</div>' +
@@ -168,7 +177,8 @@
               s.fix.slice(0, 6).map(function (f, fi) {
                 if (f.act) return '<button type="button" class="wz-fixc" data-act="' + f.act + '" title="点一下打开">' + esc(f.label || '去处理') + '</button>';
                 return '<button type="button" class="wz-fixc" data-fix="' + esc(s.id) + ':' + fi + '" title="' + (f.type === 'cost' ? '点一下打开这笔成本，把分摊金额填好' : '点一下开一张已经填好的单') + '">' +
-                  (f.type === 'cost' ? '摊 ' : (f.type === 'cleared' ? '收 ' : '＋ ')) + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '') + '</button>';
+                  (f.label ? esc(f.label)
+                    : (f.type === 'cost' ? '摊 ' : (f.type === 'cleared' ? '收 ' : '＋ ')) + esc(f.party) + (f.added ? ' ' + moneyFmt(f.added) : '')) + '</button>';
               }).join('') +
               (s.fix.length > 6 ? '<span class="wz-fixmore">还有 ' + (s.fix.length - 6) + ' 家</span>' : '') +
               '</div>' : '') + '</div>' +

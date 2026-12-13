@@ -6680,6 +6680,66 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20i. v132 第 5 步「工资录入」：新账套不再永红，真漏了才红');
+  {
+    const nb = await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v132 工资');
+      const m = '2026-06';
+      FB.addRecord('income', { date: m + '-05', title: '货款', party: '甲客户', amount: 30000, status: '已完成' });
+      FB.save(true);
+      return { m };
+    });
+    await page.evaluate((m) => { window.FBApp.state.month = m; window.FBApp.openWizard(m); }, nb.m);
+    await settle(page, 700);
+    const s1 = await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'payroll');
+      const row = document.querySelectorAll('.modal .wz-row')[i];
+      return {
+        status: w.steps[i].status,
+        detail: row.querySelector('.wz-detail').textContent,
+        chips: Array.from(row.querySelectorAll('.wz-fixc')).map((b) => b.textContent.trim())
+      };
+    });
+    ok('v132 从来没有工资记录 → 待确认（不是待处理）', s1.status === 'warn', s1.status);
+    ok('v132 说清这一步可以忽略', /可忽略这一步/.test(s1.detail), s1.detail);
+    ok('v132 给一个「录工资」', s1.chips.length === 1 && s1.chips[0] === '录工资', JSON.stringify(s1.chips));
+
+    await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'payroll');
+      document.querySelectorAll('.modal .wz-row')[i].querySelector('.wz-fixc').click();
+    });
+    await settle(page, 700);
+    const s2 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const g = (k) => { const el = mk.querySelector('[data-k="' + k + '"]'); return el ? el.value : null; };
+      return { party: g('party'), date: g('date'), mod: (window.FBApp.state || {}).mod };
+    });
+    ok('v132 点「录工资」直接起一张月末的工资单', String(s2.date).slice(0, 7) === nb.m && s2.mod === 'payroll', JSON.stringify(s2));
+
+    /* 上月有工资、本月一笔没有 —— 这才叫漏了 */
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.addRecord('payroll', { date: '2026-05-31', title: '市场中心薪资', party: '市场中心', amount: 50000, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2026-06';
+      window.FBApp.openWizard('2026-06');
+    });
+    await settle(page, 700);
+    const s3 = await page.evaluate(() => {
+      const w = FB.wizardState('2026-06');
+      const i = w.steps.findIndex((x) => x.id === 'payroll');
+      const row = document.querySelectorAll('.modal .wz-row')[i];
+      return { status: w.steps[i].status, detail: row.querySelector('.wz-detail').textContent };
+    });
+    ok('v132 上月有本月无 → 待处理', s3.status === 'bad', s3.status);
+    ok('v132 把上月的工资额说出来', /上月计提了 ¥50,000/.test(s3.detail), s3.detail);
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

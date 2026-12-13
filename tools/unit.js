@@ -182,6 +182,18 @@ const w131b = cw131();
 ok('都摊完以后不再报', w131b.status === 'ok' && !/未分摊/.test(w131b.detail), w131b.status + ' / ' + w131b.detail);
 FB.deleteRecord('cost', c131a.id); FB.deleteRecord('cost', c131b.id); FB.deleteRecord('cost', c131c.id); FB.deleteRecord('payroll', p131.id);
 
+group('工资那一步（v132）：新账套不再永红，「上月有本月无」才叫漏');
+const bk132 = (m) => FB.wizardState(m || '2025-03').steps.filter((s) => s.id === 'payroll')[0];
+const w132a = bk132('2031-05');
+eq('从来没有工资记录 → 待确认（不是待处理）', w132a.status, 'warn');
+ok('说清可以忽略这一步', /可忽略这一步/.test(w132a.detail), w132a.detail);
+ok('给一个「录工资」', !!(w132a.fix && w132a.fix[0] && w132a.fix[0].label === '录工资'), JSON.stringify(w132a.fix));
+const p132 = FB.addRecord('payroll', { date: '2031-04-30', title: '市场中心薪资', party: '市场中心', amount: 50000, status: '已完成' });
+const w132b = bk132('2031-05');
+eq('上月有、本月没有 → 待处理（真漏了）', w132b.status, 'bad');
+ok('把上月的数说出来', /上月计提了 ¥50,000/.test(w132b.detail), w132b.detail);
+FB.deleteRecord('payroll', p132.id);
+
 group('发票那一步（v130）：除了「票对不对」，也说「该开没开」');
 const m130 = '2026-09';
 const i130a = FB.addRecord('income', { date: m130 + '-05', title: '货款', party: '甲客户', amount: 30000, status: '已完成' });

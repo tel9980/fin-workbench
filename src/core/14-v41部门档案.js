@@ -311,8 +311,29 @@
       + costTip131, costChip131);
 
     var payRows = liveRows('payroll', month);
-    push('payroll', payRows.length ? 'ok' : 'bad',
-      payRows.length ? '计提工资 ' + money(sum(payRows, function (r) { return r.amount; }), 0) + '，' + payRows.length + ' 个部门' : '本月还没有工资记录');
+    /* v132：原来「没有工资记录」一律判待处理 —— 新账套、个体户、还没开始发工资的，
+       这步永远红，逼得人学会无视。改成：上月有、本月没有才是真漏；从来没有过的算待确认。
+       并给一个「录工资」入口（工作表里做这件事要自己找模块、自己填日期）。 */
+    var payStat132 = 'ok', payTip132 = '', payChip132 = null;
+    if (payRows.length) {
+      payTip132 = '计提工资 ' + money(sum(payRows, function (r) { return r.amount; }), 0) + '，' + payRows.length + ' 个部门';
+    } else {
+      /* 上一个月用字符串直接算，不用 mShift —— mShift 会把月份夹在账套区间内，
+         新账套的第一个月「上月」会被夹回本月自己，于是永远看不出「上月有、本月漏了」 */
+      var y132 = +month.slice(0, 4), mm132 = +month.slice(5, 7);
+      var pm132 = mm132 === 1 ? (y132 - 1) + '-12' : y132 + '-' + ('0' + (mm132 - 1)).slice(-2);
+      var payPrev = liveRows('payroll', pm132);
+      if (payPrev.length) {
+        payStat132 = 'bad';
+        payTip132 = '上月计提了 ' + money(sum(payPrev, function (r) { return r.amount; }), 0) + '（' + payPrev.length
+          + ' 个部门），本月一笔没有 —— 是不是漏了';
+      } else {
+        payStat132 = 'warn';
+        payTip132 = '本月还没有工资记录（没有雇员、或这月还没发，可忽略这一步）';
+      }
+      payChip132 = { fix: [{ type: 'payroll', mod: 'payroll', label: '录工资' }] };
+    }
+    push('payroll', payStat132, payTip132, payChip132);
 
     var bs = balanceSheet(month);
     var is2 = incomeStatement(month);
