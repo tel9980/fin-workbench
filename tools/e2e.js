@@ -6853,6 +6853,48 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20m. v136 勾稽面板里「报表层面」的差 → 看报表 / 看现金流量表');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      window.FBApp.state.month = '2026-06';
+      const inc = FB.db.records.income[0];
+      window.__keep136 = inc.actualIn;
+      inc.actualIn = (inc.actualIn || 0) + 5000;
+      FB.save(true);
+      document.querySelector('[data-act="reconcile"]').click();
+    });
+    await settle(page, 700);
+    const s1 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const rows = Array.from(mk.querySelectorAll('.rec-row')).filter((r) => !r.classList.contains('ok'));
+      return rows.map((r) => ({ no: r.querySelector('.rec-no').textContent, btns: Array.from(r.querySelectorAll('.rec-go')).map((b) => b.textContent.trim()) }));
+    });
+    const r19 = s1.filter((x) => x.no === '19')[0] || { btns: [] };
+    const r21 = s1.filter((x) => x.no === '21')[0] || { btns: [] };
+    ok('v136 第 19 项给「看报表」', r19.btns.indexOf('看报表') >= 0, JSON.stringify(r19.btns));
+    ok('v136 第 21 项给「看现金流量表」', r21.btns.indexOf('看现金流量表') >= 0, JSON.stringify(r21.btns));
+
+    await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const r = Array.from(mk.querySelectorAll('.rec-row')).filter((x) => x.querySelector('.rec-no').textContent === '19')[0];
+      r.querySelector('.rec-go').click();
+    });
+    await settle(page, 800);
+    const s2 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return { text: mk ? mk.innerText.slice(0, 300) : '' };
+    });
+    ok('v136 点「看报表」打开三大财务报表', /三大财务报表/.test(s2.text), s2.text.slice(0, 80));
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      const inc = FB.db.records.income[0];
+      if (window.__keep136 !== undefined) inc.actualIn = window.__keep136;
+      FB.save(true);
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

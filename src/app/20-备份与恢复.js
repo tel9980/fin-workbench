@@ -85,6 +85,15 @@
     '13': 'collect', '15': 'collect', '20': 'tax', '22': 'fund',
     '26': 'tax', '27': 'collect', '28': 'income', '29': 'payable'
   };
+  /* v136：19/21 是「报表层面的差」，改的不是某张单，而是要去报表里看它差在哪；
+     23 是资产处置、24 是对账单台账 —— 这三类给「看…」而不是「去处理」，措辞不同：
+     前者是「去核对」，后者是「去看明白」。 */
+  var REC_LOOK = {
+    '19': { act: 'reports', label: '看报表' },
+    '21': { act: 'reports', label: '看现金流量表' },
+    '23': { mod: 'asset', label: '看固定资产' },
+    '24': { act: 'stmtledger', label: '看对账单' }
+  };
   function openReconcile() {
     var month = ST.month;
     var r = FB.reconcileCached(month);
@@ -104,6 +113,10 @@
         (it.fix ? '<span class="rec-fix">处理：' + esc(it.fix) + '</span>' : '') +
         ((!it.ok && it.kind === 'fail' && REC_GO[String(it.no)])
           ? '<button class="btn xs ghost rec-go" data-go-mod="' + REC_GO[String(it.no)] + '">去处理</button>' : '') +
+        ((!it.ok && (it.kind === 'fail' || it.kind === 'warn') && REC_LOOK[String(it.no)])
+          ? '<button class="btn xs ghost rec-go" data-go-mod="' + (REC_LOOK[String(it.no)].mod || '') + '"'
+            + (REC_LOOK[String(it.no)].act ? ' data-go-act="' + REC_LOOK[String(it.no)].act + '"' : '')
+            + '>' + REC_LOOK[String(it.no)].label + '</button>' : '') +
         '</div>';
     };
     var crossRows = r.cross.map(rowHTML).join('');
@@ -149,6 +162,9 @@
     $$('.rec-go', mask).forEach(function (b) {
       b.addEventListener('click', function () {
         closeModal(mask);
+        var act136 = b.getAttribute('data-go-act');
+        if (act136 === 'reports') { openReports(); return; }
+        if (act136 === 'stmtledger') { openStmtLedger(ST.mod === 'payable' ? 'payable' : 'receivable'); return; }
         ST.mod = b.getAttribute('data-go-mod'); ST.page = 1; ST.q = ''; ST.sel = {};
         render();
       });
