@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 167;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
+    var VERSION = 168;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -111,6 +111,25 @@ window.FB = (function () {
      不说明白会让人以为「这个月账没了」。 */
   var REC_LABEL = { income: '收入', expense: '费用', fund: '资金', receivable: '应收', payable: '应付',
     collect: '收款', asset: '资产', tax: '税费', invoice: '发票', payroll: '工资', budget: '预算', forecast: '预测' };
+  /* v168：回看区「已有 N 张单据」点开看是哪几张（只读，点行能开原单） */
+  function monthRecs(month) {
+    var mm = String(month || '').slice(0, 7), out = [];
+    /* 不写死分类：db.records 里有什么就数什么（新加模块不用回来改这里） */
+    Object.keys((db && db.records) || {}).forEach(function (k) {
+      ((db.records && db.records[k]) || []).forEach(function (r) {
+        if (!r || String(r.date || '').slice(0, 7) !== mm) return;
+        out.push({
+          id: r.id, kind: k, name: REC_LABEL[k] || k,
+          date: r.date, party: r.party || r.name || '', title: r.title || '',
+          amount: Math.round((+r.amount || 0) * 100) / 100,
+          status: r.status || '已完成', void: r.status === '已作废'
+        });
+      });
+    });
+    out.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)); });
+    return out;
+  }
+
   function monthRecCount(month) {
     var n = 0, kinds = [];
     Object.keys((db && db.records) || {}).forEach(function (k) {

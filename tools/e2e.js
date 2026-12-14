@@ -8159,7 +8159,7 @@ function loadPlaywright() {
       await new Promise((r) => setTimeout(r, 500));
       mk = [...document.querySelectorAll('.modal')].pop();
       const opts = [...mk.querySelectorAll('#auWho option')].map((o) => o.value + '|' + o.textContent);
-      const nowHas = !!mk.querySelector('#auOpSet');
+      const nowHas = !!(mk.querySelector('#auOpSet') && /当前操作人：<b>张会计/.test(mk.querySelector('#auOpSet').innerHTML));
       /* 换个人再改一次，看能不能按人筛开 */
       window.FBApp.closeAllModals();
       FB.setOperator('李出纳');
@@ -8181,7 +8181,7 @@ function loadPlaywright() {
       return { had, nowHas, opts, rowsLi, rowsBlank };
     });
     ok('v167 没填操作人时给就地输入框', op167.had === true, '');
-    ok('v167 填完就不再提示（框消失）', op167.nowHas === false, '');
+    ok('v167 填完抬头显示「当前操作人：张会计」（v168 起不再隐藏，方便换人）', op167.nowHas === true, '');
     ok('v167 操作人下拉里出现了这个名字', op167.opts.some((x) => /^张会计\|张会计$/.test(x)), op167.opts.join(','));
     ok('v167 按「李出纳」筛只剩他的记录', op167.rowsLi.length >= 1 && op167.rowsLi.every((t) => /李出纳/.test(t)), op167.rowsLi.slice(0, 2).join(' / '));
     ok('v167 能单独筛「（没填名字的）」旧记录', op167.rowsBlank.length >= 1 && op167.rowsBlank.every((t) => /—/.test(t)), op167.rowsBlank.slice(0, 2).join(' / '));
@@ -8240,6 +8240,97 @@ function loadPlaywright() {
     ok('v167 粘贴空态有「填一份示例」', /示例/.test(paste167.label), paste167.label);
     ok('v167 点了真把示例填进输入框', paste167.filled === true, '');
     ok('v167 填完立刻有预览', /收|支|行|条/.test(paste167.preview), paste167.preview);
+    await page.evaluate(() => window.FBApp.closeAllModals());
+  }
+
+  console.log('\n— 20V15. v168 审计按时间筛 / 回看单据清单 / 换人提示');
+  {
+    const r168 = await page.evaluate(async () => {
+      window.FBApp.closeAllModals();
+      FB.setOperator('');
+      FB.newBook('e2e v168');
+      FB.initBook({ name: 'e2e v168', start: '2027-01', mode: 'blank',
+        opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+      FB.setOperator('张会计');
+      FB.addRecord('income', { date: '2026-12-05', amount: 300, party: '老王', title: '上月的历史单' });
+      FB.addRecord('expense', { date: '2026-12-06', amount: 80, party: '小李', title: '上月费用' });
+      /* 造一条 40 天前的日志（上月），用来试时间筛 */
+      FB.db.audit.push({ t: new Date(Date.now() - 40 * 86400000).toISOString(), action: 'update', mod: 'income', title: '很久以前改的', actor: '李出纳' });
+      window.FBApp.state.month = '2027-01';
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 200));
+
+      /* ① 回看区「2 张单据」点开 → 清单 */
+      document.querySelector('[data-act="month-prev"]').click();
+      await new Promise((r) => setTimeout(r, 400));
+      const btn = document.querySelector('[data-act="peekRecs"]');
+      const btnTxt = btn ? btn.innerText.trim() : '';
+      btn.click();
+      await new Promise((r) => setTimeout(r, 500));
+      let mk = [...document.querySelectorAll('.modal')].pop();
+      const pkRows = [...mk.querySelectorAll('[data-pkrec]')].map((r) => r.innerText.replace(/\s+/g, ' '));
+      const pkSub = mk.innerText.replace(/\s+/g, ' ');
+      /* 点第一行 → 应打开原单 */
+      mk.querySelector('[data-pkrec]').click();
+      await new Promise((r) => setTimeout(r, 600));
+      const opened = [...document.querySelectorAll('.modal')].pop();
+      const openedTxt = opened ? opened.innerText.replace(/\s+/g, ' ').slice(0, 60) : '';
+      window.FBApp.closeAllModals();
+
+      /* ② 审计按时间筛 */
+      window.FBApp.state.month = FB.DATA_END;
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 150));
+      document.querySelector('[data-act="audit"]').click();
+      await new Promise((r) => setTimeout(r, 500));
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const cnt = () => mk.querySelector('#auCount').textContent;
+      const allTxt = cnt();
+      const sel = mk.querySelector('#auRange');
+      sel.value = 'd7';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const d7Txt = cnt();
+      sel.value = 'lastMonth';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const lmTxt = cnt();
+      sel.value = '';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const from = mk.querySelector('#auFrom');
+      from.value = new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10);
+      from.dispatchEvent(new Event('change', { bubbles: true }));
+      const fromTxt = cnt();
+      const selCleared = sel.value;
+      window.FBApp.closeAllModals();
+
+      /* ③ 换人提示 */
+      window.FBApp.state.month = FB.DATA_END;
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 150));
+      document.querySelector('[data-act="audit"]').click();
+      await new Promise((r) => setTimeout(r, 500));
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const opInp = mk.querySelector('#auOpName');
+      const hasOpBox = !!opInp;
+      if (opInp) opInp.value = '李出纳';
+      const opBtn = mk.querySelector('#auOpSave');
+      if (opBtn) opBtn.click();
+      await new Promise((r) => setTimeout(r, 400));
+      const toastTxt = [...document.querySelectorAll('.toast,.toast-box .toast')].map((t) => t.innerText.replace(/\s+/g, ' ')).join(' / ');
+      return { btnTxt, pkRows, pkSub, openedTxt, allTxt, d7Txt, lmTxt, fromTxt, selCleared, hasOpBox, toastTxt, op: FB.operatorName() };
+    });
+    ok('v168 回看区按钮上就是单据数', /2/.test(r168.btnTxt), r168.btnTxt);
+    ok('v168 点开列出 2 张单', r168.pkRows.length === 2, r168.pkRows.join(' / '));
+    ok('v168 清单里有事项和金额', /上月的历史单/.test(r168.pkRows[0]) && /300/.test(r168.pkRows[0]), r168.pkRows[0]);
+    ok('v168 副标题写清「2 张」与「只读」', /共 2 张/.test(r168.pkSub) && /只读/.test(r168.pkSub), r168.pkSub.slice(0, 60));
+    ok('v168 点清单行能打开原单', /上月的历史单|收入|老王/.test(r168.openedTxt), r168.openedTxt);
+    ok('v168 审计有「全部时间」下拉', /共 \d+ 条/.test(r168.allTxt), r168.allTxt);
+    ok('v168 选「近 7 天」只剩最近的', /近 7 天/.test(r168.d7Txt), r168.d7Txt);
+    ok('v168 选「上月」能单独捞出来', /上月/.test(r168.lmTxt), r168.lmTxt);
+    ok('v168 自填起始日后预设被清空（不打架）', r168.selCleared === '' && /至/.test(r168.fromTxt), r168.fromTxt + ' | sel=' + r168.selCleared);
+    ok('v168 换人前有名字输入框', r168.hasOpBox === true, '');
+    ok('v168 换人时提示「以后都记成 李出纳」', /以后都记成 李出纳/.test(r168.toastTxt), r168.toastTxt.slice(0, 80));
+    ok('v168 换完真的存成李出纳', r168.op === '李出纳', r168.op);
     await page.evaluate(() => window.FBApp.closeAllModals());
   }
 

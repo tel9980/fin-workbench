@@ -182,6 +182,58 @@
     });
   }
 
+  /* v168：回看区「N 张单据」点开 —— 到底是哪几张、谁录的、金额多少。
+     只读：点行开原单看，但这里不给改（这个月本来就记不了账）。 */
+  function openPeekRecs(month) {
+    var mm = String(month || ST.month);
+    var list = FB.monthRecs(mm);
+    var sum = list.filter(function (x) { return !x.void; }).reduce(function (a, x) {
+      return a + (x.kind === 'expense' ? -x.amount : x.amount);
+    }, 0);
+    var body = '<div class="rpt-note-s" style="margin:0 0 10px">这是建账之前（' + esc(U.mLabel(mm)) + '）的单据，'
+      + '余额和报表都按它们算 —— 只是这里补不了新单。点任意一行能打开原单看。</div>'
+      + (list.length
+        ? '<table class="tbl sm"><thead><tr><th>日期</th><th>类型</th><th>往来单位</th><th>事项</th>'
+          + '<th class="ta-r">金额</th><th>状态</th></tr></thead><tbody>'
+          + list.map(function (x) {
+            return '<tr' + (x.void ? ' class="dim"' : '') + ' data-pkrec="' + esc(x.id) + '">'
+              + '<td>' + esc(String(x.date).slice(5)) + '</td>'
+              + '<td>' + esc(x.name) + '</td>'
+              + '<td>' + esc(x.party || '—') + '</td>'
+              + '<td>' + esc(x.title || '—') + '</td>'
+              + '<td class="ta-r">' + moneyFmt(x.amount) + '</td>'
+              + '<td>' + esc(x.void ? '已作废' : '已完成') + '</td></tr>';
+          }).join('')
+          + '</tbody></table>'
+          + '<div class="rpt-note-s">共 ' + list.length + ' 张，其中作废 '
+          + list.filter(function (x) { return x.void; }).length + ' 张；'
+          + '收入 − 费用 合计 <b>' + moneyFmt(sum) + '</b>（只是这个月的，不含别的月份）</div>'
+        : '<div class="bc2-empty">这个月一张单都没有。</div>');
+    var mask = modal({
+      eyebrow: '建账前 · 只读',
+      title: U.mLabel(mm) + ' 的单据',
+      sub: '共 ' + list.length + ' 张，' + (list.filter(function (x) { return x.void; }).length) + ' 张已作废。点任意一行能打开原单。',
+      size: 'wide',
+      body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    mask.addEventListener('click', function (e) {
+      var tg = e.target.closest ? e.target.closest('[data-pkrec]') : null;
+      if (!tg) return;
+      var rid = tg.getAttribute('data-pkrec');
+      var hit = list.filter(function (x) { return x.id === rid; })[0];
+      closeModal(mask);
+      /* 先把模块切到这张单所属的模块，再开原单 ——
+         否则 openRecord 会按当前模块（比如总览）去取，弹出来的是「编辑财务总览记录」 */
+      if (hit && hit.kind) {
+        ST.mod = hit.kind;
+        ST.page = 1; ST.q = ''; ST.sel = {};
+        render();
+      }
+      if (typeof openRecord === 'function') openRecord(rid);
+    });
+  }
+
   function openNav() { document.body.classList.add('nav-open'); }
   function closeNav() { document.body.classList.remove('nav-open'); }
 
@@ -341,7 +393,7 @@
       _html = '<div class="peek-bar"><b>这是建账之前的月份（' + esc(U.mLabel(ST.month)) + '）</b>' +
         (_cnt.n > 0
           /* 有单：说明这些是导入的历史数据，余额按它们算，只是补不了新单 */
-          ? '<span>这个月已有 <b>' + _cnt.n + ' 张单据</b>（' + esc(_cnt.text) + (_cnt.kinds.length > 3 ? ' 等' : '') +
+          ? '<span>这个月已有 <button class="btn sm ghost peek-n" data-act="peekRecs">' + _cnt.n + ' 张单据</button>（' + esc(_cnt.text) + (_cnt.kinds.length > 3 ? ' 等' : '') +
             '）—— 是导入的历史数据，余额和报表都按这些单算。这里只补不了新单：要补，去「初始化账套」把启用月改到 ' +
             esc(U.mLabel(ST.month)) + '。</span>'
           : '<span>账套从 ' + esc(U.mLabel(FB.bookStartMonth())) + ' 才开始，这个月只能看、不能记，余额一律按 0 显示。' +

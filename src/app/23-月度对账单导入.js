@@ -196,8 +196,11 @@
     });
     var opInp = mask2.querySelector('#bvOp'), opBtn = mask2.querySelector('#bvOpSave');
     if (opBtn) opBtn.addEventListener('click', function () {
+      var prevOp = String(FB.operatorName() || '').trim();
       var nv = FB.setOperator(opInp ? opInp.value : '');
-      toast(nv ? '操作人已设为「' + nv + '」，之后改预算会记到这条记录上' : '已清空操作人（之后改预算不记名字）', 'ok');
+      toast(!nv ? '已清空操作人（之后改预算不记名字）'
+        : (prevOp && prevOp !== nv ? '操作人从「' + prevOp + '」改成「' + nv + '」—— 以后都记成 ' + nv
+          : '操作人已设为「' + nv + '」，之后改预算会记到这条记录上'), 'ok');
     });
     var bx = mask2.querySelector('#bvExport');
     if (bx) bx.addEventListener('click', function () {

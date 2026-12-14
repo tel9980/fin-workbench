@@ -327,6 +327,37 @@
     return { from: q[0], to: q[1], range: true };
   }
   function operatorName() { return (db.settings && db.settings.operator) || ''; }
+  /* v168：审计按时间筛。返回 [from, to) 毫秒；'' 表示不限 */
+  function auditRangeBounds(key, now) {
+    var d = now ? new Date(now) : new Date();
+    function day0(x) { var y = new Date(x.getTime()); y.setHours(0, 0, 0, 0); return y.getTime(); }
+    var t0 = day0(d), day = 86400000;
+    switch (String(key || '')) {
+      case 'today': return [t0, t0 + day];
+      case 'yesterday': return [t0 - day, t0];
+      case 'd3': return [t0 - 2 * day, t0 + day];
+      case 'd7': return [t0 - 6 * day, t0 + day];
+      case 'thisMonth': return [new Date(d.getFullYear(), d.getMonth(), 1).getTime(), new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime()];
+      case 'lastMonth': return [new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime(), new Date(d.getFullYear(), d.getMonth(), 1).getTime()];
+      default: return null;
+    }
+  }
+  /* 自定义区间：'2026-12-01' + '2026-12-14' → [起日 0 点, 末日 24 点) */
+  function auditRangeOf(from, to) {
+    var f = String(from || '').slice(0, 10), t = String(to || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f) && !/^\d{4}-\d{2}-\d{2}$/.test(t)) return null;
+    var lo = /^\d{4}-\d{2}-\d{2}$/.test(f) ? new Date(f + 'T00:00:00').getTime() : null;
+    var hi = /^\d{4}-\d{2}-\d{2}$/.test(t) ? new Date(t + 'T00:00:00').getTime() + 86400000 : null;
+    if (lo != null && hi != null && hi <= lo) { var tmp = lo; lo = hi - 86400000; hi = tmp + 86400000; }
+    return [lo, hi];
+  }
+  function inRange(t, rg) {
+    if (!rg) return true;
+    var x = new Date(t).getTime();
+    if (rg[0] != null && x < rg[0]) return false;
+    if (rg[1] != null && x >= rg[1]) return false;
+    return true;
+  }
   function setOperator(name) {
     if (!db.settings) db.settings = {};
     db.settings.operator = String(name == null ? '' : name).trim().slice(0, 20);

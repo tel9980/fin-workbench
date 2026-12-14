@@ -8821,6 +8821,49 @@ FB.setOperator('');
 ok('能清空操作人', FB.operatorName() === '', FB.operatorName());
 if (bk167) { FB.switchBook(bk167); }
 
+/* ── v168：审计时间范围 + 回看月单据清单 ───────────────────── */
+group('审计时间范围与回看月单据（v168）');
+/* 换一本干净账套：v167 那段直接往 db.records 里塞过 2026-11 的记录，不换会串味 */
+const bk168 = FB.db && FB.db.id;
+FB.newBook('单测 v168');
+FB.initBook({ name: '单测 v168', start: '2027-01', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+const now168 = new Date('2026-12-14T10:00:00+08:00').getTime();
+const bd168 = FB.auditRangeBounds;
+const t168 = (k) => bd168(k, now168);
+const day168 = 86400000;
+ok('今天：起止都在当天之内', t168('today')[0] === new Date('2026-12-14T00:00:00+08:00').getTime() && t168('today')[1] - t168('today')[0] === day168, JSON.stringify(t168('today')));
+ok('昨天：整段在昨天', t168('yesterday')[1] === t168('today')[0], '');
+ok('近 7 天：含今天共 7 个自然日', t168('d7')[1] - t168('d7')[0] === 7 * day168, '');
+ok('本月：从 12-01 到 1-01', new Date(t168('thisMonth')[0]).getDate() === 1 && new Date(t168('thisMonth')[1]).getMonth() === 0, '');
+ok('上月：11-01 到 12-01', new Date(t168('lastMonth')[0]).getMonth() === 10 && new Date(t168('lastMonth')[1]).getMonth() === 11, '');
+ok('「全部时间」返回 null（= 不限）', bd168('', now168) === null, '');
+ok('时间落在区间内算命中', FB.inRange(new Date('2026-12-14T09:00:00+08:00').toISOString(), t168('today')) === true, '');
+ok('昨天的时间不算今天', FB.inRange(new Date('2026-12-13T23:00:00+08:00').toISOString(), t168('today')) === false, '');
+ok('不限时一律命中', FB.inRange('2020-01-01T00:00:00Z', null) === true, '');
+const rg168 = FB.auditRangeOf('2026-12-01', '2026-12-03');
+ok('自填区间：末日含当天（到 12-04 零点）', rg168[1] - rg168[0] === 3 * day168, JSON.stringify(rg168));
+ok('自填只给起日 → 只卡下界', FB.auditRangeOf('2026-12-01', '')[1] === null, '');
+ok('自填起止颠倒会自动换过来', (function () { const r = FB.auditRangeOf('2026-12-10', '2026-12-01'); return r[1] > r[0]; })(), '');
+ok('自填都不给 → 不限', FB.auditRangeOf('', '') === null, '');
+/* 回看月单据清单：跟「N 张单据」的数必须一致 */
+FB.db.records.income = (FB.db.records.income || []).concat([
+  { id: 'u168a', date: '2026-11-05', amount: 100, party: '甲', title: '十一月的单', status: '已完成' },
+  { id: 'u168c', date: '2026-11-08', amount: 70, party: '丙', title: '十一月的废单', status: '已作废' }
+]);
+FB.db.records.expense = (FB.db.records.expense || []).concat([
+  { id: 'u168b', date: '2026-11-06', amount: 50, party: '乙', title: '十一月的费用', status: '已完成' }
+]);
+const list168 = FB.monthRecs('2026-11');
+ok('清单条数 = 计数（废单也算进清单，但标出来）', list168.length === 3 && FB.monthRecCount('2026-11').n === 2, JSON.stringify({ list: list168.length, n: FB.monthRecCount('2026-11').n }));
+ok('清单按日期排好', list168[0].date === '2026-11-05' && list168[2].date === '2026-11-08', list168.map((x) => x.date).join(','));
+ok('废单带 void 标记，界面才好画灰', list168[2].void === true && list168[0].void === false, '');
+ok('类型名是中文', /收入|费用/.test(list168[0].name) && /收入|费用/.test(list168[1].name), list168.map((x) => x.name).join(','));
+ok('金额是数字、不带格式', typeof list168[0].amount === 'number' && list168[0].amount === 100, String(list168[0].amount));
+ok('别的月份不会被混进来', list168.every((x) => String(x.date).slice(0, 7) === '2026-11'), '');
+ok('空月份给空数组', FB.monthRecs('2025-01').length === 0, '');
+if (bk168) { FB.switchBook(bk168); }
+
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

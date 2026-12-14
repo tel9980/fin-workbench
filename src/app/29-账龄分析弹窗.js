@@ -261,6 +261,7 @@
       }
       case 'month-latest': ST.month = FB.DATA_END; ST.page = 1; ST.sel = {}; render(); break;
       case 'month-pick': openMonthPicker(); break;
+      case 'peekRecs': openPeekRecs(ST.month); break;
       case 'todo': openTodo(); break;
       case 'quickAdd': openQuickAdd(); break;
       case 'todayAr': go('receivable'); break;

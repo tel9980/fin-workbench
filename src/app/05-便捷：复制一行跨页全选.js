@@ -236,6 +236,8 @@
       case 'todayClose': openWizard(); break;
       case 'todayClaims': openClaims(''); break;
       case 'todayPromise': openPromise(); break;
+      /* v168：回看区「N 张单据」—— 这个按钮在内容区里，走内容区的分派，不是全局那个 */
+      case 'peekRecs': openPeekRecs(ST.month); break;
       case 'del': confirmDelete(id); break;
       case 'batch': openBatch(); break;
       case 'exportDetail': exportDetail(); break;
