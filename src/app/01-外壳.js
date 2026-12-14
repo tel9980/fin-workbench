@@ -337,9 +337,15 @@
     var _html = isOverview ? overviewHTML() : moduleHTML();
     /* v166：建账月之前的月份是「回看」，顶上一条黄条说清楚 —— 否则报表一片 0 会让人以为账丢了 */
     if (ST.month < FB.bookStartMonth()) {
+      var _cnt = FB.monthRecCount(ST.month);
       _html = '<div class="peek-bar"><b>这是建账之前的月份（' + esc(U.mLabel(ST.month)) + '）</b>' +
-        '<span>账套从 ' + esc(U.mLabel(FB.bookStartMonth())) + ' 才开始，这个月只能看、不能记，余额一律按 0 显示。' +
-        '要记这几个月的账，去「初始化账套」把启用月改到那时候。</span>' +
+        (_cnt.n > 0
+          /* 有单：说明这些是导入的历史数据，余额按它们算，只是补不了新单 */
+          ? '<span>这个月已有 <b>' + _cnt.n + ' 张单据</b>（' + esc(_cnt.text) + (_cnt.kinds.length > 3 ? ' 等' : '') +
+            '）—— 是导入的历史数据，余额和报表都按这些单算。这里只补不了新单：要补，去「初始化账套」把启用月改到 ' +
+            esc(U.mLabel(ST.month)) + '。</span>'
+          : '<span>账套从 ' + esc(U.mLabel(FB.bookStartMonth())) + ' 才开始，这个月只能看、不能记，余额一律按 0 显示。' +
+            '要记这几个月的账，去「初始化账套」把启用月改到那时候。</span>') +
         '<button class="btn sm ghost" data-act="n:overview">回到总览</button></div>' + _html;
     }
     var _t2 = (window.performance && performance.now) ? performance.now() : 0;

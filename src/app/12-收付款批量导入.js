@@ -585,7 +585,16 @@
     function preview() {
       var rows = parse();
       var box = mask.querySelector('#cfPreview');
-      if (!rows.length) { box.innerHTML = '<div class="bc2-empty">还没有数据。粘贴表格、选文件，或点「填入示例」看格式。</div>'; return; }
+      if (!rows.length) {
+        /* v167：空态给两个真按钮（以前只说「点填入示例」，还得自己去工具条找） */
+        box.innerHTML = '<div class="bc2-empty">还没有数据。粘贴表格、选文件，或者先看一份示例。' +
+          '<div class="empty-go"><button class="btn sm ghost" id="ceDemo">填一份示例</button>' +
+          '<button class="btn sm ghost" id="ceTpl">下载模板</button></div></div>';
+        var d1 = box.querySelector('#ceDemo'), d2 = box.querySelector('#ceTpl');
+        if (d1) d1.addEventListener('click', function () { var x = mask.querySelector('#cfDemo'); if (x) x.click(); });
+        if (d2) d2.addEventListener('click', function () { var x = mask.querySelector('#cfTpl'); if (x) x.click(); });
+        return;
+      }
       var r;
       try { r = FB.importCashFlow(rows, opts(true)); } catch (e) { box.innerHTML = '<div class="bc2-empty">预览失败：' + esc(e.message) + '</div>'; return; }
       var tagOf = function (x) {

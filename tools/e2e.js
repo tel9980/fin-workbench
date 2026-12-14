@@ -8135,6 +8135,114 @@ function loadPlaywright() {
     await settle(page, 300);
   }
 
+  console.log('\n— 20V14. v167 审计按人筛 / 回看月单据数 / 两处空态按钮');
+  {
+    /* ① 没填操作人 → 就地补一个；之后日志带名字，且能按人筛 */
+    const op167 = await page.evaluate(async () => {
+      window.FBApp.closeAllModals();
+      FB.setOperator('');
+      FB.newBook('e2e v167');
+      FB.initBook({ name: 'e2e v167', start: '2027-01', mode: 'blank',
+        opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+      window.FBApp.state.month = '2027-01';
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 150));
+      document.querySelector('[data-act="audit"]').click();
+      await new Promise((r) => setTimeout(r, 500));
+      let mk = [...document.querySelectorAll('.modal')].pop();
+      const had = !!mk.querySelector('#auOpSet');
+      const inp = mk.querySelector('#auOpName');
+      if (inp) inp.value = '张会计';
+      const btn = mk.querySelector('#auOpSave');
+      if (btn) btn.click();
+      await new Promise((r) => setTimeout(r, 500));
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const opts = [...mk.querySelectorAll('#auWho option')].map((o) => o.value + '|' + o.textContent);
+      const nowHas = !!mk.querySelector('#auOpSet');
+      /* 换个人再改一次，看能不能按人筛开 */
+      window.FBApp.closeAllModals();
+      FB.setOperator('李出纳');
+      FB.reconfirmOpening();
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 150));
+      document.querySelector('[data-act="audit"]').click();
+      await new Promise((r) => setTimeout(r, 500));
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const sel = mk.querySelector('#auWho');
+      sel.value = '李出纳';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const rowsLi = [...mk.querySelectorAll('.audit-row')].map((r) => r.innerText.replace(/\s+/g, ' '));
+      /* 「张会计」这时已经不在下拉里了（他没留下日志、也不是当前操作人），
+         改筛「（没填名字的）」——初始化那条日志就没名字 */
+      sel.value = '__blank';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const rowsBlank = [...mk.querySelectorAll('.audit-row')].map((r) => r.innerText.replace(/\s+/g, ' '));
+      return { had, nowHas, opts, rowsLi, rowsBlank };
+    });
+    ok('v167 没填操作人时给就地输入框', op167.had === true, '');
+    ok('v167 填完就不再提示（框消失）', op167.nowHas === false, '');
+    ok('v167 操作人下拉里出现了这个名字', op167.opts.some((x) => /^张会计\|张会计$/.test(x)), op167.opts.join(','));
+    ok('v167 按「李出纳」筛只剩他的记录', op167.rowsLi.length >= 1 && op167.rowsLi.every((t) => /李出纳/.test(t)), op167.rowsLi.slice(0, 2).join(' / '));
+    ok('v167 能单独筛「（没填名字的）」旧记录', op167.rowsBlank.length >= 1 && op167.rowsBlank.every((t) => /—/.test(t)), op167.rowsBlank.slice(0, 2).join(' / '));
+    await page.evaluate(() => window.FBApp.closeAllModals());
+
+    /* ② 回看月里有单 → 黄条写「这个月已有 N 张单据」 */
+    const cnt167 = await page.evaluate(async () => {
+      FB.addRecord('income', { date: '2026-12-05', amount: 300, party: '老王', title: '上月的历史单' });
+      window.FBApp.state.month = '2027-01';
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 150));
+      document.querySelector('[data-act="month-prev"]').click();
+      await new Promise((r) => setTimeout(r, 400));
+      const bar = document.querySelector('.peek-bar');
+      return { month: window.FBApp.state.month, txt: bar ? bar.innerText.replace(/\s+/g, ' ') : '' };
+    });
+    ok('v167 回看到上个月', cnt167.month === '2026-12', cnt167.month);
+    ok('v167 黄条写「已有 1 张单据」并说明是历史数据', /已有 1 张单据/.test(cnt167.txt) && /历史数据/.test(cnt167.txt), cnt167.txt.slice(0, 90));
+
+    /* ③ 现金预测空态：主按钮是「按到期日推算」，点了能开推算弹窗 */
+    const fc167 = await page.evaluate(async () => {
+      window.FBApp.state.month = FB.DATA_END;
+      window.FBApp.state.mod = 'forecast';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 250));
+      const card = document.querySelector('#tableCard');
+      const btn = card ? card.querySelector('[data-act="forecastCalc"]') : null;
+      const txt = card ? card.innerText.replace(/\s+/g, ' ') : '';
+      if (btn) btn.click();
+      await new Promise((r) => setTimeout(r, 600));
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return { hasBtn: !!btn, txt, modal: mk ? mk.innerText.replace(/\s+/g, ' ').slice(0, 60) : '' };
+    });
+    ok('v167 预测空态有「按到期日推算」主按钮', fc167.hasBtn === true, '');
+    ok('v167 空态文案说的是「还没有现金预测」', /还没有现金预测/.test(fc167.txt), fc167.txt.slice(0, 70));
+    ok('v167 点它能打开推算弹窗', /推算|预测/.test(fc167.modal), fc167.modal);
+    await page.evaluate(() => window.FBApp.closeAllModals());
+
+    /* ④ 批量粘贴预演为空 → 有「填一份示例」按钮，点了真填上 */
+    const paste167 = await page.evaluate(async () => {
+      window.FBApp.state.mod = 'fund';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 200));
+      window.FBApp.openCashImport();
+      await new Promise((r) => setTimeout(r, 500));
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const b = mk.querySelector('#ceDemo');
+      const label = b ? b.innerText.trim() : '';
+      if (b) b.click();
+      await new Promise((r) => setTimeout(r, 400));
+      const ta = mk.querySelector('#cfText');
+      const prev = mk.querySelector('#cfPreview');
+      return { label, filled: !!(ta && ta.value.trim()), preview: prev ? prev.innerText.replace(/\s+/g, ' ').slice(0, 50) : '' };
+    });
+    ok('v167 粘贴空态有「填一份示例」', /示例/.test(paste167.label), paste167.label);
+    ok('v167 点了真把示例填进输入框', paste167.filled === true, '');
+    ok('v167 填完立刻有预览', /收|支|行|条/.test(paste167.preview), paste167.preview);
+    await page.evaluate(() => window.FBApp.closeAllModals());
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

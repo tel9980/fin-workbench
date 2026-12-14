@@ -466,11 +466,19 @@
       // 区分「本月真的没录」和「搜索没搜到」两种空态
       var emptyMsg = ST.q ? ('没有找到包含「' + esc(ST.q) + '」的记录') : (U.mLabel(ST.month) + ' 还没有录入数据');
       var emptyHint = ST.q ? '换个关键词，或清空搜索看本月全部记录。' : '可以从 Excel 批量导入，也可以从任意一个月复制一份月度数据再来改。';
+      /* v167：现金预测的空态不该让人「新增一条数据」—— 这个模块的数是从应收应付推出来的 */
+      if (!ST.q && k === 'forecast') {
+        emptyMsg = U.mLabel(ST.month) + ' 还没有现金预测';
+        emptyHint = '按已知应收应付的到期日推算一次，就能看到未来哪个月现金会紧张。也可以手工填一行。';
+      }
       h += '<tr><td colspan="' + (fs.length + 2 + (hasOrigin ? 1 : 0)) + '"><div class="empty">' +
         '<div class="empty-icon">' + (ST.q ? '⌕' : '▤') + '</div><p>' + emptyMsg + '</p>' +
         '<p class="empty-hint">' + emptyHint + '</p>' +
         (ST.q ? '<button class="btn ghost sm" data-act="clearSearch">清空搜索</button>'
-              : '<button class="btn primary sm" data-act="add">新增第一条数据</button>' +
+              : k === 'forecast'
+                ? '<button class="btn primary sm" data-act="forecastCalc">按到期日推算</button>' +
+                  '<button class="btn ghost sm" data-act="add">手工填一行</button>'
+                : '<button class="btn primary sm" data-act="add">新增第一条数据</button>' +
                 '<button class="btn ghost sm" data-act="import">从 Excel 导入</button>' +
                 '<button class="btn ghost sm" data-act="copyMonth">复制上月</button>') +
         '</div></td></tr>';

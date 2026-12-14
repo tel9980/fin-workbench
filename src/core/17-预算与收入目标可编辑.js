@@ -180,6 +180,7 @@
     util: { num: num, money: money, wan: wan, pct: pct, signed: signed, mLabel: mLabel, mShort: mShort, mShift: mShift, mIdx: mIdx, mYear: mYear, statusCls: statusCls, clamp: clamp, daysInMonth: daysInMonth },
     /* v166：建账月之前的「只看不记」 */
     bookStartMonth: bookStartMonth, canPeekBack: canPeekBack, extendMonthsBack: extendMonthsBack, peekFloor: peekFloor,
+    monthRecCount: monthRecCount, isPeekMonth: isPeekMonth,
     modules: mods, modmap: MODMAP, moduleName: moduleName, navList: navList,
     navGroups: navGroups, toolGroups: toolGroups, navCounts: navCounts,
     todoSummary: todoSummary, comboFields: comboFields,

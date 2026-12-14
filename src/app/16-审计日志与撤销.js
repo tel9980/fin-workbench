@@ -283,11 +283,19 @@
   /* ---------------- 审计日志与撤销 ---------------- */
   var ACT_LABOR = { seed: '初始化', init: '初始化账套', create: '新增', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改', import: '导入', reset: '重置', close: '关账', reopen: '开账', opening: '改期初', openingConfirm: '确认期初', pay: '付款', arp: '核销', autofix: '自动修复', batch: '批量', claim: '认领', claimBatch: '批量认领', copyMonth: '复制月度', depreciation: '折旧', depreciationUndo: '折旧撤销', dispose: '处置', dunning: '催收', forecast: '预测', habitForget: '遗忘习惯', match: '匹配', merge: '合并', modeSwitch: '模式切换', modulePreset: '模块预设', moduleToggle: '模块开关', noBill: '无单据', ownerHead: '所有者', ownerSnap: '所有者快照', ownerSnapDel: '所有者快照删除', partyInfo: '合作方信息', partyTag: '合作方标签', prepaid: '预付款', purge: '清除', rate: '费率', settings: '设置', target: '目标', template: '模板', unWriteOff: '取消核销', unclaim: '取消认领', undispose: '取消处置', update: '更新', writeOff: '核销', yearClose: '年结', yearReopen: '重新年结', '模板包导入': '模板包导入' };
   function openAudit() {
-    var fMod = '', fAct = '', fQ = '';
+    var fMod = '', fAct = '', fQ = '', fWho = '';
+    function whoMatch(a) {
+      if (!fWho) return true;
+      var n = String(a.actor || '').trim();
+      if (fWho === '__blank') return !n;
+      return n === fWho;
+    }
     function rows() {
       return FB.auditLog().filter(function (a) {
         if (fMod && a.mod !== fMod) return false;
         if (fAct && a.action !== fAct) return false;
+        /* v167：多人共用一台电脑时，得能只看自己改的 / 只看某个人改的 */
+        if (!whoMatch(a)) return false;
         if (fQ) {
           var hay = [a.title, a.note, a.month, a.action].filter(Boolean).join(' ').toLowerCase();
           if (hay.indexOf(fQ.toLowerCase()) < 0) return false;
@@ -316,6 +324,7 @@
     function matchFilter(a) {
       if (fMod && a.mod !== fMod) return false;
       if (fAct && a.action !== fAct) return false;
+      if (!whoMatch(a)) return false;
       if (fQ) {
         var hay = [a.title, a.note, a.month, a.action].filter(Boolean).join(' ').toLowerCase();
         if (hay.indexOf(fQ.toLowerCase()) < 0) return false;
@@ -364,12 +373,33 @@
         return keys.map(function (a) { return '<option value="' + esc(a) + '">' + esc(ACT_LABEL[a] || a) + '</option>'; }).join('');
       })() +
       '</select>' +
+      '<select class="inp sm" id="auWho"><option value="">全部操作人</option>' +
+      (function () {
+        var seen = {}, list = [];
+        var me = String(FB.operatorName() || '').trim();
+        if (me) { seen[me] = 1; list.push(me); }
+        ((FB && FB.db && FB.db.audit) || []).forEach(function (x) {
+          var n = String((x && x.actor) || '').trim();
+          if (!n || seen[n]) return;
+          seen[n] = 1; list.push(n);
+        });
+        var hasBlank = ((FB && FB.db && FB.db.audit) || []).some(function (x) { return !String((x && x.actor) || '').trim(); });
+        return list.sort().map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('') +
+          (hasBlank ? '<option value="__blank">（没填名字的）</option>' : '');
+      })() +
+      '</select>' +
       '<input class="inp sm" id="auQ" placeholder="搜对象 / 备注">' +
       '<button class="btn ghost sm" id="auCsv">导出 CSV</button>' +
       '<button class="btn ghost sm" id="auAll">导出全部（含已归档）</button>' +
       '<button class="btn ghost sm" id="auHist">能退哪几步</button>' +
       '<span class="au-count" id="auCount"></span>' +
       '<span class="au-count" id="auArch"></span></div>' +
+      /* v167：没填名字时日志里全是「—」，筛不出人；当场给个输入框 */
+      (!String(FB.operatorName() || '').trim()
+        ? '<div class="au-op-set" id="auOpSet"><span>还没填操作人 —— 填一个，之后每次改动都会记上名字：</span>' +
+          '<input class="inp sm" id="auOpName" placeholder="比如：张会计" maxlength="20">' +
+          '<button class="btn sm primary" id="auOpSave">记上</button></div>'
+        : '') +
       '<div id="auList"></div>';
 
     var canUndo = FB.canUndo();
@@ -398,6 +428,20 @@
     mask.querySelector('#auMod').addEventListener('change', function (e) { fMod = e.target.value; refreshList(); });
     mask.querySelector('#auAct').addEventListener('change', function (e) { fAct = e.target.value; refreshList(); });
     mask.querySelector('#auQ').addEventListener('input', function (e) { fQ = e.target.value.trim(); refreshList(); });
+    var whoSel = mask.querySelector('#auWho');
+    if (whoSel) whoSel.addEventListener('change', function (e) {
+      fWho = e.target.value;
+      refreshList();
+    });
+    var opSave = mask.querySelector('#auOpSave');
+    if (opSave) opSave.addEventListener('click', function () {
+      var inp = mask.querySelector('#auOpName');
+      var nv = FB.setOperator(inp ? inp.value : '');
+      if (!nv) { toast('名字不能是空的', 'warn'); return; }
+      toast('操作人已设为「' + nv + '」，之后每次改动都会记上名字', 'ok');
+      closeModal(mask);
+      openAudit();
+    });
     mask.querySelector('#auCsv').addEventListener('click', exportCSV);
 
     var ub = mask.querySelector('#doUndo');

@@ -8788,6 +8788,39 @@ ok('重新确认期初的动作是 openingConfirm（和「改期初」分开）'
 ok('它挂在「期初」这一档（模块可筛）', au166b.mod === 'opening', String(au166b.mod));
 if (bk166) { FB.switchBook(bk166); }
 
+/* ── v167：回看月「已有 N 张单据」+ 操作人 ───────────────────── */
+group('回看月单据计数与操作人（v167）');
+const bk167 = FB.db && FB.db.id;
+FB.newBook('单测 v167');
+FB.initBook({ name: '单测 v167', start: '2027-01', mode: 'blank',
+  opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+/* 这里直接塞记录：unit 跑到这段时前面的用例已经关过账，addRecord 会被关账拦截返回 null */
+FB.db.records.income = (FB.db.records.income || []).concat([
+  { id: 'u167a', date: '2026-11-05', amount: 100, party: '甲', title: '上月收入', status: '已完成' },
+  { id: 'u167c', date: '2026-11-07', amount: 70, party: '丙', title: '上月作废单', status: '已作废' }
+]);
+FB.db.records.expense = (FB.db.records.expense || []).concat([
+  { id: 'u167b', date: '2026-11-06', amount: 50, party: '乙', title: '上月费用', status: '已完成' }
+]);
+const c167 = FB.monthRecCount('2026-11');
+ok('回看月数得出 2 张单据', c167.n === 2, JSON.stringify(c167));
+ok('分项写清「收入 1、费用 1」', /收入 1/.test(c167.text) && /费用 1/.test(c167.text), c167.text);
+/* 作废的不算进「已有 N 张单据」—— 否则黄条会把废单也算成历史数据 */
+FB.db.records.income = FB.db.records.income.map(function (r) { return r.id === 'u167a' ? Object.assign({}, r, { status: '已作废' }) : r; });
+const c167b = FB.monthRecCount('2026-11');
+ok('作废的单不算（2 → 1）', c167b.n === 1, JSON.stringify(c167b));
+ok('分项里收入消失、只剩费用', !/收入/.test(c167b.text) && /费用 1/.test(c167b.text), c167b.text);
+ok('没单的月份是 0', FB.monthRecCount('2026-09').n === 0, JSON.stringify(FB.monthRecCount('2026-09')));
+ok('启用月本身也数得出来（不影响正常记账）', FB.monthRecCount('2027-01').n === 0, '');
+FB.setOperator('张会计');
+ok('操作人能存下来', FB.operatorName() === '张会计', FB.operatorName());
+FB.reconfirmOpening();
+const au167 = (FB.db.audit || []).slice(-1)[0];
+ok('之后的审计带操作人名字', au167.actor === '张会计', String(au167.actor));
+FB.setOperator('');
+ok('能清空操作人', FB.operatorName() === '', FB.operatorName());
+if (bk167) { FB.switchBook(bk167); }
+
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

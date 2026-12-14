@@ -2923,3 +2923,8 @@ body.theme-dark .un-chk.bad { background: #3a1d1c; color: #ff9b93; }
 .empty-go{margin-top:10px}
 .un-ops .btn.primary,.br-ops .btn.primary{min-width:150px}
 .br-ops{margin:6px 0 2px}
+
+/* v167：审计里「还没填操作人」的就地设置条 */
+.au-op-set{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px;padding:8px 10px;border-radius:9px;
+  background:#fdf6e3;border:1px solid #ecd9a8;color:#6b5620;font-size:12.5px}
+.au-op-set .inp{max-width:160px}

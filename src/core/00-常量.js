@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 166;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
+    var VERSION = 167;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -85,6 +85,9 @@ window.FB = (function () {
     MONTH_START = MONTHS[0];
     MONTH_END = MONTHS[MONTHS.length - 1];
     _bookStartBase = monthStr(lo);
+    /* v167：重建月份 = 换了账套或改了启用月，回看区跟着重来 ——
+       不清的话，切到另一本账后「上个月」会被误判成只读，写不进去。 */
+    _peeked = {};
     return MONTHS;
   }
 
@@ -104,6 +107,22 @@ window.FB = (function () {
   }
   function peekFloor() { return monthAbs(bookStartMonth()) - 3; }
   function canPeekBack() { return MONTHS.length > 0 && monthAbs(MONTHS[0]) > peekFloor(); }
+  /* v167：回看区里这个月到底有没有单 —— 导入过历史数据的账套，回看月不是空的，
+     不说明白会让人以为「这个月账没了」。 */
+  var REC_LABEL = { income: '收入', expense: '费用', fund: '资金', receivable: '应收', payable: '应付',
+    collect: '收款', asset: '资产', tax: '税费', invoice: '发票', payroll: '工资', budget: '预算', forecast: '预测' };
+  function monthRecCount(month) {
+    var n = 0, kinds = [];
+    Object.keys((db && db.records) || {}).forEach(function (k) {
+      var c = (db.records[k] || []).filter(function (r) {
+        return String(r.date || '').slice(0, 7) === month && r.status !== '已作废';
+      }).length;
+      if (c > 0) { n += c; kinds.push({ k: k, name: REC_LABEL[k] || k, n: c }); }
+    });
+    kinds.sort(function (a, b) { return b.n - a.n; });
+    return { n: n, kinds: kinds, text: kinds.slice(0, 3).map(function (x) { return x.name + ' ' + x.n; }).join('、') };
+  }
+
   /* 真正「回看补出来的」月份（只读区）。只有这些月拦写入 ——
      建账前一个月手工补单是常见做法（月初建账、月底把上月单据补进来），那种不该拦。 */
   var _peeked = {};
