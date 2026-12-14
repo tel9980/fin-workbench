@@ -157,7 +157,10 @@
     var hasExp = FB.records('expense').length > 0;
     var bs = FB.backupStatus ? FB.backupStatus() : { never: true };
     var steps = [
-      { t: '填一次期初余额', d: '现金、银行、应收、应付 —— 不清楚可以先填 0，以后再补', done: hasOpen, act: 'openingImport' },
+      { t: '填一次期初余额', d: hasOpen && !['cash', 'bank', 'receivable', 'payable'].some(function (k) { return Math.abs(+op[k] || 0) > 0.005; })
+          ? '已确认：现金/银行/应收/应付都是 0（哪天有数了再来改，不影响现在记账）'
+          : '现金、银行、应收、应付 —— 不清楚可以先填 0，以后再补',
+        done: hasOpen, act: 'openingImport' },
       { t: '导入本月对账单', d: '应收、应付各导一次，账就自己长出来了', done: hasStmt, act: 'stmtIn' },
       { t: '录一笔费用或收入', d: '试试「快速记一笔」，四项必填就能存', done: hasExp, act: 'quickAdd' },
       { t: '导出一份备份', d: '数据只在这台电脑上，备份是你的保险', done: !bs.never && !bs.stale, act: 'backup' }

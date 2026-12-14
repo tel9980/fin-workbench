@@ -405,6 +405,21 @@
       { name: '填写说明', aoa: OPENING_NOTES.map(function (t) { return [t]; }), cols: [{ wch: 96 }] }
     ];
   }
+  /* v164：把「现在期初是什么、哪天确认过」摆在模板说明上面。
+     以前只能看见「下载模板」，刚建完账的人不知道那步到底算不算做完了。 */
+  function NowTip() {
+    var op = (FB.opening && FB.opening()) || {};
+    var at = FB.db && FB.db.meta && FB.db.meta.openingAt;
+    var money = +(op.cash || 0) + +(op.bank || 0);
+    var allZero = !['cash', 'bank', 'receivable', 'payable'].some(function (k) { return Math.abs(+op[k] || 0) > 0.005; });
+    var when = at ? new Date(at) : null;
+    var d = when ? (when.getFullYear() + '-' + ('0' + (when.getMonth() + 1)).slice(-2) + '-' + ('0' + when.getDate()).slice(-2) +
+      ' ' + ('0' + when.getHours()).slice(-2) + ':' + ('0' + when.getMinutes()).slice(-2)) : '';
+    return '<b>当前期初</b>：货币资金 ' + moneyFmt(money) + ' · 应收 ' + moneyFmt(op.receivable || 0) + ' · 应付 ' + moneyFmt(op.payable || 0) +
+      (at ? (allZero ? ('　已于 ' + d + ' <em>确认过（全部为 0）</em>') : ('　最近一次修改 ' + d)) : '　<em>还没确认过</em>') +
+      '<span class="op-now-h">全 0 也算确认过 —— 以后有数了再导一次就行。</span>';
+  }
+
   function openOpeningImport(opt) {
     opt = opt || {};
     var mask = modal({
@@ -418,6 +433,7 @@
         '<label class="btn sm ghost" for="opFile">选择文件…</label>' +
         '<input id="opFile" type="file" accept=".xlsx,.xls" hidden>' +
         '</div>' +
+        '<div class="op-now" id="opNow">' + NowTip() + '</div>' +
         '<div class="gd-tip">模板四张表：货币资金 / 应收期初 / 应付期初 / 固定资产。填几张导几张，不填的留空即可。</div>' +
         '<div id="opPreview" class="bc2-preview"><div class="bc2-empty">还没选文件。点「下载模板」照着填，回来选文件即可预览。</div></div>' +
         '</div>',

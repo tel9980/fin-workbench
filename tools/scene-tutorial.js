@@ -219,6 +219,19 @@ const settle = (p, ms) => p.waitForTimeout(ms || 300);
     return { txt: t.slice(t.indexOf('开始用'), t.indexOf('开始用') + 260).replace(/\s+/g, ' '), at: !!FB.db.meta.openingAt };
   });
   ok('期初全 0 也留下「确认过」的痕迹', zeroBook.at === true, '');
+  ok('「开始用」第 1 步写清「已确认：都是 0」', /已确认：现金\/银行\/应收\/应付都是 0/.test(zeroBook.txt), zeroBook.txt.slice(0, 200));
+  /* 期初导入弹窗顶上要能看出「现在是什么、哪天确认过」（v164） */
+  const opTip = await page.evaluate(() => {
+    /* 第 1 步做完后概览不再有这个按钮，所以走导出的入口（工具区「期初余额导入」同一个函数） */
+    if (window.FBApp.openOpeningImport) window.FBApp.openOpeningImport();
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const now = mk && mk.querySelector('#opNow');
+    const txt = now ? now.innerText.replace(/\s+/g, ' ') : '';
+    if (window.FBApp.closeAllModals) window.FBApp.closeAllModals();
+    return { opened: !!mk, txt };
+  });
+  ok('期初弹窗能开', opTip.opened === true, '');
+  ok('顶上写明当前期初与确认日期', /当前期初/.test(opTip.txt) && /确认过（全部为 0）/.test(opTip.txt), opTip.txt);
   ok('「开始用」第 1 步直接算完成，不再催', /填一次期初余额[^去]*已完成/.test(zeroBook.txt) || !/填一次期初余额/.test(zeroBook.txt), zeroBook.txt.slice(0, 160));
 
   console.log('\n— 第七步：其余入口在新账套里都能打开（不能是死按钮）');

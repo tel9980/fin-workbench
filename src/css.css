@@ -2902,3 +2902,8 @@ body.theme-dark .un-chk.bad { background: #3a1d1c; color: #ff9b93; }
 /* v163：逐笔收付空态把「有哪些列」写出来（含税率 / 税点另收），不用先粘一遍才看得见 */
 .fb-cols{margin:2px 0 8px;font-size:12px;color:#6b6257;line-height:1.7}
 .fb-cols b{color:#8a4b1f}
+
+/* v164：期初导入弹窗顶上「当前期初是什么、哪天确认过」 */
+.op-now{margin:0 0 8px;padding:8px 10px;border-radius:8px;background:#f6f2ea;border:1px solid #e5dccb;font-size:12.5px;line-height:1.7;color:#5c5347}
+.op-now em{font-style:normal;color:#8a4b1f;font-weight:600}
+.op-now-h{display:block;color:#8b8377;font-size:12px}

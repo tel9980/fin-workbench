@@ -61,6 +61,10 @@ const STEPS = [
      没装浏览器 / 缺系统库时跳过（不是失败）——CI 里装了依赖，会真正跑。 */
   /* v99 P1-2：按钮级——数据类按钮断言到数据变化，其余按钮逐个点一遍看报不报错。
      和上面那条是两种视角：那条按业务流程走，这条按按钮走。 */
+  /* v164：同一套扫地层再走一遍**空账套** —— 演示账套里每个按钮都有数据可点，
+     空账套里才会露头「一条记录都没有时按钮是死的 / 空态是白板」。 */
+  { name: '按钮级（空账套）', cmd: 'node', args: ['tools/e2e-acts.js'], env: { FB_BLANK: '1' }, needsBuild: true, skipIf: 'noE2e',
+    skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '按钮级端到端', cmd: 'node', args: ['tools/e2e-acts.js'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   /* v100.3 P0-2：先跑真流程的 e2e，再拿它顺手采的覆盖数（build/cov-e2e.json）。
@@ -82,7 +86,8 @@ if (onlyList) {
    免得有人 clone 了个精简副本时被不存在的东西卡住。 */
 function run(step) {
   const t0 = Date.now();
-  const r = spawnSync(step.cmd, step.args, { cwd: ROOT, encoding: 'utf8', timeout: 15 * 60 * 1000 });
+  const r = spawnSync(step.cmd, step.args, { cwd: ROOT, encoding: 'utf8', timeout: 15 * 60 * 1000,
+    env: Object.assign({}, process.env, step.env || {}) });
   const ms = Date.now() - t0;
   const out = (r.stdout || '') + (r.stderr || '');
   return { ok: r.status === 0, code: r.status, ms, out, missing: r.error && r.error.code === 'ENOENT' };

@@ -32,6 +32,13 @@ const HTML = (() => {
   return path.join(ROOT, '财务系统.html');
 })();
 const ONLY_LIST = process.argv.includes('--list');
+/* v164：同一套扫地层，换一本**空账套**再走一遍。
+   演示账套里 97 种按钮都有数据可点；空账套里很多按钮因为「一条记录都没有」根本不渲染，
+   于是「点得到但打不开」「空态是白板」这类问题只在真空账套里露头。 */
+const BLANK = /^(1|true|yes)$/i.test(String(process.env.FB_BLANK || ''));
+/* A 层那几个语义用例（复制/删除/标记付款/清空搜索）必须**有数据**才点得动，
+   所以空账套只从 B 层开始生效 —— 一开始就 blank，A 层会 4 条假红。 */
+let blankOn = false;
 
 let pass = 0, fail = 0;
 const clickedActs = new Set();   // v111：全模块深扫 + 默认页扫，合起来算「真点过」
@@ -282,6 +289,19 @@ async function resetBook(page, url) {
   }
   await page.waitForSelector('#nav .nav-item', { timeout: 15000 });
   await sleep(150);
+  if (BLANK && blankOn) {
+    /* 只在**新建的**账套里跑：initBook(blank) 会清记录，所以先把演示账套存好再建这本 */
+    await page.evaluate(() => {
+      FB.newBook('v164空账套演练');
+      FB.initBook({ name: 'v164空账套演练', start: '2026-12', mode: 'blank',
+        opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 },
+        equity: 0, taxRate: 0.05 });
+      FBApp.state.month = '2026-12';
+      FBApp.state.mod = 'overview';
+      FBApp.render();
+    });
+    await sleep(200);
+  }
 }
 
 /* 「点一下有没有反应」：弹窗 / toast / 下载 / 状态或界面变化，任一即可 */
@@ -386,7 +406,8 @@ async function reactionSnapshot(page) {
       });
     }
 
-    console.log('\n— B. 扫地：当前页面上每个 data-act 都点一遍');
+    console.log('\n— B. 扫地：当前页面上每个 data-act 都点一遍' + (BLANK ? '（空账套）' : ''));
+    blankOn = BLANK;
     await resetBook(page, url);
     const acts = await page.evaluate(() => {
       const out = [];
