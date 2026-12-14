@@ -215,7 +215,34 @@
       sub: '共 ' + list.length + ' 张，' + (list.filter(function (x) { return x.void; }).length) + ' 张已作废。点任意一行能打开原单。',
       size: 'wide',
       body: body,
-      footer: '<button class="btn ghost" data-close>关闭</button>'
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        (list.length ? '<button class="btn primary" id="pkFormal">把这 ' + list.length + ' 张纳入正式账期</button>' : '')
+    });
+    /* v169：光看没用 —— 这些单本来就是导入的历史数据，把启用月提到这个月，
+       它们就从「回看」变成正式账期里的单，之后想补新单也能直接补。 */
+    var pf = mask.querySelector('#pkFormal');
+    if (pf) pf.addEventListener('click', function () {
+      closeModal(mask);
+      var cm = modal({
+        eyebrow: '确认',
+        title: '把启用月提前到 ' + U.mLabel(mm) + '？',
+        sub: '这 ' + list.length + ' 张单不复制、不重算，余额口径不变；只是这个月从「只能看」变成「可以补新单」。',
+        body: '<div class="rpt-note-s" style="margin:0 0 8px">单据：'
+          + esc(list.map(function (x) { return String(x.date).slice(5) + ' ' + (x.party || x.title || '') + ' ' + moneyFmt(x.amount); }).slice(0, 8).join('；'))
+          + (list.length > 8 ? ' 等 ' + list.length + ' 张' : '') + '</div>'
+          + '<div class="rpt-note-s">期初余额还是按 <b>' + esc(U.mLabel(FB.bookStartMonth())) + '</b> 那份记的；'
+          + '提前之后它仍然算在正式账期的头一个月。改错了可以用「撤销」退回。</div>',
+        footer: '<button class="btn ghost" data-close>不改</button><button class="btn primary" id="pkGo">确认提前</button>'
+      });
+      var go = cm.querySelector('#pkGo');
+      if (go) go.addEventListener('click', function () {
+        var res = FB.setBookStart(mm);
+        closeModal(cm);
+        if (!res || !res.ok) { toast('没改成：' + ((res && res.msg) || '未知原因'), 'warn'); return; }
+        ST.month = mm; ST.page = 1; ST.sel = {};
+        render();
+        toast('启用月已从 ' + res.from + ' 提到 ' + res.to + '，这个月可以补新单了', 'ok');
+      });
     });
     mask.addEventListener('click', function (e) {
       var tg = e.target.closest ? e.target.closest('[data-pkrec]') : null;

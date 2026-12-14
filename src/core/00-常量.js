@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 168;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
+    var VERSION = 169;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -105,6 +105,21 @@ window.FB = (function () {
     var bs = (db && db.meta && /^\d{4}-\d{2}$/.test(String(db.meta.bookStart || ''))) ? String(db.meta.bookStart) : '';
     return bs || _bookStartBase || MONTHS[0] || MONTH_START;
   }
+  /* v169：把启用月往前挪 —— 回看区里那些月份的单据本来就是导入的历史数据，
+     挪过来只是让它们「可补新单」，不复制、不重算，余额口径不变。 */
+  function setBookStart(mm) {
+    mm = String(mm || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(mm)) return { ok: false, msg: '月份格式不对' };
+    var cur = bookStartMonth();
+    if (mm >= cur) return { ok: false, msg: '只能往前挪（现在是 ' + cur + '）' };
+    if (!db.meta) db.meta = {};
+    db.meta.bookStart = mm;
+    rebuildMonths();
+    try { logAudit('bookStart', '账套启用月', null, { month: mm, note: '从 ' + cur + ' 提到 ' + mm }); } catch (e) { }
+    try { save(true); } catch (e) { }
+    return { ok: true, from: cur, to: mm };
+  }
+
   function peekFloor() { return monthAbs(bookStartMonth()) - 3; }
   function canPeekBack() { return MONTHS.length > 0 && monthAbs(MONTHS[0]) > peekFloor(); }
   /* v167：回看区里这个月到底有没有单 —— 导入过历史数据的账套，回看月不是空的，

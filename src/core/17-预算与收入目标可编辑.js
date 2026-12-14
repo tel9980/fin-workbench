@@ -180,7 +180,7 @@
     util: { num: num, money: money, wan: wan, pct: pct, signed: signed, mLabel: mLabel, mShort: mShort, mShift: mShift, mIdx: mIdx, mYear: mYear, statusCls: statusCls, clamp: clamp, daysInMonth: daysInMonth },
     /* v166：建账月之前的「只看不记」 */
     bookStartMonth: bookStartMonth, canPeekBack: canPeekBack, extendMonthsBack: extendMonthsBack, peekFloor: peekFloor,
-    monthRecCount: monthRecCount, monthRecs: monthRecs, isPeekMonth: isPeekMonth,
+    monthRecCount: monthRecCount, monthRecs: monthRecs, isPeekMonth: isPeekMonth, setBookStart: setBookStart,
     modules: mods, modmap: MODMAP, moduleName: moduleName, navList: navList,
     navGroups: navGroups, toolGroups: toolGroups, navCounts: navCounts,
     todoSummary: todoSummary, comboFields: comboFields,
@@ -270,7 +270,8 @@
     cashFlowRange: cashFlowRange, structureRange: structureRange,
     budgetAlertRange: budgetAlertRange, ownerBudget: ownerBudget, ownerBudgetRange: ownerBudgetRange, ownerBudgetTrend: ownerBudgetTrend,
     ownerSnapSave: ownerSnapSave, ownerSnapGet: ownerSnapGet, ownerSnapDel: ownerSnapDel, ownerSnapList: ownerSnapList,
-    operatorName: operatorName, setOperator: setOperator,
+    operatorName: operatorName, setOperator: setOperator, noteBlocked: noteBlocked,
+    auditFilter: auditFilter, setAuditFilter: setAuditFilter,
     auditRangeBounds: auditRangeBounds, auditRangeOf: auditRangeOf, inRange: inRange, snapKeyOf: snapKeyOf, snapIsRange: snapIsRange,
     budgetVersions: budgetVersions, budgetVersionNote: budgetVersionNote, ownerSnapCompare: ownerSnapCompare,
     budgetLookup: budgetLookup, todayLine: todayLine,

@@ -8334,6 +8334,93 @@ function loadPlaywright() {
     await page.evaluate(() => window.FBApp.closeAllModals());
   }
 
+  console.log('\n— 20V16. v169 审计按结果筛 / 启用月提前 / 筛选记住');
+  {
+    const r169 = await page.evaluate(async () => {
+      window.FBApp.closeAllModals();
+      FB.setOperator('');
+      FB.newBook('e2e v169');
+      FB.initBook({ name: 'e2e v169', start: '2027-01', mode: 'blank',
+        opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+      FB.setOperator('张会计');
+      FB.addRecord('income', { date: '2027-01-05', amount: 300, party: '老王', title: '正式单' });
+      window.FBApp.state.month = '2027-01';
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 200));
+
+      /* ① 翻到回看月 → 试着记一张（应被拦下并留痕） */
+      document.querySelector('[data-act="month-prev"]').click();
+      await new Promise((r) => setTimeout(r, 400));
+      const peekM = window.FBApp.state.month;
+      const attempt = FB.addRecord('income', { date: peekM + '-05', amount: 100, party: '甲', title: '回看月试录' });
+      /* 回看月里放一张（导入的历史）单，用来试「纳入正式账期」 */
+      FB.db.records.income.push({ id: 'e2e169h', date: peekM + '-06', amount: 250, party: '老李', title: '导入的历史单' });
+
+      /* ② 审计 → 只看被拦下的 */
+      window.FBApp.state.month = FB.DATA_END;
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 200));
+      document.querySelector('[data-act="audit"]').click();
+      await new Promise((r) => setTimeout(r, 500));
+      let mk = [...document.querySelectorAll('.modal')].pop();
+      const cnt = () => mk.querySelector('#auCount').textContent;
+      const allTxt = cnt();
+      const resSel = mk.querySelector('#auRes');
+      const hasRes = !!resSel;
+      resSel.value = 'blocked';
+      resSel.dispatchEvent(new Event('change', { bubbles: true }));
+      const blkTxt = cnt();
+      const blkRows = [...mk.querySelectorAll('.audit-row.au-blocked')].length;
+      const blkRow = (mk.querySelector('.audit-row.au-blocked') || {}).innerText || '';
+      window.FBApp.closeAllModals();
+
+      /* ③ 重新打开：筛选还在（不用重选） */
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 150));
+      document.querySelector('[data-act="audit"]').click();
+      await new Promise((r) => setTimeout(r, 500));
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const kept = mk.querySelector('#auRes').value;
+      const keptTxt = mk.querySelector('#auCount').textContent;
+      window.FBApp.closeAllModals();
+
+      /* ④ 回看清单 → 把这 N 张纳入正式账期 */
+      window.FBApp.state.month = peekM;
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 300));
+      const pkBtn = document.querySelector('[data-act="peekRecs"]');
+      pkBtn.click();
+      await new Promise((r) => setTimeout(r, 500));
+      let pm = [...document.querySelectorAll('.modal')].pop();
+      const formalBtn = pm.querySelector('#pkFormal');
+      const formalTxt = formalBtn ? formalBtn.innerText.trim() : '';
+      if (formalBtn) formalBtn.click();
+      await new Promise((r) => setTimeout(r, 500));
+      pm = [...document.querySelectorAll('.modal')].pop();
+      const confirmTxt = pm ? pm.innerText.replace(/\s+/g, ' ') : '';
+      const go = pm && pm.querySelector('#pkGo');
+      if (go) go.click();
+      await new Promise((r) => setTimeout(r, 600));
+      const afterStart = FB.bookStartMonth();
+      const canNow = FB.addRecord('income', { date: peekM + '-07', amount: 50, party: '甲', title: '补进正式账' });
+      const toast169 = [...document.querySelectorAll('.toast,.toast-box .toast')].map((t) => t.innerText.replace(/\s+/g, ' ')).join(' / ');
+      return { peekM, attempt: String(attempt), hasRes, allTxt, blkTxt, blkRows, blkRow, kept, keptTxt, formalTxt, confirmTxt, afterStart, canNow: !!canNow, toast169 };
+    });
+    ok('v169 回看月里记单被拦（返回空）', r169.attempt === 'null', r169.attempt);
+    ok('v169 审计有「结果」下拉', r169.hasRes === true, '');
+    ok('v169 筛「只看被拦下的」只剩被拦的', /共 [1-9]\d* 条/.test(r169.blkTxt) && r169.blkRows >= 1, r169.allTxt + ' → ' + r169.blkTxt);
+    ok('v169 被拦行标了「被拦」并写明原因', /被拦/.test(r169.blkRow) && /启用月/.test(r169.blkRow), r169.blkRow.replace(/\s+/g, ' ').slice(0, 80));
+    ok('v169 关掉重开，结果筛选还记着', r169.kept === 'blocked' && /共 [1-9]\d* 条/.test(r169.keptTxt), r169.kept + ' | ' + r169.keptTxt);
+    ok('v169 回看清单有「纳入正式账期」按钮', /纳入正式账期/.test(r169.formalTxt), r169.formalTxt);
+    ok('v169 确认框写明不复制不重算', /不复制/.test(r169.confirmTxt) && /余额口径不变/.test(r169.confirmTxt), r169.confirmTxt.slice(0, 80));
+    ok('v169 确认后启用月提前了', r169.afterStart === r169.peekM, r169.afterStart + ' vs ' + r169.peekM);
+    ok('v169 提前后这个月能补新单了', r169.canNow === true, '');
+    ok('v169 给了成功提示', /提到|可以补新单/.test(r169.toast169), r169.toast169.slice(0, 80));
+    await page.evaluate(() => window.FBApp.closeAllModals());
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

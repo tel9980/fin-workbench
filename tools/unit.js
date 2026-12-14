@@ -8871,5 +8871,54 @@ ok('空月份给空数组', FB.monthRecs('2025-01').length === 0, '');
 if (bk168) { FB.switchBook(bk168); }
 
 
+/* ── v169：审计按结果筛 / 启用月提前 / 筛选记住 ───────────── */
+group('审计结果筛选与启用月提前（v169）');
+const bk169 = FB.db && FB.db.id;
+FB.newBook('单测 v169');
+FB.initBook({ name: '单测 v169', start: '2027-01', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+/* 筛选条件要跟着账套走：换账套不该串味 */
+FB.setAuditFilter({ res: 'blocked', who: '张会计', q: '期初', range: 'd7' });
+const af169 = FB.auditFilter();
+ok('筛选记住：结果/谁/关键词/时间都存下来', af169.res === 'blocked' && af169.who === '张会计' && af169.q === '期初' && af169.range === 'd7', JSON.stringify(af169));
+FB.setAuditFilter({ q: '' });
+ok('清掉某一项只动那一项，别的还在', FB.auditFilter().q === '' && FB.auditFilter().res === 'blocked', JSON.stringify(FB.auditFilter()));
+FB.setAuditFilter({ res: '' });
+ok('结果也能清回「全部结果」', FB.auditFilter().res === '', '');
+
+/* 被拦下来的动作要留痕（以前只在界面上小声提示一句） */
+const n0 = FB.db.audit.length;
+FB.noteBlocked('新录一张单', '这是一个测试原因', { mod: 'income', month: '2027-01' });
+const lastA = FB.db.audit[FB.db.audit.length - 1];
+ok('被拦记一条审计（不是静默吞掉）', FB.db.audit.length === n0 + 1 && lastA.action === 'blocked', JSON.stringify(lastA));
+ok('带上结果标记、原因、模块', lastA.result === 'blocked' && lastA.note === '这是一个测试原因' && lastA.mod === 'income', JSON.stringify(lastA));
+ok('标题写「想做什么」', lastA.title === '新录一张单', String(lastA.title));
+
+/* 回看月（启用月之前、只读区）里记单：要被拦下并留痕 */
+const back169 = FB.extendMonthsBack(1);
+const peekM = FB.bookStartMonth() === '2027-01' ? '2026-12' : '';
+ok('往前翻出 1 个回看月', back169 === 1 && FB.isPeekMonth(peekM) === true, 'back=' + back169 + ' peek=' + peekM);
+const before169 = FB.db.audit.length;
+const addPeek = FB.addRecord('income', { date: peekM + '-05', amount: 100, party: '甲', title: '回看月试录' });
+const peekA = FB.db.audit[FB.db.audit.length - 1];
+ok('回看月里记不进去', addPeek === null, String(addPeek));
+ok('回看月被拦也留痕，原因写清是启用月之前', FB.db.audit.length === before169 + 1 && peekA.action === 'blocked' && /启用月/.test(peekA.note), JSON.stringify(peekA));
+ok('拦下的单不会混进记录里', (FB.db.records.income || []).every((r) => r.title !== '回看月试录'), '');
+
+/* 启用月提前：只能往前挪 */
+const later169 = FB.setBookStart('2027-03');
+ok('往后挪被拒绝（那不是「提前」）', later169.ok === false && /只能往前挪/.test(later169.msg), JSON.stringify(later169));
+ok('挪到当前启用月也拒绝', FB.setBookStart('2027-01').ok === false, '');
+ok('乱写的月份拒绝', FB.setBookStart('2027-13').ok === false && FB.setBookStart('').ok === false, '');
+const mv169 = FB.setBookStart(peekM);
+ok('往前挪到回看月：成功并报出前后', mv169.ok === true && mv169.from === '2027-01' && mv169.to === peekM, JSON.stringify(mv169));
+ok('账套启用月真的改了', FB.bookStartMonth() === peekM && FB.db.meta.bookStart === peekM, FB.bookStartMonth());
+ok('挪过来之后这个月不再是「只能看」', FB.isPeekMonth(peekM) === false, '');
+const mvA = FB.db.audit[FB.db.audit.length - 1];
+ok('改启用月记了一笔（谁改的、从哪到哪）', mvA.action === 'bookStart' && mvA.note === '从 2027-01 提到 ' + peekM, JSON.stringify(mvA));
+const addNow = FB.addRecord('income', { date: peekM + '-05', amount: 100, party: '甲', title: '补进正式账' });
+ok('进了正式账期，补单就写得进去了', addNow && addNow.id && (FB.db.records.income || []).some((r) => r.title === '补进正式账'), String(addNow && addNow.id));
+if (bk169) { FB.switchBook(bk169); }
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

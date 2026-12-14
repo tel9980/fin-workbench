@@ -461,13 +461,17 @@
   function addRecord(k, rec, opt) {
     dropIndex();
     opt = opt || {};
-    if (!guardClosed(k, rec && rec.date, opt)) return null;
+    if (!guardClosed(k, rec && rec.date, opt)) {
+      noteBlocked('新录一张单', '那个月已经关账，先开账再录', { mod: k, month: String((rec && rec.date) || '').slice(0, 7) });
+      return null;
+    }
     /* v166：建账月之前的月份是「回看用」的只读区（工具栏最多往前翻 3 个月）。
        真要记那几个月，去「初始化账套」把启用月改到那时候 —— 那才是唯一正确的入口。 */
     var _mk0 = String((rec && rec.date) || '').slice(0, 7);
     if (/^\d{4}-\d{2}$/.test(_mk0) && isPeekMonth(_mk0) && !opt.beforeBook) {
       /* 不用 softFail：那会打 console.error，把「页面无报错」的闸门染红 —— 这是预期内的拒绝，不是故障 */
       if (typeof toast === 'function') toast('这个月在账套启用月（' + bookStartMonth() + '）之前，只能看不能记；要记请先把启用月调前', 'warn');
+      noteBlocked('新录一张单', '在启用月（' + bookStartMonth() + '）之前，只能看不能记', { mod: k, month: _mk0 });
       return null;
     }
     if (!db.records[k]) db.records[k] = [];
@@ -645,7 +649,10 @@
     ids.forEach(function (i) { set[i] = 1; });
     var removed = (db.records[k] || []).filter(function (r) { return set[r.id]; });
     var blocked = removed.filter(function (r) { return !guardClosed(k, r.date, opt); });
-    if (blocked.length) return false;
+    if (blocked.length) {
+      noteBlocked('批量删 ' + blocked.length + ' 条', '里面有已关账月份的记录，先开账再删', { mod: k, month: String((blocked[0] && blocked[0].date) || '').slice(0, 7), count: blocked.length });
+      return false;
+    }
     if (k === 'collect') removed.forEach(function (r) { revertSettlement(r); });
     if (k === 'receivable' || k === 'payable') removed.forEach(function (r) { unlinkSettlements(k, r); });
     if (k === 'income' || k === 'expense') removed.forEach(function (r) { removeActualFlow(k, r.id); });

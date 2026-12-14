@@ -39,6 +39,36 @@
       db.auditArchivedAt = new Date().toISOString();
     }
   }
+  /* v169：被拦下来的动作也记一笔 —— 排错时「`谁想改什么、被哪条规矩挡住`」比时间线有用。
+     记的是「想做什么」，不是数据变更：所以 result='blocked'，界面单独标出来。 */
+  function noteBlocked(what, why, extra) {
+    logAudit('blocked', (extra && extra.mod) || '', null, Object.assign({
+      title: what, note: why, result: 'blocked'
+    }, extra || {}));
+    try { save(true); } catch (e) { }
+    return why;
+  }
+  /* v169：审计筛选记在账套里 —— 查「上周三」的人下次打开还是那一段 */
+  function auditFilter() {
+    var f = (db.settings && db.settings.auditFilter) || {};
+    return {
+      mod: String(f.mod || ''), act: String(f.act || ''), who: String(f.who || ''),
+      q: String(f.q || ''), range: String(f.range || ''),
+      from: String(f.from || '').slice(0, 10), to: String(f.to || '').slice(0, 10),
+      res: String(f.res || '')
+    };
+  }
+  function setAuditFilter(f) {
+    if (!db.settings) db.settings = {};
+    db.settings.auditFilter = auditFilter();
+    var t = db.settings.auditFilter;
+    ['mod', 'act', 'who', 'q', 'range', 'from', 'to', 'res'].forEach(function (k) {
+      if (f && f[k] != null) t[k] = String(f[k]).slice(0, k === 'q' ? 60 : 40);
+    });
+    try { save(true); } catch (e) { }
+    return t;
+  }
+
   function auditLog(limit) {
     var a = (db.audit || []).slice().reverse();
     return limit ? a.slice(0, limit) : a;

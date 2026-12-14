@@ -862,7 +862,7 @@ html[data-theme="night"] .rec-row.bad .rec-tag{background:rgba(217,83,79,.2);col
 
 
 .audit-list{max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
-.audit-row{display:grid;grid-template-columns:112px 62px 88px 1fr;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line-2);font-size:12.5px}
+.audit-row{display:grid;grid-template-columns:104px 56px 84px 88px minmax(0,1fr);gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line-2);font-size:12.5px}
 .audit-row:last-child{border-bottom:0}
 .au-time{color:var(--ink-3);font-variant-numeric:tabular-nums}
 .au-act{text-align:center;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;background:var(--bg);color:var(--ink-2)}
@@ -2934,3 +2934,7 @@ body.theme-dark .un-chk.bad { background: #3a1d1c; color: #ff9b93; }
 .peek-n{padding:0 6px;min-height:22px;line-height:20px;font-weight:700;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .peek-n:hover{background:rgba(0,0,0,.05)}
 tr.dim{opacity:.55}
+/* v169：操作日志里「被拦下来的」一眼认得出 */
+.au-act.au-blocked{background:#fdecea;color:#b23b2e;border:1px solid #f5c6c0}
+.audit-row.au-blocked{background:#fff8f7}
+.au-why{grid-column:1/-1;font-size:12px;color:#8a5b55;margin:0 0 2px}

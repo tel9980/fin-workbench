@@ -277,13 +277,26 @@
     vat: '增值税', noBill: '不开票', dunning: '催收', forecast: '预测', budget: '预算', target: '目标',
     template: '模板', merge: '合并', pnlLink: '损益联动', pnlUnlink: '解除联动', ownerSnap: '责任预算留痕',
     ownerSnapDel: '删留痕', ownerHead: '部门负责人', habitForget: '忘掉习惯', autofix: '自动修复',
-    close: '关账', reopen: '反关账', yearClose: '年结', yearReopen: '反年结'
+    close: '关账', reopen: '反关账', yearClose: '年结', yearReopen: '反年结',
+    blocked: '被拦下的操作', bookStart: '改启用月'
   };
 
   /* ---------------- 审计日志与撤销 ---------------- */
-  var ACT_LABOR = { seed: '初始化', init: '初始化账套', create: '新增', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改', import: '导入', reset: '重置', close: '关账', reopen: '开账', opening: '改期初', openingConfirm: '确认期初', pay: '付款', arp: '核销', autofix: '自动修复', batch: '批量', claim: '认领', claimBatch: '批量认领', copyMonth: '复制月度', depreciation: '折旧', depreciationUndo: '折旧撤销', dispose: '处置', dunning: '催收', forecast: '预测', habitForget: '遗忘习惯', match: '匹配', merge: '合并', modeSwitch: '模式切换', modulePreset: '模块预设', moduleToggle: '模块开关', noBill: '无单据', ownerHead: '所有者', ownerSnap: '所有者快照', ownerSnapDel: '所有者快照删除', partyInfo: '合作方信息', partyTag: '合作方标签', prepaid: '预付款', purge: '清除', rate: '费率', settings: '设置', target: '目标', template: '模板', unWriteOff: '取消核销', unclaim: '取消认领', undispose: '取消处置', update: '更新', writeOff: '核销', yearClose: '年结', yearReopen: '重新年结', '模板包导入': '模板包导入' };
+  var ACT_LABOR = { seed: '初始化', init: '初始化账套', create: '新增', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改', import: '导入', reset: '重置', close: '关账', reopen: '开账', opening: '改期初', openingConfirm: '确认期初', pay: '付款', arp: '核销', autofix: '自动修复', batch: '批量', claim: '认领', claimBatch: '批量认领', copyMonth: '复制月度', depreciation: '折旧', depreciationUndo: '折旧撤销', dispose: '处置', dunning: '催收', forecast: '预测', habitForget: '遗忘习惯', match: '匹配', merge: '合并', modeSwitch: '模式切换', modulePreset: '模块预设', moduleToggle: '模块开关', noBill: '无单据', ownerHead: '所有者', ownerSnap: '所有者快照', ownerSnapDel: '所有者快照删除', partyInfo: '合作方信息', partyTag: '合作方标签', prepaid: '预付款', purge: '清除', rate: '费率', settings: '设置', target: '目标', template: '模板', unWriteOff: '取消核销', unclaim: '取消认领', undispose: '取消处置', update: '更新', writeOff: '核销', yearClose: '年结', yearReopen: '重新年结', blocked: '被拦', bookStart: '改启用月', '模板包导入': '模板包导入' };
   function openAudit() {
-    var fMod = '', fAct = '', fQ = '', fWho = '', fRange = '', fFrom = '', fTo = '';
+    /* v169：上次筛的条件记在账套里，下次打开还是那一段（查「上周三」不用重选） */
+    var _af = FB.auditFilter();
+    var fMod = _af.mod, fAct = _af.act, fQ = _af.q, fWho = _af.who;
+    var fRange = (_af.from || _af.to) ? '' : _af.range, fFrom = _af.from, fTo = _af.to;
+    var fRes = _af.res;
+    function persist() {
+      try { FB.setAuditFilter({ mod: fMod, act: fAct, who: fWho, q: fQ, range: fRange, from: fFrom, to: fTo, res: fRes }); } catch (e) { }
+    }
+    /* v169：按「结果」筛 —— 只看被拦下来的（关账后改单、回看月补单、批量删里带关账的） */
+    function resMatch(a) {
+      if (!fRes) return true;
+      return fRes === 'blocked' ? a.result === 'blocked' : a.result !== 'blocked';
+    }
     /* v168：按时间筛 —— 预设（今天/近 7 天/本月…）或自填起止日，自填优先 */
     function rangeMatch(a) {
       var rg = (fFrom || fTo) ? FB.auditRangeOf(fFrom, fTo) : FB.auditRangeBounds(fRange);
@@ -302,6 +315,7 @@
         /* v167：多人共用一台电脑时，得能只看自己改的 / 只看某个人改的 */
         if (!whoMatch(a)) return false;
         if (!rangeMatch(a)) return false;
+        if (!resMatch(a)) return false;
         if (fQ) {
           var hay = [a.title, a.note, a.month, a.action].filter(Boolean).join(' ').toLowerCase();
           if (hay.indexOf(fQ.toLowerCase()) < 0) return false;
@@ -320,11 +334,13 @@
         if (a.month) detail = a.month;
         if (a.note) detail = a.note;
         var actor = a.actor || '—';
-        return '<div class="audit-row"><span class="au-time">' + ts + '</span>' +
+        var bad = a.result === 'blocked';
+        return '<div class="audit-row' + (bad ? ' au-blocked' : '') + '"><span class="au-time">' + ts + '</span>' +
           '<span class="au-actor">' + esc(actor) + '</span>' +
-          '<span class="au-act au-' + esc(a.action) + '">' + esc(ACT_LABOR[a.action] || a.action) + '</span>' +
+          '<span class="au-act au-' + esc(a.action) + '">' + (bad ? '被拦' : esc(ACT_LABOR[a.action] || a.action)) + '</span>' +
           '<span class="au-mod">' + esc(modName) + '</span>' +
-          '<span class="au-title">' + esc(a.title || detail || '') + '</span></div>';
+          '<span class="au-title">' + esc(a.title || detail || '') + '</span>' +
+          (bad && a.note ? '<span class="au-why">' + esc(a.note) + '</span>' : '') + '</div>';
       }).join('') + '</div>';
     }
     function matchFilter(a) {
@@ -332,6 +348,7 @@
       if (fAct && a.action !== fAct) return false;
       if (!whoMatch(a)) return false;
       if (!rangeMatch(a)) return false;
+      if (!resMatch(a)) return false;
       if (fQ) {
         var hay = [a.title, a.note, a.month, a.action].filter(Boolean).join(' ').toLowerCase();
         if (hay.indexOf(fQ.toLowerCase()) < 0) return false;
@@ -349,10 +366,11 @@
     function exportCSV(given) {
       var log = given || rows();
       if (!log.length) { toast('没有可导出的操作记录', 'warn'); return; }
-      var head = ['时间', '操作人', '动作', '模块', '对象', '备注'];
+      var head = ['时间', '操作人', '动作', '模块', '对象', '备注', '结果'];
       var lines = [head.join(',')].concat(log.map(function (a) {
         var cells = [new Date(a.t).toLocaleString('zh-CN'), a.actor || '', ACT_LABOR[a.action] || a.action,
-          a.mod === 'opening' ? '期初' : (a.mod && MOD[a.mod] ? FB.moduleName(a.mod) : '系统'), a.title || '', a.note || (a.count ? '共 ' + a.count + ' 条' : (a.month || ''))];
+          a.mod === 'opening' ? '期初' : (a.mod && MOD[a.mod] ? FB.moduleName(a.mod) : '系统'), a.title || '', a.note || (a.count ? '共 ' + a.count + ' 条' : (a.month || '')),
+          a.result === 'blocked' ? '被拦' : '做成'];
         return cells.map(function (c) {
           var t = String(c == null ? '' : c).replace(/"/g, '""');
           return /[",\n]/.test(t) ? '"' + t + '"' : t;
@@ -404,6 +422,11 @@
       '<option value="thisMonth">本月</option>' +
       '<option value="lastMonth">上月</option>' +
       '</select>' +
+      '<select class="inp sm" id="auRes" title="按结果筛">' +
+      '<option value="">全部结果</option>' +
+      '<option value="blocked">只看被拦下的</option>' +
+      '<option value="ok">只看做成了的</option>' +
+      '</select>' +
       '<input class="inp sm au-date" type="date" id="auFrom" title="从哪天起（留空不限）">' +
       '<span class="au-dash">—</span>' +
       '<input class="inp sm au-date" type="date" id="auTo" title="到哪天止（留空不限）">' +
@@ -433,6 +456,24 @@
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn primary" id="doUndo"' + (canUndo ? '' : ' disabled') + '>' + (canUndo ? '撤销：' + esc(FB.undoLabel()) : '暂无可撤销操作') + '</button>'
     });
+    /* 控件值按上次筛的回填（下拉选项是动态拼的，只能在建好之后设） */
+    (function restoreFilter() {
+      var modEl = mask.querySelector('#auMod'), actEl = mask.querySelector('#auAct');
+      var whoEl = mask.querySelector('#auWho'), rgEl = mask.querySelector('#auRange');
+      var resEl = mask.querySelector('#auRes');
+      var frEl = mask.querySelector('#auFrom'), toEl = mask.querySelector('#auTo');
+      var qEl = mask.querySelector('#auQ');
+      function setVal(el, v) {
+        if (!el || !v) return;
+        var has = Array.prototype.some.call(el.options || [], function (o) { return o.value === v; });
+        if (has) el.value = v;
+      }
+      setVal(modEl, fMod); setVal(actEl, fAct); setVal(whoEl, fWho);
+      setVal(rgEl, fRange); setVal(resEl, fRes);
+      if (frEl && fFrom) frEl.value = fFrom;
+      if (toEl && fTo) toEl.value = fTo;
+      if (qEl && fQ) qEl.value = fQ;
+    })();
     function refreshList() {
       mask.querySelector('#auList').innerHTML = bodyHTML();
       var _n = rows().length, _rg = (fFrom || fTo) ? (fFrom || '最早') + ' 至 ' + (fTo || '今天') : '';
@@ -449,9 +490,11 @@
     });
     mask.querySelector('#auAll').addEventListener('click', exportAllCSV);
     mask.querySelector('#auHist').addEventListener('click', function () { openUndoHistory(); });
-    mask.querySelector('#auMod').addEventListener('change', function (e) { fMod = e.target.value; refreshList(); });
-    mask.querySelector('#auAct').addEventListener('change', function (e) { fAct = e.target.value; refreshList(); });
-    mask.querySelector('#auQ').addEventListener('input', function (e) { fQ = e.target.value.trim(); refreshList(); });
+    mask.querySelector('#auMod').addEventListener('change', function (e) { fMod = e.target.value; persist(); refreshList(); });
+    mask.querySelector('#auAct').addEventListener('change', function (e) { fAct = e.target.value; persist(); refreshList(); });
+    mask.querySelector('#auQ').addEventListener('input', function (e) { fQ = e.target.value.trim(); persist(); refreshList(); });
+    var resSel = mask.querySelector('#auRes');
+    if (resSel) resSel.addEventListener('change', function (e) { fRes = e.target.value; persist(); refreshList(); });
     var rgSel = mask.querySelector('#auRange');
     if (rgSel) rgSel.addEventListener('change', function (e) {
       fRange = e.target.value;
@@ -462,22 +505,26 @@
         if (fi) fi.value = '';
         if (ti) ti.value = '';
       }
+      persist();
       refreshList();
     });
     var frIn = mask.querySelector('#auFrom'), toIn = mask.querySelector('#auTo');
     if (frIn) frIn.addEventListener('change', function (e) {
       fFrom = e.target.value || '';
       if (fFrom && rgSel) { fRange = ''; rgSel.value = ''; }
+      persist();
       refreshList();
     });
     if (toIn) toIn.addEventListener('change', function (e) {
       fTo = e.target.value || '';
       if (fTo && rgSel) { fRange = ''; rgSel.value = ''; }
+      persist();
       refreshList();
     });
     var whoSel = mask.querySelector('#auWho');
     if (whoSel) whoSel.addEventListener('change', function (e) {
       fWho = e.target.value;
+      persist();
       refreshList();
     });
     var opSave = mask.querySelector('#auOpSave');
