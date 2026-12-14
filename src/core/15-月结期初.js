@@ -301,6 +301,9 @@
       }
     }
 
+    /* v163：走到这一步就算「期初确认过」——0 也是确认，卡片不该再催 */
+    db.meta.openingAt = new Date().toISOString();
+
     // 月份范围：启用月起至少 12 个月
     MONTH_START = start;
     var needEnd = monthAbs(start) + 11;
@@ -357,6 +360,10 @@
       syncOpeningRecords();
       rebuildRecvPaySeries();
     }
+    /* v163：期初被确认过（哪怕全是 0）就记一笔时间戳 —— 「开始用」第一步靠它收掉。
+       以前只认「有金额」，于是照着向导说的「不清楚先填 0」的人，卡片永远催他填期初。 */
+    db.meta = db.meta || {};
+    db.meta.openingAt = new Date().toISOString();
     logAudit('opening', null, null, { note: '期初货币资金 ' + num(db.opening.cash) + ' / 银行存款 ' + num(db.opening.bank) });
     save(true);
     return db.opening;

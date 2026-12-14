@@ -148,7 +148,9 @@
     var recs = FB.records('income').length + FB.records('expense').length + FB.records('payable').length;
     if (recs > 24) return '';
     var op = FB.opening() || {};
-    var hasOpen = ['cash', 'bank', 'receivable', 'payable'].some(function (k) { return Math.abs(+op[k] || 0) > 0.005; });
+    /* v163：金额全 0 但期初被确认过（建账向导走完 / 在月结与期初余额里存过）也算这一步做完 */
+    var hasOpen = ['cash', 'bank', 'receivable', 'payable'].some(function (k) { return Math.abs(+op[k] || 0) > 0.005; })
+      || !!(FB.db && FB.db.meta && FB.db.meta.openingAt);
     var stR = FB.stmtLedger ? FB.stmtLedger('receivable') : [];
     var stP = FB.stmtLedger ? FB.stmtLedger('payable') : [];
     var hasStmt = stR.length > 0 || stP.length > 0;

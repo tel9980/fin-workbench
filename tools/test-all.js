@@ -43,6 +43,10 @@ const STEPS = [
   { name: '股东借钱专项', cmd: 'node', args: ['tools/shareholder-test.js'] },
   { name: '勾稽对账', cmd: 'node', args: ['tools/demo-recon.js'] },
   { name: '六场景乱账', cmd: 'node', args: ['tools/demo-scene.js'] },
+  /* v163：按《小会计操作卡》从界面上建一本新账（建账向导 → 期初 → 模拟数据 → 卡①④⑤ → 其余入口），
+     专抓「新账套里按钮是死的 / 文案与界面不一致」这类只在空账套才出现的问题。 */
+  { name: '教程建账演练', cmd: 'node', args: ['tools/scene-tutorial.js'], needsBuild: true, skipIf: 'noE2e',
+    skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '死代码体检', cmd: 'node', args: ['tools/lint-dead.js', '--strict'] },
   { name: 'CSS 变量层级', cmd: 'node', args: ['tools/css-levels.js', '--check'] },
   { name: '对比度', cmd: 'node', args: ['tools/contrast.js'] },

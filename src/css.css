@@ -2898,3 +2898,7 @@ body.theme-dark .un-chk.bad { background: #3a1d1c; color: #ff9b93; }
 /* v161：老差户户名按钮 */
 .sl-chron-link161{padding:0 4px!important;color:#b03a3a!important;font-weight:600}
 .sl-chron-link161:hover{text-decoration:underline}
+
+/* v163：逐笔收付空态把「有哪些列」写出来（含税率 / 税点另收），不用先粘一遍才看得见 */
+.fb-cols{margin:2px 0 8px;font-size:12px;color:#6b6257;line-height:1.7}
+.fb-cols b{color:#8a4b1f}

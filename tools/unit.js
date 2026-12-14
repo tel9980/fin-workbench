@@ -8727,5 +8727,26 @@ eq('动作上写着要补多少钱', ca114 && ca114.amount, 7500);
 
 })();
 
+group('期初确认过就算填过（v163）');
+const bk163 = FB.books().filter(function (b) { return b.current; })[0];
+/* 必须先在**新账套**里试：initBook(blank) 会清记录，直接跑会把演示账套的种子数据洗掉，
+   后面的用例全跟着红（第 911 行那次就是这么炸的）。 */
+FB.newBook('v163临时账套');
+FB.initBook({ name: '零期初163', start: '2027-01', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+ok('建账向导走完 → meta.openingAt 有值（全 0 也算）', !!FB.db.meta.openingAt, FB.db.meta.openingAt);
+const before163 = FB.db.meta.openingAt;
+FB.setOpening({ cash: 0 });
+ok('在期初页存一次也刷新时间戳', !!FB.db.meta.openingAt, '');
+ok('期初金额仍是 0（不因为「确认过」就编数字）', +FB.opening().cash === 0, FB.opening().cash);
+ok('月份从启用月开始', FB.MONTHS[0] === '2027-01', FB.MONTHS[0]);
+FB.initBook({ name: '演示163', start: '2027-01', mode: 'blank',
+  opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+ok('建账清空了演示记录（只剩期初挂账单不生成，因为应收应付都是 0）',
+  (FB.db.records.income || []).length === 0 && (FB.db.records.expense || []).length === 0, '');
+eq('期初现金落库', +FB.opening().cash, 1000);
+if (bk163) { FB.switchBook(bk163.id); }
+
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }
