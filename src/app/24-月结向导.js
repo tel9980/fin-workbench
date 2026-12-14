@@ -368,6 +368,37 @@
     });
   }
 
+  /* v159：已核对的能退 —— 只退核对标记，认领要退请用撤销栈 */
+  function openStmtFlowChecked(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var L = FB.stmtFlowCheckedList(k, month);
+    if (!L.count) { toast('这个月没有核对记录', 'info'); return; }
+    var rows = L.rows.map(function (x, i) {
+      return '<tr><td><input type="checkbox" class="slun159" value="' + esc(x.flowId) + '" checked></td>' +
+        '<td>' + esc(x.party) + '</td><td>' + esc(x.date || '') + ' · ' + esc(x.title) + '</td>' +
+        '<td class="num">' + moneyFmt(x.amount) + '</td>' +
+        '<td class="dim">' + esc(String(x.at || '').slice(0, 10)) + (x.claimed ? ' · 已认领' : ' · 只记核对') + '</td></tr>';
+    }).join('');
+    var mk = modal({
+      eyebrow: '流水勾对', title: '撤销核对',
+      sub: '这个月核对过 ' + L.count + ' 笔（合计 ' + moneyFmt(L.total) + '），勾掉哪几笔就退哪几笔',
+      size: 'wide',
+      body: '<table class="data"><thead><tr><th><input type="checkbox" id="slunAll" checked></th><th>' + (k === 'payable' ? '供应商' : '客户') +
+        '</th><th>流水</th><th class="ta-r">金额</th><th>核对时间</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        '<div class="rpt-note-s">撤销只删「核对过」这个标记，不动余额。<b>标着「已认领」的那几笔，撤销核对不会把认领退回去</b> —— 要退认领请到撤销栈点「撤销：批量认领 N 笔」。</div>',
+      footer: '<button class="btn ghost" data-close>不改</button><button class="btn primary" id="slunGo">撤销勾选的</button>'
+    });
+    mk.querySelector('#slunAll').addEventListener('change', function (ev) {
+      mk.querySelectorAll('.slun159').forEach(function (cb) { cb.checked = ev.target.checked; });
+    });
+    mk.querySelector('#slunGo').addEventListener('click', function () {
+      var ids = [].slice.call(mk.querySelectorAll('.slun159')).filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
+      if (!ids.length) { toast('先勾几笔', 'warn'); return; }
+      var r = FB.stmtFlowUncheck(k, month, ids);
+      closeModal(mk);
+      toast(r.ok ? '撤销了 ' + r.removed + ' 笔核对' : '这几笔已经不在核对记录里了', r.ok ? 'ok' : 'info');
+    });
+  }
   /* v154：批量确认的预演 —— 先说清哪几笔会动账、哪几笔只留痕 */
   function openStmtFlowConfirm(kind, month, ids) {
     var k = kind === 'payable' ? 'payable' : 'receivable';
@@ -594,9 +625,12 @@
             '按这份账：对账单导入自动生成的流水 <b>' + moneyFmt(g.fromStmt) + '</b>；其余流水 <b>' + moneyFmt(g.other) + '</b>' +
             (g.noFlow > 0.005 ? '；单清了但钱没进账 <b class="c-amber">' + moneyFmt(g.noFlow) + '</b>（对账单说有、流水里没有）' : '') + '。</div></div>';
         }
+        var ck159 = null;
+        try { ck159 = FB.stmtFlowCheckedList(kind, fmMon152); } catch (e) { ck159 = null; }
         flowSec152 = gapSec156 + '<div class="sl-sum" style="margin-top:10px">流水勾对（' + U.mLabel(fmMon152) + '）：对得上 <b>' + fm152.pairs.length + '</b> 笔，没对上 <b>' + fm152.unmatched.length + '</b> 笔' +
           '<button class="btn sm ghost" id="slFlow152" style="margin-left:8px">去认领</button>' +
-          '<button class="btn sm primary" id="slFlow154" style="margin-left:6px">一次认掉勾选的</button></div>' +
+          '<button class="btn sm primary" id="slFlow154" style="margin-left:6px">一次认掉勾选的</button>' +
+          (ck159 && ck159.count ? '<button class="btn sm ghost" id="slFlow159" style="margin-left:6px">已核对 ' + ck159.count + ' 笔 · 撤销核对</button>' : '') + '</div>' +
           '<table class="data sl-tbl"><thead><tr><th><input type="checkbox" id="slfAll154" checked title="全选"></th><th>' + who + '</th><th>对账单说已' + (isPay ? '付' : '收') + '</th><th>流水里的那一笔</th><th class="ta-r">差</th></tr></thead><tbody>' +
           rows152 + un152 + '</tbody></table>' +
           '<div class="rpt-note-s">只是候选：金额接近不等于同一笔（两家同一天都打 5,000 很常见）。要认领请点「去认领」，认完账上余额才对得上。</div>' +
@@ -716,6 +750,8 @@
         mask.querySelectorAll('.slfk154').forEach(function (cb) { cb.checked = all154.checked; });
         return;
       }
+      var go159 = e.target.closest ? e.target.closest('#slFlow159') : null;
+      if (go159) { openStmtFlowChecked(kind, fmMonCur || ST.month); return; }
       var go154 = e.target.closest ? e.target.closest('#slFlow154') : null;
       if (go154) {
         var ids154 = [].slice.call(mask.querySelectorAll('.slfk154')).filter(function (cb) { return cb.checked; })

@@ -7883,6 +7883,57 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V10. v159 撤销核对');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: { '2027-04': { batch: 'b-e2e159', at: '', detail: true,
+        raw: [{ party: '撤159甲公司', date: '2027-04-10', cleared: 2200, added: 0, open: 0, close: 0 }], parties: [] } }, payable: {} };
+      FB.addRecord('fund', { date: '2027-04-10', title: '收撤159甲公司', dim: '流入', amount: 2200, status: '已完成' });
+      FB.save(true);
+      const pl = FB.stmtFlowConfirmPlan('receivable', '2027-04', []);
+      FB.stmtFlowConfirm('receivable', '2027-04', pl.items);
+      window.FBApp.state.month = '2027-04';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    eq159: {
+      const n = await page.evaluate(() => FB.stmtFlowCheckedList('receivable', '2027-04').count);
+      ok('v159 先有 1 笔核对', n === 1, String(n));
+    }
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 800);
+    const btn159 = await page.evaluate(() => {
+      const b = document.querySelector('#slFlow159');
+      return b ? b.innerText : '';
+    });
+    ok('v159 出现「已核对 1 笔 · 撤销核对」', /已核对 1 笔 · 撤销核对/.test(btn159), btn159);
+    await page.evaluate(() => document.querySelector('#slFlow159').click());
+    await settle(page, 600);
+    const txt159 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? mk.innerText : '';
+    });
+    ok('v159 弹窗写明不动余额', /不动余额/.test(txt159), '');
+    ok('v159 弹窗写明认领要另退', /撤销栈/.test(txt159), '');
+    await page.evaluate(() => document.querySelector('#slunGo').click());
+    await settle(page, 700);
+    const left159 = await page.evaluate(() => FB.stmtFlowCheckedList('receivable', '2027-04').count);
+    ok('v159 撤销后核对记录清零', left159 === 0, String(left159));
+    const t159 = await page.evaluate(() => [...document.querySelectorAll('.toast,.tk-toast')].map((t) => t.innerText).join(' | '));
+    ok('v159 提示撤销了 1 笔', /撤销了 1 笔核对/.test(t159), t159);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable;
+      (FB.db.records.fund || []).filter((f) => /撤159/.test(String(f.title || ''))).forEach((f) => FB.deleteRecord(f.id));
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

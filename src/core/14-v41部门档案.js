@@ -1359,6 +1359,34 @@
     return { kind: k, months: months.length, rows: rows, count: rows.length,
       chronicMonths: rows.length ? rows[0].months : 0 };
   }
+  /* v159：撤销核对 —— 「只记核对」误点了一下也得能退
+     只删核对标记；已经认领的那几笔**不会**因此退回 —— 认领走的是撤销栈。 */
+  function stmtFlowCheckedList(kind, month) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var map = stmtFlowCheckMap(k, month);
+    var rows = Object.keys(map).map(function (id) {
+      var x = map[id] || {};
+      var f = recOf('fund', id);
+      return { flowId: id, party: x.party || (f ? (f.party || '') : ''), at: x.at || '',
+        amount: round2(+x.amount || 0), title: f ? (f.title || '') : '(流水已删)',
+        date: f ? String(f.date || '') : '', claimed: !!(f && (f.claims || []).length) };
+    }).sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+    return { kind: k, month: month, rows: rows, count: rows.length,
+      total: round2(rows.reduce(function (a, x) { return a + (+x.amount || 0); }, 0)) };
+  }
+  function stmtFlowUncheck(kind, month, flowIds) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var e = ((db.stmt || {})[k] || {})[month];
+    if (!e || !e.checked) return { ok: false, msg: '这个月没有核对记录', removed: 0 };
+    var ids = (flowIds || []).map(String);
+    var removed = 0;
+    ids.forEach(function (id) {
+      if (e.checked[id]) { delete e.checked[id]; removed++; }
+    });
+    dropIndex(); save(true);
+    if (removed) logAudit('stmtuncheck', k, null, { note: '撤销流水核对 ' + removed + ' 笔（' + month + '）' });
+    return { ok: removed > 0, removed: removed };
+  }
   /* v152：对账单说收了钱，那笔钱在流水里是哪一笔？
      只给候选、只给按天的接近程度，**不自动认领** —— 金额接近不等于同一笔
      （两家客户同一天都打 5,000 很常见），认错了要拆开很麻烦。 */

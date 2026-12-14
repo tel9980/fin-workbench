@@ -761,6 +761,36 @@ delete FB.db.stmt.receivable['2027-02'];
 delete FB.db.stmt.receivable['2027-03'];
 FB.save(true);
 
+group('撤销核对（v159）：只退标记，不退认领');
+FB.db.stmt = { receivable: {}, payable: {} };
+FB.db.stmt.receivable['2027-04'] = { batch: 'b159', at: '', detail: true, raw: [
+  { party: '撤159甲', date: '2027-04-10', cleared: 2000, added: 0, open: 0, close: 0 },
+  { party: '撤159乙', date: '2027-04-11', cleared: 900, added: 0, open: 0, close: 0 }
+], parties: [] };
+FB.addRecord('fund', { date: '2027-04-10', title: '收撤159甲', dim: '流入', amount: 2000, status: '已完成' });
+const fB159 = FB.addRecord('fund', { date: '2027-04-11', title: '收撤159乙', dim: '流入', amount: 900, status: '已完成' });
+FB.save(true);
+const pl159 = FB.stmtFlowConfirmPlan('receivable', '2027-04', []);
+FB.stmtFlowConfirm('receivable', '2027-04', pl159.items);
+/* 人为把乙标成「已认领」，看列表能不能区分 */
+const fBrec = FB.db.records.fund.filter(function (x) { return x.id === fB159.id; })[0];
+fBrec.claims = [{ kind: 'receivable', id: 'R-x', amount: 900 }];
+FB.dropIndex(); FB.save(true);
+const L1 = FB.stmtFlowCheckedList('receivable', '2027-04');
+eq('核对了 2 笔', L1.count, 2);
+eq('合计 2900', L1.total, 2900);
+eq('乙标着已认领', L1.rows.filter(function (x) { return x.party === '撤159乙'; })[0].claimed, true);
+eq('甲只记核对', L1.rows.filter(function (x) { return x.party === '撤159甲'; })[0].claimed, false);
+const u1 = FB.stmtFlowUncheck('receivable', '2027-04', [L1.rows[0].flowId]);
+ok('撤掉一笔', u1.ok === true && u1.removed === 1, JSON.stringify(u1));
+eq('还剩 1 笔核对', FB.stmtFlowCheckedList('receivable', '2027-04').count, 1);
+eq('认领没被退掉（claims 还在）', FB.db.records.fund.filter(function (x) { return x.id === fB159.id; })[0].claims.length, 1);
+eq('撤不存在的流水返回 false', FB.stmtFlowUncheck('receivable', '2027-04', ['nope']).ok, false);
+delete FB.db.records.fund.filter(function (x) { return x.id === fB159.id; })[0].claims;
+FB.stmtFlowUncheck('receivable', '2027-04', Object.keys(FB.db.stmt.receivable['2027-04'].checked));
+delete FB.db.stmt.receivable['2027-04'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');
