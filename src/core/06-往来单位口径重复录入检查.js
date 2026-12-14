@@ -819,6 +819,16 @@
     (d.records.collect || []).forEach(function (c) { idx[c.id] = String(c.date || '').slice(0, 7); });
     var recv = seriesOf('receivable', d, months, skipMemo, idx);
     var pay = seriesOf('payable', d, months, skipMemo, idx);
+    /* v166：只给「序列起点之前」的月份（往前回看那几个月）补 0 ——
+       界面上要显示 0，不能是 undefined/NaN。
+       注意不能给「数据结束之后」的月份补 0：balanceOf 遇到 s[月] != null 就直接返回，
+       补了 0 会让空月余额从「承前」变成 0，勾稽立刻报假账（实测 4 个月份全红）。 */
+    var _first = months && months[0] ? String(months[0]) : '';
+    (typeof MONTHS !== 'undefined' ? MONTHS : []).forEach(function (m) {
+      if (_first && m >= _first) return;
+      if (recv[m] == null) recv[m] = 0;
+      if (pay[m] == null) pay[m] = 0;
+    });
     return { recv: recv, pay: pay, months: months };
   }
 

@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 165;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
+    var VERSION = 166;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -84,10 +84,39 @@ window.FB = (function () {
     // 只扩尾巴不扩头的话，录入 2023 年的账会「余额算不出来、勾稽第 3 项永远红」。
     MONTH_START = MONTHS[0];
     MONTH_END = MONTHS[MONTHS.length - 1];
+    _bookStartBase = monthStr(lo);
     return MONTHS;
   }
 
   function mIdx(m) { return MONTHS.indexOf(m); }
+
+  /* ---------- v166：建账月之前「只看不记」 ----------
+     以前到了启用月，上一月按钮直接灰掉，没有一个字说明为什么 —— 跨年建账的人想回看
+     建账前那几个月（对账、抄上年余额）根本没有入口。
+     现在允许往前最多 3 个月：月份表前面临时补上，只读（addRecord 会拦），
+     余额序列在建账月之前一律记 0（那时账套还不存在，把期初当成「早就有的余额」是错的）。 */
+  /* 注意：不能退回到 MONTHS[0] —— 回看会把 MONTHS[0] 往前推，用它当基准就会越推越远（无限回看）。
+     rebuildMonths 里把当时算出来的起点记在 _bookStartBase，回看不动它。 */
+  var _bookStartBase = '';
+  function bookStartMonth() {
+    var bs = (db && db.meta && /^\d{4}-\d{2}$/.test(String(db.meta.bookStart || ''))) ? String(db.meta.bookStart) : '';
+    return bs || _bookStartBase || MONTHS[0] || MONTH_START;
+  }
+  function peekFloor() { return monthAbs(bookStartMonth()) - 3; }
+  function canPeekBack() { return MONTHS.length > 0 && monthAbs(MONTHS[0]) > peekFloor(); }
+  /* 真正「回看补出来的」月份（只读区）。只有这些月拦写入 ——
+     建账前一个月手工补单是常见做法（月初建账、月底把上月单据补进来），那种不该拦。 */
+  var _peeked = {};
+  function isPeekMonth(mm) { return !!_peeked[mm]; }
+  function extendMonthsBack(n) {
+    n = n || 1;
+    var lo = monthAbs(MONTHS[0]), floor = peekFloor();
+    var can = Math.min(n, Math.max(0, lo - floor));
+    if (!can) return 0;
+    for (var i = 0; i < can; i++) { lo -= 1; MONTHS.unshift(monthStr(lo)); _peeked[monthStr(lo)] = true; }
+    MONTH_START = MONTHS[0];
+    return can;
+  }
 
   /* v95：core 里有几处「不传月份就按当月算」，原先调的是 thisMonth() —— 而它从来没被定义过。
      也就是说 bankReconSheet(d) / uninvoicedList() 这类不传参的默认调用一进去就 ReferenceError，

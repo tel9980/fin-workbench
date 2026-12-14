@@ -240,8 +240,38 @@ const settle = (p, ms) => p.waitForTimeout(ms || 300);
     const prev = document.querySelector('[data-act="month-prev"]');
     return { txt: e ? e.innerText.replace(/\s+/g, ' ') : '', prevDisabled: prev ? !!prev.disabled : null };
   });
-  ok('「上一月」在启用月是禁用的', edge.prevDisabled === true, '');
-  ok('旁边写着「这是最早的一个月」', /最早的一个月/.test(edge.txt) && /2026年12月/.test(edge.txt), edge.txt);
+  /* v166：上一月不再禁死 —— 停在启用月还能往前回看 3 个月（只读） */
+  ok('「上一月」在启用月可以点（往前回看）', edge.prevDisabled === false, '');
+  ok('旁边写着「这是账套启用月…只能看、不能记」', /账套启用月/.test(edge.txt) && /只能看/.test(edge.txt) && /2026年12月/.test(edge.txt), edge.txt);
+
+  /* v166：真点三下 → 走到建账前 3 个月；第四下才禁用；顶上黄条说清「只能看」 */
+  const peek = await page.evaluate(async () => {
+    const prev = () => document.querySelector('[data-act="month-prev"]');
+    const log = { months: [], banner: '', disabledAt: null, writeBlocked: null, edge: '' };
+    for (let i = 0; i < 4; i++) {
+      const b = prev();
+      if (!b || b.disabled) { log.disabledAt = i; break; }
+      b.click();
+      await new Promise((r) => setTimeout(r, 120));
+      log.months.push(FBApp.state.month);
+      const bar = document.querySelector('.peek-bar');
+      if (bar && !log.banner) log.banner = bar.innerText.replace(/\s+/g, ' ');
+    }
+    log.edge = ((document.querySelector('.period-edge') || {}).innerText || '').replace(/\s+/g, ' ');
+    /* 建账前的月份不许记账 */
+    const r = FB.addRecord('income', { date: '2026-09-15', amount: 100, party: '某户', title: '建账前' });
+    log.writeBlocked = r === null;
+    return log;
+  });
+  ok('往前能走到建账前 3 个月（2026-11/10/09）', peek.months.join(',') === '2026-11,2026-10,2026-09', peek.months.join(','));
+  ok('到建账前第 3 个月后「上一月」才禁用', peek.disabledAt === 3, String(peek.disabledAt));
+  ok('顶上黄条写明「建账之前、只能看不能记」', /建账之前的月份/.test(peek.banner) && /只能看、不能记/.test(peek.banner), peek.banner.slice(0, 120));
+  ok('止点文案改成「最多回看 3 个月」', /最多回看 3 个月/.test(peek.edge) && /2026年12月/.test(peek.edge), peek.edge);
+  ok('建账之前的月份记不进去（写入被拦）', peek.writeBlocked === true, '');
+  ok('回看月的现金余额是 0，不是把期初摊到前面', await page.evaluate(() => {
+    const s = FB.db.series && FB.db.series.fund || {};
+    return s['2026-09'] === 0 && s['2026-10'] === 0 && s['2026-11'] === 0;
+  }), '');
 
   /* v165：期初「重新确认」入口 */
   const again = await page.evaluate(() => {

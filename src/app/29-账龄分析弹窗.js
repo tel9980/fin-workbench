@@ -244,6 +244,13 @@
     switch (act) {
       case 'month-prev': {
         var i = U.mIdx(ST.month);
+        /* v166：停在启用月时再点一次 → 往前补一个月（只读），而不是什么都不发生 */
+        if (i <= 0 && FB.canPeekBack() && FB.extendMonthsBack(1)) {
+          /* 新补的月份要进余额序列（记 0），否则报表上那几列是空白 */
+          try { FB.rebuildAllSeries(); } catch (e) { }
+          i = U.mIdx(ST.month);
+          if (typeof toast === 'function') toast('往前看 ' + U.mLabel(FB.MONTHS[0]) + '（建账前，只能看不能记）', 'ok');
+        }
         if (i > 0) { ST.month = FB.MONTHS[i - 1]; ST.page = 1; ST.sel = {}; render(); }
         break;
       }

@@ -570,7 +570,13 @@
       var list = FB.stmtLedger(kind);
       var box = mask.querySelector('#slBox');
       if (!list.length) {
-        box.innerHTML = '<div class="bc2-empty">' + FB.emptyTip('导入过的对账单', '右下角「导入新的」', '或者从' + who + '那里要一张月度对账单粘进来') + '</div>';
+        box.innerHTML = '<div class="bc2-empty">' + FB.emptyTip('导入过的对账单', '右下角「导入新的」', '或者从' + who + '那里要一张月度对账单粘进来') +
+          '<div class="empty-go"><button class="btn sm primary" id="slGoNew">导入一张 ' + who + ' 的对账单</button></div></div>';
+        var g = box.querySelector('#slGoNew');
+        if (g) g.addEventListener('click', function () {
+          var nb = mask.querySelector('#slNew');
+          if (nb) nb.click(); else { closeModal(mask); openStmtImport(kind); }
+        });
         return;
       }
       var totA = 0, totC = 0;

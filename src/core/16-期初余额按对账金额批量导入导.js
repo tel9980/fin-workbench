@@ -185,7 +185,7 @@
     if (Object.keys(opPatch).length) setOpening(opPatch);
     if (Object.keys(repPatch).length) {
       db.reports = Object.assign({}, db.reports || {}, repPatch);
-      logAudit('opening', null, null, { note: '期初参数按对账导入：' + res.applied.join(' / ') });
+      logAudit('opening', 'opening', null, { note: '期初参数按对账导入：' + res.applied.join(' / ') });
       save(true);
     }
     return res;

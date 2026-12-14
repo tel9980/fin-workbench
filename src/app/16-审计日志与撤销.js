@@ -267,7 +267,8 @@
   var ACT_LABEL = {
     create: '新增', update: '修改', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改',
     'import': '导入', reset: '重置', purge: '清空', init: '初始化账套', copyMonth: '复制月份',
-    settings: '改设置', rate: '改税率', account: '改账户', opening: '改期初', modeSwitch: '切模式',
+    settings: '改设置', rate: '改税率', account: '改账户', opening: '改期初（金额变了）',
+    openingConfirm: '重新确认期初（金额未动）', modeSwitch: '切模式',
     moduleToggle: '显隐模块', modulePreset: '模块预设', partyTag: '客户标签', partyInfo: '往来资料',
     claim: '认款', claimBatch: '批量认款', unclaim: '撤销认款', match: '自动勾对',
     netting: '应收应付互抵', unnetting: '撤销互抵', contra: '互抵', diff: '差额处理', undoDiff: '撤销差额',
@@ -280,7 +281,7 @@
   };
 
   /* ---------------- 审计日志与撤销 ---------------- */
-  var ACT_LABOR = { seed: '初始化', init: '初始化账套', create: '新增', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改', import: '导入', reset: '重置', close: '关账', reopen: '开账', opening: '期初', pay: '付款', arp: '核销', autofix: '自动修复', batch: '批量', claim: '认领', claimBatch: '批量认领', copyMonth: '复制月度', depreciation: '折旧', depreciationUndo: '折旧撤销', dispose: '处置', dunning: '催收', forecast: '预测', habitForget: '遗忘习惯', match: '匹配', merge: '合并', modeSwitch: '模式切换', modulePreset: '模块预设', moduleToggle: '模块开关', noBill: '无单据', ownerHead: '所有者', ownerSnap: '所有者快照', ownerSnapDel: '所有者快照删除', partyInfo: '合作方信息', partyTag: '合作方标签', prepaid: '预付款', purge: '清除', rate: '费率', settings: '设置', target: '目标', template: '模板', unWriteOff: '取消核销', unclaim: '取消认领', undispose: '取消处置', update: '更新', writeOff: '核销', yearClose: '年结', yearReopen: '重新年结', '模板包导入': '模板包导入' };
+  var ACT_LABOR = { seed: '初始化', init: '初始化账套', create: '新增', delete: '删除', batchDelete: '批量删除', batchUpdate: '批量修改', import: '导入', reset: '重置', close: '关账', reopen: '开账', opening: '改期初', openingConfirm: '确认期初', pay: '付款', arp: '核销', autofix: '自动修复', batch: '批量', claim: '认领', claimBatch: '批量认领', copyMonth: '复制月度', depreciation: '折旧', depreciationUndo: '折旧撤销', dispose: '处置', dunning: '催收', forecast: '预测', habitForget: '遗忘习惯', match: '匹配', merge: '合并', modeSwitch: '模式切换', modulePreset: '模块预设', moduleToggle: '模块开关', noBill: '无单据', ownerHead: '所有者', ownerSnap: '所有者快照', ownerSnapDel: '所有者快照删除', partyInfo: '合作方信息', partyTag: '合作方标签', prepaid: '预付款', purge: '清除', rate: '费率', settings: '设置', target: '目标', template: '模板', unWriteOff: '取消核销', unclaim: '取消认领', undispose: '取消处置', update: '更新', writeOff: '核销', yearClose: '年结', yearReopen: '重新年结', '模板包导入': '模板包导入' };
   function openAudit() {
     var fMod = '', fAct = '', fQ = '';
     function rows() {
@@ -300,7 +301,7 @@
       return '<div class="audit-list">' + log.map(function (a) {
         var t = new Date(a.t);
         var ts = ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2) + ' ' + ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2) + ':' + ('0' + t.getSeconds()).slice(-2);
-        var modName = a.mod && MOD[a.mod] ? FB.moduleName(a.mod) : '系统';
+        var modName = a.mod === 'opening' ? '期初' : (a.mod && MOD[a.mod] ? FB.moduleName(a.mod) : '系统');
         var detail = a.count ? ('共 ' + a.count + ' 条') : '';
         if (a.month) detail = a.month;
         if (a.note) detail = a.note;
@@ -335,7 +336,7 @@
       var head = ['时间', '操作人', '动作', '模块', '对象', '备注'];
       var lines = [head.join(',')].concat(log.map(function (a) {
         var cells = [new Date(a.t).toLocaleString('zh-CN'), a.actor || '', ACT_LABOR[a.action] || a.action,
-          a.mod && MOD[a.mod] ? FB.moduleName(a.mod) : '系统', a.title || '', a.note || (a.count ? '共 ' + a.count + ' 条' : (a.month || ''))];
+          a.mod === 'opening' ? '期初' : (a.mod && MOD[a.mod] ? FB.moduleName(a.mod) : '系统'), a.title || '', a.note || (a.count ? '共 ' + a.count + ' 条' : (a.month || ''))];
         return cells.map(function (c) {
           var t = String(c == null ? '' : c).replace(/"/g, '""');
           return /[",\n]/.test(t) ? '"' + t + '"' : t;
@@ -352,6 +353,7 @@
     var body = '<div class="au-tools">' +
       '<select class="inp sm" id="auMod"><option value="">全部模块</option>' +
       FB.navList().map(function (m) { return '<option value="' + esc(m.k) + '">' + esc(m.name) + '</option>'; }).join('') +
+      '<option value="opening">期初（系统）</option>' +
       '</select>' +
       '<select class="inp sm" id="auAct"><option value="">全部动作</option>' +
       (function () {

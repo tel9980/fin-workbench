@@ -330,7 +330,9 @@
     var list = FB.statementBatches(60);
     var body;
     if (!list.length) {
-      body = '<div class="fb-empty">' + FB.emptyTip('导入过的对账单', '应收催收/应付账款 的「导入批次」', '把客户或供应商给的月度对账单粘进去，这里就会出现那一批') + '</div>';
+      /* v166：空态以前只有一句话，没有任何可点的地方 —— 照着「去 XX 弄一份」还得自己找路 */
+      body = '<div class="fb-empty">' + FB.emptyTip('导入过的对账单', '应收催收/应付账款 的「导入批次」', '把客户或供应商给的月度对账单粘进去，这里就会出现那一批') +
+        '<div class="empty-go"><button class="btn sm primary" id="fbGoStmt">去导入一批</button></div></div>';
     } else {
       body = '<div class="fb-count">最近 <b>' + list.length + '</b> 批。撤回会连同「冲销关系」一起退回——' +
         '收款单不再冲这张单、单据回到未结状态；关账的批次会被拦住。</div>' +
@@ -353,6 +355,11 @@
       size: 'wide',
       body: body,
       footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    var goStmt = mask.querySelector('#fbGoStmt');
+    if (goStmt) goStmt.addEventListener('click', function () {
+      closeModal(mask);
+      openStmtImport('receivable');
     });
     mask.querySelectorAll('[data-undo-batch]').forEach(function (btn) {
       btn.addEventListener('click', function () {

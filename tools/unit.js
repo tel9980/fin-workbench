@@ -8761,6 +8761,33 @@ ok('重新确认写一条审计', (FB.db.audit || []).length === auditN0 + 1, (F
 ok('审计里说明「金额未改动」', /重新确认期初（金额未改动）/.test((FB.db.audit || []).slice(-1)[0] && (FB.db.audit.slice(-1)[0].note || '')), (FB.db.audit.slice(-1)[0] || {}).note);
 if (bk163) { FB.switchBook(bk163.id); }
 
+/* ── v166：审计动作拆分 + 建账前只读回看 ───────────────────────── */
+group('建账前回看与期初审计（v166）');
+const bk166 = FB.db && FB.db.id;
+FB.newBook('单测 v166');
+FB.initBook({ name: '单测 v166', start: '2027-01', mode: 'blank',
+  opening: { cash: 50000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 50000, taxRate: 0.05 });
+ok('建账月取 meta.bookStart', FB.bookStartMonth() === '2027-01', FB.bookStartMonth());
+ok('停在启用月时还能往前回看', FB.canPeekBack() === true, FB.canPeekBack());
+const back1 = FB.extendMonthsBack(1);
+ok('往前补一个月', back1 === 1 && FB.MONTHS[0] === '2026-12', FB.MONTHS[0]);
+const back2 = FB.extendMonthsBack(1), back3 = FB.extendMonthsBack(1);
+ok('最多补到建账前 3 个月', back2 === 1 && back3 === 1 && FB.MONTHS[0] === '2026-10', FB.MONTHS[0]);
+ok('到顶后再补返回 0', FB.extendMonthsBack(1) === 0 && FB.canPeekBack() === false, FB.MONTHS[0]);
+ok('基准月不跟着回看往后跑', FB.bookStartMonth() === '2027-01', FB.bookStartMonth());
+FB.rebuildAllSeries();
+ok('回看月现金余额是 0', FB.db.series.fund['2026-10'] === 0 && FB.db.series.fund['2026-12'] === 0, JSON.stringify([FB.db.series.fund['2026-10'], FB.db.series.fund['2026-12']]));
+ok('启用月现金余额 = 期初', FB.db.series.fund['2027-01'] === 50000, FB.db.series.fund['2027-01']);
+ok('回看月应收余额是 0（不是 undefined）', FB.db.series.receivable['2026-10'] === 0, String(FB.db.series.receivable['2026-10']));
+ok('回看月记不进账', FB.addRecord('income', { date: '2026-11-05', amount: 100, party: '甲', title: '回看月' }) === null, '');
+ok('启用月照常记', !!(FB.addRecord('income', { date: '2027-01-05', amount: 100, party: '甲', title: '本月' }) || {}).id, '');
+const au166 = (FB.db.audit || []).slice(-1)[0];
+FB.reconfirmOpening();
+const au166b = (FB.db.audit || []).slice(-1)[0];
+ok('重新确认期初的动作是 openingConfirm（和「改期初」分开）', au166b.action === 'openingConfirm', au166b.action);
+ok('它挂在「期初」这一档（模块可筛）', au166b.mod === 'opening', String(au166b.mod));
+if (bk166) { FB.switchBook(bk166); }
+
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

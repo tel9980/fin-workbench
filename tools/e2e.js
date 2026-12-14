@@ -8050,6 +8050,91 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V13. v166 审计筛「重新确认期初」/ 空态可点 / 建账前只读回看');
+  {
+    /* ① 审计：openingConfirm 与 opening 分开，模块下拉里有「期初（系统）」 */
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.reconfirmOpening();
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 300);
+    await page.evaluate(() => document.querySelector('[data-act="audit"]').click());
+    await settle(page, 700);
+    const au166 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const acts = [...mk.querySelectorAll('#auAct option')].map((o) => o.value + '=' + o.textContent);
+      const mods = [...mk.querySelectorAll('#auMod option')].map((o) => o.value);
+      const sel = mk.querySelector('#auAct');
+      sel.value = 'openingConfirm';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const rows = [...mk.querySelectorAll('.audit-row')].map((r) => r.innerText.replace(/\s+/g, ' '));
+      return { acts, mods, rows };
+    });
+    ok('v166 动作下拉里「重新确认期初」是单独一项', au166.acts.some((x) => /^openingConfirm=重新确认期初/.test(x)), au166.acts.filter((x) => /opening/.test(x)).join(' | '));
+    ok('v166 「改期初」写明「金额变了」', au166.acts.some((x) => /^opening=改期初（金额变了）/.test(x)), '');
+    ok('v166 模块下拉里有「期初（系统）」', au166.mods.indexOf('opening') >= 0, au166.mods.slice(-3).join(','));
+    ok('v166 按「重新确认期初」筛得出来', au166.rows.length >= 1 && /确认期初/.test(au166.rows[0]), au166.rows[0] || '（空）');
+
+    /* ② 空态可点：导入批次空态里那个按钮真能打开导入弹窗 */
+    await page.evaluate(() => { window.FBApp.closeAllModals(); window.FBApp.state.mod = 'receivable'; window.FBApp.render(); });
+    await settle(page, 300);
+    const empty166 = await page.evaluate(() => {
+      FB.db.stmt = { receivable: {}, payable: {} };
+      window.FBApp.openStmtBatches();
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const b = mk ? mk.querySelector('#fbGoStmt') : null;
+      const label = b ? b.innerText.trim() : '';
+      if (b) b.click();
+      return { has: !!b, label };
+    });
+    ok('v166 导入批次空态里有「去导入一批」', empty166.has === true && /去导入一批/.test(empty166.label), empty166.label);
+    await settle(page, 600);
+    const opened166 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? mk.innerText.slice(0, 60) : '';
+    });
+    ok('v166 点它真的打开了对账单导入', /对账单|粘贴|导入/.test(opened166), opened166);
+
+    /* ③ 建账前回看：上一月不再禁死，回看月顶上黄条、写入被拦 */
+    const peek166 = await page.evaluate(async () => {
+      window.FBApp.closeAllModals();
+      /* 用一本干净的新账：前面那些用例往旧账里塞过各种月份的数据，
+         「回看月的余额是不是 0」只有在「建账前确实没数据」的账套里才说得清 */
+      FB.newBook('e2e v166 回看');
+      FB.initBook({ name: 'e2e v166 回看', start: '2027-01', mode: 'blank',
+        opening: { cash: 50000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 50000, taxRate: 0.05 });
+      const before = FB.bookStartMonth();
+      const prev = () => document.querySelector('[data-act="month-prev"]');
+      const r = { before, months: [], banner: '', blocked: null, zero: null };
+      window.FBApp.state.month = before;
+      window.FBApp.render();
+      await new Promise((x) => setTimeout(x, 150));
+      r.prevDisabledAtStart = prev() ? !!prev().disabled : null;
+      for (let i = 0; i < 2; i++) {
+        const b = prev();
+        if (!b || b.disabled) break;
+        b.click();
+        await new Promise((x) => setTimeout(x, 200));
+        r.months.push(window.FBApp.state.month);
+      }
+      const bar = document.querySelector('.peek-bar');
+      r.banner = bar ? bar.innerText.replace(/\s+/g, ' ') : '';
+      r.zero = (FB.db.series.fund || {})[r.months[0]];
+      const add = FB.addRecord('income', { date: r.months[0] + '-10', amount: 1, party: 'x', title: 't' });
+      r.blocked = add === null;
+      return r;
+    });
+    ok('v166 停在启用月时「上一月」可点', peek166.prevDisabledAtStart === false, '');
+    ok('v166 能往前翻 2 个月', peek166.months.length === 2, peek166.months.join(','));
+    ok('v166 回看月顶上黄条说明只读', /建账之前的月份/.test(peek166.banner), peek166.banner.slice(0, 60));
+    ok('v166 回看月现金余额是 0', peek166.zero === 0, String(peek166.zero));
+    ok('v166 回看月记不进账', peek166.blocked === true, '');
+    await page.evaluate(() => { window.FBApp.state.month = FB.DATA_END; window.FBApp.state.mod = 'overview'; window.FBApp.render(); });
+    await settle(page, 300);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

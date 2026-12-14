@@ -642,7 +642,8 @@
     } else {
       h += '<p class="un-empty">本月没有该开票还没开的收入 —— 不用做什么。<br>' +
         '有票进来时去「发票」页录一张，下个月这里会自己少；不开票的收入（' +
-        (FB.billVsRevenue(month).noBillCnt || 0) + ' 户）本来就不进这个清单。</p>';
+        (FB.billVsRevenue(month).noBillCnt || 0) + ' 户）本来就不进这个清单。</p>' +
+        '<div class="un-ops"><button class="btn sm primary" id="unGo">去「发票」录一张</button></div>';
     }
     var mk = modal({
       eyebrow: '发票',
@@ -651,6 +652,8 @@
       size: 'wide', body: h,
       footer: '<button class="btn ghost" data-close>关闭</button>'
     });
+    var ug = mk.querySelector('#unGo');
+    if (ug) ug.addEventListener('click', function () { closeModal(mk); go('invoice'); });
     var cp = mk.querySelector('#unCopy');
     if (cp) cp.addEventListener('click', function () {
       var lines = ['待开票清单 · ' + U.mLabel(month), '合计 ' + moneyFmt(u.total)];
@@ -708,7 +711,9 @@
       if (!r.items.length) {
         h += '<p class="br-empty">' + (r.ok === true
           ? '本月这个户没有未勾的流水，账对平了 —— 不用做什么。'
-          : '本月这个户没有未勾的流水，但差额不为 0 —— 八成是期初填错，或者对账单余额抄错。<br>去「资金流水」核对这个户的期初，或把对账单最后一行重新抄一遍。') + '</p>';
+          : '本月这个户没有未勾的流水，但差额不为 0 —— 八成是期初填错，或者对账单余额抄错。<br>去「资金流水」核对这个户的期初，或把对账单最后一行重新抄一遍。') + '</p>' +
+          /* v166：空态给个真能点的门 */
+          '<div class="br-ops"><button class="btn sm primary" id="brGoFund">去「资金流水」看看这个户</button></div>';
       } else {
         h += '<table class="br-tbl br-list"><thead><tr><th style="width:36px"></th><th>日期</th><th>事项</th><th>往来</th><th class="br-num">金额</th><th>方向</th></tr></thead><tbody>';
         r.items.forEach(function (it) {
@@ -719,6 +724,8 @@
         h += '</tbody></table>';
       }
       pane.innerHTML = h;
+      var bf = pane.querySelector('#brGoFund');
+      if (bf) bf.addEventListener('click', function () { closeModal(mask); go('fund'); });
       $$('[data-cleared]', pane).forEach(function (cb) {
         cb.addEventListener('change', function () {
           FB.markCleared(FB.db, cb.dataset.cleared, cb.checked);

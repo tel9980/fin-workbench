@@ -364,7 +364,7 @@
        以前只认「有金额」，于是照着向导说的「不清楚先填 0」的人，卡片永远催他填期初。 */
     db.meta = db.meta || {};
     db.meta.openingAt = new Date().toISOString();
-    logAudit('opening', null, null, { note: '期初货币资金 ' + num(db.opening.cash) + ' / 银行存款 ' + num(db.opening.bank) });
+    logAudit('opening', 'opening', null, { note: '期初货币资金 ' + num(db.opening.cash) + ' / 银行存款 ' + num(db.opening.bank) });
     save(true);
     return db.opening;
   }
@@ -381,7 +381,7 @@
   function reconfirmOpening() {
     db.meta = db.meta || {};
     db.meta.openingAt = new Date().toISOString();
-    logAudit('opening', null, null, { note: '重新确认期初（金额未改动）' });
+    logAudit('openingConfirm', 'opening', null, { note: '重新确认期初（金额未改动）' });
     save(true);
     return db.meta.openingAt;
   }
@@ -404,10 +404,17 @@
       flows[mm] = (flows[mm] || 0) + (flowDirOf(r) === 'out' ? -a : a);
     });
     var lo = monthAbs(MONTH_START), hi = monthAbs(MONTH_END);
-    var run = +((db.opening || {}).cash) || 0;
+    /* v166：账套还不存在的月份（建账月之前、也没有任何流水的那些）一律记 0 ——
+       否则「往前回看 3 个月」会把建账当天的期初现金摊到三个月前，看起来像账早就有了。
+       有数据在建账月之前的账套（导过老年度）不受影响：effStart 会退到那条数据所在月。 */
+    var effStart = monthAbs(bookStartMonth());
+    Object.keys(flows).forEach(function (mm) { if (flows[mm]) { var a = monthAbs(mm); if (a < effStart) effStart = a; } });
+    var run = 0;
     var out = {};
     for (var i = lo; i <= hi; i++) {
       var mm2 = monthStr(i);
+      if (i < effStart) { out[mm2] = 0; continue; }
+      if (i === effStart) run += +((db.opening || {}).cash) || 0;
       run += (flows[mm2] || 0);
       out[mm2] = Math.round(run * 100) / 100;
     }

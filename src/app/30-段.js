@@ -191,5 +191,7 @@
   openPackImport: openPackImport, packTemplateSheets: packTemplateSheets, packNotes: PACK_NOTES, XL: XL,
   openCashImport: openCashImport, cashTemplateSheets: cashTemplateSheets, cashNotes: CASH_NOTES,
   openOpeningImport: openOpeningImport, openingTemplateSheets: openingTemplateSheets, openingNotes: OPENING_NOTES,
-  openTemplateCenter: openTemplateCenter, openSearch: openSearch, openBillCompare: openBillCompare, openPayCompare: openPayCompare };
+  openTemplateCenter: openTemplateCenter, openSearch: openSearch, openBillCompare: openBillCompare, openPayCompare: openPayCompare,
+  /* v166：给 e2e / 教程演练一个确定入口（空态里那个「去导入一批」按钮背后就是它） */
+  openStmtBatches: openStmtBatches, openStmtImport: openStmtImport, openUninvoicedList: openUninvoicedList, openBankRecon: openBankRecon };
 })();
