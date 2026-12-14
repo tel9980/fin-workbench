@@ -1572,6 +1572,32 @@
         L.push('每家都对得上。');
       }
     });
+    /* v160：跨月到账 —— 对方会计最关心「我说收了，你账上怎么没有」 */
+    if (opt.cross !== false && opt.month) {
+      var cx = stmtFlowCross(k, opt.month);
+      if (cx && cx.items.length) {
+        L.push('');
+        L.push('另有 ' + cx.count + ' 笔对上了、钱在路上（合计 ¥' + m2(cx.total) + '）：');
+        cx.items.forEach(function (x) {
+          L.push('  · ' + x.party + ' 对账单 ' + (x.date || '—') + ' ¥' + m2(x.amt) + '，' + x.flowDate + ' 才到账'
+            + (x.days != null ? '（' + x.days + ' 天后）' : ''));
+        });
+        L.push('这几笔不用补，下月流水进来会自己接上。');
+      }
+    }
+    /* v160：老差户 —— 看全部月份时才提「老是这几家」 */
+    if (opt.chronic !== false && list.length >= 2) {
+      var ch = stmtChronic(k, 12);
+      var mine = (ch.rows || []).filter(function (o) { return list.some(function (x) { return x.month === o.last; }); });
+      if (mine.length) {
+        L.push('');
+        L.push('连着几个月都对不上的 ' + mine.length + ' 家（先修这几家最省事）：');
+        mine.slice(0, 5).forEach(function (o) {
+          L.push('  · ' + o.party + '：' + o.months + ' 个月里对不上，累计｜差｜¥' + m2(o.abs) + '，最近一次 ' + sg(o.lastDiff));
+        });
+      }
+    }
+    L.push('');
     L.push(list.some(function (x) { return x.list.some(function (p) { return Math.abs(+p.diff || 0) > 0.005; }); })
       ? '麻烦' + who + '核一下上面几家，有出入回我，我这边再查单。'
       : '这几个月都对得上，不用回。');

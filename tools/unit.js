@@ -791,6 +791,28 @@ FB.stmtFlowUncheck('receivable', '2027-04', Object.keys(FB.db.stmt.receivable['2
 delete FB.db.stmt.receivable['2027-04'];
 FB.save(true);
 
+group('复制结论带上跨月与老差户（v160）');
+FB.db.stmt = { receivable: {}, payable: {} };
+FB.db.stmt.receivable['2027-04'] = { batch: 'b160', at: '', detail: true,
+  raw: [{ party: '跨160甲', date: '2027-04-29', cleared: 3000, added: 0, open: 0, close: 0 }],
+  parties: [{ party: '跨160甲', open: 0, added: 3000, cleared: 0, close: 3000 }] };
+FB.db.stmt.receivable['2027-03'] = { batch: 'b159x', at: '', detail: false,
+  parties: [{ party: '跨160甲', open: 0, added: 2000, cleared: 0, close: 2000 }] };
+FB.addRecord('fund', { date: '2027-05-04', title: '收跨160甲', dim: '流入', amount: 3000, status: '已完成' });
+FB.save(true);
+const tx1 = FB.stmtLedgerText('receivable', { month: '2027-04' }).text;
+ok('带跨月那一段', /另有 1 笔对上了、钱在路上（合计 ¥3,000）/.test(tx1), tx1);
+ok('写了哪天到、差几天', /2027-05-04 才到账（5 天后）/.test(tx1), '');
+ok('写了不用补', /这几笔不用补/.test(tx1), '');
+const tx2 = FB.stmtLedgerText('receivable', {}).text;
+ok('看全部月份时带老差户', /连着几个月都对不上的 1 家/.test(tx2), tx2);
+ok('老差户写明累计差', /累计｜差｜¥5,000/.test(tx2), '');
+const tx3 = FB.stmtLedgerText('receivable', { month: '2027-04', cross: false }).text;
+ok('可以关掉跨月段', !/钱在路上/.test(tx3), '');
+delete FB.db.stmt.receivable['2027-04'];
+delete FB.db.stmt.receivable['2027-03'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

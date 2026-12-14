@@ -7934,6 +7934,45 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V11. v160 结论文本带跨月与老差户');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: {
+        '2027-04': { batch: 'b-e2e160', at: '', detail: true,
+          raw: [{ party: '跨160甲公司', date: '2027-04-29', cleared: 3600, added: 0, open: 0, close: 0 }],
+          parties: [{ party: '跨160甲公司', open: 0, added: 3600, cleared: 0, close: 3600 }] },
+        '2027-03': { batch: 'b-e2e160m', at: '', detail: false,
+          parties: [{ party: '跨160甲公司', open: 0, added: 2600, cleared: 0, close: 2600 }] }
+      }, payable: {} };
+      FB.addRecord('fund', { date: '2027-05-05', title: '收跨160甲公司', dim: '流入', amount: 3600, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2027-04';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    const tx160 = await page.evaluate(() => FB.stmtLedgerText('receivable', { month: '2027-04' }).text);
+    ok('v160 文本里有「钱在路上」', /另有 1 笔对上了、钱在路上（合计 ¥3,600）/.test(tx160), tx160.slice(0, 60));
+    const tx160b = await page.evaluate(() => FB.stmtLedgerText('receivable', {}).text);
+    ok('v160 全部月份里有老差户', /连着几个月都对不上的 1 家/.test(tx160b), '');
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 800);
+    await page.evaluate(() => document.querySelector('#slCopy').click());
+    await settle(page, 500);
+    const t160 = await page.evaluate(() => [...document.querySelectorAll('.toast,.tk-toast')].map((t) => t.innerText).join(' | '));
+    ok('v160 复制结论照常可用', /复制/.test(t160), t160);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable;
+      (FB.db.records.fund || []).filter((f) => /跨160/.test(String(f.title || ''))).forEach((f) => FB.deleteRecord(f.id));
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
