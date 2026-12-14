@@ -570,7 +570,7 @@
       var list = FB.stmtLedger(kind);
       var box = mask.querySelector('#slBox');
       if (!list.length) {
-        box.innerHTML = '<div class="bc2-empty">还没有导入过对账单。点右下「导入新的」，或从' + who + '那里要一张月度对账单粘进来。</div>';
+        box.innerHTML = '<div class="bc2-empty">' + FB.emptyTip('导入过的对账单', '右下角「导入新的」', '或者从' + who + '那里要一张月度对账单粘进来') + '</div>';
         return;
       }
       var totA = 0, totC = 0;

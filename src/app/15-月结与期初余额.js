@@ -640,7 +640,8 @@
       h += '<div class="un-ops"><button class="btn ghost sm" id="unCopy">复制成清单文字</button>' +
         '<span class="un-tip">复制后直接发给开票的人；票开完在发票页录一张，下个月这里就自动少了</span></div>';
     } else {
-      h += '<p class="un-empty">本月没有该开票还没开的收入。不开票的收入（' +
+      h += '<p class="un-empty">本月没有该开票还没开的收入 —— 不用做什么。<br>' +
+        '有票进来时去「发票」页录一张，下个月这里会自己少；不开票的收入（' +
         (FB.billVsRevenue(month).noBillCnt || 0) + ' 户）本来就不进这个清单。</p>';
     }
     var mk = modal({
@@ -705,7 +706,9 @@
       h += '</tbody></table>';
       h += '<div class="br-h">未达账项 · 本月 ' + esc(U.mLabel(month)) + ' ' + r.items.length + ' 笔（勾上的表示对账单上已经有，不再算未达）</div>';
       if (!r.items.length) {
-        h += '<p class="br-empty">本月这个户没有未勾的流水' + (r.ok === true ? '，账对平了。' : '，但差额不为 0 —— 八成是期初填错，或者对账单余额抄错。') + '</p>';
+        h += '<p class="br-empty">' + (r.ok === true
+          ? '本月这个户没有未勾的流水，账对平了 —— 不用做什么。'
+          : '本月这个户没有未勾的流水，但差额不为 0 —— 八成是期初填错，或者对账单余额抄错。<br>去「资金流水」核对这个户的期初，或把对账单最后一行重新抄一遍。') + '</p>';
       } else {
         h += '<table class="br-tbl br-list"><thead><tr><th style="width:36px"></th><th>日期</th><th>事项</th><th>往来</th><th class="br-num">金额</th><th>方向</th></tr></thead><tbody>';
         r.items.forEach(function (it) {

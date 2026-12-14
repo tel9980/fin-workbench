@@ -8745,6 +8745,20 @@ FB.initBook({ name: '演示163', start: '2027-01', mode: 'blank',
 ok('建账清空了演示记录（只剩期初挂账单不生成，因为应收应付都是 0）',
   (FB.db.records.income || []).length === 0 && (FB.db.records.expense || []).length === 0, '');
 eq('期初现金落库', +FB.opening().cash, 1000);
+
+/* ── v165：空态句式 + 期初重新确认 ─────────────────────────────── */
+group('空态句式与期初重新确认（v165）');
+const tip1 = FB.emptyTip('导入过的对账单', '「导入批次」', '把对账单粘进去');
+ok('句式：还没有… / 去… 弄一份 —— …', /^还没有导入过的对账单。/.test(tip1) && /弄一份/.test(tip1) && /粘进去/.test(tip1), tip1);
+ok('没写怎么做也成句', /弄一份。$/.test(FB.emptyTip('银行流水', '「资金流水」', '')), FB.emptyTip('银行流水', '「资金流水」', ''));
+const at0 = FB.db.meta.openingAt;
+const cash0 = +FB.opening().cash;
+const auditN0 = (FB.db.audit || []).length;
+FB.reconfirmOpening();
+ok('重新确认会刷新时间戳', !!FB.db.meta.openingAt, FB.db.meta.openingAt);
+ok('重新确认不动金额', +FB.opening().cash === cash0, FB.opening().cash);
+ok('重新确认写一条审计', (FB.db.audit || []).length === auditN0 + 1, (FB.db.audit || []).length - auditN0);
+ok('审计里说明「金额未改动」', /重新确认期初（金额未改动）/.test((FB.db.audit || []).slice(-1)[0] && (FB.db.audit.slice(-1)[0].note || '')), (FB.db.audit.slice(-1)[0] || {}).note);
 if (bk163) { FB.switchBook(bk163.id); }
 
 

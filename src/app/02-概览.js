@@ -11,6 +11,9 @@
       '<button class="period-arrow" data-act="month-next"' + (idx >= FB.MONTHS.length - 1 ? ' disabled' : '') + ' aria-label="下个月">' +
       '<svg viewBox="0 0 16 16" width="12" height="12"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
       '<button class="chip" data-act="month-latest"' + (isLatest ? ' data-on' : '') + '>最新月</button>' +
+      /* v165：停在启用月时「上一月」是灰的，以前没一个字解释，新手会以为按钮坏了 */
+      (idx <= 0 ? '<span class="period-edge">· 这是最早的一个月（账套从 ' +
+        esc(U.mLabel((FB.MONTHS && FB.MONTHS[0]) || ST.month)) + ' 开始），前面没有了</span>' : '') +
       '</div>' +
       '<div class="print-size-row">' +
       '<span class="print-size-label">打印</span>' +

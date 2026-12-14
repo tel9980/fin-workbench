@@ -234,6 +234,29 @@ const settle = (p, ms) => p.waitForTimeout(ms || 300);
   ok('顶上写明当前期初与确认日期', /当前期初/.test(opTip.txt) && /确认过（全部为 0）/.test(opTip.txt), opTip.txt);
   ok('「开始用」第 1 步直接算完成，不再催', /填一次期初余额[^去]*已完成/.test(zeroBook.txt) || !/填一次期初余额/.test(zeroBook.txt), zeroBook.txt.slice(0, 160));
 
+  /* v165：停在启用月要有一句话解释「上一月为什么是灰的」 */
+  const edge = await page.evaluate(() => {
+    const e = document.querySelector('.period-edge');
+    const prev = document.querySelector('[data-act="month-prev"]');
+    return { txt: e ? e.innerText.replace(/\s+/g, ' ') : '', prevDisabled: prev ? !!prev.disabled : null };
+  });
+  ok('「上一月」在启用月是禁用的', edge.prevDisabled === true, '');
+  ok('旁边写着「这是最早的一个月」', /最早的一个月/.test(edge.txt) && /2026年12月/.test(edge.txt), edge.txt);
+
+  /* v165：期初「重新确认」入口 */
+  const again = await page.evaluate(() => {
+    if (window.FBApp.openOpeningImport) window.FBApp.openOpeningImport();
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const b = mk && mk.querySelector('#opAgain');
+    if (b) b.click();
+    const after = window.FB.db.meta.openingAt;
+    const txt = (mk && mk.querySelector('#opNow')) ? mk.querySelector('#opNow').innerText.replace(/\s+/g, ' ') : '';
+    if (window.FBApp.closeAllModals) window.FBApp.closeAllModals();
+    return { hasBtn: !!b, after, txt };
+  });
+  ok('期初弹窗有「重新确认一次」', again.hasBtn === true, '');
+  ok('点完时间戳还在、金额不动', !!again.after && again.txt.indexOf('确认过（全部为 0）') >= 0, again.txt.slice(0, 80));
+
   console.log('\n— 第七步：其余入口在新账套里都能打开（不能是死按钮）');
   const openers = [];
   const tryEntry = async (label, mod, pick) => {
@@ -278,6 +301,11 @@ const settle = (p, ms) => p.waitForTimeout(ms || 300);
   openers.forEach((x) => ok('入口能点：' + x.label, x.clicked === true, '按钮不存在'));
   openers.filter((x) => x.clicked).forEach((x) => ok('入口能开：' + x.label, x.open === true && x.txt.length > 8, x.txt.slice(0, 120)));
   ok('至少测到 3 个入口', openers.filter((x) => x.clicked).length >= 3, openers.map((x) => x.label + ':' + x.clicked).join(' / '));
+  /* v165：空态语气统一 —— 待开票说「不用做什么」，导入批次说「去…弄一份」 */
+  const unTxt = (openers.filter((x) => x.label === '待开票清单')[0] || {}).txt || '';
+  const impTxt = (openers.filter((x) => /导入批次/.test(x.label))[0] || {}).txt || '';
+  ok('待开票空态说「不用做什么」', /不用做什么/.test(unTxt), unTxt.slice(0, 90));
+  ok('导入批次空态说「去…弄一份」', /还没有导入过的对账单/.test(impTxt) && /弄一份/.test(impTxt), impTxt.slice(0, 90));
 
   const errNow = errs.filter((e) => !/Download the React|favicon/.test(e));
   ok('全程页面无 JS 报错', errNow.length === 0, errNow.slice(0, 3).join(' | '));

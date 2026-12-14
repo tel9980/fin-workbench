@@ -289,7 +289,9 @@
     autoComplete: autoComplete,
     storageInfo: storageInfo,
     allocateCollected: allocateCollected,
-    opening: opening, setOpening: setOpening, openingValue: openingValue,
+    opening: opening,
+    emptyTip: emptyTip,
+    reconfirmOpening: reconfirmOpening, setOpening: setOpening, openingValue: openingValue,
     importPartyOpening: importPartyOpening,
     latestMonth: latestMonth, bookInfo: bookInfo, initBook: initBook,
     // v11 新增：应收应付管理（统一账龄 / 到期分布 / 周转 / 坏账 / 迁徙 / 对账单 / 催收日历 / 净头寸）

@@ -417,7 +417,8 @@
       ' ' + ('0' + when.getHours()).slice(-2) + ':' + ('0' + when.getMinutes()).slice(-2)) : '';
     return '<b>当前期初</b>：货币资金 ' + moneyFmt(money) + ' · 应收 ' + moneyFmt(op.receivable || 0) + ' · 应付 ' + moneyFmt(op.payable || 0) +
       (at ? (allZero ? ('　已于 ' + d + ' <em>确认过（全部为 0）</em>') : ('　最近一次修改 ' + d)) : '　<em>还没确认过</em>') +
-      '<span class="op-now-h">全 0 也算确认过 —— 以后有数了再导一次就行。</span>';
+      '<span class="op-now-h">全 0 也算确认过 —— 以后有数了再导一次就行。' +
+      '想把这步重走一遍？<button class="btn xs ghost" id="opAgain">重新确认一次</button></span>';
   }
 
   function openOpeningImport(opt) {
@@ -441,6 +442,17 @@
         '<button class="btn primary" id="opRun" disabled>开始导入</button>'
     });
     var picked = null, previewed = null;
+    function onAgain() {
+      FB.reconfirmOpening();
+      var box = mask.querySelector('#opNow');
+      if (box) box.innerHTML = NowTip();
+      var again2 = mask.querySelector('#opAgain');   /* innerHTML 换掉了旧按钮，得重新绑 */
+      if (again2) again2.onclick = onAgain;
+      toast('已重新确认期初（金额没动）', 'ok');
+      render();
+    }
+    var again = mask.querySelector('#opAgain');
+    if (again) again.onclick = onAgain;
     // 名字别叫 render：会把全局 render() 遮住，末尾调 render() 时拿到 undefined 直接抛错
     function renderPreview(r) {
       previewed = r;

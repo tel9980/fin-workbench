@@ -330,7 +330,7 @@
     var list = FB.statementBatches(60);
     var body;
     if (!list.length) {
-      body = '<div class="fb-empty">还没有导入过对账单。<br>去过一次「对账单」导入，这里就会出现那一批。</div>';
+      body = '<div class="fb-empty">' + FB.emptyTip('导入过的对账单', '应收催收/应付账款 的「导入批次」', '把客户或供应商给的月度对账单粘进去，这里就会出现那一批') + '</div>';
     } else {
       body = '<div class="fb-count">最近 <b>' + list.length + '</b> 批。撤回会连同「冲销关系」一起退回——' +
         '收款单不再冲这张单、单据回到未结状态；关账的批次会被拦住。</div>' +

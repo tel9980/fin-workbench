@@ -369,6 +369,23 @@
     return db.opening;
   }
 
+  /* v165：空态统一成一句半 —— 「还没有<东西>。去 <入口> 弄一份 —— <怎么做>」。
+     以前三个入口三种语气（「还没有导入过对账单」「本月这个户没有未勾的流水」「本月没有该开票…」），
+     新手读起来像三套系统的报错。 */
+  function emptyTip(what, where, how) {
+    return '还没有' + what + '。<br>去 <b>' + where + '</b> 弄一份' + (how ? ' —— ' + how : '') + '。';
+  }
+
+  /* v165：期初「重新确认一次」。确认过以后界面一直显示「已完成」，想把金额改成 0 再确认一遍没有入口。
+     这里只动时间戳（金额仍走 setOpening），所以不会误改数字。 */
+  function reconfirmOpening() {
+    db.meta = db.meta || {};
+    db.meta.openingAt = new Date().toISOString();
+    logAudit('opening', null, null, { note: '重新确认期初（金额未改动）' });
+    save(true);
+    return db.meta.openingAt;
+  }
+
   // 按「期初 + 累计资金净流量」重算资金台账余额序列（与资产负债表现金科目保持一致）
   // 一次把三类余额序列都按明细重算：备份恢复、跨年数据导入之后必须跑一遍
   function rebuildAllSeries() {
