@@ -813,6 +813,36 @@ delete FB.db.stmt.receivable['2027-04'];
 delete FB.db.stmt.receivable['2027-03'];
 FB.save(true);
 
+group('月结体检也计老差户（v162）');
+FB.db.stmt = { receivable: {}, payable: {} };
+[['2027-01', 500], ['2027-02', 900], ['2027-03', 400]].forEach(function (v, i) {
+  FB.db.stmt.receivable[v[0]] = { batch: 'bc' + i, at: '', detail: false, parties: [
+    { party: '老162甲', open: 0, added: v[1], cleared: 0, close: v[1] }] };
+});
+FB.db.stmt.payable['2027-02'] = { batch: 'bcp', at: '', detail: false, parties: [
+  { party: '老162付', open: 0, added: 700, cleared: 0, close: 700 }] };
+FB.db.stmt.payable['2027-03'] = { batch: 'bcp2', at: '', detail: false, parties: [
+  { party: '老162付', open: 0, added: 700, cleared: 0, close: 700 }] };
+FB.save(true);
+const cc162 = FB.closeCheck('2027-03');
+const it162 = cc162.items.filter(function (x) { return x.key === 'chronic'; })[0];
+ok('体检里有「老是这几家」一项', !!it162, cc162.items.map(function (x) { return x.key; }).join(','));
+eq('是 warn 不是 fail', it162.sev, 'warn');
+eq('报家数', it162.value, '2 家 / 至少 2 个月对不上');
+ok('点名最多 3 家带累计', /老162甲（3 个月，累计 ¥1,800）/.test(it162.note) && /老162付（2 个月/.test(it162.note), it162.note);
+ok('指向台账', it162.go === 'stmtledger', it162.go);
+ok('写明先修这一家', /先修这一家/.test(it162.note), '');
+/* 只有 1 个月对不上时不该出现 */
+delete FB.db.stmt.receivable['2027-01'];
+delete FB.db.stmt.receivable['2027-02'];
+delete FB.db.stmt.payable['2027-02'];
+FB.save(true);
+const cc162b = FB.closeCheck('2027-03');
+ok('不足 2 个月就不出这一项', !cc162b.items.some(function (x) { return x.key === 'chronic'; }), '');
+delete FB.db.stmt.receivable['2027-03'];
+delete FB.db.stmt.payable['2027-03'];
+FB.save(true);
+
 group('关账之后（v125）：下一步该做什么');
 const acOpen = FB.afterCloseState('2026-08');
 eq('没关账时第一项就提醒先关', acOpen.items[0].k === 'locked' && acOpen.items[0].status, 'warn');

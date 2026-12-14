@@ -674,7 +674,10 @@
       var chSec158 = '';
       if (ch158 && ch158.rows.length) {
         var chRows = ch158.rows.slice(0, 5).map(function (o) {
-          return '<tr><td>' + esc(o.party) + '</td><td class="num">' + o.months + '/' + ch158.months + ' 个月</td>' +
+          /* v161：点户名 → 这家到最近对不上那个月末的每一张单 */
+          return '<tr><td><button class="btn sm ghost sl-chron-link161" data-chron161="' + esc(o.party) + '"' +
+            ' title="看这家每一张单">' + esc(o.party) + '</button></td>' +
+            '<td class="num">' + o.months + '/' + ch158.months + ' 个月</td>' +
             '<td class="num"><b class="' + (o.lastDiff > 0 ? 'c-red' : 'c-green') + '">' + (o.lastDiff > 0 ? '+' : '') + moneyFmt(o.lastDiff) + '</b></td>' +
             '<td class="num">' + moneyFmt(o.abs) + '</td></tr>';
         }).join('');
@@ -682,7 +685,8 @@
           (ch158.count > 5 ? '，列出前 5' : '') + '</div>' +
           '<table class="data sl-tbl"><thead><tr><th>' + who + '</th><th class="ta-r">对不上的月数</th><th class="ta-r">最近一次差</th><th class="ta-r">累计｜差｜</th></tr></thead><tbody>' +
           chRows + '</tbody></table>' +
-          '<div class="rpt-note-s">每个月都差同一家，通常是同一类错在重复：对账单没导全、发票没开、或者这家的期初一开始就填错了。先修这一家，比每月对一次省事。</div></div>';
+          '<div class="rpt-note-s">每个月都差同一家，通常是同一类错在重复：对账单没导全、发票没开、或者这家的期初一开始就填错了。先修这一家，比每月对一次省事。' +
+          '<b>点户名</b>能看到这家到最近一次对不上的那个月末为止的每一张单。</div></div>';
       }
       box.innerHTML = '<div class="sl-sum">共 <b>' + list.length + '</b> 个批次（按月，每月保留最近一次）｜' +
         '新增合计 <b>' + moneyFmt(totA) + '</b>｜已' + (isPay ? '付' : '收') + '合计 <b>' + moneyFmt(totC) + '</b></div>'
@@ -758,6 +762,20 @@
           .map(function (cb) { return cb.value; });
         if (!ids154.length) { toast('先勾几笔再点', 'warn'); return; }
         openStmtFlowConfirm(kind, fmMonCur || ST.month, ids154);
+        return;
+      }
+      /* v161：老差户点户名 —— 直接从「老是这家」跳到「哪张单差」 */
+      var ch161 = e.target.closest ? e.target.closest('[data-chron161]') : null;
+      if (ch161) {
+        var party161 = ch161.getAttribute('data-chron161');
+        var chs161 = null;
+        try { chs161 = FB.stmtChronic(kind, 6); } catch (e2) { chs161 = null; }
+        var row161 = chs161 && chs161.rows.filter(function (o) { return o.party === party161; })[0];
+        if (!row161) { toast('这条对不上的记录已经不在了，刷新一下', 'info'); return; }
+        var led161 = FB.stmtLedger(kind).filter(function (x) { return x.month === row161.last; })[0];
+        var pr161 = led161 && (led161.list || []).filter(function (pp) { return pp.party === party161; })[0];
+        closeModal(mask);
+        openStmtPartyDocs(kind, row161.last, party161, pr161 ? pr161.close : 0);
         return;
       }
       var tg = e.target.closest ? e.target.closest('[data-sl],[data-reimport],[data-pay],[data-diff]') : null;

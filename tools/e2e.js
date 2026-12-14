@@ -7973,6 +7973,83 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V12. v161 老差户点户名 / v162 体检里计老差户');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.db.stmt = { receivable: { '2027-03': { batch: 'b-e2e161', at: '', detail: true,
+        raw: [{ party: '老161甲公司', date: '2027-03-28', cleared: 400, added: 400, open: 0, close: 0 }],
+        parties: [{ party: '老161甲公司', open: 0, added: 400, cleared: 0, close: 400 }] },
+        '2027-02': { batch: 'b-e2e161b', at: '', detail: false,
+          parties: [{ party: '老161甲公司', open: 0, added: 900, cleared: 0, close: 900 }] } }, payable: {} };
+      FB.addRecord('receivable', { date: '2027-02-05', title: '货款一', customer: '老161甲公司', amount: 1200, status: '已完成' });
+      FB.addRecord('receivable', { date: '2027-03-05', title: '货款二', customer: '老161甲公司', amount: 600, status: '已完成' });
+      FB.save(true);
+      window.FBApp.state.month = '2027-03';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 800);
+    const has161 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return { link: !!mk.querySelector('[data-chron161]'), txt: mk.innerText };
+    });
+    ok('v161 老差户表里户名可点', has161.link === true, '');
+    ok('v161 表下写明点户名看单', /点户名/.test(has161.txt), '');
+    await page.evaluate(() => document.querySelector('[data-chron161]').click());
+    await settle(page, 800);
+    const docs161 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return { title: mk ? mk.querySelector('.modal-title, .md-title, h2, .eyebrow') ? mk.innerText.slice(0, 120) : mk.innerText.slice(0, 120) : '', txt: mk ? mk.innerText : '' };
+    });
+    ok('v161 跳到这家每张单', /老161甲公司 · 到 2027-03 月末的每一张单/.test(docs161.txt), docs161.title);
+    ok('v161 列了两张单与合计', /货款一/.test(docs161.txt) && /货款二/.test(docs161.txt) && /账上合计/.test(docs161.txt), '');
+    await page.evaluate(() => window.FBApp.closeAllModals());
+    await settle(page, 200);
+    const cc162 = await page.evaluate(() => {
+      const c = FB.closeCheck('2027-03');
+      const it = c.items.filter((x) => x.key === 'chronic')[0];
+      return { n: c.items.length, has: !!it, sev: it ? it.sev : '', val: it ? it.value : '' };
+    });
+    ok('v162 体检里有「老是这几家」', cc162.has === true && cc162.sev === 'warn', JSON.stringify(cc162));
+    await page.evaluate(() => window.FBApp.openCloseCheck('2027-03'));
+    await settle(page, 800);
+    const ui162 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const rows = [...mk.querySelectorAll('.cc-row')].map((r) => r.innerText.replace(/\s+/g, ' '));
+      return { row: rows.filter((t) => /老是这几家/.test(t))[0] || '', n: rows.length };
+    });
+    ok('v162 体检表里有这一行', /老是这几家/.test(ui162.row), ui162.row.slice(0, 80));
+    ok('v162 行里写「至少 2 个月对不上」', /至少 2 个月对不上/.test(ui162.row), '');
+    ok('v162 行里有「看是哪几家」按钮', /看是哪几家/.test(ui162.row), '');
+    const go162 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const rows = [...mk.querySelectorAll('.cc-row')];
+      const r = rows.filter((x) => /老是这几家/.test(x.innerText))[0];
+      const b = r ? r.querySelector('[data-ccdo]') : null;
+      if (b) b.click();
+      return !!b;
+    });
+    ok('v162 点了能跳', go162 === true, '');
+    await settle(page, 800);
+    const led162 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? mk.innerText.slice(0, 60) : '';
+    });
+    ok('v162 跳到对账单台账', /对账单台账/.test(led162), led162);
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      delete FB.db.stmt.receivable;
+      (FB.db.records.receivable || []).filter((r) => /老161/.test(String(r.customer || ''))).forEach((r) => FB.deleteRecord(r.id));
+      FB.save(true);
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+    });
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

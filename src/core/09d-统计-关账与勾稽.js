@@ -567,6 +567,10 @@
         push('noflow', '单清了钱没动', 'backfill', '一键补流水', pn114.count + rn114.count,
           (pn114.total || 0) + (rn114.total || 0), 'warn',
           '补之前先预演，日期默认取单据日期；整批一条撤销');
+      } else if (it.key === 'chronic') {
+        /* v162：体检里给「看是哪几家」—— 点进去就是台账，户名再点一下就是每一张单 */
+        push('chronic', '老是这几家', 'stmtledger', '看是哪几家', parseInt(it.value, 10) || 0, 0, 'warn',
+          '台账里点户名，能看到这家到最近一次对不上的那个月末的每一张单');
       } else if (it.key === 'stmtledger') {
         /* v146：体检里直接给「看对账单台账」，不用先去侧栏找 */
         var badSide146 = 'receivable';
@@ -746,6 +750,23 @@
                 + (bad146 > 3 ? ' 等' : '') + '（差 ' + money(r2(st146.receivable.gap + st146.payable.gap)) + '）'
                 + ' —— 多半是漏单或多记，到台账点「差」看明细，能补单也能点开原单改')
               : '应收 ' + st146.receivable.n + ' 家 / 应付 ' + st146.payable.n + ' 家，都和账上余额一致',
+            'stmtledger');
+        }
+        /* v162：连着几个月都对不上的那几家 —— 体检只看「这个月差几家」，
+           每月都差的那家不会因为某个月刚好对上就消失，该单独拎出来 */
+        var ch162 = null;
+        try { ch162 = stmtChronic('receivable', 6); } catch (e2) { ch162 = null; }
+        var chPay162 = null;
+        try { chPay162 = stmtChronic('payable', 6); } catch (e3) { chPay162 = null; }
+        var all162 = ((ch162 && ch162.rows) || []).concat((chPay162 && chPay162.rows) || []);
+        if (all162.length) {
+          var top162 = all162.slice().sort(function (a, b) { return (b.months - a.months) || (b.abs - a.abs); });
+          add('chronic', '老是这几家', 'warn',
+            top162.length + ' 家 / 至少 2 个月对不上',
+            '连着几个月都对不上：' + top162.slice(0, 3).map(function (o) {
+              return o.party + '（' + o.months + ' 个月，累计 ' + money(o.abs) + '）';
+            }).join('、') + (top162.length > 3 ? ' 等' : '')
+            + ' —— 多半是同一类错在重复（对账单没导全、发票没开、期初就填错了）。先修这一家，比每月对一次省事',
             'stmtledger');
         }
       } catch (e) { }
