@@ -187,7 +187,7 @@
     monthCoverage: monthCoverage, findDuplicate: findDuplicate, partyOf: partyOf,
     isNavOpen: isNavOpen, setNavOpen: setNavOpen, toggleNavGroup: toggleNavGroup,
     navOpenAll: navOpenAll, navGroupOf: navGroupOf,
-    records: records, monthly: monthly, total: total, sum: sum, opIncome: opIncome, opExpense: opExpense,
+    records: records, monthly: monthly, total: total, sum: sum, opIncome: opIncome, opExpense: opExpense, opFigures: opFigures,
     kpi: kpi, trend: trend, structure: structure, flowNodes: flowNodes, stats: stats,
     balanceOf: balanceOf, openBook: openBook, cumulativeOpen: cumulativeOpen,
     lastClosedBlock: lastClosedBlock, clearClosedBlock: clearClosedBlock, guardClosed: guardClosed,

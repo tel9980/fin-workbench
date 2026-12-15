@@ -60,9 +60,9 @@
     var ms = periodMonths(from, to);
     var labels = ms.map(mShort);
     if (k === 'overview') {
-      var inc = ms.map(function (m) { return total('income', m); });
-      var exp = ms.map(function (m) { return opExpense(m); });
-      var pro = ms.map(function (m, i) { return r2(inc[i] - exp[i]); });
+      var inc = ms.map(function (m) { return opFigures(m).inc; });
+      var exp = ms.map(function (m) { return opFigures(m).exp; });
+      var pro = ms.map(function (m) { return opFigures(m).profit; });
       return { labels: labels, months: ms, income: inc, expense: exp, profit: pro, type: 'combo' };
     }
     var mode = (MODMAP[k] || {}).trendMode || 'sum';

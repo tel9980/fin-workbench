@@ -15,9 +15,9 @@
     var ms = monthsBack(month, n);
     var labels = ms.map(mShort);
     if (k === 'overview') {
-      var inc = ms.map(function (m) { return total('income', m); });
-      var exp = ms.map(function (m) { return opExpense(m); });
-      var pro = ms.map(function (m, i) { return inc[i] - exp[i]; });
+      var inc = ms.map(function (m) { return opFigures(m).inc; });
+      var exp = ms.map(function (m) { return opFigures(m).exp; });
+      var pro = ms.map(function (m) { return opFigures(m).profit; });
       return { labels: labels, income: inc, expense: exp, profit: pro, type: 'combo' };
     }
     var mode = (MODMAP[k] || {}).trendMode || 'sum';
@@ -27,11 +27,18 @@
     return { labels: labels, values: series, type: 'line' };
   }
 
-  function opExpense(month) {
-    // v43：费用改用摊销口径，否则「这个月付了整年房租」会让 KPI 和利润表对不上
-    return round2(expenseMonthTotal(month) + total('payroll', month) + total('tax', month));
+  /* v174：概览的「经营收入 / 经营支出 / 经营利润」以前各算各的 —— 收入取 total('income')（含投资
+     收益与营业外收入），支出只算 费用 + 薪酬 + 全部税（含增值税、不含营业成本），利润 = 两者之差。
+     结果同一页概览说「本月经营利润 34,300」、利润表说「营业利润 30,800」（v173 模拟账套实测）。
+     现在三者统一取利润表：收入 = 营业收入，利润 = 营业利润，支出 = 营业收入 − 营业利润
+     （营业成本 + 税金及附加 + 期间费用 + 薪酬 − 投资收益），三张卡自洽，也能和利润表逐行对上。 */
+  function opFigures(month) {
+    var f = incomeStatement(month);
+    var inc = round2(+f.rev || 0), profit = round2(+f.opProfit || 0);
+    return { inc: inc, exp: round2(inc - profit), profit: profit };
   }
-  function opIncome(month) { return total('income', month); }
+  function opExpense(month) { return opFigures(month).exp; }
+  function opIncome(month) { return opFigures(month).inc; }
 
   /* 结构分析 */
   function structure(k, month) {
@@ -92,21 +99,22 @@
 
     switch (k) {
       case 'overview': {
-        var inc = opIncome(month), exp = opExpense(month);
-        var profit = inc - exp;
+        var of0 = opFigures(month);
+        var inc = of0.inc, exp = of0.exp;
+        var profit = of0.profit;
         var r1 = momYoY('income', month);
         var o1 = kv('本月经营收入', money(inc), '收', 'green');
         o1.subs = [subLine('环比', r1.mom.pct, r1.mom.dir), subLine('同比', r1.yoy.pct, r1.yoy.dir)];
         out.push(o1);
 
-        var prevExp = opExpense(prevMonth(month)), yoyExp = opExpense(sameMonthLastYear(month));
+        var prevExp = opFigures(prevMonth(month)).exp, yoyExp = opFigures(sameMonthLastYear(month)).exp;
         var ce = change(exp, prevExp), ye = change(exp, yoyExp);
         var o2 = kv('本月经营支出', money(exp), '支', 'amber');
         o2.subs = [subLine('环比', ce.pct, ce.dir), subLine('同比', ye.pct, ye.dir)];
         out.push(o2);
 
-        var prevProfit = opIncome(prevMonth(month)) - prevExp;
-        var yoyProfit = opIncome(sameMonthLastYear(month)) - yoyExp;
+        var prevProfit = opFigures(prevMonth(month)).profit;
+        var yoyProfit = opFigures(sameMonthLastYear(month)).profit;
         var o3 = kv('本月经营利润', money(profit), '利', 'purple');
         o3.subs = [subLine('环比', change(profit, prevProfit).pct, change(profit, prevProfit).dir),
           { text: '利润率 ' + (inc ? pct(profit / inc) : '—'), tone: 'flat' }];

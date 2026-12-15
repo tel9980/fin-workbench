@@ -8976,6 +8976,27 @@ FB.addRecord('fund', { date: '2026-12-05', title: '收', account: '乙户', dire
 const ov173 = FB.kpi('overview', '2026-11').filter((x) => /资金余额/.test(x.label))[0];
 ok('资金账户数只数到当月（11 月 1 个，不把 12 月新开的算进来）', (ov173.subs || []).some((s) => s.text === '1 个资金账户'), JSON.stringify(ov173.subs));
 
+/* ── v174：概览「经营收入 / 支出 / 利润」统一走利润表口径 ── */
+group('概览经营三张卡与利润表口径一致（v174）');
+FB.initBook({ name: '单测 v174', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+FB.addRecord('income', { date: '2026-11-08', title: '货款', party: '客户甲', amount: 50000, status: '已完成' });
+FB.addRecord('cost', { date: '2026-11-09', title: '直接材料', party: '甲供应商', dim: '直接材料', amount: 8000, status: '已完成' });
+FB.addRecord('expense', { date: '2026-11-10', title: '办公费', dim: '管理费用', amount: 1200, status: '已完成' });
+FB.addRecord('payroll', { date: '2026-11-25', title: '工资', party: '生产部', amount: 9000, status: '已完成' });
+FB.addRecord('tax', { date: '2026-11-20', taxType: '增值税', taxAmt: 1500, isRemit: '计提', status: '处理中' });
+const is174 = FB.incomeStatement('2026-11');
+const kp174 = FB.kpi('overview', '2026-11');
+const v174 = (l) => +String(kp174.filter((x) => x.label === l)[0].value).replace(/[^0-9.-]/g, '');
+eq('概览经营收入 = 利润表营业收入', v174('本月经营收入'), is174.rev);
+eq('概览经营利润 = 利润表营业利润', v174('本月经营利润'), is174.opProfit);
+eq('概览经营支出 = 营业收入 − 营业利润', v174('本月经营支出'), Math.round((is174.rev - is174.opProfit) * 100) / 100);
+eq('经营收入 − 经营支出 = 经营利润', Math.round((v174('本月经营收入') - v174('本月经营支出')) * 100) / 100, v174('本月经营利润'));
+eq('增值税不进经营支出（利润表也不扣增值税）', v174('本月经营支出'), 18200);
+const tr174 = FB.trend('overview', '2026-11', 1);
+eq('趋势图经营利润 = 利润表营业利润', tr174.profit[0], is174.opProfit);
+eq('趋势图经营支出 = 营业收入 − 营业利润', tr174.expense[0], Math.round((is174.rev - is174.opProfit) * 100) / 100);
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
