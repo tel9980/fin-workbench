@@ -1,6 +1,6 @@
 {
   "name": "fin-workbench",
-  "version": "169.0.0",
+  "version": "170.0.0",
   "private": true,
   "description": "单文件离线财务工作台（小工厂/小公司记账、对账、报表、税负参考）",
   "license": "MIT",
@@ -8,6 +8,7 @@
     "build": "node build.js",
     "test": "node tools/test-all.js",
     "test:fast": "node tools/test-all.js --no-build",
+    "test:tutorial": "node tools/tutorial-vm.js",
     "unit": "node tools/unit.js",
     "smoke": "node tools/smoke-dom.js",
     "demo": "node tools/demo-scene.js && node tools/demo-recon.js",

@@ -558,6 +558,7 @@
     });
     return { rows: rows, parties: names.length };
   }
+  var stmtBatchSeq = 0;
   function importStatement(rows, opt) {
     dropIndex();
     opt = opt || {};
@@ -579,7 +580,11 @@
     var defDim = ((db.dims || {})[kind] || ['其他'])[0] || '其他';
     var incDim = ((db.dims || {}).income || ['其他业务'])[0];
     var expDim = ((db.dims || {}).expense || ['办公费'])[0];
-    var batchId = 'st' + month.replace('-', '') + (isPay ? 'p' : 'r') + Date.now().toString(36).slice(-5);
+    /* v170：批次号原来只取 Date.now() 末 5 位 —— 同一毫秒内导两次（脚本/批量补导）
+       会撞成同一个号，补挂去重按批次匹配时就把第二批当成第一批。加一个自增序号兜底。 */
+    stmtBatchSeq = (stmtBatchSeq + 1) % 1296;
+    var batchId = 'st' + month.replace('-', '') + (isPay ? 'p' : 'r') +
+      Date.now().toString(36).slice(-5) + stmtBatchSeq.toString(36);
     res.batch = batchId;
     var made = [];
     var closedHit = 0;
@@ -855,7 +860,7 @@
             taxRate: rateUse ? (Math.round(rateUse * 10000) / 100) + '%' : '',
             noBill: noBillFlag ? '不开票' : '开票',
             applicant: isPay ? party : undefined,
-            src: 'statement', linkedDoc: doc.id, stmtMonth: month
+            src: 'statement', linkedDoc: doc.id, stmtMonth: month, stmtBatch: batchId
           }, { silent: true, noUndo: true, batch: true });
           if (acc) { made.push({ mod: isPay ? 'expense' : 'income', rec: JSON.parse(JSON.stringify(acc)) }); row.ids.push(acc.id); res.created.report++; }
           // v70：拆出来的税额要落成「应交税费」—— 销项记正数（欠税），进项记负数（待抵扣）
@@ -949,7 +954,7 @@
               var e = addRecord('expense', {
                 date: p5.date, title: mName + '实付 · ' + party, party: party, applicant: party,
                 dim: expDim, amount: p5.amt, status: '已完成',
-                src: 'statement', linkedDoc: batchId, stmtMonth: month
+                src: 'statement', linkedDoc: batchId, stmtMonth: month, stmtBatch: batchId
               }, { silent: true, noUndo: true, batch: true });
               if (e) { made.push({ mod: 'expense', rec: JSON.parse(JSON.stringify(e)) }); row.ids.push(e.id); res.created.report++; }
             }
@@ -957,7 +962,7 @@
               var f1 = addRecord('fund', {
                 date: p5.date, title: mName + '实付 · ' + party, party: party, dim: '流出',
                 amount: p5.amt, status: '已完成', account: '基本户',
-                src: 'statement', cashFlow: '经营', stmtMonth: month
+                src: 'statement', cashFlow: '经营', stmtMonth: month, stmtBatch: batchId
               }, { silent: true, noUndo: true, batch: true });
               if (f1) { made.push({ mod: 'fund', rec: JSON.parse(JSON.stringify(f1)) }); res.created.fund++; }
             }
@@ -975,7 +980,7 @@
                 var inc = addRecord('income', {
                   date: p5.date, title: mName + '实收 · ' + party, party: party, dim: incDim,
                   amount: p5.amt, status: '已完成', src: 'statement',
-                  linkedDoc: c.id, stmtMonth: month
+                  linkedDoc: c.id, stmtMonth: month, stmtBatch: batchId
                 }, { silent: true, noUndo: true, batch: true });
                 if (inc) { made.push({ mod: 'income', rec: JSON.parse(JSON.stringify(inc)) }); row.ids.push(inc.id); res.created.report++; }
               }
@@ -983,7 +988,7 @@
                 var f2 = addRecord('fund', {
                   date: p5.date, title: mName + '实收 · ' + party, party: party, dim: '流入',
                   amount: p5.amt, status: '已完成', account: '基本户',
-                  src: 'statement', cashFlow: '经营', stmtMonth: month
+                  src: 'statement', cashFlow: '经营', stmtMonth: month, stmtBatch: batchId
                 }, { silent: true, noUndo: true, batch: true });
                 if (f2) { made.push({ mod: 'fund', rec: JSON.parse(JSON.stringify(f2)) }); res.created.fund++; }
               }
@@ -3005,4 +3010,3 @@
     }
     return { changed: changed, mods: mods };
   }
-

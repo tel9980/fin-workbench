@@ -43,6 +43,10 @@ const STEPS = [
   { name: '股东借钱专项', cmd: 'node', args: ['tools/shareholder-test.js'] },
   { name: '勾稽对账', cmd: 'node', args: ['tools/demo-recon.js'] },
   { name: '六场景乱账', cmd: 'node', args: ['tools/demo-scene.js'] },
+  /* v170：按《新手教程》新建账套 → 模拟数据的数据层回归（node vm，不开浏览器）。
+     下面的「教程建账演练」要 chromium；本机缺系统库时会跳过，那一跳过就等于教程没人测了。
+     这一步专守教程里的关键数字与口径：对账单导入、现金流分类、一键补挂不重复造钱、29 项勾稽。 */
+  { name: '教程数据层回归', cmd: 'node', args: ['tools/tutorial-vm.js'] },
   /* v163：按《小会计操作卡》从界面上建一本新账（建账向导 → 期初 → 模拟数据 → 卡①④⑤ → 其余入口），
      专抓「新账套里按钮是死的 / 文案与界面不一致」这类只在空账套才出现的问题。 */
   { name: '教程建账演练', cmd: 'node', args: ['tools/scene-tutorial.js'], needsBuild: true, skipIf: 'noE2e',

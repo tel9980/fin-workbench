@@ -465,9 +465,25 @@
       // 没填的：按全额生成一条资金流水，同时回填实际收付字段保持口径统一。
       var useAmt = round2(+r[field] || amt);
       var existingFlow = actualFlowOf(k, id);
+      /* v170（按教程新建账套查漏）：对账单导入时「本期已收/已付」已经生成了资金流水
+         （src=statement），但没有挂在这张按「本期新增」确认的收入/费用单上。
+         一键补挂只看到 actualIn 为空，又按全额造一条实收 —— 同一笔钱进两次，
+         平衡差额从 0 变成 126000（教程里客户 126000 / 已收 60000 那步可复现）。
+         有这批流水就只打联动标记，绝不再造第二条钱。 */
+      var rBatch = String(r.stmtBatch || '');
+      var stmtFlow = (db.records.fund || []).some(function (f) {
+        if (String(f.src || f.source || '') !== 'statement') return false;
+        if (String(f.date || '').slice(0, 7) !== beforeM) return false;
+        if ((flowDirOf(f) === 'out') !== (k === 'expense')) return false;
+        /* v170：对账单导入时给收入/费用单和流水都带上批次号（stmtBatch），
+           同一家同月导了两次时，用批次号精确区分，不会把第二批的收入单误判成「已有流水」。
+           老数据没有批次号，退回「同月 + 同单位 + 同方向」的保守匹配。 */
+        if (rBatch && f.stmtBatch && String(f.stmtBatch) !== rBatch) return false;
+        return !r.party || !f.party || String(f.party) === String(r.party);
+      });
       // 已经手工登记过资金流水（含演示账套的「经营回款」）的单据，一键补齐时只打标记，
       // 不再生成第二条流水 —— 否则同一笔业务资金被计两次，平衡差额反而扩大。
-      if (useAmt > 0.005 && !existingFlow.length) {
+      if (!stmtFlow && useAmt > 0.005 && !existingFlow.length) {
         r[field] = useAmt;
         var fl = syncActualFlow(k, r);
         if (fl) created.push({ mod: 'fund', rec: fl });
@@ -484,7 +500,7 @@
     }
     r.linkedPnl = mode;
     pushUndo({ type: 'pnlLink', mod: k, rec: Object.assign({}, r), created: created, label: '损益补齐「' + (r.title || r.id) + '」' });
-    logAudit('pnlLink', k, r, { mode: mode, created: created.length });
+    logAudit('pnlLink', k, r, { mode: mode, created: created.length, stmtFlow: !!stmtFlow });
     // v15：批量补挂时 defer 掉逐笔重算，循环结束统一重算一次（O(n²) → O(n)）
     if (!opt.defer) { rebuildMonths(); rebuildAllSeries(); save(true); }
     return { mod: k, id: id, mode: mode, created: created };
@@ -869,4 +885,3 @@
   function budgetActual(month) {
     return r2(sum(liveRows('budget', month), function (r) { return budgetActualOf(r, month).value; }));
   }
-

@@ -504,8 +504,16 @@
 
   // 经营活动的细项（只在 cashSection === 'op' 时有意义）
   // 判断顺序很重要：「设备采购」已由 cashSection 归到投资，「费用报销」不能算进采购。
+  /* v170（按教程新建账套查漏）：以前只看摘要关键字，教程走下来的三类钱都归错——
+     ① 对账单导入的「本月实收/实付 · XX」没有销售/采购字样 → 全落进「其他经营」；
+     ② 逐笔收付生成的「收到 XX 12000」→ 也落进「其他经营」；
+     ③ 供应商对账单的「实付 · XX」→ 落进「支付其他经营」，购买商品一栏是 0。
+     资金流水上其实带着来源：src=statement、sourceId=collect-/payable-/income-/expense-。
+     先按这些硬证据归，再看摘要；工资/税费仍优先，不能被来源覆盖。 */
   function cashClass(r) {
     var t = String(r.title || '');
+    var src = String(r.source || r.src || '');
+    var sid = String(r.sourceId || '');
     // v46：手录的资金流水经常不带 direction/dim（只有摘要），以前一律当成「流入」，
     // 于是现金流量表把付款也算进收入里。flowDirOf 会按摘要里的「付/付/缴」判方向。
     var out = flowDirOf(r) === 'out';
@@ -513,9 +521,13 @@
       if (/工资|薪酬|奖金|社保|公积金/.test(t)) return 'wageOut';
       if (/税费|纳税|缴税|税款/.test(t)) return 'taxOut';
       if (/供应商|采购|货款|原料|材料/.test(t)) return 'purchaseOut';
+      // 对账单导入的付款、逐笔收付里「应付单」的流水，都是买货/买劳务
+      if (src === 'statement' || /^payable-/.test(sid)) return 'purchaseOut';
       return 'otherOut';
     }
-    if (/销售|服务|回款|收款|货款/.test(t)) return 'salesIn';
+    if (/销售|服务|回款|收款|货款|实收|收到/.test(t)) return 'salesIn';
+    // 对账单导入的收款、逐笔收付里「收款单」的流水，本来就是销售回款
+    if (src === 'statement' || /^(collect|income)-/.test(sid)) return 'salesIn';
     return 'otherIn';
   }
 
