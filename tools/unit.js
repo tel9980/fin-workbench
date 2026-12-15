@@ -9042,6 +9042,30 @@ eq('期初余额 = 期初货币资金（银行存款不再被丢掉）', FB.bala
 FB.setOpening({ bank: 50000 });
 eq('setOpening 只改银行存款 → 货币资金同步', FB.db.opening.cash, 50000);
 
+/* ── v176：月份口径单点归一（完整日期 / 区间入参 / 纯算术移位） ── */
+group('月份口径单点归一（v176）');
+FB.initBook({ name: '单测 v176', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+FB.addRecord('income', { date: '2027-01-06', title: '货款', party: '客户甲', amount: 95000, status: '已完成' });
+FB.addRecord('cost', { date: '2027-01-09', title: '直接材料', party: '甲供应商', dim: '直接材料', amount: 50000, status: '已完成' });
+FB.addRecord('fund', { date: '2027-01-15', title: '收货款', party: '客户甲', amount: 30000, direction: '流入', cashFlow: '经营', account: '基本户', status: '已完成' });
+
+eq('monthKey 完整日期 → 月份', FB.util.monthKey('2027-01-31'), '2027-01');
+eq('monthKey null → 空串', FB.util.monthKey(null), '');
+eq('monthRange 两端完整日期 → 月份', FB.util.monthRange('2027-01-01', '2027-01-31').to, '2027-01');
+eq('monthRange 倒着传会自动换', FB.util.monthRange('2027-02-01', '2027-01-31').from, '2027-01');
+eq('monthRange 两端都空 → 空区间', FB.util.monthRange('', '').from + '|' + FB.util.monthRange('', '').to, '|');
+eq('mIdx 认完整日期（以前查不到索引）', FB.util.mIdx('2027-01-01'), FB.util.mIdx('2027-01'));
+eq('mShift 认完整日期', FB.util.mShift('2027-01-15', -1), '2026-12');
+eq('完整日期取总收入 = 月串', FB.total('income', '2027-01-01'), FB.total('income', '2027-01'));
+eq('完整日期取利润表 = 月串', FB.incomeStatement('2027-01-01').rev, FB.incomeStatement('2027-01').rev);
+eq('完整日期取余额 = 月串（v175 留的洞：会走到「账期外 → 0」）', FB.balanceOf('fund', '2027-01-31'), FB.balanceOf('fund', '2027-01'));
+eq('期间月份传日期 = 传月串', FB.periodMonths('2027-01-01', '2027-01-31').join(','), FB.periodMonths('2027-01', '2027-01').join(','));
+eq('成本区间（标准成本）传日期不漏 1 月', FB.costStdCompareRange('2027-01-01', '2027-01-31').actual, 50000);
+eq('成本区间（按物料）传日期 = 月串', FB.costByMaterialRange('2027-01-01', '2027-01-31').amount, FB.costByMaterialRange('2027-01', '2027-01').amount);
+eq('成本区间（按部门）传日期不漏 1 月', FB.costByPartyRange('2027-01-01', '2027-01-31').amount, 50000);
+eq('纯算术移位：mShiftRaw 与 mPrevRaw/mNextRaw 同源', FB.util.mShiftRaw('2027-01', -1) + '|' + FB.util.mShiftRaw('2026-12', 1), '2026-12|2027-01');
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

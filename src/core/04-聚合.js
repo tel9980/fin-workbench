@@ -998,6 +998,8 @@
     return mIdxCache;
   }
   function monthly(k, month) {
+    // v176：缓存键只认 YYYY-MM。上游传完整日期时以前直接查不到 → 当月数当成 0（整月丢失）
+    if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
     if (!mIdxCache) idxBuild();
     var m = mIdxCache[k];
     return (m && m[month]) || [];
@@ -1106,6 +1108,8 @@
   }
 
   function balanceOf(kind, month) {
+    // v176：同上，先归到 YYYY-MM，否则 '2027-01-01' 会走到下面的「账期外 → 0」分支
+    if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
     var s = db.series[kind] || {};
     if (s[month] != null) return s[month];
     // v175：账期外的月份没有余额。以前会「就近取最近有值的月份」，账套首月查上月

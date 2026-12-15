@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 175;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
+    var VERSION = 176;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -55,6 +55,19 @@ window.FB = (function () {
 
   function monthAbs(m) { return (+m.slice(0, 4)) * 12 + (+m.slice(5, 7)) - 1; }
   function monthStr(i) { var y = Math.floor(i / 12), mm = i % 12 + 1; return y + '-' + pad2(mm); }
+  /* v176：月份入参的单点归一。上游可能传 'YYYY-MM'、'YYYY-MM-DD'、'YYYY-MM-DD HH:mm'，
+     以前每个函数各写一段 slice(0,7)，谁漏了谁就出 v175 那种「首月整月被跳过」。 */
+  function monthKey(v) { return String(v == null ? '' : v).slice(0, 7); }
+  /* 区间入参：归一 + 保证 from <= to；只给了一端，另一端按账期两端补（沿用 incomeStatementRange 的老口径）。
+     两端都空 → 返回空区间（调用方按自己的空态处理，不擅自当成全年）。 */
+  function monthRange(from, to) {
+    var lo = monthKey(from), hi = monthKey(to);
+    if (!lo && !hi) return { from: '', to: '' };
+    if (!lo) lo = MONTHS[0] || '';
+    if (!hi) hi = MONTHS[MONTHS.length - 1] || hi;
+    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    return { from: lo, to: hi };
+  }
 
   // 月份范围：默认 MONTH_START..MONTH_END_BASE，但只要录入过范围外的数据就自动向两侧扩展
   var MONTHS = [];
@@ -91,7 +104,8 @@ window.FB = (function () {
     return MONTHS;
   }
 
-  function mIdx(m) { return MONTHS.indexOf(m); }
+  /* v176：完整日期也认 —— 以前 '2026-12-01' 查不到索引，连带 mShift / balanceOf 全当「没有这个月」。 */
+  function mIdx(m) { return MONTHS.indexOf(typeof m === 'string' && m.length > 7 ? m.slice(0, 7) : m); }
 
   /* ---------- v166：建账月之前「只看不记」 ----------
      以前到了启用月，上一月按钮直接灰掉，没有一个字说明为什么 —— 跨年建账的人想回看
@@ -197,18 +211,10 @@ window.FB = (function () {
   }
   function mShort(m) { return (+m.split('-')[1]) + '月'; }
   // 纯算术的「上个月」：mShift 会被账套月份表的首尾夹住，第 1 个月拿不到真正的上月末
-  function mPrevRaw(m) {
-    var y = +String(m).slice(0, 4), mo = +String(m).slice(5, 7) - 1;
-    if (mo < 1) { mo = 12; y -= 1; }
-    return y + '-' + (mo < 10 ? '0' + mo : mo);
-  }
+  function mPrevRaw(m) { return mShiftRaw(m, -1); }      // v176：算术只留 mShiftRaw 一份
   /* v125：真正往后挪一个月，不受账套区间夹断（mShift 会 clamp 到最后一个月）。
      关完账要看「下个月」，账套最后一月再往后就没有了，用它判断。 */
-  function mNextRaw(m) {
-    var y = +String(m).slice(0, 4), mo = +String(m).slice(5, 7) + 1;
-    if (mo > 12) { mo = 1; y += 1; }
-    return y + '-' + (mo < 10 ? '0' + mo : mo);
-  }
+  function mNextRaw(m) { return mShiftRaw(m, 1); }
   function mShift(m, n) {
     var i = clamp(mIdx(m) + n, 0, MONTHS.length - 1);
     return MONTHS[i];

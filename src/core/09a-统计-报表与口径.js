@@ -159,9 +159,8 @@
   }
   /* 开这个开关之前，先让人看清「会多出多少税」：逐月列，不落账、不改任何数 */
   function vatNoBillImpact(from, to) {
-    var lo = String(from || '').slice(0, 7) || MONTHS[0] || '';
-    var hi = String(to || '').slice(0, 7) || lo;
-    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    // v176：区间归一收口到 monthRange（传完整日期不再漏首月）
+    var rb = monthRange(from, to), lo = rb.from || MONTHS[0] || '', hi = rb.to || lo;
     var list = [], months = (db.months && db.months.length ? db.months.slice() : MONTHS.slice())
       .filter(function (m) { return m >= lo && m <= hi; });
     var sumBase = 0, sumTax = 0, sumPending = 0;
@@ -913,8 +912,8 @@
   }
   // 区间（月/季/年）：逐月累加，标准缺月不影响其它月
   function costStdCompareRange(from, to) {
-    var lo = from, hi = to;
-    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    // v176：区间归一收口到 monthRange（传完整日期不再漏首月）
+    var rb = monthRange(from, to), lo = rb.from, hi = rb.to;
     var accBy = { material: { a: 0, s: 0 }, labor: { a: 0, s: 0 }, overhead: { a: 0, s: 0 } };
     var actual = 0, standard = 0, anyStd = false, qty = 0, months = 0;
     MONTHS.forEach(function (m) {
@@ -969,8 +968,8 @@
     return _costByMaterialOf(function () { return monthly('cost', month); }, month);
   }
   function costByMaterialRange(from, to) {
-    var lo = from, hi = to;
-    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    // v176：区间归一收口到 monthRange（传完整日期不再漏首月）
+    var rb = monthRange(from, to), lo = rb.from, hi = rb.to;
     return _costByMaterialOf(function () {
       var all = [];
       MONTHS.forEach(function (m) { if (m >= lo && m <= hi) all = all.concat(monthly('cost', m)); });
@@ -1038,8 +1037,8 @@
     return _costByPartyOf(function () { return monthly('cost', month); }, month);
   }
   function costByPartyRange(from, to) {
-    var lo = from, hi = to;
-    if (hi < lo) { var t = lo; lo = hi; hi = t; }
+    // v176：区间归一收口到 monthRange（传完整日期不再漏首月）
+    var rb = monthRange(from, to), lo = rb.from, hi = rb.to;
     return _costByPartyOf(function () {
       var all = [];
       MONTHS.forEach(function (m) { if (m >= lo && m <= hi) all = all.concat(monthly('cost', m)); });
@@ -1217,6 +1216,8 @@
 
   // 单月各科目金额（不含排版），供单月表与区间累计共用
   function monthFigures(month) {
+    // v176：入参可能是完整日期 —— 先归到 YYYY-MM，否则 memo 键多一份、内部按月查表也漏月
+    if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
     // v77 P0-3：按 (month, dataRev, taxRate, modulesOff) memo。
     // 一次 monthFigures 连调 incomeSplit/total/depreciationBreak/taxSplit/expenseBreak/
     // disposalSplit/writeOffSplit 八个函数各扫一遍表；onePager 又调 3 次、区间利润表逐月累加。
@@ -1313,4 +1314,3 @@
     );
     return rows;
   }
-

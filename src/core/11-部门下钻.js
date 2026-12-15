@@ -38,10 +38,10 @@
   // 期间内实际有账期的月份（区间可能与账期边界交叉，所以以 MONTHS 为准）
   function periodMonths(from, to) {
     /* v175：入参可能是 '2027-01-01' 这种完整日期 —— 字符串比大小时 '2027-01' < '2027-01-01'，
-       1 月会被整月漏掉（现金流量表 / 期间汇总都走这里）。统一归到 YYYY-MM。 */
-    var a = String(from || '').slice(0, 7), b = String(to || '').slice(0, 7);
-    var lo = a < b ? a : b, hi = a < b ? b : a;
-    return MONTHS.filter(function (m) { return m >= lo && m <= hi; });
+       1 月会被整月漏掉（现金流量表 / 期间汇总都走这里）。
+       v176：归一到 `monthRange`（与利润表区间共用一份口径）。 */
+    var rb = monthRange(from, to);
+    return MONTHS.filter(function (m) { return m >= rb.from && m <= rb.to; });
   }
 
   // 上一个同长度期间 / 去年同期期间

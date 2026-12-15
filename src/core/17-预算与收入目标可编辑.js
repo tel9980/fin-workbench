@@ -177,7 +177,9 @@
     init: function () { if (!db) load(); return db; },
     save: save,
     flush: function () { save(true); },
-    util: { num: num, money: money, wan: wan, pct: pct, signed: signed, mLabel: mLabel, mShort: mShort, mShift: mShift, mIdx: mIdx, mYear: mYear, statusCls: statusCls, clamp: clamp, daysInMonth: daysInMonth },
+    util: { num: num, money: money, wan: wan, pct: pct, signed: signed, mLabel: mLabel, mShort: mShort, mShift: mShift, mIdx: mIdx, mYear: mYear, statusCls: statusCls, clamp: clamp, daysInMonth: daysInMonth,
+      /* v176：月份口径单点归一 / 纯算术移位（不夹账期） */
+      monthKey: monthKey, monthRange: monthRange, mShiftRaw: mShiftRaw },
     /* v166：建账月之前的「只看不记」 */
     bookStartMonth: bookStartMonth, canPeekBack: canPeekBack, extendMonthsBack: extendMonthsBack, peekFloor: peekFloor,
     monthRecCount: monthRecCount, monthRecs: monthRecs, isPeekMonth: isPeekMonth, setBookStart: setBookStart,

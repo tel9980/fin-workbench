@@ -177,7 +177,7 @@
   }
   /* v69：本年累计的销项 / 进项 / 应交（发票页头部用） */
   function vatYtd(month) {
-    var m = String(month || DATA_END).slice(0, 7);
+    var m = monthKey(month || DATA_END);   // v176：归一口径收口到 monthKey
     var y = m.slice(0, 4);
     var outTax = 0, inTax = 0;
     MONTHS.forEach(function (mm) {
@@ -588,4 +588,3 @@
       recent: recent.slice(0, 30)
     };
   }
-
