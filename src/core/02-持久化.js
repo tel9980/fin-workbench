@@ -378,7 +378,7 @@
     var runCash = 270400;
     datMonths.forEach(function (month) {
       var fm = d.records.fund.filter(function (r) { return String(r.date || '').slice(0, 7) === month; });
-      var net = fm.reduce(function (a, r) { return a + (r.dim === '流入' ? (r.amount || 0) : -(r.amount || 0)); }, 0);
+      var net = fm.reduce(function (a, r) { var x = Math.abs(+r.amount || 0); return a + (flowDirOf(r) === 'out' ? -x : x); }, 0);
       runCash += net;
       cash[month] = round2(runCash);
     });
@@ -426,4 +426,3 @@
 
     return d;
   }
-

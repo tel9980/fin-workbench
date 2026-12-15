@@ -7788,7 +7788,11 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
   eq('近 N 月趋势：默认 3 个月', t3.labels.length, 3);
   eq('近 N 月趋势：最后一月是传入的月',
     t3.labels[2], FB.trendRange('overview', P3, P3).labels[0]);
-  eq('近 N 月趋势：不传 n 时默认 6 个月', FB.trend('overview', P3).labels.length, 6);
+  /* v172：账套只有 4 个月时，以前 mShift 被夹到首月，6 个标签里 3 个都是同一个月。
+     现在重复月份直接跳过 —— 只画账套里实际有的月。 */
+  const t6 = FB.trend('overview', P3);
+  eq('近 N 月趋势：账套不足 6 个月时按实际月数画', t6.labels.length, span);
+  ok('近 N 月趋势：月份标签不重复', new Set(t6.labels).size === t6.labels.length);
 
   /* ---- 10. duplicateRecord：复制一笔业务，不复制它的执行结果 ---- */
   D.records.receivable = [];
@@ -8919,6 +8923,25 @@ ok('改启用月记了一笔（谁改的、从哪到哪）', mvA.action === 'boo
 const addNow = FB.addRecord('income', { date: peekM + '-05', amount: 100, party: '甲', title: '补进正式账' });
 ok('进了正式账期，补单就写得进去了', addNow && addNow.id && (FB.db.records.income || []).some((r) => r.title === '补进正式账'), String(addNow && addNow.id));
 if (bk169) { FB.switchBook(bk169); }
+
+/* ── v172：手录资金流水方向 / 新账套不继承演示数字 ───────────── */
+group('手录资金流水方向与新账套演示残留（v172）');
+FB.newBook('单测 v172');
+FB.initBook({ name: '单测 v172', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+ok('新账套最低留存归零（不继承演示的 146,200）', FB.db.meta.minCash === 0, String(FB.db.meta.minCash));
+ok('新账套账面差异归零（不继承演示的 1,200）', FB.db.meta.bookDiff === 0, String(FB.db.meta.bookDiff));
+FB.addRecord('fund', { date: '2026-11-05', title: '收客户货款', amount: 5000, direction: '流入', status: '已完成' });
+FB.addRecord('fund', { date: '2026-11-06', title: '付供应商货款', amount: 2000, direction: '流出', status: '已完成' });
+const k172 = FB.kpi('fund', '2026-11');
+const in172 = k172.filter((x) => x.label === '本月流入')[0];
+const out172 = k172.filter((x) => x.label === '本月流出')[0];
+ok('KPI 本月流入认手录流水（只有 direction 字段）', /5,000/.test(String(in172.value)), JSON.stringify(in172));
+ok('KPI 本月流出认手录流水', /2,000/.test(String(out172.value)), JSON.stringify(out172));
+ok('KPI 本月流入笔数 = 1', (in172.subs || []).some((s) => s.text === '1 笔'), JSON.stringify(in172.subs));
+const sh172 = FB.bankReconSheet(FB.db, { month: '2026-11' });
+eq('调节表：未勾对流入 = 5,000', sh172.inUncleared, 5000);
+eq('调节表：未勾对流出 = 2,000', sh172.outUncleared, 2000);
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */

@@ -1,7 +1,12 @@
   /* ---------- 聚合 ---------- */
   function monthsBack(month, n) {
     var out = [];
-    for (var i = n - 1; i >= 0; i--) out.push(mShift(month, -i));
+    for (var i = n - 1; i >= 0; i--) {
+      /* v172：账套只有两三个月时 mShift 会被夹到首月，同一月份重复出现 ——
+         「近 6 个月」会画出 6 个一模一样的点。重复的直接跳过。 */
+      var m = mShift(month, -i);
+      if (out.indexOf(m) < 0) out.push(m);
+    }
     return out;
   }
 
@@ -287,13 +292,18 @@
         o1.subs = [subLine('环比', change(fb, fpb).pct, change(fb, fpb).dir)];
         out.push(o1);
         var rows6 = monthly(k, month);
-        var inflow = sum(rows6.filter(function (r) { return r.dim === '流入'; }), amountOf);
-        var outflow = sum(rows6.filter(function (r) { return r.dim === '流出'; }), amountOf);
+        /* v172：方向一律走 flowDirOf —— 表单里手录的资金流水只写 direction（流入/流出），
+           老数据和导入的流水写 dim，之前这里只认 dim，手录的流水在 KPI 上算成 0 笔 0 元。 */
+        var inRows = rows6.filter(function (r) { return flowDirOf(r) === 'in'; });
+        var outRows = rows6.filter(function (r) { return flowDirOf(r) === 'out'; });
+        var absAmt = function (r) { return Math.abs(+r.amount || 0); };
+        var inflow = sum(inRows, absAmt);
+        var outflow = sum(outRows, absAmt);
         var o2 = kv('本月流入', money(inflow), '收', 'blue');
-        o2.subs = [{ text: rows6.filter(function (r) { return r.dim === '流入'; }).length + ' 笔', tone: 'flat' }];
+        o2.subs = [{ text: inRows.length + ' 笔', tone: 'flat' }];
         out.push(o2);
         var o3 = kv('本月流出', money(outflow), '支', 'amber');
-        o3.subs = [{ text: rows6.filter(function (r) { return r.dim === '流出'; }).length + ' 笔', tone: 'flat' }];
+        o3.subs = [{ text: outRows.length + ' 笔', tone: 'flat' }];
         out.push(o3);
         var usable = fb - db.meta.minCash;
         var o4 = kv('可用头寸', money(usable), '利', 'purple');
@@ -527,7 +537,10 @@
       case 'bankrec': {
         var bank = balanceOf('bank', month);
         var o1 = kv('银行账户余额', money(bank), '账', 'green');
-        o1.subs = [{ text: '4 个账户', tone: 'flat' }];
+        var accUsed = {};
+        records('fund').forEach(function (r) { accUsed[r.account || '基本户'] = 1; });
+        var accN2 = Object.keys(accUsed).length;
+        o1.subs = [{ text: accN2 ? accN2 + ' 个账户有流水' : '还没有流水', tone: 'flat' }];
         out.push(o1);
         var book = bank - db.meta.bookDiff;
         var o2 = kv('账面账户余额', money(book), '支', 'blue');
@@ -549,4 +562,3 @@
     }
     return out;
   }
-

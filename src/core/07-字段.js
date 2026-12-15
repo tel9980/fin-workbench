@@ -338,7 +338,7 @@
       if ((r.account || '基本户') !== account) return;
       if (String(r.date || '').slice(0, 7) > month) return;
       var a = Math.abs(+r.amount || 0);
-      bal += (r.direction === '流入' ? a : -a);
+      bal += (flowDirOf(r) === 'out' ? -a : a);
     });
     return round2(bal);
   }
@@ -372,7 +372,7 @@
       if (String(r.date || '').slice(0, 7) !== month) return;
       if (r.clearOn) return;      // 已勾掉的 = 对账单上有，不是未达
       var amt = Math.abs(+r.amount || 0);
-      var isIn = r.direction === '流入';
+      var isIn = flowDirOf(r) !== 'out';
       items.push({ id: r.id, date: r.date, title: r.title || '', party: r.party || '', amount: amt, dir: isIn ? '流入' : '流出' });
       if (isIn) inUnclear += amt; else outUnclear += amt;
     });

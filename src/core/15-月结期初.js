@@ -273,6 +273,10 @@
       // v73：「开始用」四步卡片按 settings.demo 判定要不要出现。meta.demo 清了但 settings.demo
       // 还留着 true，卡片就永远不出现 —— 建账向导建出来的真账套一次都看不到引导。
       db.settings.demo = false;
+      // v172：最低留存 146,200 和账面差异 1,200 也是演示数字。不清掉的话，新建账套
+      // 一打开「可用头寸」就是 −146,200（低于最低留存），银行对账凭空差 1,200。
+      db.meta.minCash = 0;
+      db.meta.bookDiff = 0;
     }
 
     var op = Object.assign({}, db.opening || {}, opt.opening || {});
@@ -421,4 +425,3 @@
     s.fund = out;
     s.bank = Object.assign({}, out);
   }
-

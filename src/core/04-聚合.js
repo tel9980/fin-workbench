@@ -350,7 +350,8 @@
     var runCash = op;
     datMonths.forEach(function (month) {
       var fm = (d.records.fund || []).filter(function (r) { return String(r.date || '').slice(0, 7) === month; });
-      runCash += fm.reduce(function (a, r) { return a + (r.dim === '流入' ? (r.amount || 0) : -(r.amount || 0)); }, 0);
+      /* v172：按 flowDirOf 判方向 —— 手录流水只有 direction，只认 dim 会把收入算成流出 */
+      runCash += fm.reduce(function (a, r) { var x = Math.abs(+r.amount || 0); return a + (flowDirOf(r) === 'out' ? -x : x); }, 0);
       cash[month] = round2(runCash);
     });
     // v7：应收/应付改成累计口径，统一走 computeRecvPaySeries
