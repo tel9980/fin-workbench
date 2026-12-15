@@ -1325,7 +1325,9 @@
       });
     });
     (db.records.payable || []).forEach(function (r) {
-      if (!live(r) || String(r.status || '') === '已作废') return;
+      /* v179 四轮：已作废的应付单也要算进来 —— 左侧资金流水上的 claims 不作废（流水还活着，
+         只是单子作废了），右侧把作废单跳过就成了「一边算、一边不算」的假差
+         （模拟体检 seed 8696：作废一张挂着 4.5 万认领的应付单，第 29 项立刻报差）。 */
       (r.settledBy || []).forEach(function (x) {
         if (!x.fund) return;
         paySbOf[r.id] = round2((paySbOf[r.id] || 0) + (+x.amt || 0));

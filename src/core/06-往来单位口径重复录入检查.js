@@ -1353,6 +1353,11 @@
     if (opt && opt.batch) return;
     if (k === 'fund') rebaseCashSeries();
     if (k === 'receivable' || k === 'payable') rebuildRecvPaySeries();
+    /* v179 四轮（模拟体检 seed 8961 第 32 步）：收款单也改应收余额序列（settledBy / applied），
+       而它常常是「把月份撑出去」的那一笔 —— 只在 addRecord 里 push 之前重建，新月份还没进
+       seriesMonthsOf；push 之后 syncSeriesFor('collect') 又不重建 → 余额序列缺新月份，
+       balanceOf 落回上月旧值（实测 2027-05 余额 409,072 vs 明细 350,572，差 58,499）。 */
+    if (k === 'collect') rebuildRecvPaySeries();
   }
   /* 关账拦截（v7）：已关账月份默认不允许改数，避免「关完账还能动」。
      设置里打开 allowClosedEdit 或调用时传 opt.force 才放行。 */
@@ -1367,4 +1372,3 @@
   }
   function lastClosedBlock() { return closedBlocked; }
   function clearClosedBlock() { closedBlocked = null; }
-

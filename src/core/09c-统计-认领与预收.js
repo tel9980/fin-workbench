@@ -611,17 +611,24 @@
       var kind = c.kind, did = c.id, amt = round2(+c.amount || 0);
       if (!kind || !did || !(amt > 0.005)) return;
       var rec = recOf(kind, did);
-      if (rec && String(rec.status || '') !== '已作废') {
+      if (rec) {
+        /* v179 四轮（模拟体检 seed 8933 第 36 步）：单据已作废也不能不清它的 settledBy ——
+           第 15 项是全库合计、不跳过作废单据；流水这侧 claims 清了、作废单那侧还挂着
+           50,000，立刻报假差。作废单只摘镜子，不动 openAmt/paid/status。 */
+        var _docVoided = String(rec.status || '') === '已作废';
         backup.claims.push({ kind: kind, id: did, amount: amt, at: c.at || '',
-          docPrev: { openAmt: rec.openAmt, paid: rec.paid, status: rec.status } });
+          docPrev: _docVoided ? { voided: true }
+            : { openAmt: rec.openAmt, paid: rec.paid, status: rec.status } });
         var sb = Array.isArray(rec.settledBy) ? rec.settledBy : [];
         for (var j = sb.length - 1; j >= 0; j--) {
           if (String(sb[j].fund) === String(f.id) && Math.abs((+sb[j].amt || 0) - amt) < 0.005) { sb.splice(j, 1); break; }
         }
         rec.settledBy = sb;
-        rec.openAmt = round2((rec.openAmt == null ? 0 : +rec.openAmt || 0) + amt);
-        if (kind === 'payable') rec.paid = round2(Math.max(0, (+rec.paid || 0) - amt));
-        if (rec.openAmt > 0.005 && rec.status === '已完成') rec.status = '处理中';
+        if (!_docVoided) {
+          rec.openAmt = round2((rec.openAmt == null ? 0 : +rec.openAmt || 0) + amt);
+          if (kind === 'payable') rec.paid = round2(Math.max(0, (+rec.paid || 0) - amt));
+          if (rec.openAmt > 0.005 && rec.status === '已完成') rec.status = '处理中';
+        }
         if (typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
           var alive = settleAliveOf().filter(function (x) {
             return String(x.flowId) === String(f.id) && String(x.docId) === String(rec.id) &&
@@ -672,9 +679,11 @@
       f.claims.push({ kind: c.kind, id: c.id, amount: c.amount, at: c.at || new Date().toISOString() });
       var rec = recOf(c.kind, c.id);
       if (rec && c.docPrev) {
-        if (c.docPrev.openAmt != null) rec.openAmt = c.docPrev.openAmt;
-        if (c.docPrev.paid != null) rec.paid = c.docPrev.paid;
-        if (c.docPrev.status != null) rec.status = c.docPrev.status;
+        if (!c.docPrev.voided) {
+          if (c.docPrev.openAmt != null) rec.openAmt = c.docPrev.openAmt;
+          if (c.docPrev.paid != null) rec.paid = c.docPrev.paid;
+          if (c.docPrev.status != null) rec.status = c.docPrev.status;
+        }
         if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
         rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: c.amount, date: f.date });
         if (typeof settleAddRaw === 'function') {
@@ -725,16 +734,54 @@
           }
           f.claimedAmt = round2(flowClaims(f).sum);
         }
-        if (typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
-          var alive = settleAliveOf().filter(function (s) {
+        if (typeof settleAliveOf === 'function') {
+          /* v179 四轮：冲减主表认领额时只能改「活着」的记录本身（改小 / 清零作废）。
+             写一条 undoOf 的负数记录是错的：settleAlive 会把原记录判死、又把负数行排除，
+             净额直接变 0 —— 第 27 项「流水认领额 ↔ 核销记录」立刻报差（seed 8952 fund-71）。 */
+          var _left = cut;
+          var _als = settleAliveOf().filter(function (s) {
             return String(s.flowId) === String(x.fund) && String(s.docId) === String(rec.id);
-          }).pop();
-          if (alive) {
-            settleAddRaw(db, { flowId: alive.flowId, kind: alive.kind, docType: alive.docType,
-              docId: alive.docId, amount: -cut, bizParty: alive.bizParty, settleParty: alive.settleParty,
-              date: new Date().toISOString().slice(0, 10), note: '单据金额改小，冲回 ' + alive.id, undoOf: alive.id });
+          });
+          for (var _q = _als.length - 1; _q >= 0 && _left > 0.005; _q--) {
+            var _s = _als[_q], _sa = round2(+_s.amount || 0);
+            var _c = round2(Math.min(_sa, _left));
+            if (_sa - _c <= 0.005) { _s.voidAt = new Date().toISOString(); _s.amount = 0; }
+            else _s.amount = round2(_sa - _c);
+            _left = round2(_left - _c);
           }
         }
+      }
+      var _isCollectRow = (x.collect !== undefined && x.collect !== null) ||
+          (x.collect == null && x.pay == null && x.fund == null && x.contra == null &&
+           x.netting == null && x.seed == null);
+        if (_isCollectRow) {
+          /* v179 四轮（模拟体检 seed 8952 第 36 步）：收款单挂在单据上的 settledBy 被冲回时，
+             收款单自己的 applied（钱冲了哪几张单）也要同步减掉，否则一边减一边不减 ——
+             第 15 项「收款单冲销 ↔ 应收已冲销」当场差 102.93 报出来。
+             自动生成/自动分摊的 settledBy 行 collect 可能是 null（currentCollectId 没带上），
+             这时按 applied 里同一张单的同额条目去找收款单。 */
+          var _co = x.collect ? recOf('collect', x.collect) : null;
+          if (!_co) {
+            (db.records.collect || []).forEach(function (c) {
+              if (_co || !Array.isArray(c.applied)) return;
+              if (c.applied.some(function (a) {
+                return String(a.id) === String(rec.id) && Math.abs((+a.amt || 0) - cut) < 0.005;
+              })) _co = c;
+            });
+          }
+          if (_co && Array.isArray(_co.applied)) {
+            for (var _m = _co.applied.length - 1; _m >= 0; _m--) {
+              var _a = _co.applied[_m];
+              if (String(_a.id) !== String(rec.id)) continue;
+              var _aa = round2(+_a.amt || 0);
+              if (Math.abs(cut - _aa) < 0.005) _co.applied.splice(_m, 1);
+              else _a.amt = round2(_aa - cut);
+              break;
+            }
+            var _cs = 0;
+            _co.applied.forEach(function (a) { _cs += (+a.amt || 0); });
+            _co.settled = round2(_cs);
+          }
       }
       if (Math.abs(cut - amt) < 0.005) sb.splice(i, 1);
       else x.amt = round2(amt - cut);

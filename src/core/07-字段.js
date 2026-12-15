@@ -699,6 +699,10 @@
       pushUndo(_undoEntry179);
       logAudit('delete', k, rec);
     }
+    /* v179 四轮（模拟体检 seed 1058 第 30 步）：删掉「把月份撑出去」的最后一笔，
+       MONTHS 不重算就会多留一个空月 —— 内存里 13 个月、落盘后 reload 只剩 12 个月，
+       保存往返签名当场对不上。 */
+    rebuildMonths();
     save();
     return true;
   }
@@ -732,6 +736,7 @@
     if (k === 'fund') _bu179.backups = _batchBackups179;
     pushUndo(_bu179);
     logAudit('batchDelete', k, null, { count: removed.length });
+    rebuildMonths();
     save();
     return true;
   }

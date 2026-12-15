@@ -9191,6 +9191,62 @@ FB.initBook({ name: '单测 v179', start: '2026-11', mode: 'blank',
     (FB.records('fund').filter((r) => r.id === f179d.id)[0].claims || []).reduce((a, x) => a + (+x.amount || 0), 0), 3000);
 }
 
+group('模拟数据查漏补缺四轮（v180）');
+{
+  /* 撑月的最后一笔被删：MONTHS 要收回，否则内存 13 个月、relaod 后 12 个月，保存往返对不上 */
+  FB.initBook({ name: '单测 v180a', start: '2026-06', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const inc180 = FB.addRecord('income', { date: '2029-12-10', title: '收入', amount: 1000, actualIn: 0, collected: 0 });
+  ok('v180 新增撑月收入：MONTHS 撑到 2029-12', FB.MONTHS.indexOf('2029-12') >= 0);
+  FB.deleteRecord('income', inc180.id);
+  ok('v180 删掉撑月收入：MONTHS 收回、不留空月', FB.MONTHS.indexOf('2029-12') < 0);
+}
+{
+  /* 收款单撑月：应收余额序列必须重建到新月份（以前 balanceOf 落回上月旧值） */
+  FB.initBook({ name: '单测 v180b', start: '2026-12', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  FB.addRecord('receivable', { date: '2026-12-05', title: '应收货款', party: '客户乙', amount: 10000, openAmt: 10000, status: '待审核' });
+  FB.addRecord('collect', { date: '2027-01-10', title: '收款', party: '客户乙', amount: 3000, status: '已完成' });
+  eq('v180 次月新增收款单：应收余额 10000-3000=7000', FB.balanceOf('receivable', '2027-01'), 7000);
+}
+{
+  /* 改小应收金额到低于已认领额：收款单 applied 镜子也要同步修剪 */
+  FB.initBook({ name: '单测 v180c', start: '2026-12', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const ar180c = FB.addRecord('receivable', { date: '2026-12-05', title: '应收货款', party: '客户丙', amount: 10000, openAmt: 10000, status: '待审核' });
+  const f180c = FB.addRecord('fund', { date: '2026-12-10', title: '收货款', party: '客户丙', amount: 6000, direction: '流入', account: '基本户', status: '已完成' });
+  FB.claimFlow(f180c.id, 'receivable', ar180c.id);
+  FB.addRecord('collect', { date: '2026-12-15', title: '收款单', party: '客户丙', amount: 1000, status: '已完成' });
+  FB.updateRecord('receivable', ar180c.id, { amount: 5000 });
+  const items180c = FB.reconcile('2026-12').items;
+  eq('v180 改小金额：勾稽 15 通过', items180c.filter((it) => it.no === '15')[0].ok, true);
+  eq('v180 改小金额：勾稽 27 通过', items180c.filter((it) => it.no === '27')[0].ok, true);
+}
+{
+  /* 应先作废、再作废它的认领流水：第 15 项全库合计不等 */
+  FB.initBook({ name: '单测 v180d', start: '2026-12', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const ar180d = FB.addRecord('receivable', { date: '2026-12-05', title: '应收货款', party: '客户丁', amount: 10000, openAmt: 10000, status: '待审核' });
+  const f180d = FB.addRecord('fund', { date: '2026-12-10', title: '收货款', party: '客户丁', amount: 6000, direction: '流入', account: '基本户', status: '已完成' });
+  FB.claimFlow(f180d.id, 'receivable', ar180d.id);
+  FB.updateRecord('receivable', ar180d.id, { status: '已作废' });
+  FB.updateRecord('fund', f180d.id, { status: '已作废' });
+  const items180d = FB.reconcile('2026-12').items;
+  eq('v180 作废单 + 作废认领流水：勾稽 15 通过', items180d.filter((it) => it.no === '15')[0].ok, true);
+  eq('v180 同上：勾稽 27 通过', items180d.filter((it) => it.no === '27')[0].ok, true);
+}
+{
+  /* 作废挂着认领的应付单：第 29 项不能一边算、一边不算 */
+  FB.initBook({ name: '单测 v180e', start: '2026-12', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const ap180e = FB.addRecord('payable', { date: '2026-12-06', title: '应付货款', party: '供应商乙', amount: 5000, openAmt: 5000, status: '待审核' });
+  const f180e = FB.addRecord('fund', { date: '2026-12-08', title: '付货款', party: '供应商乙', amount: 3000, direction: '流出', account: '基本户', status: '已完成' });
+  FB.claimFlow(f180e.id, 'payable', ap180e.id);
+  FB.updateRecord('payable', ap180e.id, { status: '已作废' });
+  const it29 = FB.reconcile('2026-12').items.filter((it) => it.no === '29')[0];
+  eq('v180 作废挂认领的应付单：勾稽 29 通过', it29 ? it29.ok : false, true);
+}
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
