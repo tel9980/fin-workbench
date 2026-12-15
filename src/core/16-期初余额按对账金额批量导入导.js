@@ -98,7 +98,9 @@
       id: newId('fund'), date: rec.date, month: String(rec.date || '').slice(0, 7),
       title: '缴税 · ' + (rec.taxType || rec.title || ''), party: rec.party || '税务局',
       dim: '流出', direction: '流出', amount: want, status: '已完成',
-      account: rec.account || 'G银行', source: 'tax', sourceId: rec.id
+      // v173：默认账户以前写死 'G银行'（演示数据里的名字）。新账套缴一笔税，
+      // 资金页就凭空多出一个「G银行」账户，跟其它自动流水（实收/实付都落「基本户」）也不一致。
+      account: rec.account || '基本户', source: 'tax', sourceId: rec.id
     };
     db.records.fund.push(flow);
     if (!(opt && opt.batch)) { try { rebaseCashSeries(); } catch (e) { } }
@@ -776,4 +778,3 @@
     }
     return res;
   }
-

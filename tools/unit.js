@@ -8943,6 +8943,39 @@ const sh172 = FB.bankReconSheet(FB.db, { month: '2026-11' });
 eq('调节表：未勾对流入 = 5,000', sh172.inUncleared, 5000);
 eq('调节表：未勾对流出 = 2,000', sh172.outUncleared, 2000);
 
+/* ── v173：二期模拟数据查漏（预算规则顺序 / 月末到期算逾期 / 缴税账户 / 回款文案 / 账户数） ── */
+group('预算取数规则顺序、月末到期与账户口径（v173）');
+FB.initBook({ name: '单测 v173', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+FB.addRecord('income', { date: '2026-11-08', title: '货款', party: '客户甲', amount: 43000, status: '已完成' });
+FB.addRecord('expense', { date: '2026-11-05', title: '广告费', party: '市场部', dim: '销售费用', budgetItem: '销售费用', amount: 4000, status: '已完成' });
+FB.addRecord('budget', { date: '2026-11-01', title: '销售费用预算', dim: '销售费用', amount: 0, budgetAmt: 5000, actualMode: 'auto', status: '处理中' });
+eq('规则名：销售费用', FB.budgetAutoRuleName('销售费用预算', '销售费用'), '销售费用');
+eq('销售费用预算取销售费用（不再被「销售」抢去取营业收入）', FB.budgetAlert('2026-11').list[0].actual, 4000);
+eq('规则名：销售预算仍取营业收入', FB.budgetAutoRuleName('销售预算', '销售预算'), '营业收入');
+
+FB.addRecord('receivable', { date: '2026-11-02', title: '月末到期应收', party: '客户乙', amount: 10000, dueDate: '2026-11-30', status: '未收' });
+const over173 = FB.kpi('receivable', '2026-11').filter((x) => x.label === '逾期金额')[0];
+ok('到期日正好是月末 → 不算逾期', /¥0/.test(String(over173.value)), JSON.stringify(over173));
+eq('overdueDays：月末到期 = 0', FB.overdueDays({ dueDate: '2026-11-30' }, '2026-11'), 0);
+eq('overdueDays：前一天到期 = 1', FB.overdueDays({ dueDate: '2026-11-29' }, '2026-11'), 1);
+
+FB.addRecord('tax', { date: '2026-11-20', taxType: '增值税', taxAmt: 300, isRemit: '上缴', status: '已缴纳' });
+const tf173 = (FB.db.records.fund || []).filter((r) => r.source === 'tax');
+ok('缴税自动流水落「基本户」（不再凭空多出 G银行）', tf173.length === 1 && tf173[0].account === '基本户', JSON.stringify(tf173));
+
+FB.addRecord('collect', { date: '2026-11-25', title: '回款', party: '客户甲', recovered: 1000, amount: 1000, status: '已完成' });
+FB.addRecord('income', { date: '2026-11-26', title: '第二笔收入', party: '客户甲', amount: 2000, actualIn: 1800, status: '已完成' });
+const back173 = FB.kpi('income', '2026-11').filter((x) => x.label === '回款到账')[0];
+ok('收款单与实收登记不一致 → 明说未计入', (back173.subs || []).some((s) => /未计入本卡/.test(s.text)), JSON.stringify(back173.subs));
+
+FB.initBook({ name: '单测 v173 账户', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+FB.addRecord('fund', { date: '2026-11-05', title: '收', account: '甲户', direction: '流入', amount: 100, status: '已完成' });
+FB.addRecord('fund', { date: '2026-12-05', title: '收', account: '乙户', direction: '流入', amount: 100, status: '已完成' });
+const ov173 = FB.kpi('overview', '2026-11').filter((x) => /资金余额/.test(x.label))[0];
+ok('资金账户数只数到当月（11 月 1 个，不把 12 月新开的算进来）', (ov173.subs || []).some((s) => s.text === '1 个资金账户'), JSON.stringify(ov173.subs));
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

@@ -115,8 +115,13 @@
         var bal = balanceOf('fund', month);
         var pb = balanceOf('fund', prevMonth(month));
         var o4 = kv('资金余额合计', money(bal), '资', 'blue');
+        /* v173：只数「到这个月末为止」出现过的账户。以前不看月份，后面月份才开的新账户
+           会被算进 10 月的「N 个资金账户」，跟同一行资金页的「银行账户 N 个」对不上。 */
         var accMap = {};
-        records('fund').forEach(function (r) { var a = r.account || r.party; if (a) accMap[a] = 1; });
+        records('fund').forEach(function (r) {
+          if (String(r.date || '').slice(0, 7) > month) return;
+          var a = r.account || r.party; if (a) accMap[a] = 1;
+        });
         var accN = Object.keys(accMap).length;
         o4.subs = [subLine('环比', change(bal, pb).pct, change(bal, pb).dir),
           { text: accN ? accN + ' 个资金账户' : '还没有账户流水', tone: 'flat' }];
@@ -163,7 +168,12 @@
         var shortCnt = rows.filter(function (r) { return (+r.actualIn || 0) > 0.005 && (+r.actualIn || 0) < (r.amount || 0) - 0.005; }).length;
         // v66：说明这个数字是哪来的，并让两个口径（收款单 / 实收登记）不再互相打脸
         if (cb.basis === 'collect') {
-          o2.subs.push({ text: '按收款单计' + (actCnt ? '；另有 ' + actCnt + ' 笔在收入单上登记了实收 ' + money(actIn) + '（已含在内）' : ''), tone: 'flat' });
+          /* v173：收款单和收入单实收登记是两处独立录入，金额可以不一样（实测 18,000 vs 28,000）。
+             原来一律写「已含在内」，用户会以为 28,000 就包含在那 18,000 里 —— 两数对不上时是假话。
+             一致才说一致，不一致就直说没计入、请核对是否重复登记。 */
+          var sameAct = actCnt > 0 && Math.abs(actIn - collected) <= 0.005;
+          o2.subs.push({ text: '按收款单计' + (actCnt ? '；另有 ' + actCnt + ' 笔在收入单上登记了实收 ' + money(actIn) +
+            (sameAct ? '（与收款单一致，不重复计）' : '（未计入本卡，请核对是否重复登记）') : ''), tone: 'flat' });
         } else if (cb.basis === 'actualIn') {
           o2.subs.push({ text: '本月没有收款单，按收入单「实收登记」' + actCnt + ' 笔 · ' + money(actIn) + (shortCnt ? '（' + shortCnt + ' 笔部分到账）' : ''), tone: 'flat' });
         } else {

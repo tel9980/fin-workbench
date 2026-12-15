@@ -19,10 +19,13 @@
     return Math.max(0, Math.round((monthEndTs(month || DATA_END) - t) / 86400000));
   }
   // 逾期天数：从约定回款日到月末，未到期为 0
+  /* v173：统一走 overdueInfo（v68 的纯日期口径）。以前这里用「月末 23:59:59 − 到期日 00:00」，
+     到期日正好是月末时会差出 0.99 天、四舍五入成逾期 1 天 —— 于是 KPI 的「逾期金额」把
+     当月最后一天才到期的单也算成逾期，和同一页的账龄表（overdueInfo）对不上。
+     口径只留一处，两边永远一致。 */
   function overdueDays(r, month) {
-    var t = toTs((r && r.dueDate) || (r && r.date));
-    if (!isFinite(t)) return 0;
-    return Math.max(0, Math.round((monthEndTs(month || DATA_END) - t) / 86400000));
+    var od = overdueInfo(r, month);
+    return od.valid ? od.overdue : 0;
   }
   // ================= v11：应收应付管理（统一账龄口径 / 到期分布 / 周转 / 坏账 / 迁徙 / 对账单） =================
   // 逾期信息：notDue = 尚未到期，overdue = 已逾期天数，leftDays = 距到期还有多少天
@@ -849,27 +852,29 @@
     } },
     { keys: ['标准成本', '成本'], label: '当月归集成本', pick: function (m) { return total('cost', m); } }
   ];
+  /* v173：关键字之间有包含关系（「销售」⊂「销售费用」）。以前按规则顺序命中就返回，
+     一条「销售费用预算」被第一条的「销售」抢走，取成营业收入 —— 预算 4,000、实际 43,000、
+     超支 39,000 全是假的。改成最长关键字优先，同长再按规则顺序。 */
+  function budgetAutoMatch(title, dim) {
+    var tag = String(dim || '') + '|' + String(title || '');
+    var best = null, bestLen = 0;
+    for (var i = 0; i < BUDGET_AUTO_RULES.length; i++) {
+      var rule = BUDGET_AUTO_RULES[i];
+      for (var j = 0; j < rule.keys.length; j++) {
+        var key = rule.keys[j];
+        if (tag.indexOf(key) >= 0 && key.length > bestLen) { best = rule; bestLen = key.length; }
+      }
+    }
+    return best;
+  }
   // v36：这条预算是按哪个口径自动取数的（给部门下钻显示用）
   function budgetAutoRuleName(title, dim) {
-    var tag = String(dim || '') + '|' + String(title || '');
-    for (var i = 0; i < BUDGET_AUTO_RULES.length; i++) {
-      var rule = BUDGET_AUTO_RULES[i];
-      for (var j = 0; j < rule.keys.length; j++) {
-        if (tag.indexOf(rule.keys[j]) >= 0) return rule.label || '';
-      }
-    }
-    return '';
+    var rule = budgetAutoMatch(title, dim);
+    return rule ? (rule.label || '') : '';
   }
   function budgetAutoActual(title, dim, month) {
-    var tag = String(dim || '') + '|' + String(title || '');
-    for (var i = 0; i < BUDGET_AUTO_RULES.length; i++) {
-      var rule = BUDGET_AUTO_RULES[i];
-      for (var j = 0; j < rule.keys.length; j++) {
-        if (tag.indexOf(rule.keys[j]) >= 0) {
-          try { return r2(rule.pick(month)); } catch (e) { return null; }
-        }
-      }
-    }
+    var rule = budgetAutoMatch(title, dim);
+    if (rule) { try { return r2(rule.pick(month)); } catch (e) { return null; } }
     return null;   // 认不出 → 退回手填值
   }
   // 单条预算记录在某月的「实际发生」：返回 { value, source: 'auto'|'manual' }
