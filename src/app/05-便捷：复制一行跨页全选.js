@@ -152,6 +152,13 @@
     // C-5：双击单元格行内编辑
     $$('td[data-k]', card).forEach(function (td) {
       td.addEventListener('dblclick', function () { startInlineEdit(td); });
+      // v171：手机上没有 dblclick —— 同一格 350ms 内连点两下，当成双击
+      var lastTap = 0;
+      td.addEventListener('touchstart', function () {
+        var now = Date.now();
+        if (now - lastTap <= 350) { lastTap = 0; startInlineEdit(td); }
+        else lastTap = now;
+      }, { passive: true });
     });
   }
 
@@ -361,4 +368,3 @@
       case 'selAllFiltered': selAllFiltered(); break;
     }
   }
-

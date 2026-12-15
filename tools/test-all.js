@@ -55,7 +55,6 @@ const STEPS = [
   { name: 'CSS 变量层级', cmd: 'node', args: ['tools/css-levels.js', '--check'] },
   { name: '对比度', cmd: 'node', args: ['tools/contrast.js'] },
   { name: '版本号一致', cmd: 'node', args: ['tools/version-sync.js'] },
-  { name: '文案与导航一致', cmd: 'node', args: ['tools/copy-guard.js'] },
   /* v98 P0-3：sw.js 的缓存版本号必须等于 package.json —— 不等就等于「发版了但用户还是旧页面」，
      而这种问题在本地一切正常，只有换过版本之后再打开一次才看得出来。 */
   { name: 'SW 缓存版本', cmd: 'node', args: ['tools/sw-version.js', '--check'] },
@@ -78,7 +77,10 @@ const STEPS = [
   { name: '浏览器端到端', cmd: 'node', args: ['tools/e2e.js'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '界面层覆盖率（e2e 采集）', cmd: 'node', args: ['tools/cov-app.js', '--from-e2e'], needsBuild: true, skipIf: 'noE2e',
-    skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在|没有 build/i }
+    skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在|没有 build/i },
+  /* v171：文案守卫放最后 —— 它要读 unit/e2e 刚写完的项数（build/unit-count.json、build/e2e-count.json），
+     放前面读到的就是上一次的旧数，等于没守。 */
+  { name: '文案与导航一致', cmd: 'node', args: ['tools/copy-guard.js'] }
 ].filter((s) => !((s.skipIf === 'noBuild' && noBuild) || (s.skipIf === 'noE2e' && noE2e)));
 
 if (onlyList) {

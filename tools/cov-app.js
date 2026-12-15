@@ -17,6 +17,7 @@
  * 所以百分比适合横向比文件、看趋势，不适合当 KPI 绝对值。
  *
  * 闸门（v100.3 起按实测定的）：整体 ≥ 30%；函数数 ≥ 10 的文件单查 ≥ 5%。
+ *   v171 起：6 个高风险文件另设专项下限（FILE_FLOORS，棘轮：只上调不下调）。
  *   5% 不是「合格线」，是「不许整段黑」的底线 —— 实测各文件 5.9%~93.3%，分散度很大，
  *   一刀切 20% 会逼着为凑数去点没意义的按钮；这里只求「没有整段黑的文件」。
  */
@@ -33,6 +34,17 @@ const DUMP = path.join(ROOT, 'build', 'cov-e2e.json');
 const MIN_COVER = 0.30;        // 整体函数覆盖率下限
 const PER_FILE_MIN = 0.05;     // 单文件下限（只查函数数 ≥ PER_FILE_MIN_FN 的文件）
 const PER_FILE_MIN_FN = 10;     // 低于这个函数数的文件不查（4 个函数的小文件翻倍波动太大）
+/* v171：高风险文件单独设下限（棘轮：只往上调，不往下改）。
+   这几个是「线上 bug 常出 / 弹窗深、入口多」的地方，5% 的底线对它们太松。
+   数取实测往下取整，先守住现状，再往上提。 */
+const FILE_FLOORS = {
+  'app/24-月结向导.js': 0.70,
+  'app/25-应收应付对账表.js': 0.40,
+  'app/12-收付款批量导入.js': 0.40,
+  'app/20-备份与恢复.js': 0.55,
+  'app/08-流水认领单据.js': 0.20,
+  'app/15-月结与期初余额.js': 0.25
+};
 
 const argv = process.argv.slice(2);
 const JSON_OUT = argv.includes('--json');
@@ -60,11 +72,13 @@ const pad = (s, n) => {
 function report(res, source) {
   const { overall, totalFn, totalHit, files, dead } = res;
   const lowFiles = files.filter((r) => r.fn >= PER_FILE_MIN_FN && r.cover < PER_FILE_MIN);
-  const gateOk = overall >= MIN_COVER && lowFiles.length === 0;
+  const floorHits = files.filter((r) => FILE_FLOORS[r.file] != null && r.cover < FILE_FLOORS[r.file]);
+  const gateOk = overall >= MIN_COVER && lowFiles.length === 0 && floorHits.length === 0;
 
   if (JSON_OUT) {
     console.log(JSON.stringify({ source, overall, totalFn, totalHit, files, dead,
-      gate: { ok: gateOk, minCover: MIN_COVER, perFileMin: PER_FILE_MIN, lowFiles: lowFiles.map((r) => r.file) } }, null, 2));
+      gate: { ok: gateOk, minCover: MIN_COVER, perFileMin: PER_FILE_MIN, lowFiles: lowFiles.map((r) => r.file),
+        floorHits: floorHits.map((r) => r.file + ' ' + (r.cover * 100).toFixed(1) + '% < ' + (FILE_FLOORS[r.file] * 100) + '%') } }, null, 2));
     return { ok: gateOk };
   }
 
@@ -72,7 +86,8 @@ function report(res, source) {
   console.log(pad('文件', 42) + pad('函数', 6) + pad('执行', 6) + pad('覆盖', 8) + '行覆盖');
   console.log('-'.repeat(74));
   files.forEach((r) => {
-    const flag = (r.fn >= PER_FILE_MIN_FN && r.cover < PER_FILE_MIN) ? '  ← 低于单文件下限' : '';
+    const flag = (r.fn >= PER_FILE_MIN_FN && r.cover < PER_FILE_MIN) ? '  ← 低于单文件下限'
+      : (FILE_FLOORS[r.file] != null && r.cover < FILE_FLOORS[r.file]) ? '  ← 低于专项下限 ' + (FILE_FLOORS[r.file] * 100) + '%' : '';
     console.log(pad(r.file, 42) + pad(r.fn, 6) + pad(r.hit, 6) +
       pad((r.cover * 100).toFixed(1) + '%', 8) + (r.lineCover * 100).toFixed(1) + '%' + flag);
   });
@@ -91,11 +106,12 @@ function report(res, source) {
     dead.forEach((f) => console.log('  · ' + f));
   }
 
-  console.log('\n闸门：整体 ≥ ' + MIN_COVER * 100 + '%、单文件（≥' + PER_FILE_MIN_FN + ' 个函数）≥ ' + PER_FILE_MIN * 100 + '% → ' +
+  console.log('\n闸门：整体 ≥ ' + MIN_COVER * 100 + '%、单文件（≥' + PER_FILE_MIN_FN + ' 个函数）≥ ' + PER_FILE_MIN * 100 + '%、高风险文件专项下限 → ' +
     (gateOk ? '✓ 通过' : '✗ 未通过'));
   if (!gateOk) {
     if (overall < MIN_COVER) console.log('  · 整体 ' + (overall * 100).toFixed(1) + '% 低于下限');
     lowFiles.forEach((r) => console.log('  · ' + r.file + ' 仅 ' + (r.cover * 100).toFixed(1) + '%（' + r.hit + '/' + r.fn + '）'));
+    floorHits.forEach((r) => console.log('  · ' + r.file + ' 仅 ' + (r.cover * 100).toFixed(1) + '%（专项下限 ' + (FILE_FLOORS[r.file] * 100) + '%）'));
   }
   return { ok: gateOk };
 }

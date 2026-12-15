@@ -6192,6 +6192,40 @@ function loadPlaywright() {
       ok('v123 认领：甲客户那笔证据不够，留着没硬认', cl.left === 100000 && cl.n === 1, JSON.stringify(cl));
     }
     await page.keyboard.press('Escape').catch(() => { });
+    /* v171：演示账套里没有未认领流水 → 认领列表里的「认领」按钮（openClaimPick）从来没人点过。
+       在临时账套里造一条金额对不上任何单据的流水，把「认领列表 → 点认领 → 选单」这条深路走通。 */
+    await page.evaluate(() => {
+      const m = FB.latestMonth();
+      FB.addRecord('fund', { date: m + '-25', title: '收 丙客户 货款', dir: 'in', amount: 1234.56, status: '已确认' });
+      window.FBApp.go('fund');
+    });
+    await settle(page, 300);
+    await page.click('[data-act="claims"]');
+    await settle(page, 400);
+    const pick171 = await page.evaluate(async () => {
+      const b = document.querySelector('[data-claim]');
+      if (!b) return { ok: false, why: '认领列表里没有可点的认领按钮' };
+      b.click();
+      await new Promise((r) => setTimeout(r, 150));
+      return { ok: !!document.querySelector('.cl-flow'), why: '' };
+    });
+    ok('v171 认领列表 → 选单弹窗能打开', pick171.ok, pick171.why);
+    await page.keyboard.press('Escape').catch(() => { });
+    /* v171：手机上没有 dblclick —— 同一格连点两下也要能进编辑 */
+    const touch171 = await page.evaluate(async () => {
+      window.FBApp.go('income');
+      await new Promise((r) => setTimeout(r, 200));
+      const td = document.querySelector('#content td[data-k]');
+      if (!td) return { ok: false, why: '收入表没有可编辑的单元格' };
+      const fire = () => td.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      fire();
+      await new Promise((r) => setTimeout(r, 30));
+      fire();
+      await new Promise((r) => setTimeout(r, 100));
+      return { ok: !!td.querySelector('.inline-input'), why: '' };
+    });
+    ok('v171 触屏连点两下能进入行内编辑', touch171.ok, touch171.why);
+    await page.keyboard.press('Escape').catch(() => { });
   } catch (e) {
     ok('v123 互抵/认领真流程', false, e && e.message);
   }
@@ -7333,8 +7367,11 @@ function loadPlaywright() {
     await settle(page, 700);
     const cc146 = await page.evaluate(() => {
       const mk = [...document.querySelectorAll('.modal')].pop();
-      const rows = [...mk.querySelectorAll('tr.cc-row')].map((r) => r.innerText.replace(/\s+/g, ' ').trim());
-      const stmt = rows.filter((r) => /对账单/.test(r))[0] || '';
+      /* v171：v170 把「损益联动」的提示写细了，里面提到「对账单已生成流水」——
+         按整行文字找「对账单」会先命中那一行。按首列名字精确找。 */
+      const rows = [...mk.querySelectorAll('tr.cc-row')];
+      const hit = rows.filter((r) => ((r.querySelector('.cc-td-name') || {}).textContent || '').trim() === '对账单')[0];
+      const stmt = hit ? hit.innerText.replace(/\s+/g, ' ').trim() : '';
       return { n: rows.length, stmt: stmt };
     });
     ok('v146 体检里出现「对账单」一行', /对账单/.test(cc146.stmt), cc146.stmt.slice(0, 80));
@@ -8447,5 +8484,11 @@ function loadPlaywright() {
 
   console.log('\n' + '='.repeat(46));
   console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
+  /* v171：把项数写下来给 tools/copy-guard.js 守 README。 */
+  try {
+    const dir = path.join(path.dirname(__dirname), 'build');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'e2e-count.json'), JSON.stringify({ n: pass, fail: fail, at: new Date().toISOString() }));
+  } catch (e) { /* 写不了不影响 e2e 结论 */ }
   if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }
 })();

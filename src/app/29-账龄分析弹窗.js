@@ -247,7 +247,7 @@
         /* v166：停在启用月时再点一次 → 往前补一个月（只读），而不是什么都不发生 */
         if (i <= 0 && FB.canPeekBack() && FB.extendMonthsBack(1)) {
           /* 新补的月份要进余额序列（记 0），否则报表上那几列是空白 */
-          try { FB.rebuildAllSeries(); } catch (e) { }
+          try { FB.rebuildAllSeries(); } catch (e) { console.warn('补月份后重建余额序列失败', e); }
           i = U.mIdx(ST.month);
           if (typeof toast === 'function') toast('往前看 ' + U.mLabel(FB.MONTHS[0]) + '（建账前，只能看不能记）', 'ok');
         }
@@ -387,4 +387,3 @@
   window.addEventListener('beforeprint', function () {
     try { if (ST._chunk) drainChunksSync(5000); } catch (e) { }
   });
-

@@ -8921,4 +8921,11 @@ ok('进了正式账期，补单就写得进去了', addNow && addNow.id && (FB.d
 if (bk169) { FB.switchBook(bk169); }
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
+/* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
+try {
+  const fs = require('fs'), path = require('path');
+  const dir = path.join(__dirname, '..', 'build');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'unit-count.json'), JSON.stringify({ n: pass, fail: fail, at: new Date().toISOString() }));
+} catch (e) { /* 写不了不影响单测结论 */ }
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }

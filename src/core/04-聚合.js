@@ -57,7 +57,10 @@
     } catch (e) { }
     return { list: [] };
   }
-  function writeBooks(r) { try { localStorage.setItem(BOOKS_KEY, JSON.stringify(r)); } catch (e) { } }
+  function writeBooks(r) {
+    try { localStorage.setItem(BOOKS_KEY, JSON.stringify(r)); }
+    catch (e) { console.warn('账套列表写入失败（浏览器存储可能已满）', e); }
+  }
   function bookRecCount() {
     var n = 0;
     Object.keys((db && db.records) || {}).forEach(function (k) { n += (db.records[k] || []).length; });
@@ -941,7 +944,7 @@
     // 但如果上次的写入本来就是半截的（dirty 标记还在），不能拿内存里的数据去覆盖，只提示。
     var wasDirty = false;
     try { wasDirty = !!localStorage.getItem(dirtyKey()); } catch (e) { }
-    if (!wasDirty) { try { save(true); } catch (e) { } }
+    if (!wasDirty) { try { save(true); } catch (e) { console.warn('重新载入前的落盘失败', e); } }
     saveInterrupted = wasDirty;
     var raw = null;
     try { raw = localStorage.getItem(bookKey()); } catch (e) { return db; }
@@ -1107,4 +1110,3 @@
     for (var t = i; t < MONTHS.length; t++) if (s[MONTHS[t]] != null) return s[MONTHS[t]];
     return 0;
   }
-

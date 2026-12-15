@@ -970,9 +970,8 @@
       size: 'wide', body: body, footer: '<button class="btn ghost" data-close>关闭</button>'
     });
 
-    function pane() {
+    function paneSummary() {
       var box = mask.querySelector('#rptPane');
-      if (tab === 'summary') {
         var sp = rptPeriod(range);
         var one = FB.onePager(sp.to);
         var opDim = ST.opDim || 'all';
@@ -1110,74 +1109,9 @@
           });
         });
         return;   // 不 return 会掉进下面 if/else-if 链的兜底分支（默认渲染折旧表）
-      }
-      if (tab === 'income') {
-        var p = rptPeriod(range);
-        var is = reportData(p).is;
-        box.innerHTML = '<div class="rpt-head"><h3>利润表</h3><span>' + esc(is.label) + ' · 单位：元</span></div>' + reportTable(is.rows) +
-          '<div class="rpt-cash rpt-cash-3"><div><span>营业收入</span><b>' + moneyFmt(is.rev) + '</b></div>' +
-          '<div><span>净利润</span><b>' + moneyFmt(is.netProfit) + '</b></div>' +
-          '<div><span>净利率</span><b>' + (is.rev ? U.num(is.netProfit / is.rev * 100, 2) + '%' : '—') + '</b></div></div>' +
-          '<div class="rpt-note">营业收入取「收入管理」，营业成本取「成本核算」，销售 / 管理 / 研发费用按「费用报销」的预算科目拆分，职工薪酬取「工资管理」，税金及附加与所得税费用取「税务管理」。' +
-          (range === 'month' ? '' : '累计口径是逐月金额直接相加（所得税也逐月相加），所以累计净利润恒等于各月净利润之和，可以一条条核对回去。') +
-          '<br>按《小企业会计准则》第八十一条：费用按功能分类列报；<b>增值税是价外税，不进利润表</b>；<b>企业所得税在营业利润之下单列为「所得税费用」</b>，直接取税务模块的「企业所得税计提」数，不再按税率估算；个人所得税属代扣代缴，也不进利润表。职工薪酬单列一行——严格准则下它含在营业成本与期间费用里，本系统为便于核对单独列示，注意营业成本中的「直接人工」与它不可重复理解。</div>';
-      } else if (tab === 'balance') {
-        var pp = rptPeriod(range);
-        var bs = reportData(pp).bs;
-        box.innerHTML = '<div class="rpt-head"><h3>资产负债表</h3><span>' + esc(bs.label) + ' · 单位：元</span></div>' +
-          '<div class="rpt-two">' +
-          '<div><div class="rpt-sub">资产</div>' + reportTable(bs.assets) + '</div>' +
-          '<div><div class="rpt-sub">负债及所有者权益</div>' + reportTable(bs.liabs.concat([{ label: '—', value: '' }]).concat(bs.equity)) + '</div>' +
-          '</div>' +
-          '<div class="rpt-check ' + (bs.balanced ? 'ok' : 'bad') + '">' + (bs.balanced ? '✔ 资产 = 负债 + 所有者权益，报表平衡' : '⚠ 报表未平衡，请检查期初余额与该月数据') + '</div>' +
-          (bs.isStale ? '<div class="rpt-note warn">该期间最后有数据的月份是 ' + esc(U.mLabel(bs.asOf)) + '，' + esc(U.mLabel(bs.periodTo)) + ' 还没有业务发生，余额按上月结转，所以期末数取自 ' + esc(U.mLabel(bs.asOf)) + '。</div>' : '') +
-          '<div class="rpt-note">货币资金与应收账款取各模块月末余额；固定资产按期初原值/折旧 + 截至本月资产模块新增计算；「应交税费」取税务模块截至本月的未缴税额（计提 − 已缴）；所有者权益按第五十三条列示实收资本、资本公积、盈余公积、本年利润、未分配利润，合计为倒挤值（资产 − 负债），实收资本等可在「月结与期初」中维护。资产负债表是时点数，季度/年度口径取「期末月」，不累加。</div>';
-      } else if (tab === 'cash') {
-        var pc = rptPeriod(range);
-        var cf = reportData(pc).cf;
-        box.innerHTML = '<div class="rpt-head"><h3>现金流量表</h3><span>' + esc(cf.label) + ' · 单位：元</span></div>' + reportTable(cf.rows) +
-          '<div class="rpt-head rpt-head-2"><h3>现金余额</h3></div>' +
-          '<div class="rpt-cash"><div><span>期初现金</span><b>' + moneyFmt(cf.begin) + '</b></div><div><span>本期净增加</span><b>' + moneyFmt(cf.net) + '</b></div><div><span>期末现金</span><b>' + moneyFmt(cf.end) + '</b></div></div>' +
-          '<div class="rpt-note">经营收支直接取「资金管理」台账（台账就是现金日记账），不再叠加收款、费用等模块，避免重复计算。按《小企业会计准则》第八十二条～八十五条分三类列报，经营类单列「销售商品、提供劳务收到的现金」「购买商品、接受劳务支付的现金」「支付给职工以及为职工支付的现金」「支付的各项税费」，分类依据是台账里的事项名称（如「工资发放」「税费划转」「供应商付款」「设备采购」）。净增加额以资金台账月末余额与上月末余额之差为准，筹资及其他为轧差项，所以三段净额合计恒等于净增加额。</div>';
-      } else if (tab === 'cmp') {
-        // v18：同比环比 —— 老板最常问的那句「比去年这时候好还是差」
-        var cm0 = ST.month, cy = +cm0.slice(0, 4), cmn = +cm0.slice(5);
-        var pm0 = cmn === 1 ? (cy - 1) + '-12' : cy + '-' + (cmn - 1 < 10 ? '0' : '') + (cmn - 1);
-        var ly0 = (cy - 1) + cm0.slice(4);
-        var st0 = FB.incomeStatement(cm0), st1 = FB.incomeStatement(pm0), st2 = FB.incomeStatement(ly0);
-        function rowOf(st, label) {
-          for (var i = 0; i < st.rows.length; i++) if (st.rows[i].label === label) return +st.rows[i].value || 0;
-          return 0;
-        }
-        var labs = [];
-        st0.rows.forEach(function (r) {
-          if (typeof r.value === 'number' && labs.indexOf(r.label) < 0) labs.push(r.label);
-        });
-        function pctCell(diff, base) {
-          if (!base) return '<td class="num dim">—</td>';
-          var p = diff / Math.abs(base) * 100;
-          var cls = Math.abs(p) < 0.05 ? 'dim' : (p > 0 ? 'up' : 'down');
-          return '<td class="num ' + cls + '">' + (p > 0 ? '+' : '') + U.num(p, 1) + '%</td>';
-        }
-        function diffCell(diff) {
-          if (!diff) return '<td class="num dim">—</td>';
-          return '<td class="num ' + (diff > 0 ? 'up' : 'down') + '">' + (diff > 0 ? '+' : '') + moneyFmt(diff) + '</td>';
-        }
-        var bodyC = labs.map(function (lb) {
-          var v0 = rowOf(st0, lb), v1 = rowOf(st1, lb), v2 = rowOf(st2, lb);
-          return '<tr><td>' + esc(lb) + '</td><td class="num strong">' + moneyFmt(v0) + '</td>' +
-            '<td class="num">' + moneyFmt(v1) + '</td>' + diffCell(v0 - v1) + pctCell(v0 - v1, v1) +
-            '<td class="num">' + moneyFmt(v2) + '</td>' + diffCell(v0 - v2) + pctCell(v0 - v2, v2) + '</tr>';
-        }).join('');
-        box.innerHTML = '<div class="rpt-head"><h3>利润表 · 同比环比</h3><span>' + esc(U.mLabel(cm0)) + ' vs ' + esc(U.mLabel(pm0)) + ' vs ' + esc(U.mLabel(ly0)) + ' · 单位：元</span></div>' +
-          '<div class="preview-table"><table class="rpt cmp"><thead><tr><th>项目</th>' +
-          '<th class="num">' + esc(U.mLabel(cm0)) + '</th><th class="num">' + esc(U.mLabel(pm0)) + '</th>' +
-          '<th class="num">环比</th><th class="num">幅度</th>' +
-          '<th class="num">' + esc(U.mLabel(ly0)) + '</th><th class="num">同比</th><th class="num">幅度</th></tr></thead>' +
-          '<tbody>' + (bodyC || '<tr><td colspan="8" class="dim">本月还没有利润表数据</td></tr>') + '</tbody></table></div>' +
-          '<div class="rpt-note">环比 = 本月 − 上月，同比 = 本月 − 上年同期；幅度 = 差额 ÷ 对比期绝对值。<b>颜色只表示数字升降，不表示好坏</b>——收入、利润升是好事，成本、费用升要盯。<br>' +
-          '上年同期取 <b>' + esc(U.mLabel(ly0)) + '</b>；该月没有数据时各列为 0，幅度显示「—」。</div>';
-      } else if (tab === 'budget') {
+    }
+    function paneBudget() {
+      var box = mask.querySelector('#rptPane');
         // v34：责任预算 —— 部门预算 vs 部门实际，回答「哪个部门在超」
         // v36：月度视图优先吃「当月留痕快照」（历史口径不会因为事后补单而变）；区间合计仍走实时
         function repaint36() {
@@ -1324,7 +1258,9 @@
           });
         });
         setTimeout(drawOwnerTrend, 60);
-      } else if (tab === 'money') {
+    }
+    function paneMoney() {
+      var box = mask.querySelector('#rptPane');
         // v44：钱在哪 —— 五个口袋 + 账面赚的和卡里多的差在哪
         var prm = rptPeriod(range);
         var cr = FB.cashReality(prm.to);
@@ -1471,42 +1407,9 @@
           '提了以后账面利润会变小，但卡里一分钱不变 —— 这就是「赚的」和「多的」天然会拉开的地方。' +
           (!isM ? '<br><b>期间</b>：上方数字固定按<b>期间末月（' + esc(cr.label) + '）单月</b>口径；要按区间看得把「本月」切回来。' : '') +
           '</div>';
-      } else if (tab === 'ticket') {
-        // v71：票账差异 —— 开了票没确认收入 / 确认了收入没开票，各多少、配对了多少
-        var tPr = rptPeriod(range);   // 这一支不能借 prm（它只在「钱在哪」分支里赋值）
-        var tb = FB.ticketBookDiff(tPr.to);
-        var tsum = function (label, val, sub, tone) {
-          return '<div class="tk-card"><div class="tk-l">' + esc(label) + '</div>' +
-            '<div class="tk-v ' + (tone || '') + '">' + moneyFmt(val) + '</div>' +
-            '<div class="tk-s">' + esc(sub) + '</div></div>';
-        };
-        var tbody = tb.rows.map(function (x) {
-          var why = Math.abs(x.net) < 0.005 ? '两边对平'
-            : (x.net > 0 ? ('开票比确认收入多 ' + moneyFmt(x.net) + '（预开票 / 上期收入本期开票）')
-              : ('还有 ' + moneyFmt(-x.net) + ' 收入没开票'));
-          return '<tr><td>' + esc(x.party) + '</td>' +
-            '<td class="num">' + moneyFmt(x.rev) + '</td>' +
-            '<td class="num">' + moneyFmt(x.billOut) + '</td>' +
-            '<td class="num">' + (x.over > 0.005 ? moneyFmt(x.over) : '—') + '</td>' +
-            '<td class="num">' + (x.under > 0.005 ? moneyFmt(x.under) : '—') + '</td>' +
-            '<td class="num">' + (x.paired > 0.005 ? moneyFmt(x.paired) : '—') + '</td>' +
-            '<td class="dim">' + esc(why) + '</td></tr>';
-        }).join('');
-        body = '<div class="tk-cards">' +
-          tsum('已开票、还没确认收入', tb.overAll, '票开了，收入还没确认（预开票）', tb.overAll > 0.005 ? 'warn' : '') +
-          tsum('已确认收入、还没开票', tb.underAll, '收入确认了，票还没开（不开票也算）', tb.underAll > 0.005 ? 'warn' : '') +
-          tsum('本月已配对', tb.pairedAll, tb.pairCnt + ' 张票配上了单据', 'ok') +
-          '</div>' +
-          (tb.rows.length ? '<div class="preview-table"><table class="rpt"><thead><tr><th>客户</th>' +
-            '<th class="num">确认收入</th><th class="num">销项票面</th>' +
-            '<th class="num">已开票未确认</th><th class="num">已确认未开票</th><th class="num">已配对</th><th>说明</th></tr></thead><tbody>' +
-            tbody + '</tbody></table></div>'
-            : '<div class="adv-note">' + esc(tPr.to) + ' 这个月既没有确认收入、也没有销项票。</div>') +
-          '<div class="rpt-note-s">差额不是错误，是<b>开票与确认收入的时间差</b>：先开票后发货、或先发货后开票，两边就会差一笔。' +
-          '想看当月并排去「收入 × 开票对照」；想减少差异，用那里的「配票」把票和单据对上，这一页的「已配对」就会动。' +
-          '收入与应收只认对账单，发票怎么开都不改收入 —— 这是 v67 定下的口径。</div>';
-        box.innerHTML = body;
-      } else if (tab === 'cost') {
+    }
+    function paneCost() {
+      var box = mask.querySelector('#rptPane');
         // v29：标准成本 vs 实际 —— 材料 / 人工 / 制造费用三段差异
         var prc = rptPeriod(range);
         var cc = (prc.from === prc.to) ? FB.costStdCompare(prc.to) : FB.costStdCompareRange(prc.from, prc.to);
@@ -1592,6 +1495,114 @@
           var grp = bm.groups.filter(function (g) { return g.name === nm; })[0];
           tr.addEventListener('click', function () { openMaterialDrill(prc, nm, grp ? grp.ids : []); });
         });
+    }
+    function pane() {
+      var box = mask.querySelector('#rptPane');
+      if (tab === 'summary') { paneSummary(); return; }
+      if (tab === 'income') {
+        var p = rptPeriod(range);
+        var is = reportData(p).is;
+        box.innerHTML = '<div class="rpt-head"><h3>利润表</h3><span>' + esc(is.label) + ' · 单位：元</span></div>' + reportTable(is.rows) +
+          '<div class="rpt-cash rpt-cash-3"><div><span>营业收入</span><b>' + moneyFmt(is.rev) + '</b></div>' +
+          '<div><span>净利润</span><b>' + moneyFmt(is.netProfit) + '</b></div>' +
+          '<div><span>净利率</span><b>' + (is.rev ? U.num(is.netProfit / is.rev * 100, 2) + '%' : '—') + '</b></div></div>' +
+          '<div class="rpt-note">营业收入取「收入管理」，营业成本取「成本核算」，销售 / 管理 / 研发费用按「费用报销」的预算科目拆分，职工薪酬取「工资管理」，税金及附加与所得税费用取「税务管理」。' +
+          (range === 'month' ? '' : '累计口径是逐月金额直接相加（所得税也逐月相加），所以累计净利润恒等于各月净利润之和，可以一条条核对回去。') +
+          '<br>按《小企业会计准则》第八十一条：费用按功能分类列报；<b>增值税是价外税，不进利润表</b>；<b>企业所得税在营业利润之下单列为「所得税费用」</b>，直接取税务模块的「企业所得税计提」数，不再按税率估算；个人所得税属代扣代缴，也不进利润表。职工薪酬单列一行——严格准则下它含在营业成本与期间费用里，本系统为便于核对单独列示，注意营业成本中的「直接人工」与它不可重复理解。</div>';
+      } else if (tab === 'balance') {
+        var pp = rptPeriod(range);
+        var bs = reportData(pp).bs;
+        box.innerHTML = '<div class="rpt-head"><h3>资产负债表</h3><span>' + esc(bs.label) + ' · 单位：元</span></div>' +
+          '<div class="rpt-two">' +
+          '<div><div class="rpt-sub">资产</div>' + reportTable(bs.assets) + '</div>' +
+          '<div><div class="rpt-sub">负债及所有者权益</div>' + reportTable(bs.liabs.concat([{ label: '—', value: '' }]).concat(bs.equity)) + '</div>' +
+          '</div>' +
+          '<div class="rpt-check ' + (bs.balanced ? 'ok' : 'bad') + '">' + (bs.balanced ? '✔ 资产 = 负债 + 所有者权益，报表平衡' : '⚠ 报表未平衡，请检查期初余额与该月数据') + '</div>' +
+          (bs.isStale ? '<div class="rpt-note warn">该期间最后有数据的月份是 ' + esc(U.mLabel(bs.asOf)) + '，' + esc(U.mLabel(bs.periodTo)) + ' 还没有业务发生，余额按上月结转，所以期末数取自 ' + esc(U.mLabel(bs.asOf)) + '。</div>' : '') +
+          '<div class="rpt-note">货币资金与应收账款取各模块月末余额；固定资产按期初原值/折旧 + 截至本月资产模块新增计算；「应交税费」取税务模块截至本月的未缴税额（计提 − 已缴）；所有者权益按第五十三条列示实收资本、资本公积、盈余公积、本年利润、未分配利润，合计为倒挤值（资产 − 负债），实收资本等可在「月结与期初」中维护。资产负债表是时点数，季度/年度口径取「期末月」，不累加。</div>';
+      } else if (tab === 'cash') {
+        var pc = rptPeriod(range);
+        var cf = reportData(pc).cf;
+        box.innerHTML = '<div class="rpt-head"><h3>现金流量表</h3><span>' + esc(cf.label) + ' · 单位：元</span></div>' + reportTable(cf.rows) +
+          '<div class="rpt-head rpt-head-2"><h3>现金余额</h3></div>' +
+          '<div class="rpt-cash"><div><span>期初现金</span><b>' + moneyFmt(cf.begin) + '</b></div><div><span>本期净增加</span><b>' + moneyFmt(cf.net) + '</b></div><div><span>期末现金</span><b>' + moneyFmt(cf.end) + '</b></div></div>' +
+          '<div class="rpt-note">经营收支直接取「资金管理」台账（台账就是现金日记账），不再叠加收款、费用等模块，避免重复计算。按《小企业会计准则》第八十二条～八十五条分三类列报，经营类单列「销售商品、提供劳务收到的现金」「购买商品、接受劳务支付的现金」「支付给职工以及为职工支付的现金」「支付的各项税费」，分类依据是台账里的事项名称（如「工资发放」「税费划转」「供应商付款」「设备采购」）。净增加额以资金台账月末余额与上月末余额之差为准，筹资及其他为轧差项，所以三段净额合计恒等于净增加额。</div>';
+      } else if (tab === 'cmp') {
+        // v18：同比环比 —— 老板最常问的那句「比去年这时候好还是差」
+        var cm0 = ST.month, cy = +cm0.slice(0, 4), cmn = +cm0.slice(5);
+        var pm0 = cmn === 1 ? (cy - 1) + '-12' : cy + '-' + (cmn - 1 < 10 ? '0' : '') + (cmn - 1);
+        var ly0 = (cy - 1) + cm0.slice(4);
+        var st0 = FB.incomeStatement(cm0), st1 = FB.incomeStatement(pm0), st2 = FB.incomeStatement(ly0);
+        function rowOf(st, label) {
+          for (var i = 0; i < st.rows.length; i++) if (st.rows[i].label === label) return +st.rows[i].value || 0;
+          return 0;
+        }
+        var labs = [];
+        st0.rows.forEach(function (r) {
+          if (typeof r.value === 'number' && labs.indexOf(r.label) < 0) labs.push(r.label);
+        });
+        function pctCell(diff, base) {
+          if (!base) return '<td class="num dim">—</td>';
+          var p = diff / Math.abs(base) * 100;
+          var cls = Math.abs(p) < 0.05 ? 'dim' : (p > 0 ? 'up' : 'down');
+          return '<td class="num ' + cls + '">' + (p > 0 ? '+' : '') + U.num(p, 1) + '%</td>';
+        }
+        function diffCell(diff) {
+          if (!diff) return '<td class="num dim">—</td>';
+          return '<td class="num ' + (diff > 0 ? 'up' : 'down') + '">' + (diff > 0 ? '+' : '') + moneyFmt(diff) + '</td>';
+        }
+        var bodyC = labs.map(function (lb) {
+          var v0 = rowOf(st0, lb), v1 = rowOf(st1, lb), v2 = rowOf(st2, lb);
+          return '<tr><td>' + esc(lb) + '</td><td class="num strong">' + moneyFmt(v0) + '</td>' +
+            '<td class="num">' + moneyFmt(v1) + '</td>' + diffCell(v0 - v1) + pctCell(v0 - v1, v1) +
+            '<td class="num">' + moneyFmt(v2) + '</td>' + diffCell(v0 - v2) + pctCell(v0 - v2, v2) + '</tr>';
+        }).join('');
+        box.innerHTML = '<div class="rpt-head"><h3>利润表 · 同比环比</h3><span>' + esc(U.mLabel(cm0)) + ' vs ' + esc(U.mLabel(pm0)) + ' vs ' + esc(U.mLabel(ly0)) + ' · 单位：元</span></div>' +
+          '<div class="preview-table"><table class="rpt cmp"><thead><tr><th>项目</th>' +
+          '<th class="num">' + esc(U.mLabel(cm0)) + '</th><th class="num">' + esc(U.mLabel(pm0)) + '</th>' +
+          '<th class="num">环比</th><th class="num">幅度</th>' +
+          '<th class="num">' + esc(U.mLabel(ly0)) + '</th><th class="num">同比</th><th class="num">幅度</th></tr></thead>' +
+          '<tbody>' + (bodyC || '<tr><td colspan="8" class="dim">本月还没有利润表数据</td></tr>') + '</tbody></table></div>' +
+          '<div class="rpt-note">环比 = 本月 − 上月，同比 = 本月 − 上年同期；幅度 = 差额 ÷ 对比期绝对值。<b>颜色只表示数字升降，不表示好坏</b>——收入、利润升是好事，成本、费用升要盯。<br>' +
+          '上年同期取 <b>' + esc(U.mLabel(ly0)) + '</b>；该月没有数据时各列为 0，幅度显示「—」。</div>';
+      } else if (tab === 'budget') { paneBudget();
+      } else if (tab === 'money') { paneMoney();
+      } else if (tab === 'ticket') {
+        // v71：票账差异 —— 开了票没确认收入 / 确认了收入没开票，各多少、配对了多少
+        var tPr = rptPeriod(range);   // 这一支不能借 prm（它只在「钱在哪」分支里赋值）
+        var tb = FB.ticketBookDiff(tPr.to);
+        var tsum = function (label, val, sub, tone) {
+          return '<div class="tk-card"><div class="tk-l">' + esc(label) + '</div>' +
+            '<div class="tk-v ' + (tone || '') + '">' + moneyFmt(val) + '</div>' +
+            '<div class="tk-s">' + esc(sub) + '</div></div>';
+        };
+        var tbody = tb.rows.map(function (x) {
+          var why = Math.abs(x.net) < 0.005 ? '两边对平'
+            : (x.net > 0 ? ('开票比确认收入多 ' + moneyFmt(x.net) + '（预开票 / 上期收入本期开票）')
+              : ('还有 ' + moneyFmt(-x.net) + ' 收入没开票'));
+          return '<tr><td>' + esc(x.party) + '</td>' +
+            '<td class="num">' + moneyFmt(x.rev) + '</td>' +
+            '<td class="num">' + moneyFmt(x.billOut) + '</td>' +
+            '<td class="num">' + (x.over > 0.005 ? moneyFmt(x.over) : '—') + '</td>' +
+            '<td class="num">' + (x.under > 0.005 ? moneyFmt(x.under) : '—') + '</td>' +
+            '<td class="num">' + (x.paired > 0.005 ? moneyFmt(x.paired) : '—') + '</td>' +
+            '<td class="dim">' + esc(why) + '</td></tr>';
+        }).join('');
+        body = '<div class="tk-cards">' +
+          tsum('已开票、还没确认收入', tb.overAll, '票开了，收入还没确认（预开票）', tb.overAll > 0.005 ? 'warn' : '') +
+          tsum('已确认收入、还没开票', tb.underAll, '收入确认了，票还没开（不开票也算）', tb.underAll > 0.005 ? 'warn' : '') +
+          tsum('本月已配对', tb.pairedAll, tb.pairCnt + ' 张票配上了单据', 'ok') +
+          '</div>' +
+          (tb.rows.length ? '<div class="preview-table"><table class="rpt"><thead><tr><th>客户</th>' +
+            '<th class="num">确认收入</th><th class="num">销项票面</th>' +
+            '<th class="num">已开票未确认</th><th class="num">已确认未开票</th><th class="num">已配对</th><th>说明</th></tr></thead><tbody>' +
+            tbody + '</tbody></table></div>'
+            : '<div class="adv-note">' + esc(tPr.to) + ' 这个月既没有确认收入、也没有销项票。</div>') +
+          '<div class="rpt-note-s">差额不是错误，是<b>开票与确认收入的时间差</b>：先开票后发货、或先发货后开票，两边就会差一笔。' +
+          '想看当月并排去「收入 × 开票对照」；想减少差异，用那里的「配票」把票和单据对上，这一页的「已配对」就会动。' +
+          '收入与应收只认对账单，发票怎么开都不改收入 —— 这是 v67 定下的口径。</div>';
+        box.innerHTML = body;
+      } else if (tab === 'cost') { paneCost();
       } else {
         // v16：折旧表 —— 每台资产的月折旧、已提累计、净值、剩余月数
         var pd = rptPeriod(range);

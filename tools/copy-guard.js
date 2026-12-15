@@ -99,6 +99,59 @@ const words = ['逐笔收付', '应收应付互抵', '数据体检', '现金预�
 words.forEach((w) => ok(toolLabels.includes(w) || moduleNames.includes(w) || appSrc.includes(w),
   '教程提到的入口在代码里找不到：' + w));
 
+/* ---------- 7) 主文档里的数字：README 的测试项数、使用说明的勾稽项数 ----------
+   v171：这些数字原来全是手写的，v170 实测漂了 7 处（README 写 20 步/3124/1059，
+   使用说明写 18 项/23 项）。项数由 unit/e2e 跑完写进 build/*.json，这里读来比。 */
+const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+const manual = fs.readFileSync(path.join(ROOT, '使用说明.md'), 'utf8');
+const countJson = (name) => {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'build', name), 'utf8')).n; }
+  catch (e) { return null; }
+};
+const testSrc = fs.readFileSync(path.join(ROOT, 'tools/test-all.js'), 'utf8');
+const stepCount = (testSrc.match(/\{\s*name:\s*'/g) || []).length;
+const mStep = readme.match(/(\d+)\s*步体检/);
+ok(mStep && +mStep[1] === stepCount, 'README 写「' + (mStep ? mStep[1] : '?') + ' 步体检」，实际 ' + stepCount + ' 步');
+const nUnitDoc = (readme.match(/单测 (\d+)/) || [])[1];
+const nUnitReal = countJson('unit-count.json');
+if (nUnitReal != null) {
+  ok(+nUnitDoc === nUnitReal, 'README 写「单测 ' + nUnitDoc + '」，实际 ' + nUnitReal + '（build/unit-count.json）');
+}
+const nE2eDoc = (readme.match(/浏览器端到端 (\d+) 项/) || [])[1];
+const nE2eReal = countJson('e2e-count.json');
+if (nE2eReal != null) {
+  ok(+nE2eDoc === nE2eReal, 'README 写「浏览器端到端 ' + nE2eDoc + ' 项」，实际 ' + nE2eReal + '（build/e2e-count.json）');
+}
+
+const one = (re, label) => {
+  const m = manual.match(re);
+  ok(m, '使用说明里找不到「' + label + '」那句（写法变了就同步改 tools/copy-guard.js）');
+  return m ? +m[1] : null;
+};
+const mAll = one(/一屏给出 \*\*(\d+) 项结果，分三组\*\*/, '一屏给出 N 项结果');
+ok(mAll === items.length, '使用说明写「' + mAll + ' 项结果」，实际 ' + items.length + ' 项');
+const mFail = one(/\*\*第一组：跨模块核对 (\d+) 项\*\*/, '第一组：跨模块核对 N 项');
+ok(mFail === kinds.fail, '使用说明写「跨模块核对 ' + mFail + ' 项」，实际 ' + kinds.fail + ' 项');
+const mWarn = one(/\*\*第二组：提示项 (\d+) 项\*\*/, '第二组：提示项 N 项');
+ok(mWarn === kinds.warn, '使用说明写「提示项 ' + mWarn + ' 项」，实际 ' + kinds.warn + ' 项');
+const mId = one(/\*\*跨模块核对 \d+ 项（真校验）\+ 提示项 \d+ 项（口径差异）\+ 定义性恒等 (\d+) 项（表内算术）\*\*/, '定义性恒等 N 项');
+ok(mId === kinds.identity, '使用说明写「恒等 ' + mId + ' 项」，实际 ' + kinds.identity + ' 项');
+const mSum = manual.match(/\*\*跨模块核对 (\d+) 项（真校验）\+ 提示项 (\d+) 项（口径差异）\+ 定义性恒等 (\d+) 项（表内算术）\*\*/);
+if (mSum) {
+  ok(+mSum[1] === kinds.fail && +mSum[2] === kinds.warn && +mSum[3] === kinds.identity,
+    '使用说明「' + mSum.slice(1, 4).join('+') + '」与实际「' + [kinds.fail, kinds.warn, kinds.identity].join('+') + '」不符');
+}
+const mDone = one(/完成后：[^\n]*勾稽 (\d+) 项全绿/, '完成后：勾稽 N 项全绿');
+ok(mDone === items.length, '使用说明「完成后…勾稽 ' + mDone + ' 项全绿」，实际 ' + items.length + ' 项');
+const mMonth = one(/逐月翻一遍，(\d+) 项全绿再开始录新账/, '逐月翻一遍，N 项全绿');
+ok(mMonth === items.length, '使用说明「逐月翻一遍，' + mMonth + ' 项全绿」，实际 ' + items.length + ' 项');
+const mGreen = one(/绿色「数据勾稽 (\d+) 项全部通过/, '绿色「数据勾稽 N 项全部通过」');
+ok(mGreen === items.length, '使用说明「数据勾稽 ' + mGreen + ' 项全部通过」，实际 ' + items.length + ' 项');
+const mChap = one(/### 三、勾稽 (\d+) 项分三组/, '勾稽 N 项分三组');
+ok(mChap === items.length, '使用说明「勾稽 ' + mChap + ' 项分三组」，实际 ' + items.length + ' 项');
+const mTab = one(/\| 7 \| 勾稽全项通过 \| (\d+) 项是否全部对得上 \|/, '月结向导表第 7 步的勾稽项数');
+ok(mTab === items.length, '使用说明「' + mTab + ' 项是否全部对得上」，实际 ' + items.length + ' 项');
+
 if (fails.length) {
   console.log('\n✗ 文案与代码对不上：');
   fails.forEach((f) => console.log('  · ' + f));
