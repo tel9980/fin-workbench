@@ -564,6 +564,11 @@
         if (!guardClosed(k, arr[i].date, patch)) return null;
         if (!guardClosed(k, (patch && patch.date) || arr[i].date, patch)) return null;
         var before = Object.assign({}, arr[i]);
+        /* v179：资金流水被作废 / 从作废恢复 —— 它身上挂的认领与单据实收必须一起动 */
+        var _fundVoidTo = (k === 'fund' && patch && patch.status != null &&
+          String(patch.status || '') === '已作废' && String(arr[i].status || '') !== '已作废');
+        var _fundVoidFrom = (k === 'fund' && patch && patch.status != null &&
+          String(patch.status || '') !== '已作废' && String(arr[i].status || '') === '已作废');
         if (typeof patch.amount === 'number') patch.amount = round2(patch.amount);
         // v37：预算额被改动时留一条调整记录（原定 → 调整后），实际发生那条线本来就有
         if (k === 'budget' && patch && patch.budgetAmt != null) {
@@ -624,6 +629,40 @@
         arr[i] = Object.assign({}, arr[i], patch);
         syncSeriesFor(k);
         if (k === 'income' || k === 'expense') syncActualFlow(k, arr[i]);
+        /* v179（模拟数据随机体检三轮查漏）：流水作废 / 恢复时要退/还认领（claims、settledBy、
+           openAmt、paid、核销主表、单据实收），否则「钱已经不算了，单却还显示收齐」——
+           reconcile 15 / 27 / 28 / 29 全对不上。 */
+        if (k === 'fund') {
+          try {
+            if (_fundVoidTo) arr[i].__voidRefs = releaseFundRefs(arr[i]);
+            else if (_fundVoidFrom && arr[i].__voidRefs) {
+              var _bk179 = arr[i].__voidRefs;
+              delete arr[i].__voidRefs;
+              restoreFundRefs(arr[i], _bk179);
+            }
+            /* v179：自动生成的流水（实收/实付/缴税）直接改金额时，来源单上的实收/实付/税额
+               必须跟着改 —— 否则「流水 8 万、单据实付还写 8 千」，勾稽 22/28 永远差，
+               而且这条连接是单向的：单据改会同步流水，流水改却不回头。 */
+            if (patch && patch.amount != null && arr[i].source && arr[i].sourceId && !_fundVoidTo) {
+              var _sd179 = recOf(arr[i].source, arr[i].sourceId);
+              if (_sd179) {
+                if (arr[i].source === 'income') { _sd179.actualIn = round2(+arr[i].amount || 0); _sd179.actualLocked = 1; }
+                else if (arr[i].source === 'expense') { _sd179.actualOut = round2(+arr[i].amount || 0); _sd179.actualLocked = 1; }
+                else if (arr[i].source === 'tax') { _sd179.taxAmt = round2(+arr[i].amount || 0); }
+              }
+            }
+          } catch (e) { softFail('流水作废/恢复时退回认领', e); }
+        }
+        /* v179：应收/应付金额改小到低于已冲销额时，多出来的那截核销要退回（流水 claims +
+           单据 settledBy + 核销主表三处一起），否则 27 项「镜子对不上主表」立刻报差。 */
+        if ((k === 'receivable' || k === 'payable') && patch && patch.amount != null && typeof trimDocClaims === 'function') {
+          try {
+            var _cleared179 = round2((+arr[i].amount || 0) - (+arr[i].openAmt || 0));
+            var _sbSum179 = 0;
+            (arr[i].settledBy || []).forEach(function (x) { _sbSum179 += (+x.amt || 0); });
+            if (_sbSum179 > _cleared179 + 0.005) trimDocClaims(k, arr[i], Math.max(0, _cleared179));
+          } catch (e) { softFail('改小单据金额，冲回多余的核销', e); }
+        }
         // v88：税单改成「上缴」会生成/更新那条缴税流出，改回「计提」就摘掉
         if (k === 'tax') { try { syncTaxFlow(arr[i]); } catch (e) { softFail('改税单后同步资金流出', e); } }
         pushUndo({ type: 'update', mod: k, rec: before, label: '编辑「' + (arr[i].title || id) + '」' });
@@ -644,12 +683,20 @@
     if (rec && (k === 'receivable' || k === 'payable')) unlinkSettlements(k, rec);
     if (rec && (k === 'income' || k === 'expense')) removeActualFlow(k, rec.id);
     if (rec && k === 'tax') { try { removeTaxFlow(rec.id); } catch (e) { softFail('删税单后摘除资金流出', e); } }
+    /* v179：删掉一笔资金流水，它挂的认领（claims / settledBy / 核销主表 / 单据实收）一并退回。
+       不退回的话，单子还记着「这笔钱冲过我」而钱没了 —— 勾稽 15/27/28/29 一起报差。 */
+    var _delBackup179 = null;
+    if (rec && k === 'fund') {
+      try { _delBackup179 = releaseFundRefs(rec); } catch (e) { softFail('删流水时退回认领', e); }
+    }
     db.records[k] = arr.filter(function (r) { return r.id !== id; });
     if (rec) fireFileHook(attachIdsOf([rec]));
     syncSeriesFor(k);
     if (rec && (k === 'collect' || k === 'income')) syncCollected(String(rec.date || '').slice(0, 7));
     if (rec) {
-      pushUndo({ type: 'delete', mod: k, rec: rec, label: '删除「' + (rec.title || id) + '」' });
+      var _undoEntry179 = { type: 'delete', mod: k, rec: rec, label: '删除「' + (rec.title || id) + '」' };
+      if (_delBackup179) _undoEntry179.backup = _delBackup179;
+      pushUndo(_undoEntry179);
       logAudit('delete', k, rec);
     }
     save();
@@ -669,6 +716,10 @@
     if (k === 'receivable' || k === 'payable') removed.forEach(function (r) { unlinkSettlements(k, r); });
     if (k === 'income' || k === 'expense') removed.forEach(function (r) { removeActualFlow(k, r.id); });
     if (k === 'tax') removed.forEach(function (r) { try { removeTaxFlow(r.id); } catch (e) { softFail('批量删税单后摘除资金流出', e); } });
+    var _batchBackups179 = {};
+    if (k === 'fund') removed.forEach(function (r) {
+      try { _batchBackups179[r.id] = releaseFundRefs(r); } catch (e) { softFail('批量删流水时退回认领', e); }
+    });
     db.records[k] = (db.records[k] || []).filter(function (r) { return !set[r.id]; });
     fireFileHook(attachIdsOf(removed));
     syncSeriesFor(k);
@@ -677,7 +728,9 @@
       removed.forEach(function (r) { ms[String(r.date || '').slice(0, 7)] = 1; });
       Object.keys(ms).forEach(function (m) { syncCollected(m); });
     }
-    pushUndo({ type: 'batchDelete', mod: k, recs: removed, label: '批量删除 ' + removed.length + ' 条' });
+    var _bu179 = { type: 'batchDelete', mod: k, recs: removed, label: '批量删除 ' + removed.length + ' 条' };
+    if (k === 'fund') _bu179.backups = _batchBackups179;
+    pushUndo(_bu179);
     logAudit('batchDelete', k, null, { count: removed.length });
     save();
     return true;

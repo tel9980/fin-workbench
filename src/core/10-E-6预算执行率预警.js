@@ -407,9 +407,34 @@
   function unlinkSettlements(kind, r) {
     if (!r) return;
     var side = kind === 'receivable' ? 'collect' : 'payable';
+    /* v179：应付侧 settledBy 里写的是 `pay`（付款单单号，见 06 的 payInMonth），
+       原来一律读 `x.collect` —— 应付单删除时永远找不到那张付款单，applied 摘不掉，
+       勾稽 15/29 与「应付余额 ↔ 未结清应付单」一起对不上（模拟体检默认种子 12 次命中）。 */
+    var key = kind === 'receivable' ? 'collect' : 'pay';
     var linked = (r.settledBy || []).slice();
     linked.forEach(function (x) {
-      var c = (db.records[side] || []).filter(function (o) { return o.id === x.collect; })[0];
+      /* v179：被资金流水认领过（safely：x.fund）—— 删单要把流水上的认领也摘掉，
+         否则钱那头还记着冲过这张单，勾稽 15 与 27 对不上。 */
+      if (x.fund) {
+        var f = (db.records.fund || []).filter(function (o) { return o.id === x.fund; })[0];
+        if (f && Array.isArray(f.claims)) {
+          f.claims = f.claims.filter(function (c) {
+            return !(String(c.id) === String(r.id) && String(c.kind || '') === kind);
+          });
+          f.claimedAmt = round2(flowClaims(f).sum);
+        }
+        if (typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
+          settleAliveOf().filter(function (s) {
+            return String(s.flowId) === String(x.fund) && String(s.docId) === String(r.id);
+          }).forEach(function (s) {
+            settleAddRaw(db, { flowId: s.flowId, kind: s.kind, docType: s.docType, docId: s.docId,
+              amount: -(+s.amount || 0), bizParty: s.bizParty, settleParty: s.settleParty,
+              date: new Date().toISOString().slice(0, 10), note: '删除单据，撤销认领 ' + s.id, undoOf: s.id });
+          });
+        }
+        return;
+      }
+      var c = (db.records[side] || []).filter(function (o) { return o.id === (x[key] != null ? x[key] : x.collect); })[0];
       if (!c || !c.applied) return;
       c.applied = c.applied.filter(function (a) { return a.id !== r.id; });
       c.settled = round2(Math.max(0, (+c.settled || 0) - (+x.amt || 0)));

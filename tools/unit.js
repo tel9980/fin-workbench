@@ -9134,6 +9134,63 @@ eq('应付改金额 8 万→5 万，未付余额跟着平移',
 eq('应付改金额后不超该条金额',
   FB.reconcile('2026-12').items.filter(function (it) { return it.no === '12'; })[0].ok, true);
 
+/* ── v179：作废/删除/改金额的流水把挂着的认领一起退（模拟体检三轮） ── */
+group('模拟数据查漏补缺三轮（v179）');
+FB.initBook({ name: '单测 v179', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+{
+  const ar179 = FB.addRecord('receivable', { date: '2026-12-05', title: '应收货款', party: '客户甲', amount: 10000, openAmt: 10000, status: '待审核' });
+  const f179 = FB.addRecord('fund', { date: '2026-12-10', title: '收货款', party: '客户甲', amount: 10000, direction: '流入', account: '基本户', status: '已完成' });
+  const c179 = FB.claimFlow(f179.id, 'receivable', ar179.id);
+  ok('v179 流水认领到应收单', c179 && c179.ok);
+  eq('认领后应收单未收归零', FB.records('receivable').filter((r) => r.id === ar179.id)[0].openAmt, 0);
+  FB.updateRecord('fund', f179.id, { status: '已作废' });
+  eq('作废流水：应收单未收余额退回', FB.records('receivable').filter((r) => r.id === ar179.id)[0].openAmt, 10000);
+  eq('作废流水：收单未作废状态回处理中', FB.records('receivable').filter((r) => r.id === ar179.id)[0].status !== '已完成', true);
+  eq('作废流水：勾稽第 15 项通过', FB.reconcile('2026-12').items.filter((it) => it.no === '15')[0].ok, true);
+  FB.updateRecord('fund', f179.id, { status: '已完成' });
+  eq('撤销作废：应收单重新结清', FB.records('receivable').filter((r) => r.id === ar179.id)[0].openAmt, 0);
+  eq('撤销作废：勾稽第 15 项仍通过', FB.reconcile('2026-12').items.filter((it) => it.no === '15')[0].ok, true);
+}
+{
+  /* 删除挂了认领的流水 / 删除被认领的应付单：两边都得摘干净 */
+  FB.initBook({ name: '单测 v179b', start: '2026-11', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const ap179 = FB.addRecord('payable', { date: '2026-12-06', title: '应付货款', party: '供应商甲', amount: 5000, openAmt: 5000, status: '待审核' });
+  const f179b = FB.addRecord('fund', { date: '2026-12-08', title: '付货款', party: '供应商甲', amount: 5000, direction: '流出', account: '基本户', status: '已完成' });
+  FB.claimFlow(f179b.id, 'payable', ap179.id);
+  eq('应付单被认领后未付归零', FB.records('payable').filter((r) => r.id === ap179.id)[0].openAmt, 0);
+  FB.deleteRecord('payable', ap179.id);
+  eq('删被认领的应付单：流水 claims 一并摘掉',
+    (FB.records('fund').filter((r) => r.id === f179b.id)[0].claims || []).length, 0);
+  eq('删被认领的应付单：勾稽第 29 项通过', FB.reconcile('2026-12').items.filter((it) => it.no === '29')[0].ok, true);
+}
+{
+  /* 自动生成的实付流水改金额，来源支出单的实付跟着改 */
+  FB.initBook({ name: '单测 v179c', start: '2026-11', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const ex179 = FB.addRecord('expense', { date: '2026-12-09', title: '办公费', amount: 8000, actualOut: 8000, budgetItem: '管理', status: '已完成' });
+  const autoFlow = FB.records('fund').filter((r) => r.source === 'expense' && r.sourceId === ex179.id)[0];
+  ok('支出单生成自动实付流水', !!autoFlow);
+  if (autoFlow) {
+    FB.updateRecord('fund', autoFlow.id, { amount: 9000 });
+    eq('改自动流水金额：支出单实付跟着改', FB.records('expense').filter((r) => r.id === ex179.id)[0].actualOut, 9000);
+  }
+}
+{
+  /* 应收单金额改小到低于已认领额：多出来的核销三处一起退 */
+  FB.initBook({ name: '单测 v179d', start: '2026-11', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const ar179d = FB.addRecord('receivable', { date: '2026-12-05', title: '应收货款', party: '客户甲', amount: 10000, openAmt: 10000, status: '待审核' });
+  const f179d = FB.addRecord('fund', { date: '2026-12-10', title: '收货款', party: '客户甲', amount: 10000, direction: '流入', account: '基本户', status: '已完成' });
+  FB.claimFlow(f179d.id, 'receivable', ar179d.id);
+  FB.updateRecord('receivable', ar179d.id, { amount: 3000 });
+  eq('应收单改小金额：已收核销切到 3000',
+    FB.records('receivable').filter((r) => r.id === ar179d.id)[0].settledBy.reduce((a, x) => a + (+x.amt || 0), 0), 3000);
+  eq('应收单改小金额：流水 claims 跟着切到 3000',
+    (FB.records('fund').filter((r) => r.id === f179d.id)[0].claims || []).reduce((a, x) => a + (+x.amount || 0), 0), 3000);
+}
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

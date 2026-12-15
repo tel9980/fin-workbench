@@ -1173,6 +1173,9 @@
     var orphan = [], mismatch = [];
     (db.records.fund || []).forEach(function (r) {
       if (!r.source) return;                       // 手工录入的流水没有来源，属正常
+      /* v179：已作废的流水不进资金余额、不进现金流量表，它和来源单的金额关系也已随作废解除，
+         再拿它跟单据比等于拿「已经不算的钱」对账（一作废就永远报差）。 */
+      if (String(r.status || '') === '已作废') return;
       var pool = db.records[r.source] || [];
       var hit = null;
       for (var i = 0; i < pool.length; i++) { if (pool[i].id === r.sourceId) { hit = pool[i]; break; } }

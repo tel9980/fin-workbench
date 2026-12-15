@@ -1076,6 +1076,12 @@
       COPY_RESET.forEach(function (key) { if (rec[key] != null) rec[key] = (key === 'linkedPnl' ? '' : 0); });
       if (rec.settledBy) delete rec.settledBy;
       if (rec.applied) delete rec.applied;
+      /* v178（模拟体检二轮查漏）：复制资金流水时，收款时挂在流水上的「认领」
+         （claims）和自动来源（source/sourceId）也会原样搬过去 —— 一笔流水变两笔都记着
+         同一张应收/应付/收入单，核销主表、实收↔流水、已冲销额全被算两遍
+         （reconcile 第 15/27/28/29 项当场报差，且第 22 项拿旧来源单去比新流水金额）。
+         复制出来的流水是一笔独立的新业务，不该继承原来的认领关系和来源单据。 */
+      if (k === 'fund') { delete rec.claims; delete rec.source; delete rec.sourceId; }
       // 应收/应付：未收金额回到原始金额，等你重填本次对账
       if ((k === 'receivable' || k === 'payable') && rec.amount != null) rec.openAmt = +rec.amount || 0;
       if (rec.status === '已完成') rec.status = '处理中';

@@ -61,7 +61,22 @@
   }
   function removeActualFlow(k, id) {
     var before = (db.records.fund || []).length;
-    db.records.fund = (db.records.fund || []).filter(function (r) { return !(r.source === k && r.sourceId === id); });
+    /* v179：自动生成的流水身上可能还挂着认领（claims / 单据 settledBy / 核销主表）——
+       删收入/支出单时这笔流水被摘掉，认领必须一起退回，否则钱那头没了、单那头还记着
+       （模拟体检：删一张收入单，勾稽第 15 项立刻差 8 万）。 */
+    /* 先挑出要删的流水再退回认领：releaseFundRefs 会把 source/sourceId 清掉，
+       若退回后再按 source 过滤就匹配不上、流水删不掉（v179 单测「撤销后资金回落」抓到的）。 */
+    var hits179 = (db.records.fund || []).filter(function (r) { return r.source === k && r.sourceId === id; });
+    hits179.forEach(function (r) {
+      if (typeof releaseFundRefs === 'function') {
+        try { releaseFundRefs(r); } catch (e) { softFail('删除自动流水时退回认领', e); }
+      }
+    });
+    if (hits179.length) {
+      var cut179 = {};
+      hits179.forEach(function (r) { cut179[r.id] = 1; });
+      db.records.fund = (db.records.fund || []).filter(function (r) { return !cut179[r.id]; });
+    }
     if ((db.records.fund || []).length !== before) { rebaseCashSeries(); return true; }
     return false;
   }
@@ -81,7 +96,14 @@
     var existing = taxFlowOf(rec.id);
     if (want <= 0.005) {
       if (existing.length) {
-        db.records.fund = (db.records.fund || []).filter(function (r) { return !(r.source === 'tax' && r.sourceId === rec.id); });
+        existing.forEach(function (r) {
+          if (typeof releaseFundRefs === 'function') {
+            try { releaseFundRefs(r); } catch (e) { softFail('摘除缴税流水时退回认领', e); }
+          }
+        });
+        var cutTax179 = {};
+        existing.forEach(function (r) { cutTax179[r.id] = 1; });
+        db.records.fund = (db.records.fund || []).filter(function (r) { return !cutTax179[r.id]; });
         if (!(opt && opt.batch)) { try { rebaseCashSeries(); } catch (e) { } }
       }
       return null;
@@ -108,7 +130,17 @@
   }
   function removeTaxFlow(id) {
     var before = (db.records.fund || []).length;
-    db.records.fund = (db.records.fund || []).filter(function (r) { return !(r.source === 'tax' && r.sourceId === id); });
+    var hitsTax179 = (db.records.fund || []).filter(function (r) { return r.source === 'tax' && r.sourceId === id; });
+    hitsTax179.forEach(function (r) {
+      if (typeof releaseFundRefs === 'function') {
+        try { releaseFundRefs(r); } catch (e) { softFail('删除缴税流水时退回认领', e); }
+      }
+    });
+    if (hitsTax179.length) {
+      var cutTax179b = {};
+      hitsTax179.forEach(function (r) { cutTax179b[r.id] = 1; });
+      db.records.fund = (db.records.fund || []).filter(function (r) { return !cutTax179b[r.id]; });
+    }
     if ((db.records.fund || []).length !== before) { rebaseCashSeries(); return true; }
     return false;
   }

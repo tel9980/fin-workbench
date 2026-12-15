@@ -590,6 +590,162 @@
     return { ok: true, take: amt };
   }
 
+  /* v179（模拟数据随机体检三轮查漏）：把一笔流水身上挂的「影响」全部退回去。
+     为什么要有这个：删掉/作废一笔资金流水以前只从资金台账里拿走（deleteRecord 里没有
+     'fund' 分支），可它身上挂过的东西没人动 ——
+       · claims + 单据 settledBy / openAmt / paid 还当它存在 → 核销主表、实收↔流水、
+         应验收款认领额全部对不上（reconcile 15 / 27 / 28 / 29 当场报差）；
+       · sourceId 指向收入/支出单时，单据的实收/实付（actualIn / actualOut）还挂着这笔钱。
+     作废（status='已作废'）同理：既然资金余额、现金流量表都不认它，它挂的认领和实收
+     也不能还留着（不然「钱没到账、单却显示收齐了」）。
+     返回一份快照，撤销作废 / 撤销删除时可用 restoreFundRefs 原样放回去。 */
+  function releaseFundRefs(f, opt) {
+    opt = opt || {};
+    if (!f) return null;
+    var backup = {
+      id: f.id, claims: [], source: f.source || '', sourceId: f.sourceId || null,
+      amount: round2(+f.amount || 0), sourceDoc: null
+    };
+    var claims = Array.isArray(f.claims) ? f.claims.slice() : [];
+    claims.forEach(function (c) {
+      var kind = c.kind, did = c.id, amt = round2(+c.amount || 0);
+      if (!kind || !did || !(amt > 0.005)) return;
+      var rec = recOf(kind, did);
+      if (rec && String(rec.status || '') !== '已作废') {
+        backup.claims.push({ kind: kind, id: did, amount: amt, at: c.at || '',
+          docPrev: { openAmt: rec.openAmt, paid: rec.paid, status: rec.status } });
+        var sb = Array.isArray(rec.settledBy) ? rec.settledBy : [];
+        for (var j = sb.length - 1; j >= 0; j--) {
+          if (String(sb[j].fund) === String(f.id) && Math.abs((+sb[j].amt || 0) - amt) < 0.005) { sb.splice(j, 1); break; }
+        }
+        rec.settledBy = sb;
+        rec.openAmt = round2((rec.openAmt == null ? 0 : +rec.openAmt || 0) + amt);
+        if (kind === 'payable') rec.paid = round2(Math.max(0, (+rec.paid || 0) - amt));
+        if (rec.openAmt > 0.005 && rec.status === '已完成') rec.status = '处理中';
+        if (typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
+          var alive = settleAliveOf().filter(function (x) {
+            return String(x.flowId) === String(f.id) && String(x.docId) === String(rec.id) &&
+              Math.abs((+x.amount || 0) - amt) < 0.005;
+          }).pop();
+          if (alive) {
+            settleAddRaw(db, {
+              flowId: alive.flowId, kind: alive.kind, docType: alive.docType, docId: alive.docId,
+              amount: -amt, bizParty: alive.bizParty, settleParty: alive.settleParty,
+              date: new Date().toISOString().slice(0, 10), note: '流水删除/作废，冲回认领 ' + alive.id, undoOf: alive.id
+            });
+          }
+        }
+      } else {
+        backup.claims.push({ kind: kind, id: did, amount: amt, at: c.at || '', docPrev: null });
+      }
+    });
+    f.claims = [];
+    f.claimedAmt = 0;
+    /* 自动生成的实收/实付流水：单据的实收/实付跟着减 */
+    if (f.source && f.sourceId && (f.source === 'income' || f.source === 'expense')) {
+      var sd = recOf(f.source, f.sourceId);
+      if (sd) {
+        var fld = f.source === 'income' ? 'actualIn' : 'actualOut';
+        backup.sourceDoc = { kind: f.source, id: sd.id, field: fld,
+          beforeVal: round2(+sd[fld] || 0), beforeLock: sd.actualLocked, id0: sd[fld] };
+        var sb2 = Array.isArray(sd.settledBy) ? sd.settledBy : [];
+        for (var k2 = sb2.length - 1; k2 >= 0; k2--) {
+          if (String(sb2[k2].fund) === String(f.id)) { sb2.splice(k2, 1); break; }
+        }
+        sd.settledBy = sb2;
+        sd[fld] = round2(Math.max(0, (+sd[fld] || 0) - (+f.amount || 0)));
+        sd.actualLocked = '';
+      }
+      delete f.source; delete f.sourceId;
+    }
+    /* v179：claims 一退，应收/应付余额序列必须立刻重算 —— 原先只有 syncSeriesFor('payable')
+       才重建它，作废/删除一笔挂过认领的流水时 k==='fund' 只重算资金序列，账面余额还停在
+       「钱已付、单已结清」的旧值上，勾稽第 2 项（应付余额 ↔ 未结清应付单）当场差 4.5 万。 */
+    try { if (typeof rebuildRecvPaySeries === 'function') rebuildRecvPaySeries(); } catch (e) { }
+    return backup;
+  }
+  /* 撤销「作废」时把 releaseFundRefs 快照按原样挂回去（删流水的撤销交给撤销栈整体回退） */
+  function restoreFundRefs(f, backup) {
+    if (!f || !backup) return false;
+    (backup.claims || []).forEach(function (c) {
+      if (!Array.isArray(f.claims)) f.claims = [];
+      f.claims.push({ kind: c.kind, id: c.id, amount: c.amount, at: c.at || new Date().toISOString() });
+      var rec = recOf(c.kind, c.id);
+      if (rec && c.docPrev) {
+        if (c.docPrev.openAmt != null) rec.openAmt = c.docPrev.openAmt;
+        if (c.docPrev.paid != null) rec.paid = c.docPrev.paid;
+        if (c.docPrev.status != null) rec.status = c.docPrev.status;
+        if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
+        rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: c.amount, date: f.date });
+        if (typeof settleAddRaw === 'function') {
+          settleAddRaw(db, { flowId: f.id, kind: 'normal',
+            docType: c.kind === 'payable' ? 'pay' : 'recv', docId: rec.id, amount: c.amount,
+            bizParty: partyOf(rec), settleParty: partyOf(rec),
+            date: String(f.date || ''), note: '撤销作废，重新认领' });
+        }
+      }
+    });
+    f.claimedAmt = round2(flowClaims(f).sum);
+    if (backup.source && backup.sourceId) { f.source = backup.source; f.sourceId = backup.sourceId; }
+    if (backup.sourceDoc) {
+      var sd = recOf(backup.sourceDoc.kind, backup.sourceDoc.id);
+      if (sd) {
+        sd[backup.sourceDoc.field] = backup.sourceDoc.beforeVal;
+        if (backup.sourceDoc.beforeLock) sd.actualLocked = backup.sourceDoc.beforeLock;
+      }
+    }
+    try { if (typeof rebuildRecvPaySeries === 'function') rebuildRecvPaySeries(); } catch (e) { }
+    return true;
+  }
+  /* v179：改小单据金额时（如应收 8 万已收齐改成 1.6 万），多出来的已冲销部分必须
+     从「流水 claims + 单据 settledBy + 核销主表」三处一起退回，否则 27 项立刻报
+     「流水认领额对不上」，核销差额还留在账上。keep = 改完后允许保留的已冲销总额。 */
+  function trimDocClaims(kind, rec, keep) {
+    if (!rec) return 0;
+    var sb = Array.isArray(rec.settledBy) ? rec.settledBy : [];
+    var total = 0;
+    sb.forEach(function (x) { total += (+x.amt || 0); });
+    var excess = round2(total - Math.max(0, keep || 0));
+    if (!(excess > 0.005)) return 0;
+    var done = 0;
+    for (var i = sb.length - 1; i >= 0 && excess > 0.005; i--) {
+      var x = sb[i], amt = round2(+x.amt || 0);
+      if (!(amt > 0.005)) continue;
+      var cut = round2(Math.min(amt, excess));
+      if (x.fund) {
+        var f = recOf('fund', x.fund);
+        if (f && Array.isArray(f.claims)) {
+          for (var j = f.claims.length - 1; j >= 0; j--) {
+            if (f.claims[j].kind === kind && String(f.claims[j].id) === String(rec.id) &&
+                Math.abs((+f.claims[j].amount || 0) - amt) < 0.005) {
+              if (Math.abs(cut - amt) < 0.005) f.claims.splice(j, 1);
+              else f.claims[j].amount = round2(amt - cut);
+              break;
+            }
+          }
+          f.claimedAmt = round2(flowClaims(f).sum);
+        }
+        if (typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
+          var alive = settleAliveOf().filter(function (s) {
+            return String(s.flowId) === String(x.fund) && String(s.docId) === String(rec.id);
+          }).pop();
+          if (alive) {
+            settleAddRaw(db, { flowId: alive.flowId, kind: alive.kind, docType: alive.docType,
+              docId: alive.docId, amount: -cut, bizParty: alive.bizParty, settleParty: alive.settleParty,
+              date: new Date().toISOString().slice(0, 10), note: '单据金额改小，冲回 ' + alive.id, undoOf: alive.id });
+          }
+        }
+      }
+      if (Math.abs(cut - amt) < 0.005) sb.splice(i, 1);
+      else x.amt = round2(amt - cut);
+      if (kind === 'payable') rec.paid = round2(Math.max(0, (+rec.paid || 0) - cut));
+      excess = round2(excess - cut);
+      done += cut;
+    }
+    rec.settledBy = sb;
+    return round2(done);
+  }
+
   // 当月台账与单据的挂接情况（给「钱在哪」用）
   function claimSummary(month) {
     // v68：对账单导入生成的实收/实付已经冲过往来，不能算进「没挂单」
@@ -890,5 +1046,3 @@
     undoStack = [];
     return { ok: true, book: curBook, name: nm, months: M, bridge: cashBridge(M[2]) };
   }
-
-
