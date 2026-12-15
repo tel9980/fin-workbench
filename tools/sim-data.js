@@ -264,6 +264,12 @@ function checkReconcile(tag) {
   M.forEach(function (m) {
     const rc = FB.reconcile(m);
     rc.items.forEach(function (it) {
+      if (!it.ok && it.kind === 'fail') {
+        /* v181：fail 类是「账自己就能判定错」的项（来源完整性、认领镜像、实收↔流水…），
+           随机操作后不该有任何一条不成立 —— 出现即视为打破不变量。warn 类（19 权益可推导、
+           21 间接法）本就是非复式记账的结构性差额，只统计不判失败。 */
+        bad('reconcile(' + m + ') fail 项 ' + it.no + ' 不成立：' + it.name + '（expect ' + it.expect + ' actual ' + it.actual + '）' + (it.hint ? ' · ' + it.hint : ''));
+      }
       if (!it.ok && it.kind !== 'identity') {
         const k = String(it.no) + ':' + it.name;
         failItemHit[k] = (failItemHit[k] || 0) + 1;
@@ -288,6 +294,45 @@ function checkSaveRoundTrip(tag) {
   FB.reload();
   const after = snapshot();
   eq('save(true) → reload() 后逐月报数逐位一致', after, before);
+}
+
+/* ---------- 不变量 10：账龄分桶合计 = 应收/应付余额（v181） ---------- */
+function checkAging(tag, month) {
+  tagNow = tag;
+  ['receivable', 'payable'].forEach(function (kind) {
+    const b = FB.agingBuckets(kind, month);
+    const items = b.items.reduce(function (a, x) { return a + (+x.amount || 0); }, 0);
+    near(month + ' 账龄 ' + kind + ' 分桶合计 = total', items, b.total);
+    near(month + ' 账龄 ' + kind + ' total = balanceOf', b.total, FB.balanceOf(kind, month));
+    const d = FB.dueDistribution(kind, month, 90);
+    near(month + ' 到期分布 ' + kind + ' total = 账龄 total', d.total, b.total);
+    near(month + ' 到期分布 ' + kind + ' 分桶合计 = total',
+      d.items.reduce(function (a, x) { return a + (+x.value || 0); }, 0), d.total);
+  });
+}
+
+/* ---------- 不变量 11：一页纸 ↔ 报表（v181） ---------- */
+function checkOnePager(tag, month) {
+  tagNow = tag;
+  const op = FB.onePager(month);
+  const it = k => { const x = (op.items || []).filter(function (i) { return i.k === k; })[0]; return x ? x.value : null; };
+  const is = FB.incomeStatement(month), cf = FB.cashFlow(month);
+  near(month + ' 一页纸 营业收入 = 利润表 rev', it('rev'), is.rev);
+  near(month + ' 一页纸 净利润 = 利润表 netProfit', it('net'), is.netProfit);
+  near(month + ' 一页纸 现金净额 = 现金流量表 net', it('cash'), cf.net);
+  near(month + ' 一页纸 应收未收 = balanceOf(receivable)', it('ar'), FB.balanceOf('receivable', month));
+  near(month + ' 一页纸 应付未付 = balanceOf(payable)', it('ap'), FB.balanceOf('payable', month));
+}
+
+/* ---------- 不变量 12：导出 → 导入 往返不丢数（v181） ---------- */
+function checkExportRoundTrip(tag) {
+  tagNow = tag;
+  const before = snapshot();
+  const bk = FB.exportData({ singleBook: true });
+  FB.importData(bk);
+  const after = snapshot();
+  eq('exportData → importData 后逐月报数逐位一致', after, before);
+  checkMonthly(tag + ' 导入后');
 }
 
 /* ---------- 变更操作池 ---------- */
@@ -416,6 +461,36 @@ function applyCopy(R) {
   return '复制 ' + k + ' ' + from + '→' + to + '：' + JSON.stringify({ created: ret.created, skipped: ret.skipped });
 }
 
+function applyUndo(R) {
+  const hit = allRecordsShuffled(R);
+  if (!hit) return null;
+  const k = hit.k, rec = hit.r;
+  const before = snapshot();
+  const depth0 = FB.canUndo ? FB.undoHistory ? FB.undoHistory().length : null : null;
+  const ret = FB.updateRecord(k, rec.id, { amount: R.money() });
+  if (!ret) return '改金额被拦（' + k + '）';
+  const changed = snapshot() !== before;
+  const u = FB.undo();
+  ok('撤销一步：update 后有可撤的条目', !!u, 'undo() 返回 ' + JSON.stringify(u && u.type));
+  const _after = snapshot();
+  eq('撤销一步：撤销后逐月报数回到改之前', _after, before);
+  return '改金额 ' + k + ' → 撤销（' + (changed ? '数字变过' : '数字没变') + '）';
+}
+
+function applyDeleteMany(R) {
+  const k = R.pick(EDITABLE);
+  const pool = (FB.records(k) || []).filter(function (r) { return r.status !== '已作废'; });
+  if (pool.length < 2) return null;
+  const n = Math.min(pool.length, R.int(2, 4));
+  const ids = [];
+  for (let i = 0; i < n; i++) {
+    const r = pool[R.int(0, pool.length - 1)];
+    if (ids.indexOf(r.id) < 0) ids.push(r.id);
+  }
+  const ret = FB.deleteMany(k, ids);
+  return '批量删 ' + k + ' ' + ids.length + ' 条（' + (ret ? '已删' : '被拦') + '）';
+}
+
 function applyCloseTest(R) {
   const months = FB.MONTHS.slice();
   const m = R.pick(months);
@@ -464,7 +539,7 @@ const OP_WEIGHTS = [
   ['add:income', 14], ['add:cost', 8], ['add:expense', 10], ['add:payroll', 6], ['add:fund', 10],
   ['add:receivable', 7], ['add:payable', 6], ['add:collect', 7], ['add:invoice', 6], ['add:tax', 6], ['add:asset', 4],
   ['edit:amount', 8], ['edit:void', 5], ['edit:day', 4], ['edit:month', 5],
-  ['delete', 6], ['copy', 4], ['close', 3], ['yearEnd', 2]
+  ['delete', 6], ['deleteMany', 4], ['undo', 4], ['copy', 4], ['close', 3], ['yearEnd', 2]
 ];
 const OP_TOTAL = OP_WEIGHTS.reduce((s, x) => s + x[1], 0);
 function pickOp(R) {
@@ -483,6 +558,8 @@ function doOp(opName, R) {
     case 'edit:day': return applyEdit('day', R);
     case 'edit:month': return applyEdit('month', R);
     case 'delete': return applyEdit('delete', R);
+    case 'deleteMany': return applyDeleteMany(R);
+    case 'undo': return applyUndo(R);
     case 'copy': return applyCopy(R);
     case 'close': return applyCloseTest(R);
     case 'yearEnd': return applyYearEnd(R);
@@ -517,12 +594,18 @@ for (let bi = 0; bi < OPT.books && !stopAll; bi++) {
     checkMonthly(tag);
     const ms = FB.MONTHS.slice();
     checkDateForm(tag, ms[R.int(0, ms.length - 1)]);
+    // v181：每步抽两个月验账龄 ↔ 余额、一页纸 ↔ 报表
+    checkAging(tag, ms[R.int(0, ms.length - 1)]);
+    checkAging(tag, ms[R.int(0, ms.length - 1)]);
+    checkOnePager(tag, ms[R.int(0, ms.length - 1)]);
     // 每 6 步：区间之和 + 存盘回读
     if (step % 6 === 0) {
       aIdx = R.next(); rangeSpan = R.int(1, 5);
       checkRanges(tag);
       checkSaveRoundTrip(tag);
     }
+    // 每 12 步：导出 → 导入 往返
+    if (step % 12 === 0) checkExportRoundTrip(tag);
   }
   if (!stopAll && fails.length === bookFailStart) {
     // 收尾体检：reconcile 恒等 + 全月区间 + 全月日期形态
@@ -531,8 +614,10 @@ for (let bi = 0; bi < OPT.books && !stopAll; bi++) {
     checkReconcile(tailTag);
     const ms = FB.MONTHS.slice();
     ms.forEach(m => checkDateForm(tailTag, m));
+    ms.forEach(m => { checkAging(tailTag, m); checkOnePager(tailTag, m); });
     aIdx = 0.2; rangeSpan = 3; checkRanges(tailTag);
     checkSaveRoundTrip(tailTag);
+    checkExportRoundTrip(tailTag);
   }
   if (fails.length > bookFailStart) failBookCount.push(seed);
 }

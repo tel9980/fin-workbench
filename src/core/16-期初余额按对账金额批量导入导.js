@@ -38,8 +38,13 @@
     var mm = String(rec.date || '').slice(0, 7);
     var target = existing[0];
     if (target) {
-      target.date = rec.date || target.date;
-      target.month = mm;
+      /* v181：只改金额、没改日期时，别把自动流水的日期拽回单据日期 —— 用户可能单独把
+         这笔流水跨月挪过（date 与来源单不同月），金额一改就搬回来，余额序列整段错位
+         （模拟体检 seed 20277053 第 85 步：改收入金额 → 流水从 2027-01 挪回 2026-08，
+         撤销只退金额不退日期，2026-08 现金凭空多 6 万）。日期真的变了才跟。 */
+      var _keepDate181 = opt && opt.prevDate !== undefined && String(opt.prevDate) === String(rec.date || '');
+      if (!_keepDate181) target.date = rec.date || target.date;
+      target.month = String(target.date || '').slice(0, 7);
       target.title = (k === 'income' ? '实收 · ' : '实付 · ') + (rec.title || '');
       target.party = rec.party || target.party || '';
       target.dim = dim;

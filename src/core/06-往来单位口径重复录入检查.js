@@ -174,9 +174,49 @@
       db.records[e.mod] = db.records[e.mod] || [];
       db.records[e.mod].push(e.rec);
       if (e.mod === 'income' || e.mod === 'expense') syncActualFlow(e.mod, e.rec);
+      /* v181：删流水时 releaseFundRefs 把认领/单据实收退掉了，撤销删除只把记录塞回去 ——
+         认领没还、单据实收没还，勾稽 15/27/28 报差。备份就在 undo 条目里，一并还原。 */
+      if (e.mod === 'fund' && e.backup) { try { restoreFundRefs(e.rec, e.backup); } catch (x) { softFail('撤销删除流水时恢复认领', x); } }
     } else if (e.type === 'update') {
+      /* v181：撤销「改收款单金额/日期」—— 冲销先按当前记录退掉，还原记录后再把改前的
+         冲销按 e.rec.applied 打回去，否则应收 openAmt/settledBy 停在改后状态。 */
+      if (e.mod === 'collect') {
+        var _cu181 = recOf('collect', e.rec.id);
+        if (_cu181) revertSettlement(_cu181);
+      }
+      var _curDate181 = null;
+      var _curRec181 = recOf(e.mod, e.rec.id);
+      if (_curRec181) _curDate181 = _curRec181.date;
       updateRecordRaw(e.mod, e.rec.id, e.rec);
-      if (e.mod === 'income' || e.mod === 'expense') syncActualFlow(e.mod, e.rec);
+      if (e.mod === 'collect' && e.rec.applied && e.rec.applied.length) replaySettlement(e.rec, e.rec.applied);
+      /* v181：撤销「改小单据金额」—— trimDocClaims 退掉的认领/冲销得整份放回 */
+      if (e.trimBackup) { try { restoreDocSettleState(e.trimBackup); } catch (x) { softFail('撤销改小单据金额时恢复核销', x); } }
+      if (e.mod === 'income' || e.mod === 'expense') syncActualFlow(e.mod, e.rec, { prevDate: _curDate181 });
+      if (e.mod === 'fund') {
+        /* v181：撤销「改流水金额」—— v179 改金额时顺手改了来源单的实收/实付/税额（还锁了），
+           只把流水退回去、单据不退，勾稽 22/28 当场差（模拟体检 seed 20300810 第 24 步）。 */
+        if (e.srcPrev) {
+          var _sd181 = recOf(e.srcPrev.kind, e.srcPrev.id);
+          if (_sd181) {
+            if (e.srcPrev.actualIn !== undefined) _sd181.actualIn = e.srcPrev.actualIn;
+            if (e.srcPrev.actualOut !== undefined) _sd181.actualOut = e.srcPrev.actualOut;
+            if (e.srcPrev.taxAmt !== undefined) _sd181.taxAmt = e.srcPrev.taxAmt;
+            if (e.srcPrev.actualLocked !== undefined) _sd181.actualLocked = e.srcPrev.actualLocked;
+            else delete _sd181.actualLocked;
+          }
+        }
+        /* v181：撤销「作废流水」—— before 副本里 claims 还在（release 是整数组换掉的），
+           但单据侧的 settledBy/openAmt/paid 已经被退掉了。先清空 claims 再用备份整份重建，
+           否则 restoreFundRefs 会把同一批认领 push 第二遍。 */
+        if (e.voidBackup) {
+          var _fr181 = recOf('fund', e.rec.id);
+          if (_fr181) {
+            _fr181.claims = []; _fr181.claimedAmt = 0;
+            delete _fr181.__voidRefs;
+            try { restoreFundRefs(_fr181, e.voidBackup); } catch (x) { softFail('撤销作废流水时恢复认领', x); }
+          }
+        }
+      }
     } else if (e.type === 'create') {
       db.records[e.mod] = (db.records[e.mod] || []).filter(function (r) { return r.id !== e.rec.id; });
       if (e.mod === 'income' || e.mod === 'expense') removeActualFlow(e.mod, e.rec.id);
@@ -206,6 +246,9 @@
     } else if (e.type === 'batchDelete') {
       db.records[e.mod] = (db.records[e.mod] || []).concat(e.recs);
       if (e.mod === 'income' || e.mod === 'expense') (e.recs || []).forEach(function (r) { syncActualFlow(e.mod, r); });
+      if (e.mod === 'fund' && e.backups) (e.recs || []).forEach(function (r) {
+        if (e.backups[r.id]) { try { restoreFundRefs(r, e.backups[r.id]); } catch (x) { softFail('撤销批量删流水时恢复认领', x); } }
+      });
     } else if (e.type === 'batchCreate') {
       // 批量新增要连「副作用」一起退：收款冲掉的应收、开票回写的收入都得还回去，
       // 只删记录不撤冲销，应收余额会永久少一块。
@@ -397,6 +440,14 @@
     }
     persistUndo();
     rebuildMonths();
+    /* v181（模拟体检四轮 seed 20316648 第 26 步）：撤销「改资金流水金额」只把记录改回去，
+       没重建资金余额序列 —— balanceOf 还读着改过的数，现金流量表三段和当场对不上
+       （净增加额 -10,000、三段和 -178,427.49、未分类 -168,427.49）。同理应收/应付/收款单
+       的撤销也要重建往来余额序列。 */
+    if (e.type === 'delete' || e.type === 'update' || e.type === 'create' || e.type === 'batchDelete') {
+      if (e.mod === 'fund') rebaseCashSeries();
+      if (e.mod === 'receivable' || e.mod === 'payable' || e.mod === 'collect') rebuildRecvPaySeries();
+    }
     if (e.type === 'batchCreate') {
       (e.recs || []).forEach(function (it) { syncSeriesFor(it.mod); });
       rebuildRecvPaySeries();
@@ -494,6 +545,69 @@
     rec.applied = [];
     rec.settled = 0;
     return round2(back);
+  }
+  /* v181：把收款单记在应收上的冲销按备份原样打回去 —— 撤销「改收款单金额/日期」用。
+     revertSettlement 只负责「退」，退回后应收停在改后状态；撤销要的是改前，所以按
+     before.applied 逐笔把 openAmt 再减回去、settledBy 再补上（模拟体检 seed 54321 第 76 步）。 */
+  /* v181：改小单据金额时 trimDocClaims 会把多出来的核销退回（流水 claims / 单据 settledBy /
+     核销主表 / 收款单 applied 四处一起改）。撤销「改金额」只还原单据本身，这四处回不去 ——
+     所以改之前先拍一份相关状态的快照，撤销时整份放回。 */
+  function snapDocSettleState(kind, rec) {
+    var bk = { kind: kind, id: rec.id, settledBy: JSON.parse(JSON.stringify(rec.settledBy || [])), funds: [], collects: [], settles: [] };
+    (rec.settledBy || []).forEach(function (x) {
+      if (x.fund) {
+        var f = recOf('fund', x.fund);
+        if (f && !bk.funds.some(function (z) { return z.id === f.id; })) {
+          bk.funds.push({ id: f.id, claims: JSON.parse(JSON.stringify(f.claims || [])), claimedAmt: f.claimedAmt });
+        }
+      }
+      if (x.collect) {
+        var c = recOf('collect', x.collect);
+        if (c && !bk.collects.some(function (z) { return z.id === c.id; })) {
+          bk.collects.push({ id: c.id, applied: JSON.parse(JSON.stringify(c.applied || [])), settled: c.settled });
+        }
+      }
+    });
+    if (typeof settlesOf === 'function') {
+      bk.settles = JSON.parse(JSON.stringify(settlesOf().filter(function (s) { return String(s.docId) === String(rec.id); })));
+    }
+    return bk;
+  }
+  function restoreDocSettleState(bk) {
+    if (!bk) return;
+    var d = recOf(bk.kind, bk.id);
+    if (d) d.settledBy = JSON.parse(JSON.stringify(bk.settledBy || []));
+    (bk.funds || []).forEach(function (z) {
+      var f = recOf('fund', z.id);
+      if (f) { f.claims = JSON.parse(JSON.stringify(z.claims || [])); f.claimedAmt = z.claimedAmt; }
+    });
+    (bk.collects || []).forEach(function (z) {
+      var c = recOf('collect', z.id);
+      if (c) { c.applied = JSON.parse(JSON.stringify(z.applied || [])); c.settled = z.settled; }
+    });
+    if (bk.settles && typeof settlesOf === 'function') {
+      var all = settlesOf();
+      var keep = all.filter(function (s) { return String(s.docId) !== String(bk.id); });
+      all.length = 0;
+      Array.prototype.push.apply(all, keep);
+      Array.prototype.push.apply(all, JSON.parse(JSON.stringify(bk.settles)));
+    }
+  }
+  function replaySettlement(rec, applied) {
+    if (!rec || !applied || !applied.length) return 0;
+    var took = 0;
+    applied.forEach(function (a) {
+      var t = (db.records.receivable || []).filter(function (r) { return r.id === a.id; })[0];
+      if (!t) return;
+      t.openAmt = round2(Math.max(0, (+t.openAmt || 0) - a.amt));
+      if (t.openAmt <= 0.005) { t.openAmt = 0; if (t.status !== '已作废') t.status = '已完成'; }
+      t.settledBy = t.settledBy || [];
+      t.settledBy.push({ collect: rec.id, at: String(rec.date || '').slice(0, 7), amt: a.amt });
+      took += a.amt;
+    });
+    rec.applied = applied.slice();
+    rec.settled = round2(took);
+    return round2(took);
   }
   /* ---------- v88：税点另收 / 另付（指南 5.3） ----------
      场景：货款 11300（含税），客户把税钱也一起打过来，实际到账 12600。
@@ -705,7 +819,7 @@
     var settled = Math.max(0, amt - open);
     var byMonth = {};
     (r.settledBy || []).forEach(function (s) {
-      var cm = s.at || idx[s.collect] || String(r.date || '').slice(0, 7);
+      var cm = s.at || (idx && s.collect ? idx[s.collect] : '') || String(r.date || '').slice(0, 7);
       var a = +s.amt || 0;
       if (a <= 0) return;
       byMonth[cm] = (byMonth[cm] || 0) + a;
@@ -1105,14 +1219,26 @@
   }
 
   // 截至某月仍未结清的应收/应付单（用于账龄、逾期、余额明细）
+  /* v181：openBook 原来拿的是「当前 openAmt」—— 查历史月份时，后来才收的钱也算进去了，
+     账龄表 / 到期分布 / 逾期金额全跟着少算（模拟体检 seed 20277053：12 月收的一笔 1 万
+     把 10 月账龄表从 4 万削成 3 万，balanceOf 却是 4 万）。改成按 openAtMonth 取月末口径，
+     返回浅拷贝把 openAmt 换成月末未收/未付，调用方照旧读 r.openAmt 即可。 */
   function openBook(kind, month) {
-    return (db.records[kind] || []).filter(function (r) {
-      if (r.status === '已作废') return false;
+    if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
+    var idx = {};
+    (db.records.collect || []).forEach(function (c) { idx[c.id] = String(c.date || '').slice(0, 7); });
+    var skipMemo = cashBasisOf(db);
+    var out = [];
+    (db.records[kind] || []).forEach(function (r) {
+      if (r.status === '已作废') return;
+      if (skipMemo && r.memo) return;
       var mk = String(r.date || '').slice(0, 7);
-      if (!mk || mk > month) return false;
-      var open = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
-      return open > 0.005;
+      if (!mk || mk > month) return;
+      var open = openAtMonth(r, month, idx);
+      if (!(open > 0.005)) return;
+      out.push(Object.assign({}, r, { openAmt: open }));
     });
+    return out;
   }
 
   // 勾稽用：截至某月所有未结清单据之和（与 series 独立算一遍，便于交叉验证）

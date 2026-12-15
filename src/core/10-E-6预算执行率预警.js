@@ -440,6 +440,17 @@
       c.settled = round2(Math.max(0, (+c.settled || 0) - (+x.amt || 0)));
     });
     r.settledBy = [];
+    /* v181：已作废流水的认领快照（__voidRefs.claims）里也可能挂着这张单 —— 单删了，快照里的
+       认领也要摘掉，否则撤销「作废」时认领会复活到一张已经不存在的单上，勾稽 15 报差
+       （模拟体检 seed 70159 第 98 步：流水从已作废恢复 → 认领 80000 回来了、单没了）。 */
+    (db.records.fund || []).forEach(function (f) {
+      var bk = f.__voidRefs;
+      if (bk && Array.isArray(bk.claims)) {
+        bk.claims = bk.claims.filter(function (c) {
+          return !(String(c.id) === String(r.id) && String(c.kind || '') === kind);
+        });
+      }
+    });
   }
 
   /* ---------- v67 拆耦说明 ----------

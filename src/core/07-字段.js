@@ -628,13 +628,14 @@
         }
         arr[i] = Object.assign({}, arr[i], patch);
         syncSeriesFor(k);
-        if (k === 'income' || k === 'expense') syncActualFlow(k, arr[i]);
+        if (k === 'income' || k === 'expense') syncActualFlow(k, arr[i], { prevDate: before.date });
         /* v179（模拟数据随机体检三轮查漏）：流水作废 / 恢复时要退/还认领（claims、settledBy、
            openAmt、paid、核销主表、单据实收），否则「钱已经不算了，单却还显示收齐」——
            reconcile 15 / 27 / 28 / 29 全对不上。 */
+        var _srcPrev179 = null, _voidBk179 = null;
         if (k === 'fund') {
           try {
-            if (_fundVoidTo) arr[i].__voidRefs = releaseFundRefs(arr[i]);
+            if (_fundVoidTo) { _voidBk179 = releaseFundRefs(arr[i]); arr[i].__voidRefs = _voidBk179; }
             else if (_fundVoidFrom && arr[i].__voidRefs) {
               var _bk179 = arr[i].__voidRefs;
               delete arr[i].__voidRefs;
@@ -646,6 +647,10 @@
             if (patch && patch.amount != null && arr[i].source && arr[i].sourceId && !_fundVoidTo) {
               var _sd179 = recOf(arr[i].source, arr[i].sourceId);
               if (_sd179) {
+                /* v181：把单据侧改动前的值记进撤销条目 —— 撤销「改流水金额」时单据得原样退回，
+                   只退流水不退实收，勾稽 28 报「实收 220,710／流水 60,000」（模拟体检 seed 20300810）。 */
+                _srcPrev179 = { kind: arr[i].source, id: _sd179.id, actualIn: _sd179.actualIn,
+                  actualOut: _sd179.actualOut, taxAmt: _sd179.taxAmt, actualLocked: _sd179.actualLocked };
                 if (arr[i].source === 'income') { _sd179.actualIn = round2(+arr[i].amount || 0); _sd179.actualLocked = 1; }
                 else if (arr[i].source === 'expense') { _sd179.actualOut = round2(+arr[i].amount || 0); _sd179.actualLocked = 1; }
                 else if (arr[i].source === 'tax') { _sd179.taxAmt = round2(+arr[i].amount || 0); }
@@ -655,17 +660,30 @@
         }
         /* v179：应收/应付金额改小到低于已冲销额时，多出来的那截核销要退回（流水 claims +
            单据 settledBy + 核销主表三处一起），否则 27 项「镜子对不上主表」立刻报差。 */
+        var _trimBk181 = null;
         if ((k === 'receivable' || k === 'payable') && patch && patch.amount != null && typeof trimDocClaims === 'function') {
           try {
             var _cleared179 = round2((+arr[i].amount || 0) - (+arr[i].openAmt || 0));
             var _sbSum179 = 0;
             (arr[i].settledBy || []).forEach(function (x) { _sbSum179 += (+x.amt || 0); });
-            if (_sbSum179 > _cleared179 + 0.005) trimDocClaims(k, arr[i], Math.max(0, _cleared179));
+            if (_sbSum179 > _cleared179 + 0.005) {
+              if (typeof snapDocSettleState === 'function') _trimBk181 = snapDocSettleState(k, arr[i]);
+              trimDocClaims(k, arr[i], Math.max(0, _cleared179));
+              /* v181：退回核销会改 settledBy 的月份分布（哪一笔、哪个月被退回），余额序列
+                 得按退回后的状态重建 —— 否则「少算的那截」要等下一次重建才补回来
+                 （模拟体检 seed 730827 第 71 步：2027-03 那笔 2224.83 整条退回，
+                 2027-04 余额序列 33607.44、明细 35832.27，导出导入往返当场对不上）。 */
+              syncSeriesFor(k);
+            }
           } catch (e) { softFail('改小单据金额，冲回多余的核销', e); }
         }
         // v88：税单改成「上缴」会生成/更新那条缴税流出，改回「计提」就摘掉
         if (k === 'tax') { try { syncTaxFlow(arr[i]); } catch (e) { softFail('改税单后同步资金流出', e); } }
-        pushUndo({ type: 'update', mod: k, rec: before, label: '编辑「' + (arr[i].title || id) + '」' });
+        var _updEntry179 = { type: 'update', mod: k, rec: before, label: '编辑「' + (arr[i].title || id) + '」' };
+        if (_voidBk179) _updEntry179.voidBackup = _voidBk179;
+        if (_srcPrev179) _updEntry179.srcPrev = _srcPrev179;
+        if (_trimBk181) _updEntry179.trimBackup = _trimBk181;
+        pushUndo(_updEntry179);
         logAudit('update', k, arr[i], { before: before });
         rebuildMonths();
         save();

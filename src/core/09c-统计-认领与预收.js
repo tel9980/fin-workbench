@@ -676,26 +676,47 @@
     if (!f || !backup) return false;
     (backup.claims || []).forEach(function (c) {
       if (!Array.isArray(f.claims)) f.claims = [];
-      f.claims.push({ kind: c.kind, id: c.id, amount: c.amount, at: c.at || new Date().toISOString() });
       var rec = recOf(c.kind, c.id);
-      if (rec && c.docPrev) {
-        if (!c.docPrev.voided) {
-          if (c.docPrev.openAmt != null) rec.openAmt = c.docPrev.openAmt;
-          if (c.docPrev.paid != null) rec.paid = c.docPrev.paid;
-          if (c.docPrev.status != null) rec.status = c.docPrev.status;
+      /* v181：单已经删了就别把认领塞回去 —— 认领回得来、settledBy 回不来，勾稽 15 必差 */
+      if (!rec) return;
+      var amt = round2(+c.amount || 0);
+      var voided181 = !!(c.docPrev && c.docPrev.voided);
+      if (!voided181) {
+        /* v181：流水作废期间这张单可能已经被别的钱收完、或者改过金额 —— 恢复时不能拿旧快照
+           把 openAmt 硬写回去，只能按「现在还剩多少未结」封顶挂回，没余额就不挂
+           （模拟体检 seed 8474 第 107 步：settledBy 合计 11 万、单据只有 6 万，勾稽 27 报差）。 */
+        var open181 = rec.openAmt == null ? round2(Math.abs(+rec.amount || 0)) : round2(+rec.openAmt || 0);
+        amt = round2(Math.min(amt, Math.max(0, open181)));
+        if (!(amt > 0.005)) return;
+      }
+      f.claims.push({ kind: c.kind, id: c.id, amount: amt, at: c.at || new Date().toISOString() });
+      if (c.docPrev) {
+        if (!voided181) {
+          rec.openAmt = round2(Math.max(0, (rec.openAmt == null ? Math.abs(+rec.amount || 0) : +rec.openAmt || 0) - amt));
+          if (rec.openAmt <= 0.005) { rec.openAmt = 0; rec.status = '已完成'; }
+          else if (rec.status === '已完成') rec.status = '处理中';
         }
         if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
-        rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: c.amount, date: f.date });
+        rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: amt, date: f.date });
+        if (c.kind === 'payable') {
+          var sbSum181 = 0;
+          rec.settledBy.forEach(function (x) { if (x.fund) sbSum181 += (+x.amt || 0); });
+          rec.paid = round2(Math.min(+rec.amount || 0, Math.max(+rec.paid || 0, sbSum181)));
+        }
         if (typeof settleAddRaw === 'function') {
           settleAddRaw(db, { flowId: f.id, kind: 'normal',
-            docType: c.kind === 'payable' ? 'pay' : 'recv', docId: rec.id, amount: c.amount,
+            docType: c.kind === 'payable' ? 'pay' : 'recv', docId: rec.id, amount: amt,
             bizParty: partyOf(rec), settleParty: partyOf(rec),
             date: String(f.date || ''), note: '撤销作废，重新认领' });
         }
       }
     });
     f.claimedAmt = round2(flowClaims(f).sum);
-    if (backup.source && backup.sourceId) { f.source = backup.source; f.sourceId = backup.sourceId; }
+    if (backup.source && backup.sourceId) {
+      /* v181：来源单在流水作废期间被删了就别挂回去 —— 挂回去就是「流水指向已删除的单据」，
+         勾稽 22 当场报差（模拟体检 seed 39718 第 61 步：撤销作废流水，来源收入单已删）。 */
+      if (recOf(backup.source, backup.sourceId)) { f.source = backup.source; f.sourceId = backup.sourceId; }
+    }
     if (backup.sourceDoc) {
       var sd = recOf(backup.sourceDoc.kind, backup.sourceDoc.id);
       if (sd) {

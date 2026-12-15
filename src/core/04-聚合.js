@@ -1102,6 +1102,10 @@
     // 先定月份边界，再重建余额序列，最后落盘）。
     rebuildMonths(); rebuildRecvPaySeries();
     if (k === 'fund') rebaseCashSeries();
+    /* v181：复制收入/收款单也要重算这个月的回款分摊 —— addRecord 会调 syncCollected，
+       复制走的是直接 push，漏了这一步 → 新收入单 collected 还是 0，勾稽 13 报差
+       （模拟体检 seed 271828 第 108 步：复制 income 2027-01→2026-06，差 54011.93）。 */
+    if (k === 'income' || k === 'collect') syncCollected(toMonth);
     save();
     return { created: created.length, skipped: skipped, month: toMonth, from: fromMonth };
   }

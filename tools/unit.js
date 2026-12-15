@@ -892,13 +892,16 @@ FB.deleteRecord('income', lcRec.id);
 group('收款冲销（收款单 → 应收）');
 const target = FB.openBook('receivable', '2026-08')[0];
 const openBefore = target.openAmt;
+/* v181：openBook 改成返回「截至该月的未结额快照」（浅拷贝，openAmt 是按月算出来的，
+   不能写回记录）—— 冲销后的状态要重新取一次，不能拿旧快照当活对象看。 */
+const liveRec = () => FB.records('receivable', '2026-08').filter((r) => r.id === target.id)[0];
 const cRec = FB.addRecord('collect', { date: '2026-08-25', title: '测试回款', party: target.party, amount: 5000, recovered: 5000, status: '已完成' });
 ok('收款单已生成', !!cRec);
-ok('冲销记录写进应收单', (target.settledBy || []).length > 0);
-near('应收未结额减少 5000', openBefore - target.openAmt, 5000);
+ok('冲销记录写进应收单', (liveRec().settledBy || []).length > 0);
+near('应收未结额减少 5000', openBefore - liveRec().openAmt, 5000);
 ok('勾稽仍然通过', FB.reconcile('2026-08').ok);
 FB.deleteRecord('collect', cRec.id);
-near('删收款单后应收复原', target.openAmt, openBefore);
+near('删收款单后应收复原', liveRec().openAmt, openBefore);
 
 group('往来单位档案（P1-1）');
 const book = FB.partyBook();
@@ -9245,6 +9248,78 @@ group('模拟数据查漏补缺四轮（v180）');
   FB.updateRecord('payable', ap180e.id, { status: '已作废' });
   const it29 = FB.reconcile('2026-12').items.filter((it) => it.no === '29')[0];
   eq('v180 作废挂认领的应付单：勾稽 29 通过', it29 ? it29.ok : false, true);
+}
+
+group('模拟数据查漏补缺五轮（v181）');
+{
+  /* 流水作废期间这张单被收款单收完了：撤销作废时认领只能按「现在还剩多少未结」封顶挂回，
+     不能拿旧快照把 settledBy 顶到 11 万（模拟体检 seed 8474 第 107 步） */
+  FB.initBook({ name: '单测 v181a', start: '2026-12', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const ar181a = FB.addRecord('receivable', { date: '2026-12-05', title: '应收货款', party: '客户甲', amount: 60000, openAmt: 60000, status: '待审核' });
+  const f181a = FB.addRecord('fund', { date: '2026-12-10', title: '收货款', party: '客户甲', amount: 50000, direction: '流入', account: '基本户', status: '已完成' });
+  FB.claimFlow(f181a.id, 'receivable', ar181a.id);
+  FB.updateRecord('fund', f181a.id, { status: '已作废' });
+  FB.addRecord('collect', { date: '2026-12-20', title: '收款单', party: '客户甲', amount: 60000, status: '已完成' });
+  FB.updateRecord('fund', f181a.id, { status: '已完成' });
+  const it181a = FB.reconcile('2026-12').items;
+  eq('v181 撤销作废：勾稽 15 通过', it181a.filter((it) => it.no === '15')[0].ok, true);
+  eq('v181 撤销作废：勾稽 27 通过', it181a.filter((it) => it.no === '27')[0].ok, true);
+  eq('v181 撤销作废：单据未结额仍是 0', FB.records('receivable')[0].openAmt, 0);
+}
+{
+  /* 流水作废期间来源收入单被删了：撤销作废不能把 source 挂回一张已删的单（勾稽 22） */
+  FB.initBook({ name: '单测 v181b', start: '2026-12', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const inc181b = FB.addRecord('income', { date: '2026-12-05', title: '销售收入', party: '客户甲', amount: 50000, actualIn: 50000, status: '已完成' });
+  const f181b = FB.records('fund').filter((x) => x.source === 'income' && x.sourceId === inc181b.id)[0];
+  ok('v181 收入实收自动生成流水', !!f181b);
+  FB.updateRecord('fund', f181b.id, { status: '已作废' });
+  FB.deleteRecord('income', inc181b.id);
+  FB.updateRecord('fund', f181b.id, { status: '已完成' });
+  const it181b = FB.reconcile('2026-12').items.filter((it) => it.no === '22')[0];
+  eq('v181 撤销作废：来源单已删就不挂回，勾稽 22 通过', it181b.ok, true);
+}
+{
+  /* 复制收入单到已有收款单的月份：回款分摊要跟着重算，否则勾稽 13 报差（seed 271828 第 108 步） */
+  FB.initBook({ name: '单测 v181c', start: '2026-06', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  FB.addRecord('income', { date: '2026-06-05', title: '六月收入', party: '客户甲', amount: 100000, collected: 0, status: '已完成' });
+  FB.addRecord('collect', { date: '2026-06-20', title: '收款', party: '客户甲', amount: 40000, status: '已完成' });
+  FB.addRecord('income', { date: '2027-01-05', title: '一月收入', party: '客户甲', amount: 50000, collected: 0, status: '已完成' });
+  FB.copyMonth('income', '2027-01', '2026-06');
+  const it181c = FB.reconcile('2026-06').items.filter((it) => it.no === '13')[0];
+  eq('v181 复制收入单后勾稽 13 通过', it181c.ok, true);
+}
+{
+  /* 自动流水跨月改过日：改收入金额不能把流水日期搬回收入单的日期（seed 20277053 第 85 步） */
+  FB.initBook({ name: '单测 v181d', start: '2026-06', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const inc181d = FB.addRecord('income', { date: '2026-06-05', title: '销售收入', party: '客户甲', amount: 100000, actualIn: 100000, status: '已完成' });
+  const f181d = FB.records('fund').filter((x) => x.source === 'income' && x.sourceId === inc181d.id)[0];
+  FB.updateRecord('fund', f181d.id, { date: '2027-01-05' });
+  FB.updateRecord('income', inc181d.id, { amount: 80000 });
+  const f181d2 = FB.records('fund').filter((x) => x.source === 'income' && x.sourceId === inc181d.id)[0];
+  eq('v181 改收入金额：自动流水日期不被搬回去', String(f181d2.date).slice(0, 7), '2027-01');
+  FB.undo();
+  const f181d3 = FB.records('fund').filter((x) => x.source === 'income' && x.sourceId === inc181d.id)[0];
+  eq('v181 撤销改金额：自动流水仍在 2027-01', String(f181d3.date).slice(0, 7), '2027-01');
+}
+
+{
+  /* 改小应收金额触发冲减退回：余额序列要跟着重建（seed 730827 第 71 步）
+     一张 2027-04 的应收 66140.68，2027-03 收过 2224.83、2027-05 收过 49725.36（未收 14190.49）。
+     金额改成 35832.27 后，2027-03 那笔核销被整条退回、2027-05 那笔削成 35832.27；
+     余额序列若还按退回前的核销事件算，2027-04 就少 2224.83。 */
+  FB.initBook({ name: '单测 v181e', start: '2027-03', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const ar181e = FB.addRecord('receivable', { date: '2027-04-11', title: '应收货款', party: '客户甲', amount: 66140.68, openAmt: 66140.68, status: '待审核' });
+  /* 先录 2027-05 那笔、后录 2027-03 那笔（录单顺序就是核销行的顺序，退回从末尾开始） */
+  FB.addRecord('collect', { date: '2027-05-20', title: '收款单', party: '客户甲', amount: 49725.36, status: '已完成' });
+  FB.addRecord('collect', { date: '2027-03-20', title: '收款单', party: '客户甲', amount: 2224.83, status: '已完成' });
+  FB.updateRecord('receivable', ar181e.id, { amount: 35832.27 });
+  const ag181e = FB.agingBuckets('receivable', '2027-04').total;
+  eq('v181 改小应收金额后余额序列跟着重建', FB.balanceOf('receivable', '2027-04'), ag181e);
 }
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
