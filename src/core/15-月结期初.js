@@ -280,6 +280,10 @@
     }
 
     var op = Object.assign({}, db.opening || {}, opt.opening || {});
+    // v175：建账入口也守同一个资金池口径（以前只填 bank 会被整笔丢掉）
+    var givenOp = opt.opening || {};
+    if (givenOp.cash == null && givenOp.bank != null) op.cash = op.bank;
+    else op.bank = op.cash || 0;
     db.opening = op;
     if (opt.equity != null) { db.reports = db.reports || {}; db.reports.equity = round2(opt.equity); }
     if (opt.taxRate != null) { db.reports = db.reports || {}; db.reports.taxRate = Math.max(0, Math.min(1, +opt.taxRate || 0)); }
@@ -356,6 +360,15 @@
 
   function setOpening(patch) {
     db.opening = Object.assign({}, db.opening || {}, patch);
+    /* v175：一个资金池。期初货币资金 / 期初银行存款是同一个数（见「期初余额按对账金额批量导入」
+       的 OPEN_ITEMS 说明），但这里以前各存各的，而所有余额/报表只认 opening.cash ——
+       用户只在「期初银行存款」里填了 8 万，报表一分不动。现在两边永远取同一个值：谁给了数就用谁。 */
+    (function () {
+      var op = db.opening || {};
+      if (patch && patch.cash != null) op.bank = op.cash;
+      else if (patch && patch.bank != null) op.cash = op.bank;
+      else { op.cash = op.cash || 0; op.bank = op.cash; }
+    })();
     // 期初现金是资金链的起点：改完要把整条余额曲线按新起点重算，
     // 否则「期初」只是个摆设，改了半天报表纹丝不动。
     rebaseCashSeries();

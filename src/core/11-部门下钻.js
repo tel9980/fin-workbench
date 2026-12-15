@@ -37,22 +37,26 @@
 
   // 期间内实际有账期的月份（区间可能与账期边界交叉，所以以 MONTHS 为准）
   function periodMonths(from, to) {
-    var lo = from < to ? from : to, hi = from < to ? to : from;
+    /* v175：入参可能是 '2027-01-01' 这种完整日期 —— 字符串比大小时 '2027-01' < '2027-01-01'，
+       1 月会被整月漏掉（现金流量表 / 期间汇总都走这里）。统一归到 YYYY-MM。 */
+    var a = String(from || '').slice(0, 7), b = String(to || '').slice(0, 7);
+    var lo = a < b ? a : b, hi = a < b ? b : a;
     return MONTHS.filter(function (m) { return m >= lo && m <= hi; });
   }
 
   // 上一个同长度期间 / 去年同期期间
   function prevPeriodOf(month, mode) {
     var p = periodOf(month, mode);
-    if (p.mode === 'quarter') return periodOf(mShift(p.from, -3), 'quarter');
-    if (p.mode === 'year') return periodOf(mShift(p.from, -12), 'year');
-    return periodOf(mShift(month, -1), 'month');
+    /* v175：用不夹账期的移位 —— 账套第一个月/第一季度查「上一期间」以前会返回自己，同比变 0% */
+    if (p.mode === 'quarter') return periodOf(mShiftRaw(p.from, -3), 'quarter');
+    if (p.mode === 'year') return periodOf(mShiftRaw(p.from, -12), 'year');
+    return periodOf(mShiftRaw(month, -1), 'month');
   }
   function samePeriodLastYear(month, mode) {
     var p = periodOf(month, mode);
-    if (p.mode === 'quarter') return periodOf(mShift(p.from, -12), 'quarter');
-    if (p.mode === 'year') return periodOf(mShift(p.from, -12), 'year');
-    return periodOf(mShift(month, -12), 'month');
+    if (p.mode === 'quarter') return periodOf(mShiftRaw(p.from, -12), 'quarter');
+    if (p.mode === 'year') return periodOf(mShiftRaw(p.from, -12), 'year');
+    return periodOf(mShiftRaw(month, -12), 'month');
   }
 
   // 区间趋势（按 MONTHS 落在 [from,to] 内的月份）
@@ -481,4 +485,3 @@
       snapBudget: snap.totalBudget, liveBudget: live.totalBudget
     };
   }
-

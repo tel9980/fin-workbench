@@ -260,7 +260,12 @@
   // 这样「累计」恒等于各月之和，会计逐月核对时能一条条对回去；
   // 亏损月不计提所得税的口径也因此保留（不是拿累计利润一次性乘税率）。
   function incomeStatementRange(from, to) {
-    var lo = from, hi = to;
+    /* v175：入参统一归到「YYYY-MM」。以前直接拿字符串比大小，
+       传 '2027-01-01' 时 '2027-01' < '2027-01-01' 成立，首月被整月跳过 ——
+       查账征收的所得税（taxSimple 传的是月初/月末日期）因此恒为 0。 */
+    var lo = String(from || '').slice(0, 7), hi = String(to || '').slice(0, 7);
+    if (!lo) lo = MONTHS[0] || '';
+    if (!hi) hi = MONTHS[MONTHS.length - 1] || hi;
     if (hi < lo) { var t = lo; lo = hi; hi = t; }
     var acc = {
       rev: 0, cost: 0, expense: 0, payroll: 0, taxSurcharge: 0, incomeTax: 0,

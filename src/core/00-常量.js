@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 174;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
+    var VERSION = 175;  // v125：关完账告诉你下一步干什么（关账之后清单 + 去下月开账）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -212,6 +212,13 @@ window.FB = (function () {
   function mShift(m, n) {
     var i = clamp(mIdx(m) + n, 0, MONTHS.length - 1);
     return MONTHS[i];
+  }
+  /* v175：不夹到账期的月份移位。同比/环比专用。
+     mShift 会把月份夹到 MONTHS 两端 —— 账套首月查「上月」/「去年同月」拿回的是本月自己，
+     环比变 0%、同比变 0%，看着像「持平」，其实是根本没有可比月份。
+     纯算术移位得到账期外的月份，total()/monthFigures() 读不到记录自然是 0，change() 就显示「—」。 */
+  function mShiftRaw(m, n) {
+    return monthStr(monthAbs(m) + n);
   }
   function mYear(m) { return +m.slice(0, 4); }
   function mMonth(m) { return +m.slice(5, 7); }
@@ -524,4 +531,3 @@ window.FB = (function () {
 
   var MODMAP = {};
   MODULES.forEach(function (m) { MODMAP[m.k] = m; });
-

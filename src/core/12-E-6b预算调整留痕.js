@@ -185,7 +185,7 @@
      这里把本月/上月三个主指标并排放，变化率按「上月为基数」算（上月为 0 时不编变化率）。 */
   function digestCompare(month) {
     month = month || DATA_END;
-    var prevM = mShift(month, -1);
+    var prevM = mShiftRaw(month, -1);
     /* mShift 会把月份钳在账套区间内：第一个月减一个月还是它自己，
        这时「上月」就是本月，比出来的 +0.0% 是假数，直接不出。 */
     if (MONTHS.indexOf(prevM) < 0 || prevM === month) return null;
@@ -482,7 +482,8 @@
   function onePager(month) {
     month = month || DATA_END;
     var f = monthFigures(month);
-    var prev = monthFigures(mShift(month, -1));
+    // v175：真上个月。以前用 mShift，账套首月会被夹回本月 → 拿本月比自己，环比恒 0%
+    var prev = monthFigures(mShiftRaw(month, -1));
     var lyM = String(+month.slice(0, 4) - 1) + month.slice(4);
     var ly = MONTHS.indexOf(lyM) >= 0 ? monthFigures(lyM) : null;
     var cf = cashFlow(month);
@@ -631,7 +632,9 @@
   function ownerBudgetYoYRange(from, to) {
     var ms = periodMonths(from, to);
     var nMonths = ms.length;
-    var lyFrom = mShift(from, -12), lyTo = mShift(to, -12);
+    /* v175：去年同期必须用不夹账期的移位 —— 2027 年的「去年同期」若被夹到账套首月，
+       会把 2026-11 当成去年同期，同比变成拿一年比一个月。 */
+    var lyFrom = mShiftRaw(from, -12), lyTo = mShiftRaw(to, -12);
     var lyMs = periodMonths(lyFrom, lyTo);
     var hasLy = MONTHS.indexOf(lyFrom) >= 0 && MONTHS.indexOf(lyTo) >= 0;
     var cur = ownerBudgetRange(from, to);
@@ -828,4 +831,3 @@
     save(true);
     return true;
   }
-

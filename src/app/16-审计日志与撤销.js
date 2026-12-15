@@ -56,7 +56,9 @@
       '</div>' +
       '<div class="opening-grid">' +
       fieldRow('opCash', '期初货币资金', op.cash) +
-      fieldRow('opBank', '期初银行存款', op.bank) +
+      /* v175：银行存款与货币资金是同一个资金池，只读镜像 —— 以前两个框各填各的，
+         只填银行存款那笔钱不会进任何余额，报表一分不动。 */
+      roRow('opBank', '期初银行存款', op.cash, '与期初货币资金是同一个资金池，改上面那个就一起算') +
       roRow('opRecv', '期初应收账款', FB.openingValue('receivable'), initCount('receivable') + ' 个客户挂了期初；点上面「按客户导入期初应收」批量录') +
       roRow('opPay', '期初应付账款', FB.openingValue('payable'), initCount('payable') + ' 个供应商挂了期初；点上面「按供应商导入期初应付」批量录') +
       fieldRow('opOrig', '固定资产原值', op.assetOrig) +
@@ -140,7 +142,7 @@
     mask.querySelector('#saveOpening').addEventListener('click', function () {
       var g = function (id) { return +mask.querySelector('#' + id).value || 0; };
       FB.setOpening({
-        cash: g('opCash'), bank: g('opBank'),
+        cash: g('opCash'),
         assetOrig: g('opOrig'), assetDep: g('opDep')
       });
       FB.db.reports = FB.db.reports || {};
@@ -562,4 +564,3 @@
       closeModal(mask); render(); toast('已撤销：' + lbl);
     });
   }
-

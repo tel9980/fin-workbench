@@ -8997,6 +8997,51 @@ const tr174 = FB.trend('overview', '2026-11', 1);
 eq('趋势图经营利润 = 利润表营业利润', tr174.profit[0], is174.opProfit);
 eq('趋势图经营支出 = 营业收入 − 营业利润', tr174.expense[0], Math.round((is174.rev - is174.opProfit) * 100) / 100);
 
+/* ── v175：跨年账套体检（区间传完整日期 / 同比环比夹月份 / 期初银行存款） ── */
+group('跨年账套：区间口径、同比环比与期初资金池（v175）');
+FB.initBook({ name: '单测 v175', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+FB.addRecord('income', { date: '2026-12-06', title: '货款', party: '客户甲', amount: 110000, status: '已完成' });
+FB.addRecord('cost', { date: '2026-12-09', title: '直接材料', party: '甲供应商', dim: '直接材料', amount: 45000, status: '已完成' });
+FB.addRecord('income', { date: '2027-01-06', title: '货款', party: '客户甲', amount: 95000, status: '已完成' });
+FB.addRecord('cost', { date: '2027-01-09', title: '直接材料', party: '甲供应商', dim: '直接材料', amount: 50000, status: '已完成' });
+FB.addRecord('fund', { date: '2027-01-15', title: '收货款', party: '客户甲', amount: 30000, direction: '流入', cashFlow: '经营', account: '基本户', status: '已完成' });
+
+const r175d = FB.incomeStatementRange('2026-12-01', '2026-12-31');
+const r175m = FB.incomeStatementRange('2026-12', '2026-12');
+eq('区间利润表传完整日期不漏首月（营业收入）', r175d.rev, r175m.rev);
+eq('区间利润表传完整日期不漏首月（净利润）', r175d.netProfit, r175m.netProfit);
+const ts175 = FB.taxSimple('2026-12');
+eq('查账征收的所得税基数 = 当月利润（不再恒为 0）', ts175.profit, 65000);
+ok('查账征收所得税 > 0', ts175.cit > 0, JSON.stringify(ts175));
+eq('期间月份：完整日期也数到 1 月', FB.periodMonths('2026-12-01', '2027-01-31').join(','), '2026-12,2027-01');
+ok('现金流区间（完整日期）不漏 1 月', Math.abs(FB.cashFlowRange('2027-01-01', '2027-01-31').opNet) > 0,
+  JSON.stringify(FB.cashFlowRange('2027-01-01', '2027-01-31').opNet));
+
+eq('上年同月：账期外也不夹到本月', FB.sameMonthLastYear('2027-01'), '2026-01');
+eq('上月：账套首月取真上月', FB.prevMonth('2026-11'), '2026-10');
+eq('账期外的月份没有余额（不就近借本月）', FB.balanceOf('fund', '2026-10'), 0);
+const my175 = FB.momYoY('income', '2027-01');
+ok('首年 1 月同比没有可比月 → 不出百分比', my175.yoy.pct == null, JSON.stringify(my175.yoy));
+eq('去年同期：2026-11 的去年同期是 2025-11（不是自己）', FB.samePeriodLastYear('2026-11', 'month').from, '2025-11');
+const oy175 = FB.ownerBudgetYoYRange('2027-01', '2027-01');
+ok('去年同期不在账期内 → hasLy=false（不把 2026-11 当去年同期）', oy175.hasLy === false, JSON.stringify({ hasLy: oy175.hasLy, lyFrom: oy175.lyFrom }));
+
+FB.initBook({ name: '单测 v175 首月', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+FB.addRecord('income', { date: '2026-11-08', title: '货款', party: '客户甲', amount: 50000, status: '已完成' });
+const p175 = FB.onePager('2026-11');
+const rev175 = p175.items.filter((x) => x.k === 'rev')[0];
+ok('账套首月一页纸：环比写「无基数」而不是 +0.0%', /无基数/.test(String(rev175.sub)), String(rev175.sub));
+eq('账套首月 digestCompare 不出环比', FB.digestCompare('2026-11'), null);
+
+FB.initBook({ name: '单测 v175 bank', start: '2026-11', mode: 'blank',
+  opening: { bank: 80000 }, equity: 0, taxRate: 0.05 });
+eq('建账只填银行存款 → 货币资金同值（同一个资金池）', FB.db.opening.cash, 80000);
+eq('期初余额 = 期初货币资金（银行存款不再被丢掉）', FB.balanceOf('fund', '2026-11'), 80000);
+FB.setOpening({ bank: 50000 });
+eq('setOpening 只改银行存款 → 货币资金同步', FB.db.opening.cash, 50000);
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

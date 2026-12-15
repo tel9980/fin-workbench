@@ -1189,8 +1189,10 @@
             (pb.from === pb.to ? '' : '<br>区间口径的去年预算 = 去年同区间各月预算相加（今年预算同理），所以「预算自己也被放大」，两边同倍放大才可比；差的是<b>执行率</b>，不是绝对金额。') +
             '</div>';
         } else {
-          yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(U.mLabel(yo.lyFrom)) + '</span></div>' +
-            '<div class="rpt-note">' + esc(U.mLabel(yo.lyFrom)) + ' 不在这个账套的数据范围内，没有可比的去年同期。</div>';
+          // v175：去年区间可能整段都在账期外（账套不满一年），说清是哪段
+          var lyTxt = (pb.from === pb.to) ? U.mLabel(yo.lyFrom) : (U.mLabel(yo.lyFrom) + ' → ' + U.mLabel(yo.lyTo));
+          yoyBlock = '<div class="rpt-head rpt-head-2"><h3>与去年同期对比</h3><span>' + esc(lyTxt) + '</span></div>' +
+            '<div class="rpt-note">' + esc(lyTxt) + ' 不在这个账套的数据范围内，没有可比的去年同期。</div>';
         }
         // v36：每行可点，进部门下钻
         var bodyO = (ob.list || []).map(function (x) {

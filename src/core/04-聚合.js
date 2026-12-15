@@ -1014,7 +1014,10 @@
   function liveRows(k, month) { return monthly(k, month).filter(live); }
   function amountOf(r) { return typeof r.amount === 'number' ? round2(r.amount) : 0; }
   function total(k, month) { return sum(monthly(k, month), amountOf); }
-  function prevMonth(m) { return mShift(m, -1); }
+  /* v175：上个月 / 去年同月不夹账期 —— 首月「上月」以前被夹回本月，环比恒 0%、
+     同比拿本月比自己。夹断只对「月份窗口」（趋势图）有意义，比较基准必须是真月份，
+     账期外的月份 total() 读不到记录就是 0，change() 自然显示「—」。 */
+  function prevMonth(m) { return mShiftRaw(m, -1); }
 
   /* ---------- v22：把某个月的业务清单复制到另一个月 ----------
      只搬「业务事实」（事项/对象/类别/金额/费用归属…），收付状态一律清零：
@@ -1088,7 +1091,7 @@
     return { created: created.length, skipped: skipped, month: toMonth, from: fromMonth };
   }
   function U_MONTH_EMPTY(m) { return m + ' 没有可复制的记录'; }
-  function sameMonthLastYear(m) { return mShift(m, -12); }
+  function sameMonthLastYear(m) { return mShiftRaw(m, -12); }
 
   function change(cur, prev) {
     if (!prev) return { pct: null, dir: 'flat' };
@@ -1105,6 +1108,9 @@
   function balanceOf(kind, month) {
     var s = db.series[kind] || {};
     if (s[month] != null) return s[month];
+    // v175：账期外的月份没有余额。以前会「就近取最近有值的月份」，账套首月查上月
+    // 会拿到本月末余额 → 环比恒 0%、期初余额被当期末余额。账期外一律 0。
+    if (mIdx(month) < 0) return 0;
     // 向前/向后找最近有值的月份
     var i = mIdx(month);
     for (var j = i; j >= 0; j--) if (s[MONTHS[j]] != null) return s[MONTHS[j]];

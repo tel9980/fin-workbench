@@ -1691,13 +1691,15 @@ function loadPlaywright() {
         seg: i >= 0 ? t.slice(i, i + 90).replace(/\s+/g, ' ') : '',
         cum: t.indexOf('个月累计') >= 0,
         nMonths: yr.nMonths, hasLy: yr.hasLy, count: yr.count,
+        lyZero: (yr.budgetLy === 0 && yr.actualLy === 0 && yr.rateLy == null),
         rate: yr.rate, rateLy: yr.rateLy, rangeRate: FB.ownerBudgetRange('2026-07', '2026-09').rate
       };
     });
     ok('v40 区间也显示去年同期对比', v40q.has === true);
-    ok('v40 区间同比标题写「N 个月累计」', v40q.cum === true, v40q.seg);
+    // v175：这套账只有 2026-07..09，去年同区间（2025-07..09）不在账期里 → 如实说没有，不硬凑
+    ok('v40 没有去年同期时如实说没有（不拿今年月份硬凑）', v40q.hasLy === false && /没有可比的去年同期/.test(v40q.seg), v40q.seg);
     ok('v40 区间同比返回 3 个月', v40q.nMonths === 3, String(v40q.nMonths));
-    ok('v40 区间同比有去年数据', v40q.hasLy === true && v40q.count >= 1, String(v40q.count));
+    ok('v40 没有去年同期时去年数一律为 0', v40q.lyZero === true, String(v40q.count));
     ok('v40 区间同比今年执行率 = 区间报表执行率', Math.abs(v40q.rate - v40q.rangeRate) < 0.002, String(v40q.rate) + ' vs ' + String(v40q.rangeRate));
     await page.evaluate(() => { for (let i = 0; i < 3; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
     await settle(page, 300);
