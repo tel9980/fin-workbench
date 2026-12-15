@@ -1177,10 +1177,14 @@
       var hit = null;
       for (var i = 0; i < pool.length; i++) { if (pool[i].id === r.sourceId) { hit = pool[i]; break; } }
       if (!hit) { orphan.push(r.id); return; }
-      /* v88：税单「上缴」生成的流出，金额比对的是税单的应纳额（它没有 actualOut 字段） */
+      /* v88：税单「上缴」生成的流出，金额比对的是税单的应纳额（它没有 actualOut 字段）
+         v177（模拟体检查漏）：原来写的是 `+hit.taxAmt != null && …` —— `+undefined` 是 NaN，
+         NaN != null 为 true，于是「没填应纳额的税单」走不到 amount 兜底，want 变成 NaN、
+         再被 r2 当成 0，跟自动流水的 5,000 永远对不上（第 22 项恒报「金额与单据不一致」）。
+         条件里去掉一元加号，和 syncTaxFlow 的口径保持一致：应纳额有数用应纳额，没有退到金额。 */
       var want = r2(r.source === 'income' ? (hit.actualIn || 0)
         : (r.source === 'tax'
-          ? (+hit.taxAmt != null && hit.taxAmt !== '' ? +hit.taxAmt : (+hit.amount || 0))
+          ? +(hit.taxAmt != null && hit.taxAmt !== '' ? hit.taxAmt : hit.amount) || 0
           : (hit.actualOut || 0)));
       if (Math.abs(r2(r.amount) - want) > 0.01) mismatch.push(r.id);
     });

@@ -9108,6 +9108,32 @@ eq('未来月份补流水：余额 = 前面各月 + 本月流入', FB.balanceOf(
 eq('未来月份补流水：现金流净增加额 = 本月流入', FB.cashFlow('2027-06').net, 20000);
 eq('未来月份补流水：未分类为 0', FB.cashFlow('2027-06').unfiled, 0);
 
+/* ── v178：继续跑模拟数据查漏补缺（税单来源完整性误报 / 改应收应付金额未平移余额） ── */
+group('模拟数据查漏补缺二轮（v178）');
+FB.initBook({ name: '单测 v178', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+FB.addRecord('tax', { date: '2026-12-05', title: '增值税', taxType: '增值税', dim: '增值税', amount: 5000, isRemit: '上缴', status: '已完成' });
+eq('税单上缴自动生成流出', (FB.records('fund') || []).length, 1);
+eq('没填应纳额的税单：勾稽第 22 项不报金额不一致',
+  FB.reconcile('2026-12').items.filter(function (it) { return it.no === '22'; })[0].ok, true);
+FB.addRecord('tax', { date: '2026-12-08', title: '附加税', taxType: '附加税', dim: '附加税', amount: 5000, taxAmt: 3000, isRemit: '上缴', status: '已完成' });
+eq('填了应纳额的税单：流出按应纳额', FB.records('fund').filter(function (r) { return r.source === 'tax' && r.amount === 3000; }).length, 1);
+eq('填了应纳额的税单：勾稽第 22 项仍通过',
+  FB.reconcile('2026-12').items.filter(function (it) { return it.no === '22'; })[0].ok, true);
+
+const ar178 = FB.addRecord('receivable', { date: '2026-12-06', title: '应收货款', party: '客户甲', amount: 100000, openAmt: 100000, status: '待审核' });
+FB.updateRecord('receivable', ar178.id, { amount: 30000 });
+const ar178b = FB.records('receivable').filter(function (r) { return r.id === ar178.id; })[0];
+eq('应收改金额 10 万→3 万，未收余额跟着平移', ar178b.openAmt, 30000);
+eq('应收改金额后不超该条金额',
+  FB.reconcile('2026-12').items.filter(function (it) { return it.no === '11'; })[0].ok, true);
+const ap178 = FB.addRecord('payable', { date: '2026-12-07', title: '应付货款', party: '供应商甲', amount: 80000, openAmt: 80000, status: '待审核' });
+FB.updateRecord('payable', ap178.id, { amount: 50000 });
+eq('应付改金额 8 万→5 万，未付余额跟着平移',
+  FB.records('payable').filter(function (r) { return r.id === ap178.id; })[0].openAmt, 50000);
+eq('应付改金额后不超该条金额',
+  FB.reconcile('2026-12').items.filter(function (it) { return it.no === '12'; })[0].ok, true);
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

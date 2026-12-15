@@ -609,6 +609,18 @@
           syncCollected(oldM);
           if (newM !== oldM) syncCollected(newM);
         }
+        /* v177（模拟体检查漏）：改应收/应付的金额时，未收/未付余额必须跟着平移。
+           以前只改 amount，openAmt 原地不动 —— 10 万的单改成 3 万，未收还挂 10 万，
+           reconcile 第 11/12 项「单条未收余额 ≤ 该条金额」当场不成立（差 7 万），
+           而且余额序列、账龄、逾期全都按这个错的 openAmt 往外报。
+           已收/已付的那部分是既成事实（核销、手工冲减都算在内），所以按金额差额平移，
+           并夹在 [0, 新金额]：改小时超收的部分变 0（多收的钱走预收/余款），改大时差额回到未收。 */
+        if ((k === 'receivable' || k === 'payable') && patch.amount != null && patch.openAmt == null) {
+          var _oldAmt = +arr[i].amount || 0;
+          var _oldOpen = arr[i].openAmt == null ? _oldAmt : (+arr[i].openAmt || 0);
+          var _newAmt = +patch.amount || 0;
+          patch.openAmt = round2(Math.max(0, Math.min(_newAmt, _oldOpen + (_newAmt - _oldAmt))));
+        }
         arr[i] = Object.assign({}, arr[i], patch);
         syncSeriesFor(k);
         if (k === 'income' || k === 'expense') syncActualFlow(k, arr[i]);
