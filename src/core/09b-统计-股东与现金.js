@@ -534,12 +534,18 @@
   }
 
   function fundFlowOf(month) {
+    // v177（模拟体检查漏）：入参可能是完整日期（'2026-07-15'）—— 这里原来直接拿原串比
+    // `date.slice(0,7)`，整月流水一条都匹配不上，现金流经营段全归 0（利息/税也更着漏）。
+    month = monthKey(month);
     var inSum = 0, outSum = 0;
     var salesIn = 0, otherIn = 0;
     var purchaseOut = 0, wageOut = 0, taxOut = 0, otherOut = 0;
     var investIn = 0, investOut = 0, finIn = 0, finOut = 0;
     records('fund').forEach(function (r) {
       if (String(r.date || '').slice(0, 7) !== month) return;
+      // v177：作废流水不进任何统计（与 monthly/total/balancOf 同一口径）—— 以前没滤，
+      // 现金流量表还把作废的单算成流入，同时资金余额序列也算它，勾稽第 3 项就报差。
+      if (r.status === '已作废') return;
       // v46：没有 direction/dim 的手录流水，按摘要判方向（与 cashClass 一致）
       var isOut = flowDirOf(r) === 'out';
       var a = Math.abs(+r.amount || 0);

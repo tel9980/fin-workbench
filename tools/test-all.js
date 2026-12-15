@@ -43,6 +43,11 @@ const STEPS = [
   { name: '股东借钱专项', cmd: 'node', args: ['tools/shareholder-test.js'] },
   { name: '勾稽对账', cmd: 'node', args: ['tools/demo-recon.js'] },
   { name: '六场景乱账', cmd: 'node', args: ['tools/demo-scene.js'] },
+  /* v177：给每本模拟账随随机塞/改/删/作废/跨月搬/复制/关账/年结，每一步都验
+     8 条「账不能散」的硬不变量（利润表算术、税务联动、资产=负债+权益、
+     现金流三段和=净增加额、月份两种形态逐位相等、区间=逐月之和、save/reload 一致、
+     关账拦截）。不开浏览器，node vm 里跑，约 10 秒。 */
+  { name: '模拟数据随机体检', cmd: 'node', args: ['tools/sim-data.js'] },
   /* v170：按《新手教程》新建账套 → 模拟数据的数据层回归（node vm，不开浏览器）。
      下面的「教程建账演练」要 chromium；本机缺系统库时会跳过，那一跳过就等于教程没人测了。
      这一步专守教程里的关键数字与口径：对账单导入、现金流分类、一键补挂不重复造钱、29 项勾稽。 */

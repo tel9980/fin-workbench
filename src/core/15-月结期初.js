@@ -414,13 +414,24 @@
     var s = db.series || (db.series = {});
     var flows = {};
     records('fund').forEach(function (r) {
+      // v177：作废流水不进余额序列（否则作废一条流入，余额和现金流量表都不动，勾稽报差）
+      if (r.status === '已作废') return;
       var mm = String(r.date || '').slice(0, 7);
       if (!/^\d{4}-\d{2}$/.test(mm)) return;
       var a = Math.abs(+r.amount || 0);
       // v46：同样按摘要判方向，否则手录的付款流水会被当成收入加进余额
       flows[mm] = (flows[mm] || 0) + (flowDirOf(r) === 'out' ? -a : a);
     });
+    // v177（模拟体检查漏）：月份边界不能只看 MONTH_START/MONTH_END —— 往未来月份补一笔流水时，
+    // addRecord 是「先同步序列、后 rebuildMonths()」，那会儿月份表还没扩到新月份，
+    // 这个月的余额序列就没有这一格（实测 2027-06 加一笔流水：现金流三段 -139,687、
+    // 期末余额 0，勾稽第 3 项当场报差）。边界从流水自己身上取，跟调用顺序无关。
     var lo = monthAbs(MONTH_START), hi = monthAbs(MONTH_END);
+    Object.keys(flows).forEach(function (mm) {
+      var a = monthAbs(mm);
+      if (a < lo) lo = a;
+      if (a > hi) hi = a;
+    });
     /* v166：账套还不存在的月份（建账月之前、也没有任何流水的那些）一律记 0 ——
        否则「往前回看 3 个月」会把建账当天的期初现金摊到三个月前，看起来像账早就有了。
        有数据在建账月之前的账套（导过老年度）不受影响：effStart 会退到那条数据所在月。 */

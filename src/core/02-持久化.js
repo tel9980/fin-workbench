@@ -64,6 +64,9 @@
   // 1) 有 linkId 的收款单直接落到对应收入单
   // 2) 没有 linkId 的（手工录的、逾期催收的）按「同客户 → 日期最早」FIFO 分摊，单张收入单不超过其金额
   function allocateCollected(d, month) {
+    // v177：缓存键与内部筛选都按月份口径走 —— 完整日期不归一的话同一个月会存两份结果，
+    // 且 filter 时一条收入/收款单都匹配不上，回款分摊直接算成 0。
+    month = monthKey(month);
     // v76 P0-1：按 (d, dataRev, month) memo。
     // 原实现每次 collectedOf/reconcile 都全表 filter income+collect 再逐单 sort，
     // 2 万条下单次 8.6ms、1000 次 8.6s —— 这是全表最大的 O(n²) 热点。

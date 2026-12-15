@@ -927,7 +927,9 @@
      数据没动就不重算（1.6 万条库 43ms → 0ms），改过数据自动失效。 */
   var reconCache = { key: '', val: null };
   function reconcileCached(month) {
-    month = month || DATA_END;
+    // v177（模拟体检查漏）：月份口径要有唯一入口，完整日期必须归一，否则缓存键
+    // 会分裂成两份（'2026-10' 与 '2026-10-01' 各算一次，结果还不一样）。
+    month = monthKey(month || DATA_END);
     var key = month + '|' + dataRev + '|' + ((db.settings && db.settings.modulesOff) || []).length;
     if (reconCache.key === key && reconCache.val) return reconCache.val;
     var val = reconcile(month);
@@ -938,7 +940,10 @@
   function reconCacheClear() { reconCache.key = ''; reconCache.val = null; dataRev++; }
 
     function reconcile(month) {
-    month = month || DATA_END;
+    // v177：这里以前直接把入参当 'YYYY-MM' 用 —— 传完整日期时内部做
+    // `slice(0,7) === month` 的比对全部落空（anyRec / allocateCollected / 本月单据），
+    // 于是同一张表、同一个月的勾稽结果会随入参形态不同而不同（过/不过、条数都可能变）。
+    month = monthKey(month || DATA_END);
     var items = [], issues = [], warns = [];
     // 该月是否有任何业务发生；没有业务时余额一律「承前」，不做差额校验
     var anyRec = false;

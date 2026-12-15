@@ -349,7 +349,8 @@
     var op = (d.opening && d.opening.cash) || 0;
     var runCash = op;
     datMonths.forEach(function (month) {
-      var fm = (d.records.fund || []).filter(function (r) { return String(r.date || '').slice(0, 7) === month; });
+      // v177：作废流水不进余额序列（与 rebaseCashSeries 同一口径）
+      var fm = (d.records.fund || []).filter(function (r) { return String(r.date || '').slice(0, 7) === month && r.status !== '已作废'; });
       /* v172：按 flowDirOf 判方向 —— 手录流水只有 direction，只认 dim 会把收入算成流出 */
       runCash += fm.reduce(function (a, r) { var x = Math.abs(+r.amount || 0); return a + (flowDirOf(r) === 'out' ? -x : x); }, 0);
       cash[month] = round2(runCash);
@@ -1089,7 +1090,13 @@
     pushUndo({ type: 'batchCreate', recs: created.slice().reverse().map(function (r) { return { mod: k, rec: { id: r.id } }; }),
       label: '复制 ' + fromMonth + ' → ' + toMonth + '（' + created.length + ' 条）' });
     logAudit('copyMonth', k, null, { from: fromMonth, to: toMonth, count: created.length });
-    rebuildMonths(); rebuildRecvPaySeries(); save();
+    // v177（模拟体检查漏）：复制资金流水后没重建资金余额序列 → 复制出来的这个月
+    // 现金流三段加起来和期末余额差一大截（reconcile 第 3 项当场对不上），
+    // 再随便动一条流水才恢复。资金模块的余额序列必须跟着重建（顺序同 afterBatch：
+    // 先定月份边界，再重建余额序列，最后落盘）。
+    rebuildMonths(); rebuildRecvPaySeries();
+    if (k === 'fund') rebaseCashSeries();
+    save();
     return { created: created.length, skipped: skipped, month: toMonth, from: fromMonth };
   }
   function U_MONTH_EMPTY(m) { return m + ' 没有可复制的记录'; }

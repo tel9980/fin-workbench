@@ -9066,6 +9066,48 @@ eq('成本区间（按物料）传日期 = 月串', FB.costByMaterialRange('2027
 eq('成本区间（按部门）传日期不漏 1 月', FB.costByPartyRange('2027-01-01', '2027-01-31').amount, 50000);
 eq('纯算术移位：mShiftRaw 与 mPrevRaw/mNextRaw 同源', FB.util.mShiftRaw('2027-01', -1) + '|' + FB.util.mShiftRaw('2026-12', 1), '2026-12|2027-01');
 
+/* ── v177：模拟数据体检查漏（完整日期现金口径 / 作废流水 / 复制资金流水 / 未来月份序列 / 勾稽月份形态） ── */
+group('模拟数据随机体检查漏（v177）');
+FB.initBook({ name: '单测 v177', start: '2026-11', mode: 'blank',
+  opening: { cash: 10000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 10000, taxRate: 0.05 });
+FB.addRecord('income', { date: '2026-12-05', title: '货款', party: '客户甲', amount: 100000, status: '已完成' });
+const f177a = FB.addRecord('fund', { date: '2026-12-10', title: '收货款', party: '客户甲', amount: 60000, direction: '流入', cashFlow: '经营', account: '基本户', status: '已完成' });
+eq('fundFlowOf 认完整日期：现金流净增加额 = 月串', FB.cashFlow('2026-12-01').net, FB.cashFlow('2026-12').net);
+eq('fundFlowOf 认完整日期：经营净额不漏', FB.cashFlow('2026-12-01').opNet, 60000);
+eq('fundFlowOf 认完整日期：未分类为 0', FB.cashFlow('2026-12-01').unfiled, 0);
+eq('资金余额 = 期初 10000 + 流入 60000', FB.balanceOf('fund', '2026-12'), 70000);
+eq('勾稽完整日期与月串同结果（条数）', FB.reconcile('2026-12-01').items.length, FB.reconcile('2026-12').items.length);
+eq('勾稽完整日期与月串同结果（不通过项数）', FB.reconcile('2026-12-01').failedCross, FB.reconcile('2026-12').failedCross);
+eq('一页纸完整日期与月串同数字',
+  FB.onePager('2026-12-01').items.map(function (x) { return x.value; }).join('|'),
+  FB.onePager('2026-12').items.map(function (x) { return x.value; }).join('|'));
+
+/* 作废一条资金流水：余额序列、现金流量表都不再算它（以前只有 monthly 滤） */
+FB.updateRecord('fund', f177a.id, { status: '已作废' });
+eq('作废流水不进资金余额', FB.balanceOf('fund', '2026-12'), 10000);
+eq('作废流水不进现金流经营净额', FB.cashFlow('2026-12').opNet, 0);
+eq('作废流水不进现金流净增加额', FB.cashFlow('2026-12').net, 0);
+eq('作废流水后未分类仍为 0', FB.cashFlow('2026-12').unfiled, 0);
+eq('作废流水后勾稽第 3 项不报差',
+  FB.reconcile('2026-12').items.filter(function (it) { return it.no === '3'; })[0].ok, true);
+
+/* 复制资金流水的系列同步 */
+FB.initBook({ name: '单测 v177 复制', start: '2026-11', mode: 'blank',
+  opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+FB.addRecord('fund', { date: '2027-01-15', title: '收货款', party: '客户甲', amount: 50000, direction: '流入', cashFlow: '经营', account: '基本户', status: '已完成' });
+const cp177 = FB.copyMonth('fund', '2027-01', '2026-12');
+eq('复制资金流水：新建 1 条', cp177.created, 1);
+eq('复制资金流水后余额序列跟着重建', FB.balanceOf('fund', '2026-12'), 50000);
+eq('复制资金流水后现金流三段和 = 净增加额',
+  FB.cashFlow('2026-12').net, FB.cashFlow('2026-12').opNet + FB.cashFlow('2026-12').invNet + FB.cashFlow('2026-12').finNet);
+eq('复制资金流水后未分类为 0', FB.cashFlow('2026-12').unfiled, 0);
+
+/* 往未来月份补流水：月份表还没扩到那一格，序列边界得从流水自己身上取 */
+FB.addRecord('fund', { date: '2027-06-10', title: '收到货款', party: '客户甲', amount: 20000, direction: '流入', cashFlow: '经营', account: '基本户', status: '已完成' });
+eq('未来月份补流水：余额 = 前面各月 + 本月流入', FB.balanceOf('fund', '2027-06'), 120000);
+eq('未来月份补流水：现金流净增加额 = 本月流入', FB.cashFlow('2027-06').net, 20000);
+eq('未来月份补流水：未分类为 0', FB.cashFlow('2027-06').unfiled, 0);
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
