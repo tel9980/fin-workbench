@@ -1103,6 +1103,10 @@
     });
     (db.records.receivable || []).forEach(function (r) {
       (r.settledBy || []).forEach(function (x) {
+        /* v183 Step1：adj 是「差额对齐」链接（旧的裸 openAmt 翻译来的 / 对账导入差额 /
+           无单据的冲减），没有对应的收款单 applied 或流水 claims —— 不进这一项的左表；
+           照计的话老账套的期初/对账差额会全部报成「收款单没回滚干净」。 */
+        if (x.adj) return;
         sumSettledBy += (+x.amt || 0);
         /* v80：互抵也是「钱没动、单子冲掉了」的一种冲销，左边不认它就永远差一笔。
            互抵在应收、应付两边各推一条 settledBy，这里只认应收侧。 */

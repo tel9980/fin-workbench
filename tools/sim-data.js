@@ -324,6 +324,33 @@ function checkOnePager(tag, month) {
   near(month + ' 一页纸 应付未付 = balanceOf(payable)', it('ap'), FB.balanceOf('payable', month));
 }
 
+/* ---------- 不变量 13：openAmt = amount − 已冲销链接（v183 Step 1 派生收敛） ---------- */
+const LINKSTAT = { docs: 0, drift: 0, negOpen: 0, overOpen: 0, sample: [] };
+function checkLinks(tag) {
+  const d = FB.db;
+  if (!d || !d.records) return;
+  ['receivable', 'payable'].forEach(function (kind) {
+    (d.records[kind] || []).forEach(function (r) {
+      if (r.status === '已作废') return;
+      LINKSTAT.docs++;
+      const amt = +r.amount || 0;
+      const open = r.openAmt == null ? amt : (+r.openAmt || 0);
+      const sb = (r.settledBy || []).reduce((a, x) => a + (+x.amt || 0), 0);
+      const wo = (r.writeOffLog || []).reduce((a, w) => a + (+w.amount || 0), 0);
+      const df = (r.diffLog || []).reduce((a, x) => a + (x && x.dir === 'out' ? (+x.amount || 0) : 0), 0);
+      const wantOpen = Math.max(0, Math.round((amt - sb - wo - df) * 100) / 100);
+      if (Math.abs(wantOpen - open) > 0.01) {
+        LINKSTAT.drift++;
+        if (LINKSTAT.sample.length < 5) LINKSTAT.sample.push(tag + ' ' + r.id + ' open ' + open + ' want ' + wantOpen);
+        ok('不变量13 openAmt 由链接派生（' + kind + ' ' + r.id + '）', false,
+          tag + ' open ' + open + ' 派生 ' + wantOpen + '（amt ' + amt + ' 链接 ' + sb + ' 核销 ' + wo + ' 差额 ' + df + '）');
+      } else checks++;
+      if (open < -0.005) { LINKSTAT.negOpen++; ok('不变量13 openAmt 不为负（' + r.id + '）', false, 'open ' + open); }
+      if (open > amt + 0.005) { LINKSTAT.overOpen++; ok('不变量13 openAmt 不超单据金额（' + r.id + '）', false, 'open ' + open + ' amt ' + amt); }
+    });
+  });
+}
+
 /* ---------- 不变量 12：导出 → 导入 往返不丢数（v181） ---------- */
 function checkExportRoundTrip(tag) {
   tagNow = tag;
@@ -598,6 +625,7 @@ for (let bi = 0; bi < OPT.books && !stopAll; bi++) {
     checkAging(tag, ms[R.int(0, ms.length - 1)]);
     checkAging(tag, ms[R.int(0, ms.length - 1)]);
     checkOnePager(tag, ms[R.int(0, ms.length - 1)]);
+    checkLinks(tag);
     // 每 6 步：区间之和 + 存盘回读
     if (step % 6 === 0) {
       aIdx = R.next(); rangeSpan = R.int(1, 5);
@@ -618,6 +646,7 @@ for (let bi = 0; bi < OPT.books && !stopAll; bi++) {
     aIdx = 0.2; rangeSpan = 3; checkRanges(tailTag);
     checkSaveRoundTrip(tailTag);
     checkExportRoundTrip(tailTag);
+    checkLinks(tailTag);
   }
   if (fails.length > bookFailStart) failBookCount.push(seed);
 }
@@ -631,6 +660,7 @@ if (fails.length) {
   console.log('  取一个 seed 复跑：node tools/sim-data.js --seed ' + (failBookCount[0] || OPT.seed) + ' --books 1 --ops ' + OPT.ops + ' --verbose');
   process.exit(1);
 }
+console.log('LINKSTAT ' + JSON.stringify(LINKSTAT));
 console.log('✓ 全部通过：' + checks.toLocaleString() + ' 项断言，' + sec + 's');
 console.log('（reconcile 的 fail 类提示项命中，按出现次数：）');
 const ks = Object.keys(failItemHit);

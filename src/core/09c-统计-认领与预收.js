@@ -238,7 +238,21 @@
     }
     f.claimedAmt = round2(flowClaims(f).sum);
     if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
-    rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date, backfill: 1 });
+    /* v183 Step1：openAmt 由链接派生 —— 补流水本来补的就是「手填的已收/已付」，
+       在 v183 里它是一条 adj 差额链接。先把 adj 兑掉再挂流水链接，不能叠加，
+       否则 openAmt 被扣两遍（v113 测试：amount 9000/openAmt 4000 → 补 5000 后还应该是 4000）。 */
+    var adjSwap = 0, leftAdj = round2(take);
+    for (var si = rec.settledBy.length - 1; si >= 0 && leftAdj > 0.005; si--) {
+      var se = rec.settledBy[si];
+      if (!se || !se.adj) continue;
+      var sa = round2(+se.amt || 0);
+      if (sa <= leftAdj + 0.005) { leftAdj = round2(leftAdj - sa); adjSwap = round2(adjSwap + sa); rec.settledBy.splice(si, 1); }
+      else { se.amt = round2(sa - leftAdj); adjSwap = round2(adjSwap + leftAdj); leftAdj = 0; }
+    }
+    var sbEntry = { fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date, backfill: 1 };
+    if (adjSwap > 0.005) sbEntry.adjSwap = adjSwap;
+    rec.settledBy.push(sbEntry);
+    if (typeof openAmtOf === 'function') rec.openAmt = openAmtOf(rec);
     return rec.status;
   }
 

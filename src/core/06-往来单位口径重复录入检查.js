@@ -308,7 +308,13 @@
         if (br) {
           var bsb = Array.isArray(br.settledBy) ? br.settledBy : [];
           for (var bj = bsb.length - 1; bj >= 0; bj--) {
-            if (bsb[bj].fund === c.fundId && Math.abs((+bsb[bj].amt || 0) - (+c.take || 0)) < 0.005) { bsb.splice(bj, 1); break; }
+            if (bsb[bj].fund === c.fundId && Math.abs((+bsb[bj].amt || 0) - (+c.take || 0)) < 0.005) {
+              var _hitBf = bsb[bj];
+              bsb.splice(bj, 1);
+              /* v183 Step1：补流水时兑掉的 adj 差额链接要还回去（否则撤销后未结额变成全额） */
+              if (_hitBf && +_hitBf.adjSwap > 0.005) bsb.push({ adj: true, at: _hitBf.at, amt: round2(+_hitBf.adjSwap), note: '撤销补流水还原' });
+              break;
+            }
           }
           br.settledBy = bsb;
         }
@@ -515,6 +521,8 @@
       applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.party });
       left = round2(left - take);
       if (!dryRun) {
+        /* v183 Step1：冲销链接照记（没有它 openAmt 不被派生认） */
+        r.settledBy = (r.settledBy || []).concat([{ adj: true, at: String(r.settleAt || r.date || '').slice(0, 7), amt: take }]);
         r.openAmt = round2(open - take);
         if (r.openAmt <= 0.005) {
           r.openAmt = 0;
@@ -536,7 +544,7 @@
       // 把这条收款在应收单上留下的冲销痕迹一起摘掉，否则勾稽第 15 项会对不上
       var hit = false;
       t.settledBy = (t.settledBy || []).filter(function (x) {
-        if (hit || +x.amt !== +a.amt) return true;
+        if (hit || x.adj || +x.amt !== +a.amt) return true;
         if (x.collect === rec.id || (!x.collect && x.at === String(rec.date || '').slice(0, 7))) { hit = true; return false; }
         return true;
       });
@@ -834,6 +842,79 @@
     var cut = 0;
     Object.keys(byMonth).forEach(function (cm) { if (cm && cm <= mk) cut += byMonth[cm]; });
     return Math.max(0, round2(amt - cut));
+  }
+
+    /* ---------- v183（派生收敛 Step 1）：openAmt = amount − 已冲销链接，只读派生 ----------
+       链接 = settledBy[].amt（收款/付款/认领/互抵/对冲/adj 对齐）
+            + writeOffLog[].amount + diffLog[dir==='out'].amount（dir==='in' 不动单据）。
+       openAmt 只是这份派生的缓存：写点照旧写链接，dropIndex() 里 refreshOpenAmts() 统一回填。
+       老账套在 migrate 时 normalizeOpenLinks() 把「openAmt 显示已冲、链接里没记」的差额
+       补成一条 adj:true 链接（对账导入 / 期初挂账这类以外部数为准的通道）。 */
+  function settledLinksOf(r) {
+    if (!r) return 0;
+    var s = 0, i;
+    var sb = r.settledBy || [];
+    for (i = 0; i < sb.length; i++) s += +((sb[i] && sb[i].amt) || 0);
+    var wo = r.writeOffLog || [];
+    for (i = 0; i < wo.length; i++) s += +((wo[i] && wo[i].amount) || 0);
+    var df = r.diffLog || [];
+    for (i = 0; i < df.length; i++) if (df[i] && df[i].dir === 'out') s += +((df[i].amount) || 0);
+    return round2(s);
+  }
+  function openAmtOf(r) {
+    if (!r || r.amount == null) return (r && r.openAmt) != null ? round2(+r.openAmt || 0) : 0;
+    return round2(Math.max(0, (+r.amount || 0) - settledLinksOf(r)));
+  }
+  function refreshOpenAmts(d) {
+    d = d || (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records) return 0;
+    var n = 0;
+    ['receivable', 'payable'].forEach(function (k) {
+      (d.records[k] || []).forEach(function (r) {
+        if (!r || r.amount == null) return;
+        var v = openAmtOf(r);
+        if ((r.openAmt == null ? null : +r.openAmt) !== v) { r.openAmt = v; n++; }
+      });
+    });
+    return n;
+  }
+  /* 把「目标未结额」落成链接：want 比链接算出来的更小 → 补一条 adj 链接；
+     更大（链接记超）→ 调 trimDocClaims 退回多余部分。 */
+  function forceOpenByLinks(r, wantOpen, atMonth, kind) {
+    if (!r || r.amount == null) return 0;
+    var amt = round2(+r.amount || 0);
+    var want = round2(Math.max(0, Math.min(amt, +wantOpen || 0)));
+    var cur = round2(amt - settledLinksOf(r));
+    var gap = round2(cur - want);
+    if (gap > 0.005) {
+      r.settledBy = (r.settledBy || []).concat([{ adj: true, at: String(atMonth || r.settleAt || r.date || '').slice(0, 7), amt: gap }]);
+    } else if (gap < -0.005) {
+      if (typeof trimDocClaims === 'function') {
+        try { trimDocClaims(kind || 'receivable', r, round2(Math.max(0, amt - want))); } catch (e) { }
+      }
+    }
+    r.openAmt = openAmtOf(r);
+    return r.openAmt;
+  }
+  /* 装载对齐：openAmt 是旧代码写的「已冲金额」结果，链接里没记差额的补 adj（幂等） */
+  function normalizeOpenLinks(d) {
+    d = d || (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records) return 0;
+    var added = 0;
+    ['receivable', 'payable'].forEach(function (k) {
+      (d.records[k] || []).forEach(function (r) {
+        if (!r || r.amount == null || r.openAmt == null) return;
+        var stored = round2(+r.openAmt || 0);
+        var derived = openAmtOf(r);
+        var miss = round2(derived - stored);
+        if (miss > 0.005) {
+          r.settledBy = (r.settledBy || []).concat([{ adj: true, at: String(r.settleAt || r.date || '').slice(0, 7), amt: miss }]);
+          added++;
+        }
+        r.openAmt = openAmtOf(r);
+      });
+    });
+    return added;
   }
 
   function seriesMonthsOf(d) {
@@ -1295,6 +1376,8 @@
       applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.supplier || r.party });
       left = round2(left - take);
       if (!dryRun) {
+        /* v183 Step1：付款冲减也要有链接（payPayable 是老的收口路径，没记 settledBy） */
+        r.settledBy = (r.settledBy || []).concat([{ adj: true, at: String(r.settleAt || r.date || '').slice(0, 7), amt: take }]);
         r.openAmt = round2(open - take);
         r.paid = round2((+r.paid || 0) + take);
         if (r.openAmt <= 0.005) {
@@ -1316,7 +1399,7 @@
       if (t.openAmt > 0.005 && t.status === '已完成') t.status = '处理中';
       var hit = false;
       t.settledBy = (t.settledBy || []).filter(function (x) {
-        if (hit || +x.amt !== +it.amt || x.seed) return true;
+        if (hit || x.adj || +x.amt !== +it.amt || x.seed) return true;
         hit = true; return false;
       });
       back += it.amt;
@@ -1393,6 +1476,10 @@
     delete c.id;
     c.title = (src.title || '') + '（副本）';
     c.applied = []; c.settled = 0; c.settledBy = [];
+    /* v183 Step1：副本的核销/冲减链接也不带（openAmt 由链接派生，留着 writeOffLog/diffLog 会扣出余额） */
+    if (k === 'receivable' || k === 'payable') {
+      delete c.writeOffLog; delete c.diffLog; delete c.writtenOff;
+    }
     // 复制的是「这一笔业务」，不是「这笔业务的执行结果」：
     // 未收/未付余额回到全额，已收/已付/已开票/已核销全部清零，否则应收应付会凭空翻倍。
     if (c.openAmt != null) c.openAmt = c.amount || 0;

@@ -418,7 +418,10 @@
           rec.amount = round2(openIn);
           total = rec.amount;
         }
-        rec.openAmt = round2(openIn);
+        /* v183 Step1：openAmt 由链接派生 —— 把「对账给定未结额」翻译成一条 adj 链接
+           （生效月 = cutMonth，与老口径 settleAt 一致），再写 paid，顺序别反：
+           链接记超时 trimDocClaims 会先退回（并扣 paid），之后按对账值重定 paid。 */
+        forceOpenByLinks(rec, openIn, cutMonth, kind);
         rec.settleAt = cutMonth;
         if (isPay) rec.paid = round2(Math.max(0, total - openIn));
         if (openIn <= 0.005) { rec.openAmt = 0; if (rec.status !== '已作废') rec.status = '已完成'; }
@@ -441,6 +444,7 @@
         if (openIn < amtNew - 0.005) nr.settleAt = cutMonth;
         if (isPay) { nr.supplier = name; nr.paid = round2(Math.max(0, amtNew - openIn)); }
         else { nr.customer = name; }
+        if (openIn < amtNew - 0.005) forceOpenByLinks(nr, openIn, cutMonth, kind);
         arr.push(nr);
         byId[nr.id] = nr;
         res.created++;

@@ -7811,10 +7811,13 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
 
   /* ---- 11. undoDiff：撤销一笔差额冲平 ---- */
   D.records.receivable = [];
-  const ud = mkRecv({ party: '甲', amount: 1000, openAmt: 400, status: '已完成' });
-  ud.diffLog = [{ dir: 'out', amount: 100, at: '2026-03-05' }];
+  /* v183：openAmt 由链接派生 —— 差额也走 settleDiff 真记一笔（手塞 diffLog 与 openAmt 打架） */
+  const ud = mkRecv({ party: '甲', amount: 1000, openAmt: 100, status: '处理中' });
+  FB.settleDiff('receivable', ud.id, 100, 'out', '客户抹零', '2026-03-05');
+  eq('差额冲平：未收清零', ud.openAmt, 0);
+  eq('差额冲平：单转已完成', ud.status, '已完成');
   eq('撤销冲平：返回 true', FB.undoDiff('receivable', ud.id, 0), true);
-  eq('撤销冲平：未收余额加回去', ud.openAmt, 500);
+  eq('撤销冲平：未收余额加回去', ud.openAmt, 100);
   eq('撤销冲平：已完成的转回处理中', ud.status, '处理中');
   eq('撤销冲平：冲平记录被删掉', ud.diffLog.length, 0);
   eq('撤销冲平：同一笔不能撤两次', FB.undoDiff('receivable', ud.id, 0), false);
@@ -8512,7 +8515,10 @@ eq('撤销类型是 backfill', u113.type, 'backfill');
 eq('撤完流水删干净', FB.records('fund').length, funds0);
 eq('撤完应收又报出来', FB.recvNoFlow('2026-10').count, 1);
 eq('撤完应收余额还是 4,000', byId113('receivable', r113.id).openAmt, 4000);
-eq('撤完单据上的关系也退了', (byId113('receivable', r113.id).settledBy || []).length, 0);
+/* v183：断言从「关系条数 0」改成「流水链接退了、adj 差额链接还回来」
+   —— openAmt 由链接派生，原状（openAmt 4000）本来就是 adj 5000 撑着的 */
+eq('撤完流水链接退了', (byId113('receivable', r113.id).settledBy || []).filter(function (x) { return x.fund || x.backfill; }).length, 0);
+eq('撤完 adj 差额链接还原', (byId113('receivable', r113.id).settledBy || []).length, 1);
 
 /* v114：体检那一行直接带「一键补流水」的入口（不用再跳到报表里找按钮）
    放在撤销之后断言：这时候两张单又回到「单清了钱没动」的状态 */

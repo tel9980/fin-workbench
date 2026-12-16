@@ -345,7 +345,10 @@
         return;
       }
       if (cur) {
+        /* v183 Step1：期初挂账只有一个事实（金额 = 未结），挂过的核销/冲减链接一并清掉，
+           否则 openAmt 由链接派生时会被旧链接扣掉。 */
         cur.amount = want; cur.openAmt = want; cur.settleAt = bm;
+        delete cur.settledBy; delete cur.writeOffLog; delete cur.diffLog; delete cur.writtenOff;
         return;
       }
       var nr = {

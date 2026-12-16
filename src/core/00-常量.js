@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 182;  // v182：派生收敛 Step 0 —— 余额序列改「读时派生 + 按 dataRev 缓存」，不再靠调用点记得重建
+    var VERSION = 183;  // v183：派生收敛 Step 1 —— openAmt 改由链接派生（ΣsettledBy + writeOffLog + diffLog[out]），写点不再裸写余额
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

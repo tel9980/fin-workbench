@@ -788,6 +788,9 @@
       d.series = d.series || {};
       rebuildSeriesFromRecords(d);
     }
+    /* v183 Step1：openAmt 只读派生 —— 老数据把「openAmt 显示已冲、链接里没记」的差额
+       补成 adj 链接（幂等，写完 save 后下次就是 no-op）。 */
+    try { if (typeof normalizeOpenLinks === 'function') normalizeOpenLinks(d); } catch (e) { }
     if (!d.navOrder || !d.navOrder.length) d.navOrder = base.navOrder;
     return d;
   }
@@ -989,7 +992,12 @@
   // 任何增删改都会 dropIndex()，下次取用时重建（一次 O(n)，之后每模块每月都命中）。
   var mIdxCache = null;
   var dataRev = 0;                    // 数据修订号：任何增删改都会 dropIndex()，这里顺手 +1
-  function dropIndex() { mIdxCache = null; dataRev++; }
+  function dropIndex() {
+    mIdxCache = null; dataRev++;
+    /* v183 Step1：openAmt 不是独立事实，是链接的派生 —— 每次索引失效（增删改/存盘/装载）
+       都按链接回填一遍，写点漏写 openAmt 也没事。 */
+    try { if (typeof refreshOpenAmts === 'function') refreshOpenAmts(); } catch (e) { }
+  }
   function idxBuild() {
     mIdxCache = {};
     Object.keys(db.records || {}).forEach(function (k) {
@@ -1081,6 +1089,11 @@
       COPY_RESET.forEach(function (key) { if (rec[key] != null) rec[key] = (key === 'linkedPnl' ? '' : 0); });
       if (rec.settledBy) delete rec.settledBy;
       if (rec.applied) delete rec.applied;
+      /* v183 Step1：复制出来的是全新一张单 —— 原单的核销/冲减链接（含差异、核销留痕）一条不带，
+         否则 dropIndex 按链接派生 openAmt 时会把原单的已冲额带过来，新单永远回不到全额。 */
+      if (k === 'receivable' || k === 'payable') {
+        delete rec.writeOffLog; delete rec.diffLog; delete rec.writtenOff;
+      }
       /* v178（模拟体检二轮查漏）：复制资金流水时，收款时挂在流水上的「认领」
          （claims）和自动来源（source/sourceId）也会原样搬过去 —— 一笔流水变两笔都记着
          同一张应收/应付/收入单，核销主表、实收↔流水、已冲销额全被算两遍

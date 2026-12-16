@@ -481,12 +481,21 @@
        以前只有演示种子和跨月复制会写 openAmt，用户在表单里新建的单子没有这个字段 ——
        而收款冲销的候选池（openReceivablePool）要求 `+openAmt > 0`，
        于是「手录的应收单」永远不会被收款单冲销，只有演示数据会。这是真 bug，一并修掉。 */
+    var _hadOpen182 = rec.openAmt != null;
     if ((k === 'receivable' || k === 'payable') && rec.openAmt == null && rec.amount != null) {
       /* v80：付款单落在 records.payable 里，如果它自己那笔钱已经付讫（paid == amount），
          未结额必须是 0。否则一笔付款会既冲掉老应付、又给自己记一笔新应付，
          同一笔钱在账上算两遍（实测：宏远五金付 15600，应付反而涨到 31200）。 */
       var _pre = (k === 'payable') ? (+rec.paid || 0) : 0;
       rec.openAmt = round2(Math.max(0, (+rec.amount || 0) - _pre));
+    }
+    /* v183 Step1：openAmt 只读派生 —— 上面给的（或默认算出的）openAmt 落成一条 adj 链接，
+       以后它由链接算，不再允许「链接没记、openAmt 自己变」。自带 settledBy 又没给 openAmt 的按链接算。 */
+    if ((k === 'receivable' || k === 'payable') && rec.amount != null) {
+      var _want182 = (_hadOpen182 || !(rec.settledBy && rec.settledBy.length))
+        ? rec.openAmt
+        : round2(Math.max(0, (+rec.amount || 0) - settledLinksOf(rec)));
+      forceOpenByLinks(rec, _want182, String(rec.settleAt || rec.date || '').slice(0, 7), k);
     }
     // v31：成本记录按物料标准表自动带出标准单价/标准用量（用户自己填了就不动）
     if (k === 'cost') { try { applyMaterialStd(rec); } catch (e) { softFail('成本单带出标准单价', e); } }
@@ -614,19 +623,21 @@
           syncCollected(oldM);
           if (newM !== oldM) syncCollected(newM);
         }
-        /* v177（模拟体检查漏）：改应收/应付的金额时，未收/未付余额必须跟着平移。
-           以前只改 amount，openAmt 原地不动 —— 10 万的单改成 3 万，未收还挂 10 万，
-           reconcile 第 11/12 项「单条未收余额 ≤ 该条金额」当场不成立（差 7 万），
-           而且余额序列、账龄、逾期全都按这个错的 openAmt 往外报。
-           已收/已付的那部分是既成事实（核销、手工冲减都算在内），所以按金额差额平移，
-           并夹在 [0, 新金额]：改小时超收的部分变 0（多收的钱走预收/余款），改大时差额回到未收。 */
-        if ((k === 'receivable' || k === 'payable') && patch.amount != null && patch.openAmt == null) {
-          var _oldAmt = +arr[i].amount || 0;
-          var _oldOpen = arr[i].openAmt == null ? _oldAmt : (+arr[i].openAmt || 0);
-          var _newAmt = +patch.amount || 0;
-          patch.openAmt = round2(Math.max(0, Math.min(_newAmt, _oldOpen + (_newAmt - _oldAmt))));
+        /* v183 Step1：v177 的「改金额时 openAmt 跟着平移」不再手写 —— 链接（已冲销）是既成事实，
+           openAmt = 金额 − 链接 自然跟着金额走；改小时链接超过新金额的部分由下面的 trim 退回。
+           如果调用点显式给了 openAmt，把它翻译成一条 adj 链接（不保留裸 openAmt 字段）。 */
+        var _oWant182 = null, _oAt182 = '';
+        if ((k === 'receivable' || k === 'payable') && patch && patch.openAmt != null) {
+          _oWant182 = patch.openAmt;
+          _oAt182 = String(arr[i].settleAt || patch.date || arr[i].date || '').slice(0, 7);
+          patch = Object.assign({}, patch);
+          delete patch.openAmt;
         }
         arr[i] = Object.assign({}, arr[i], patch);
+        if (k === 'receivable' || k === 'payable') {
+          if (_oWant182 != null) forceOpenByLinks(arr[i], _oWant182, _oAt182, k);
+          else arr[i].openAmt = openAmtOf(arr[i]);
+        }
         syncSeriesFor(k);
         if (k === 'income' || k === 'expense') syncActualFlow(k, arr[i], { prevDate: before.date });
         /* v179（模拟数据随机体检三轮查漏）：流水作废 / 恢复时要退/还认领（claims、settledBy、
@@ -669,6 +680,7 @@
             if (_sbSum179 > _cleared179 + 0.005) {
               if (typeof snapDocSettleState === 'function') _trimBk181 = snapDocSettleState(k, arr[i]);
               trimDocClaims(k, arr[i], Math.max(0, _cleared179));
+              arr[i].openAmt = openAmtOf(arr[i]);
               /* v181：退回核销会改 settledBy 的月份分布（哪一笔、哪个月被退回），余额序列
                  得按退回后的状态重建 —— 否则「少算的那截」要等下一次重建才补回来
                  （模拟体检 seed 730827 第 71 步：2027-03 那笔 2224.83 整条退回，
