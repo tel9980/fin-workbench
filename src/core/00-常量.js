@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 181;  // v181：模拟体检五轮（撤销作废按剩余未结封顶、来源单已删不挂回、复制收入单重算回款、自动流水跨月改日不被搬回）
+    var VERSION = 182;  // v182：派生收敛 Step 0 —— 余额序列改「读时派生 + 按 dataRev 缓存」，不再靠调用点记得重建
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

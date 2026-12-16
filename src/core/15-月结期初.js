@@ -410,10 +410,12 @@
     rebaseCashSeries();
     return true;
   }
-  function rebaseCashSeries() {
-    var s = db.series || (db.series = {});
+  /* v182（派生收敛 Step 0）：把「按明细算一遍余额序列」抽成纯函数，序列本身改成读时派生
+     （见 06 的 derivedSeries）。rebaseCashSeries 保留给旧调用点，只负责失效 + 重算。 */
+  function computeCashSeries(d) {
+    d = d || db;
     var flows = {};
-    records('fund').forEach(function (r) {
+    ((d.records && d.records.fund) || []).forEach(function (r) {
       // v177：作废流水不进余额序列（否则作废一条流入，余额和现金流量表都不动，勾稽报差）
       if (r.status === '已作废') return;
       var mm = String(r.date || '').slice(0, 7);
@@ -442,10 +444,13 @@
     for (var i = lo; i <= hi; i++) {
       var mm2 = monthStr(i);
       if (i < effStart) { out[mm2] = 0; continue; }
-      if (i === effStart) run += +((db.opening || {}).cash) || 0;
+      if (i === effStart) run += +((d.opening || {}).cash) || 0;
       run += (flows[mm2] || 0);
       out[mm2] = Math.round(run * 100) / 100;
     }
-    s.fund = out;
-    s.bank = Object.assign({}, out);
+    return out;
+  }
+  function rebaseCashSeries() {
+    _serCache = null;
+    return derivedSeries();
   }

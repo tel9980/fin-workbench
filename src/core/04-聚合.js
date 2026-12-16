@@ -883,6 +883,11 @@
     // v29：opt.soft = 只改设置项（如「上次看的模块/月份」），不碰记录 → 没必要让月份索引失效。
     // 以前无条件 dropIndex()，每次切模块都把索引整表重建一遍，实测占 go() 三成耗时。
     if (!(opt && opt.soft)) dropIndex();
+    /* v182：余额序列改成读时派生了，落盘前先刷新一遍，免得存进去的是上一次读到的旧序列
+       （落盘后别的标签页/下次打开读的就是这份）。 */
+    if (!(opt && opt.soft) && db && db.records) {
+      try { derivedSeries(); } catch (e) { softFail('落盘前刷新余额序列', e); }
+    }
     db.updatedAt = new Date().toISOString();
     // 关闭「自动保存」后，业务改动只标记待保存，由用户点保存徽章或调用 flush() 落盘
     if (!immediate && db.settings && db.settings.autoSave === false) {
@@ -1127,7 +1132,8 @@
   function balanceOf(kind, month) {
     // v176：同上，先归到 YYYY-MM，否则 '2027-01-01' 会走到下面的「账期外 → 0」分支
     if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
-    var s = db.series[kind] || {};
+    // v182：序列读时派生（见 06 的 derivedSeries），不再依赖调用点是否记得重建
+    var s = derivedSeries()[kind] || {};
     if (s[month] != null) return s[month];
     // v175：账期外的月份没有余额。以前会「就近取最近有值的月份」，账套首月查上月
     // 会拿到本月末余额 → 环比恒 0%、期初余额被当期末余额。账期外一律 0。

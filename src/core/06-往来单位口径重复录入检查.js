@@ -976,13 +976,28 @@
     return { recv: recv, pay: pay, months: months };
   }
 
-  // 应收余额序列跟着明细走，冲销后必须重算，否则勾稽校验会报假账
-  function rebuildRecvPaySeries() {
+  /* v182（派生收敛 Step 0）：余额序列改成「读时派生 + 按 dataRev 缓存」。
+     以前要靠 91 个调用点记得重建（漏一处就勾稽报差）；现在谁改完数据、dataRev 一变，
+     下一次读 balanceOf 自动重算，调用点漏了也不会读到旧序列。
+     rebuildRecvPaySeries / rebaseCashSeries 保留（兼容旧调用点），语义 = 失效 + 重算。 */
+  var _serCache = null, _serRev = -1, _serDb = null;
+  function derivedSeries() {
+    // db.series 被整块替换过（迁移、清空白账套）时也认不出旧缓存，宁可重算
+    if (_serCache && _serRev === dataRev && _serDb === db && _serCache === db.series) return _serCache;
     var s = db.series || (db.series = {});
     var r = computeRecvPaySeries(db);
+    var cash = computeCashSeries(db);
     s.receivable = r.recv;
     s.payable = r.pay;
-    return r;
+    s.fund = cash;
+    s.bank = Object.assign({}, cash);
+    _serCache = s; _serRev = dataRev; _serDb = db;
+    return s;
+  }
+  // 应收余额序列跟着明细走，冲销后必须重算，否则勾稽校验会报假账
+  function rebuildRecvPaySeries() {
+    _serCache = null;
+    return derivedSeries();
   }
 
   /* ---------- v43-2 核销：确认收不回来的钱 ----------
