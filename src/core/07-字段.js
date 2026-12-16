@@ -704,6 +704,31 @@
             }
           } catch (e) { softFail('改小单据金额，冲回多余的核销', e); }
         }
+        /* v190：差额台账也不能超过单据金额 —— 金额改小到低于已记的抹零/折扣合计时，
+           把多出来的差额从最后一条开始退掉（差额是相对原金额记的，单子变小了就不该还挂着）
+           （seed 71277 第 144 步 edit:amount：单 4316.59 改到 3330.48，diffLog 还留着 4316.59）。
+           diffLog 要先深拷贝一份：before 是浅拷贝，直接改数组会把撤销用的旧值也一起改掉。 */
+        if ((k === 'receivable' || k === 'payable') && patch && patch.amount != null &&
+            Array.isArray(arr[i].diffLog) && arr[i].diffLog.length) {
+          try {
+            var _amt190 = round2(+arr[i].amount || 0);
+            var _dl190 = arr[i].diffLog.map(function (x) { return Object.assign({}, x); });
+            var _ds190 = 0;
+            _dl190.forEach(function (x) { _ds190 += (+x.amount || 0); });
+            if (_ds190 > _amt190 + 0.005) {
+              var _ex190 = round2(_ds190 - _amt190);
+              for (var _j190 = _dl190.length - 1; _j190 >= 0 && _ex190 > 0.005; _j190--) {
+                var _ea190 = round2(+_dl190[_j190].amount || 0);
+                if (!(_ea190 > 0.005)) continue;
+                var _cut190 = round2(Math.min(_ea190, _ex190));
+                if (Math.abs(_cut190 - _ea190) < 0.005) _dl190.splice(_j190, 1);
+                else _dl190[_j190].amount = round2(_ea190 - _cut190);
+                _ex190 = round2(_ex190 - _cut190);
+              }
+              arr[i].diffLog = _dl190;
+            }
+          } catch (e) { softFail('改小单据金额，退回多余的差额', e); }
+        }
         // v88：税单改成「上缴」会生成/更新那条缴税流出，改回「计提」就摘掉
         if (k === 'tax') { try { syncTaxFlow(arr[i]); } catch (e) { softFail('改税单后同步资金流出', e); } }
         var _updEntry179 = { type: 'update', mod: k, rec: before, label: '编辑「' + (arr[i].title || id) + '」' };

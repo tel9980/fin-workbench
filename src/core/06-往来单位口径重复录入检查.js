@@ -242,6 +242,12 @@
   function undo() {
     var e = undoStack.pop();
     if (!e) return null;
+    /* v190：撤销前先记下「收入单/收款单当前所在月份」—— 改月份后撤销要连新月份一起重算回款分摊 */
+    var _preUndoMk190 = '';
+    if ((e.mod === 'income' || e.mod === 'collect') && e.rec && e.rec.id) {
+      var _pr190 = recOf(e.mod, e.rec.id);
+      if (_pr190) _preUndoMk190 = String(_pr190.date || '').slice(0, 7);
+    }
     if (e.type === 'delete') {
       db.records[e.mod] = db.records[e.mod] || [];
       db.records[e.mod].push(e.rec);
@@ -405,7 +411,7 @@
         db.records[it.mod] = (db.records[it.mod] || []).filter(function (x) { return x.id !== it.rec.id; });
       });
     } else if (e.type === 'pay') {
-      revertPay(e.items);
+      revertPay(e.items, e.month);
       // v24：批量付款会同时记资金流出，撤销时一并删掉（只删本批次的 id）
       (e.funds || []).forEach(function (fid) {
         db.records.fund = (db.records.fund || []).filter(function (x) { return x.id !== fid; });
@@ -615,6 +621,21 @@
     }
     persistUndo();
     rebuildMonths();
+    /* v190：撤销「删/改/建收入单或收款单」后要重算该月回款分摊 —— 删单时 syncCollected 重算过，
+       撤销只把记录塞回去（collected 还停在删前的值），勾稽 13 报差（seed 79195 第 149 步 undoDel）。 */
+    var _cmU190 = {};
+    if (e.mod === 'income' || e.mod === 'collect') {
+      var _mkU190 = String((e.rec && e.rec.date) || '').slice(0, 7);
+      if (_mkU190) _cmU190[_mkU190] = 1;
+      if (_preUndoMk190) _cmU190[_preUndoMk190] = 1;
+    }
+    (e.recs || []).forEach(function (it) {
+      if (it && (it.mod === 'income' || it.mod === 'collect')) {
+        var _mk2190 = String((it.rec && it.rec.date) || '').slice(0, 7);
+        if (_mk2190) _cmU190[_mk2190] = 1;
+      }
+    });
+    Object.keys(_cmU190).forEach(function (m) { syncCollected(m); });
     /* v181（模拟体检四轮 seed 20316648 第 26 步）：撤销「改资金流水金额」只把记录改回去，
        没重建资金余额序列 —— balanceOf 还读着改过的数，现金流量表三段和当场对不上
        （净增加额 -10,000、三段和 -178,427.49、未分类 -168,427.49）。同理应收/应付/收款单
@@ -1723,7 +1744,7 @@
     return { applied: applied, total: appliedTotalOf(amount, left), leftover: round2(left) };
   }
   function payPreview(amount, party, month) { return payInMonth(amount, month || '', party, true); }
-  function revertPay(items) {
+  function revertPay(items, month) {
     var back = 0;
     (items || []).forEach(function (it) {
       var t = (db.records.payable || []).filter(function (r) { return r.id === it.id; })[0];
@@ -1731,11 +1752,24 @@
       t.openAmt = round2((+t.openAmt || 0) + it.amt);
       t.paid = Math.max(0, round2((+t.paid || 0) - it.amt));
       if (t.openAmt > 0.005 && t.status === '已完成') t.status = '处理中';
-      var hit = false;
-      t.settledBy = (t.settledBy || []).filter(function (x) {
-        if (hit || x.adj || +x.amt !== +it.amt || x.seed) return true;
-        hit = true; return false;
+      /* v191：同一张单可能有好几条同额付款链接（不同月份各付一笔 15000），只按金额删「第一条」
+         会把别的月份那笔删掉 —— 余额合计对、但月份分布错（seed 7931 第 56 步）。
+         有 month 时按 x.at 精确认，认不到再退回「最后一条同额付款链接」（新推的总在末尾）。 */
+      var sb0 = t.settledBy || [];
+      var pickIdx = -1, fallbackIdx = -1;
+      sb0.forEach(function (x, i) {
+        if (x.adj || +x.amt !== +it.amt || x.seed) return;
+        /* v190：只摘「付款链接」（没有 fund/collect/contra/netting 的那种），不能拿同额的认领链接顶替 ——
+           settledBy 里可能同时有 {fund:...} 认领链接和 {pay:...} 付款链接且金额相同，
+           以前按金额删第一条会把认领链接摘掉 → 那笔流水变成「没认领」，预收/预付里凭空多出这笔钱
+           （seed 7 第 32 步）。 */
+        if (x.fund || x.collect || x.contra || x.netting) return;
+        fallbackIdx = i;
+        if (month && String(x.at || '') === String(month)) pickIdx = i;
       });
+      if (pickIdx < 0) pickIdx = fallbackIdx;
+      var hit = pickIdx >= 0;
+      if (hit) t.settledBy = sb0.filter(function (_, i) { return i !== pickIdx; });
       /* v189：付款链接摘掉后，核销主表里那条「补挂」行也要同向冲回（settleHeal 在收尾/勾稽时
          按 settledBy 补挂过它）—— 否则下次体检算到「主表在册额 > 单据已清额」，
          反向修会把别的行倒着作废，变成「撤销付款、单子却看起来全额未付」的鬼账。
@@ -1762,7 +1796,7 @@
     var res = payInMonth(amount, month || '', party, false);
     if (res.applied.length) {
       rebuildRecvPaySeries();
-      pushUndo({ type: 'pay', label: '付款 ' + money(res.total, 0), items: res.applied });
+      pushUndo({ type: 'pay', label: '付款 ' + money(res.total, 0), items: res.applied, month: month || '' });
       logAudit('pay', 'payable', { id: '', title: '付款冲销', date: new Date().toISOString().slice(0, 10) },
         { note: '冲销 ' + res.applied.length + ' 笔应付，共 ' + money(res.total, 0) + (party ? '（' + party + ' 优先）' : '') });
       save(true);

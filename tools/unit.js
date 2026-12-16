@@ -9638,6 +9638,60 @@ group('收入认领进 claims（v190）');
   eq('v190 实收改 0 后自动流水被删', FB.db.records.fund.filter(x => x.source === 'income' && x.sourceId === inc4.id).length, 0);
 })();
 
+
+/* v191：随机体检 multi-seed 抓出来的三处 —— 付款冲销摘错认领链接 / 撤销删单回款不重算 / 改小金额差额超单据 */
+group('v191 付款冲销只摘付款链接 / 撤销删单重算回款 / 改小金额修剪差额');
+(function () {
+  /* ① 应付单上同时有 {fund} 认领链接和 {pay} 付款链接（同额），undo(pay) 只能摘 pay 那条 */
+  FB.initBook({ name: '单测 v191a', start: '2026-06', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const P = (id) => FB.db.records.payable.filter(x => x.id === id)[0];
+  const F = (id) => FB.db.records.fund.filter(x => x.id === id)[0];
+  const pay = FB.addRecord('payable', { date: '2026-06-05', title: '原材料款', party: '恒盛材料', amount: 30000 });
+  const f1 = FB.addRecord('fund', { date: '2026-06-08', title: '预付 恒盛材料 定金', direction: '流出', amount: 15000, status: '已完成', account: '基本户' });
+  FB.markPrepaid(f1.id, 'pfd', '定金');
+  const c1 = FB.claimFlow(f1.id, 'payable', pay.id, 15000);
+  eq('v191 预付流水认领到应付单', c1.ok, true);
+  eq('v191 认领后应付单有一条 fund 链接', (P(pay.id).settledBy || []).filter(x => x.fund).length, 1);
+  const r1 = FB.doPay(15000, '恒盛材料', '2026-06');
+  eq('v191 付款冲销成功', !!(r1 && r1.applied && r1.applied.length), true);
+  FB.undo();
+  const sb = P(pay.id).settledBy || [];
+  eq('v191 undo 后 fund 认领链接还在', sb.filter(x => x.fund).length, 1);
+  eq('v191 undo 后 pay 付款链接摘掉了', sb.filter(x => 'pay' in x && !x.fund).length, 0);
+  near('v191 流水 claims 还在（预付仍算已认领）', FB.flowClaims(F(f1.id)).sum, 15000);
+  near('v191 预付不再计入预付账款（已认领）', FB.prepaidBook('2026-06').pfd, 0);
+
+  /* ② 删收入单后撤销：回款分摊要重算，collected 不能停在删除时的值 */
+  FB.initBook({ name: '单测 v191b', start: '2026-11', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const I = (id) => FB.db.records.income.filter(x => x.id === id)[0];
+  const inc = FB.addRecord('income', { date: '2026-11-05', title: '货款', party: '新元科技', amount: 1000 });
+  FB.addRecord('collect', { date: '2026-11-20', title: '收款', party: '新元科技', amount: 600, status: '已完成' });
+  near('v191 收款单分摊回收入 600', I(inc.id).collected, 600);
+  FB.deleteRecord('income', inc.id);
+  FB.undo();
+  near('v191 撤销删除收入单后 collected 回到 600', I(inc.id).collected, 600);
+  const it13 = FB.reconcile('2026-11').items.filter(x => String(x.no) === '13')[0];
+  ok('v191 撤销删单后勾稽13通过', !!it13 && it13.ok === true, JSON.stringify(it13));
+
+  /* ③ 改小单据金额：差额台账合计不能超过单据金额 */
+  FB.initBook({ name: '单测 v191c', start: '2026-12', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const P2 = (id) => FB.db.records.payable.filter(x => x.id === id)[0];
+  const pay2 = FB.addRecord('payable', { date: '2026-12-05', title: '货款', party: '供应商', amount: 4316.59 });
+  FB.settleDiff('payable', pay2.id, 4316.59, 'out', '体检差额', '2026-12-06');
+  eq('v191 差额记上了', (P2(pay2.id).diffLog || []).length, 1);
+  FB.updateRecord('payable', pay2.id, { amount: 3330.48 });
+  const sumD = (P2(pay2.id).diffLog || []).reduce((s, x) => s + (+x.amount || 0), 0);
+  ok('v191 改小金额后差额合计不超单据金额', sumD <= 3330.48 + 0.005, 'sum=' + sumD);
+  const it25 = FB.reconcile('2026-12').items.filter(x => String(x.no) === '25')[0];
+  ok('v191 改小金额后勾稽25通过', !!it25 && it25.ok === true, JSON.stringify(it25));
+  FB.undo();
+  const sumD2 = (P2(pay2.id).diffLog || []).reduce((s, x) => s + (+x.amount || 0), 0);
+  ok('v191 撤销改金额后差额回到 4316.59', Math.abs(sumD2 - 4316.59) < 0.01, 'sum=' + sumD2);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
