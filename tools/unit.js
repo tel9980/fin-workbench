@@ -9731,6 +9731,41 @@ FB.initBook({ mode: 'blank', start: '2026-01', name: 'v192 折旧批次',
   eq('核销后 derivedDiffs 为空', FB.derivedDiffs().length, 0);
 }
 
+group('v193 撤销认领再撤销：已作废单据不被复活成在册单');
+FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领',
+  opening: { cash: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 100000 });
+{
+  const py = FB.addRecord('payable', { date: '2026-07-20', title: '原材料款', party: '恒盛材料', amount: 40000 });
+  const fv = FB.addRecord('fund', { date: '2026-07-25', title: '付货款', party: '恒盛材料', amount: 10000, direction: '流出', account: '基本户', status: '已完成' });
+  const fv2 = FB.addRecord('fund', { date: '2026-07-26', title: '付货款', party: '恒盛材料', amount: 30000, direction: '流出', account: '基本户', status: '已完成' });
+  const cl = FB.claimFlow(fv.id, 'payable', py.id, null);
+  const cl2 = FB.claimFlow(fv2.id, 'payable', py.id, null);
+  eq('v193 两笔认领都成功', !!(cl && cl.ok && cl2 && cl2.ok), true);
+  eq('v193 认领完应付单已结清（openAmt 0）', FB.db.records.payable.filter(x => x.id === py.id)[0].openAmt, 0);
+  const rec = FB.db.records.payable.filter(x => x.id === py.id)[0];
+  rec.status = '已作废';
+  FB.save(true);
+  const liab0 = FB.balanceSheet('2026-07').totalLiab;
+  const un = FB.unclaimFlow(fv.id, 'payable', py.id);
+  eq('v193 撤销认领成功', !!(un && un.ok), true);
+  FB.undo();
+  const rec2 = FB.db.records.payable.filter(x => x.id === py.id)[0];
+  eq('v193 撤销认领再撤销后状态仍是已作废', rec2.status, '已作废');
+  eq('v193 负债合计回到作废时的数', FB.balanceSheet('2026-07').totalLiab, liab0);
+  eq('v193 镜像自检无差', FB.derivedDiffs().length, 0);
+}
+
+{
+  /* v193：收付事件月晚于所有单据日期时，余额序列必须延伸到事件月。
+     否则 balanceOf(12月) 走「就近取最近有值月份」，把 8 月的 60000 当成 12 月余额，
+     账龄按记录算却是 0（seed 551040482 第 3 步 pay）。 */
+  FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193b', opening: { cash: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 100000 });
+  FB.addRecord('payable', { date: '2026-07-20', title: '原材料款', party: '恒盛材料', amount: 40000 });
+  FB.doPay(40000, '恒盛材料', '2026-11');
+  eq('v193 11 月付款后 12 月应付余额为 0', FB.balanceOf('payable', '2026-12'), 0);
+  eq('v193 12 月账龄合计 = 应付余额', FB.agingBuckets('payable', '2026-12').total, 0);
+}
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

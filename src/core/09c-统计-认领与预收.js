@@ -279,7 +279,7 @@
     rec.openAmt = round2(open - take);
     if (rec.openAmt <= 0.005) {
       rec.openAmt = 0;
-      rec.status = '已完成';
+      if (rec.status !== '已作废') rec.status = '已完成';
     }
     /* v107：paid 是「已付总额」，不能把「手填的已付」和「流水认领」相加 ——
        先手填 paid=2000、再认领 2000，会让它变 4000，清单永远报 2000 没走流水。

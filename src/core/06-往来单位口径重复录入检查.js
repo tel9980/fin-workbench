@@ -526,8 +526,10 @@
           /* v189：按原链接月份还原（e.at 是 unclaim 时记下的事实）；老数据无 e.at 才退回当月 */
           usb.push({ fund: e.fundId, at: e.at || new Date().toISOString().slice(0, 7), amt: e.take });
           ur.openAmt = round2(Math.max(0, (ur.openAmt == null ? 0 : +ur.openAmt || 0) - e.take));
-          if (ur.openAmt <= 0.005) { ur.openAmt = 0; ur.status = '已完成'; }
-          else if (e.status0 != null) ur.status = e.status0;
+          /* v193：先还 status0（撤销认领时记下的原状态）—— 已作废的单据 openAmt 也是 0，
+             以前「openAmt<=0 → 已完成」会把它复活成在册单（seed 357470284 第 135 步：+30000 负债） */
+          if (e.status0 != null) ur.status = e.status0;
+          else if (ur.openAmt <= 0.005) { ur.openAmt = 0; if (ur.status !== '已作废') ur.status = '已完成'; }
         }
         ur.settledBy = usb;
         if (e.mod === 'payable') {
@@ -1346,12 +1348,25 @@
 
   function seriesMonthsOf(d) {
     var lo = null, hi = null;
+    var cidx = {};
+    (d.records.collect || []).forEach(function (c) { cidx[c.id] = String(c.date || '').slice(0, 7); });
+    function see(m) {
+      if (!/^\d{4}-\d{2}$/.test(String(m || ''))) return;
+      if (!lo || m < lo) lo = m;
+      if (!hi || m > hi) hi = m;
+    }
     Object.keys(d.records || {}).forEach(function (k) {
       (d.records[k] || []).forEach(function (r) {
-        var mk = String(r.date || '').slice(0, 7);
-        if (!/^\d{4}-\d{2}$/.test(mk)) return;
-        if (!lo || mk < lo) lo = mk;
-        if (!hi || mk > hi) hi = mk;
+        see(String(r.date || '').slice(0, 7));
+        /* v193：收付/核销的「事件月」可能晚于任何一张单据的日期（比如数据只到 8 月，
+           11 月才付款）。不把这些事件月算进来，序列就停在 8 月，balanceOf(12月) 会走
+           「就近取最近有值月份」把 8 月的 60000 当成 12 月余额 —— 账龄按记录算却是 0。 */
+        see(String(r.settleAt || '').slice(0, 7));
+        (r.settledBy || []).forEach(function (x) {
+          if (!x) return;
+          see(x.at ? String(x.at).slice(0, 7) : (x.collect ? cidx[x.collect] : ''));
+        });
+        (r.writeOffLog || []).forEach(function (w) { see(String((w && w.date) || '').slice(0, 7)); });
       });
     });
     var bs = (d.meta && /^\d{4}-\d{2}$/.test(String(d.meta.bookStart || ''))) ? d.meta.bookStart : '';
