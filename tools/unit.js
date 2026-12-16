@@ -9875,6 +9875,74 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v197 切回权责口径', FB.basisLabel(), '权责发生制');
 }
 
+{
+  /* v198：差额从哪来 —— reportTruth 说「差多少」，unlinkedGuide 说「哪几笔、怎么补」。
+     补之前先判重复风险：已有挂单流水 / 对账单同批次流水的，按资金补齐只打标记、不再造钱。 */
+  FB.initBook({ mode: 'blank', start: '2026-10', name: 'v198差额向导',
+    opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+  const ua = FB.addRecord('income', { date: '2026-10-08', title: '赊销', party: '华东商贸', amount: 50000 });
+  const ub = FB.addRecord('expense', { date: '2026-10-09', title: '房租', amount: 12000, budgetItem: '管理费用' });
+  const uc = FB.addRecord('income', { date: '2026-10-10', title: '部分收款', amount: 30000, actualIn: 10000 });
+  let g = FB.unlinkedGuide('2026-10');
+  eq('v198 三笔未落点', g.count, 3);
+  eq('v198 合计缺口 82000', g.amount, 82000);
+  eq('v198 全部建议按往来', g.arapable, 3);
+  eq('v198 部分到账那笔已有挂单流水 → 重复风险 1', g.dupRisk, 1);
+  eq('v198 本月未关账', g.blocked, 0);
+  ok('v198 部分到账那笔写明已收付', /已收付/.test(g.items.filter(function (x) { return x.id === uc.id; })[0].advice), JSON.stringify(g.items));
+
+  /* 只到账一部分的：剩余缺口仍建议按往来补齐（不替用户凭空造现金），
+     并且这笔已经有挂单流水 —— 标成 dup 风险，提示「补挂不会再造第二条钱」。 */
+  FB.addRecord('fund', { date: '2026-10-08', amount: 20000, direction: 'in', source: 'income', sourceId: ua.id, party: '华东商贸' });
+  g = FB.unlinkedGuide('2026-10');
+  const rowA = g.items.filter(function (x) { return x.id === ua.id; })[0];
+  ok('v198 部分到账 → 建议按往来补齐', rowA && rowA.mode === 'arap', JSON.stringify(rowA));
+  eq('v198 部分到账 → 缺口 30000', rowA.gap, 30000);
+  eq('v198 有挂单流水 → 标记重复风险', rowA.risk, 'dup');
+  eq('v198 重复风险笔数 2', g.dupRisk, 2);
+  eq('v198 往来补齐笔数', g.arapable, 3);
+  eq('v198 资金补齐笔数', g.fundable, 0);
+
+  /* 补完 → 向导清零，应收/应付只建未收未付部分 */
+  FB.linkPnl('expense', ub.id, 'arap');
+  FB.linkPnl('income', uc.id, 'arap');
+  FB.linkPnl('income', ua.id, 'arap');
+  g = FB.unlinkedGuide('2026-10');
+  eq('v198 补齐后向导清零', g.count, 0);
+  eq('v198 应收只建未收部分', FB.balanceOf('receivable', '2026-10'), 30000 + 20000);
+  eq('v198 应付只建未付部分', FB.balanceOf('payable', '2026-10'), 12000);
+
+  /* 已关账的月份：只提示「先重开本月」，不给补（关账就是拦住事后改数） */
+  const ud = FB.addRecord('income', { date: '2026-11-05', title: '十一月赊销', amount: 9000 });
+  FB.closeMonth('2026-11');
+  const gc = FB.unlinkedGuide('2026-11');
+  eq('v198 已关账月份标 blocked', gc.blocked, 1);
+  ok('v198 已关账建议写明先重开', /重开本月/.test(gc.items[0].advice), gc.items[0].advice);
+  eq('v198 已关账补不了', FB.linkPnl('income', ud.id, 'arap'), null);
+  FB.reopenMonth('2026-11');
+  eq('v198 重开后能补', !!FB.linkPnl('income', ud.id, 'arap'), true);
+}
+
+{
+  /* v198 修订 2：对账单已经生成了同批次流水 → 钱在现金里了，只能按资金补齐（只打标记）。
+     若这里建议按往来补齐，会再挂一笔应收 → 现金 + 应收双记，差额反而变大。 */
+  FB.initBook({ mode: 'blank', start: '2026-12', name: 'v198对账单流水',
+    opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+  const sa = FB.addRecord('income', { date: '2026-12-05', title: '对账单收入', party: '甲公司', amount: 50000 });
+  FB.addRecord('fund', { date: '2026-12-06', amount: 50000, direction: 'in', src: 'statement', party: '甲公司', stmtBatch: 'B1' });
+  const gs = FB.unlinkedGuide('2026-12');
+  eq('v198 对账单流水 → 只有一笔待补', gs.count, 1);
+  eq('v198 对账单流水 → 建议按资金补齐', gs.items[0].mode, 'fund');
+  eq('v198 对账单流水 → 标重复风险', gs.items[0].risk, 'dup');
+  eq('v198 对账单流水 → 资金补齐笔数', gs.fundable, 1);
+  eq('v198 对账单流水 → 往来补齐笔数', gs.arapable, 0);
+  FB.linkPnl('income', sa.id, 'fund');
+  eq('v198 按资金补齐不造第二条流水', FB.records('fund').filter(function (f) { return f.date === '2026-12-06'; }).length, 1);
+  eq('v198 打标记后差额归零', FB.reportTruth('2026-12').equity.adjust, 0);
+  eq('v198 打标记后向导清零', FB.unlinkedGuide('2026-12').count, 0);
+  eq('v198 打标记后可信度 ok', FB.reportTruth('2026-12').level, 'ok');
+}
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

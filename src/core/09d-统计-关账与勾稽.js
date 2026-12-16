@@ -1497,3 +1497,65 @@
       rows: rows
     };
   }
+
+  /* ---------- v198：差额从哪来 —— 逐笔给出补挂建议 ----------
+     reportTruth 只回答「差多少」，会计下一句一定是「哪几笔、怎么补」。
+     这里按月份列出还没落点的收入/费用，逐笔给建议与风险：
+       · 已有挂单流水 / 对账单同批次流水 → 按资金补齐只打标记，绝不再造一条钱（防重复计资产）
+       · 其余按往来补齐，只建未收/未付的那部分
+     已关账的月份不能补 —— 关账就是拦住事后改数的那道闸。 */
+  function stmtFlowOf(k, r) {
+    var m = String(r.date || '').slice(0, 7);
+    var rBatch = String(r.stmtBatch || '');
+    return (db.records.fund || []).some(function (f) {
+      if (String(f.src || f.source || '') !== 'statement') return false;
+      if (String(f.date || '').slice(0, 7) !== m) return false;
+      if ((flowDirOf(f) === 'out') !== (k === 'expense')) return false;
+      if (rBatch && f.stmtBatch && String(f.stmtBatch) !== rBatch) return false;
+      return !r.party || !f.party || String(f.party) === String(r.party);
+    });
+  }
+  function unlinkedGuide(month) {
+    month = monthKey(month || DATA_END);
+    var closed = isClosed(month);
+    var items = [];
+    ['income', 'expense'].forEach(function (k) {
+      monthly(k, month).forEach(function (r) {
+        if (!live(r) || r.linkedPnl) return;
+        var amt = r2(+r.amount || 0);
+        var act = r2(+r[k === 'income' ? 'actualIn' : 'actualOut'] || 0);
+        var gap = r2(amt - act);
+        if (gap <= 0.005) return;
+        var hasFlow = actualFlowOf(k, r.id).length > 0;
+        var hasStmt = !hasFlow && stmtFlowOf(k, r);
+        items.push({
+          mod: k, id: r.id, date: r.date || '', title: r.title || '', party: r.party || '',
+          amount: amt, actual: act, gap: gap,
+          hasFlow: hasFlow, hasStmtFlow: hasStmt, closed: closed,
+          /* 建议口径（v198 修订 2）：按这笔钱「在不在现金里」分三种 ——
+             · 实收实付 > 0（只到一部分）→ 按往来补齐，只建没到的差额；
+             · 实收实付 = 0 但已有挂单流水 / 对账单同批次流水 → 钱已经在现金里，
+               按资金补齐只打联动标记（按往来补齐会再挂一笔应收，现金+应收双记，差额反而变大）；
+             · 什么都没有 → 按往来补齐（宁可挂成应收/应付，也不替用户凭空造现金）。 */
+          mode: act > 0.005 ? 'arap' : ((hasFlow || hasStmt) ? 'fund' : 'arap'),
+          risk: (hasFlow || hasStmt) ? 'dup' : 'none',
+          advice: closed
+            ? '本月已关账：先在「月结向导」重开本月，再补挂'
+            : (act > 0.005
+              ? '已收付 ¥' + num(act, 0) + '，剩 ¥' + num(gap, 0) + ' 按往来补齐（只建未收/未付部分）'
+              : (hasFlow ? '已有挂单流水、实收为 0：按资金补齐只打联动标记，不会再造第二条流水'
+                : (hasStmt ? '对账单已生成同批次流水：按资金补齐只打标记，不重复计钱'
+                  : '整笔未落点：钱没到 → 按往来补齐；钱其实到了 → 按资金补齐')))
+        });
+      });
+    });
+    return {
+      month: month, label: mLabel(month), items: items,
+      count: items.length,
+      amount: r2(sum(items, function (x) { return x.gap; })),
+      fundable: items.filter(function (x) { return x.mode === 'fund' && !x.closed; }).length,
+      arapable: items.filter(function (x) { return x.mode === 'arap' && !x.closed; }).length,
+      blocked: items.filter(function (x) { return x.closed; }).length,
+      dupRisk: items.filter(function (x) { return x.risk === 'dup'; }).length
+    };
+  }

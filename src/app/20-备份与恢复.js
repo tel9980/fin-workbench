@@ -149,6 +149,7 @@
       body: body,
       footer: '<button class="btn ghost" data-act="rec-month" id="recPrev">上个月</button>' +
         '<button class="btn ghost" data-act="rec-month" id="recNext">下个月</button>' +
+        (FB.unlinkedGuide(month).count ? '<button class="btn ghost" id="recGap">看差额是哪几笔</button>' : '') +
         '<button class="btn primary" data-close>知道了</button>'
     });
     var go = function (delta) {
@@ -168,6 +169,10 @@
         ST.mod = b.getAttribute('data-go-mod'); ST.page = 1; ST.q = ''; ST.sel = {};
         render();
       });
+    });
+    if (mask.querySelector('#recGap')) mask.querySelector('#recGap').addEventListener('click', function () {
+      closeModal(mask);
+      openGapGuide(month);
     });
     mask.querySelector('#recPrev').addEventListener('click', function () { go(-1); });
     mask.querySelector('#recNext').addEventListener('click', function () { go(1); });

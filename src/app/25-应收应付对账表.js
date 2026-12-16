@@ -450,7 +450,9 @@
         '<button class="btn ghost sm" id="meAllArap">全部补齐 · 往来</button>' +
         '<button class="btn link sm" id="meSelAll" type="button">全选/取消</button>' +
         '</div>' : '') +
-      '<p class="me-warn">提示：演示账套或已手工录过资金流水的单据，补挂会重复计算资产、让差额扩大而非收敛。补齐前请先确认。</p></div>' +
+      '<p class="me-warn">提示：演示账套或已手工录过资金流水的单据，按「往来」补齐会再挂一笔应收/应付、让差额扩大而非收敛；' +
+      '这类单据按「资金」补齐只打联动标记。拿不准就点下面这个按钮，逐笔看建议（v198）。</p>' +
+      '<div class="me-actions"><button class="btn ghost sm" id="meGuide">看差额是哪几笔</button></div></div>' +
 
       '<div class="me-block">' +
       '<div class="me-head"><b>二、折旧计提</b><span class="me-badge' + (pend.length ? '' : ' ok') + '">' +
@@ -496,6 +498,10 @@
         ' · 差额 ' + moneyFmt(res.gapBefore) + ' → ' + moneyFmt(res.gapAfter), 'ok');
       refresh();
     }
+    if ($('#meGuide', mask)) $('#meGuide', mask).addEventListener('click', function () {
+      closeModal(mask);
+      openGapGuide(m);
+    });
     if ($('#meSelFund', mask)) $('#meSelFund', mask).addEventListener('click', function () { selLink('fund'); });
     if ($('#meSelArap', mask)) $('#meSelArap', mask).addEventListener('click', function () { selLink('arap'); });
     if ($('#meAllFund', mask)) $('#meAllFund', mask).addEventListener('click', function () { allLink('fund'); });
