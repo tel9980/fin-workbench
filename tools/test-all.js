@@ -57,6 +57,9 @@ const STEPS = [
   { name: '教程建账演练', cmd: 'node', args: ['tools/scene-tutorial.js'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '死代码体检', cmd: 'node', args: ['tools/lint-dead.js', '--strict'] },
+  /* v192：镜像字段（openAmt/claims/applied/settled/actualIn/actualOut/collected）的赋值点只减不增 ——
+     新代码应走派生函数，不要手写一份「算出来」的镜像（这一轮的四个 bug 都是这么来的）。 */
+  { name: '镜像赋值点只减不增', cmd: 'node', args: ['tools/lint-mirror.js'] },
   { name: 'CSS 变量层级', cmd: 'node', args: ['tools/css-levels.js', '--check'] },
   { name: '对比度', cmd: 'node', args: ['tools/contrast.js'] },
   { name: '版本号一致', cmd: 'node', args: ['tools/version-sync.js'] },

@@ -1,6 +1,11 @@
   /* ---------- CRUD ---------- */
   var seq = 0;
   function newId(k) { seq++; return k + '-' + Date.now().toString(36) + '-' + seq; }
+  /* v192（L2-b）：核销链接的唯一身份。settledBy[] 里每条链接一个 lid ——
+     以前删链接只能按「金额 + 位置/月份」猜，两笔同额同月就摘错（seed 7931）；
+     有了 lid，创建方把 lid 记进 applied / 撤销条目，回退时按身份摘，不会误伤别的链接。 */
+  var _lidSeq = 0;
+  function newLid() { _lidSeq++; return 'L' + Date.now().toString(36) + '-' + _lidSeq; }
 
   /* 审计日志：只记「谁/何时/对哪条/改了什么」，随 db 一起持久化。
      v94：原来超过 500 条**静默丢弃**最早的 —— 查「上个月谁把这笔金额改了」查不到，
@@ -653,6 +658,10 @@
     // 否则 balanceOf() 仍读旧 series，界面显示的钱和记录对不上。
     if (e.type === 'pnlLink' || e.type === 'depreciation' || e.type === 'monthlyRecon' || e.type === 'purgeYear' ||
         e.type === 'claim' || e.type === 'unclaim' || e.type === 'claimBatch' || e.type === 'claimIncome') rebuildAllSeries();
+    /* v192（防漂移）：撤销收尾统一重建一次纯派生量（余额序列）。分支里漏调也不会账错 ——
+       这一轮四个 bug 有两个是「撤销分支没补重建」。这里只重建纯派生（序列/镜像，镜像在 save 的
+       dropIndex 里），不动 collected（全量重算会把老账手填的回款归零，那个仍按涉及月份算）。 */
+    try { rebuildAllSeries(); } catch (e1) { }
     save(true);
     return e;
   }
@@ -735,7 +744,9 @@
       var hit = false;
       t.settledBy = (t.settledBy || []).filter(function (x) {
         if (hit || x.adj || +x.amt !== +a.amt) return true;
-        if (x.collect === rec.id || (!x.collect && x.at === String(rec.date || '').slice(0, 7))) { hit = true; return false; }
+        /* v192：有 lid 按身份摘；老数据没 lid 退回原来的「collect 单号 / 月份」匹配 */
+        if (a.lid && x.lid === a.lid) { hit = true; return false; }
+        if (!a.lid && (x.collect === rec.id || (!x.collect && x.at === String(rec.date || '').slice(0, 7)))) { hit = true; return false; }
         return true;
       });
       back += a.amt;
@@ -779,7 +790,7 @@
       t.openAmt = round2(Math.max(0, (+t.openAmt || 0) - a.amt));
       if (t.openAmt <= 0.005) { t.openAmt = 0; if (t.status !== '已作废') t.status = '已完成'; }
       t.settledBy = t.settledBy || [];
-      t.settledBy.push({ collect: rec.id, at: String(rec.date || '').slice(0, 7), amt: a.amt });
+      t.settledBy.push({ lid: a.lid || newLid(), collect: rec.id, at: String(rec.date || '').slice(0, 7), amt: a.amt });
       took += a.amt;
     });
     refreshAppliedOf('collect', rec);
@@ -812,7 +823,7 @@
       var t = recOf('payable', a.id);
       if (!t) return;
       t.settledBy = t.settledBy || [];
-      t.settledBy.push({ pay: rid, at: at, amt: +a.amt || 0 });
+      t.settledBy.push({ lid: a.lid || newLid(), pay: rid, at: at, amt: +a.amt || 0 });
       t.paid = round2((+t.paid || 0) + (+a.amt || 0));
       t.openAmt = round2(Math.max(0, (+t.amount || 0) - settledLinksOf(t)));
       if (t.openAmt <= 0.005) { t.openAmt = 0; if (t.status !== '已作废') t.status = '已完成'; }
@@ -919,14 +930,15 @@
       var open = +r.openAmt || 0;
       var take = round2(Math.min(open, left));
       if (take <= 0) return;
-      applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.party });
+      var lidC = newLid();
+      applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.party, lid: lidC });
       left = round2(left - take);
       if (!dryRun) {
         r.openAmt = round2(open - take);
         if (r.openAmt <= 0.005) { r.openAmt = 0; if (r.status !== '已作废') r.status = '已完成'; }
         // 两边都要留痕：收款单记 applied，应收单记 settledBy，勾稽第 15 项靠它对平
         r.settledBy = r.settledBy || [];
-        r.settledBy.push({ collect: currentCollectId || null, at: month || String(r.date || '').slice(0, 7), amt: take });
+        r.settledBy.push({ lid: lidC, collect: currentCollectId || null, at: month || String(r.date || '').slice(0, 7), amt: take });
         noteAgent(r, take, party, currentCollectId, true, month);
       }
     });
@@ -950,14 +962,15 @@
       var open = +r.openAmt || 0;
       var take = round2(Math.min(open, left));
       if (take <= 0) return;
-      applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.supplier || r.party });
+      var lidP = newLid();
+      applied.push({ id: r.id, amt: take, date: r.date, title: r.title, party: r.supplier || r.party, lid: lidP });
       left = round2(left - take);
       if (!dryRun) {
         r.openAmt = round2(open - take);
         r.paid = round2((+r.paid || 0) + take);
         if (r.openAmt <= 0.005) { r.openAmt = 0; if (r.status !== '已作废') r.status = '已完成'; }
         r.settledBy = r.settledBy || [];
-        r.settledBy.push({ pay: currentPayId || null, at: month || String(r.date || '').slice(0, 7), amt: take });
+        r.settledBy.push({ lid: lidP, pay: currentPayId || null, at: month || String(r.date || '').slice(0, 7), amt: take });
         noteAgent(r, take, party, currentPayId, false, month);
       }
     });
@@ -1232,6 +1245,65 @@
     (d.records.income || []).forEach(function (r) { try { n += refreshActualOf('income', r, map); } catch (e) { } });
     (d.records.expense || []).forEach(function (r) { try { n += refreshActualOf('expense', r, map); } catch (e) { } });
     return n;
+  }
+  /* v192（防漂移）：派生一致性自检 —— 测试 / 体检用，不改真库。
+     镜像字段（openAmt / claims / applied / settled / actualIn / actualOut / collected）
+     必须等于「按链接重算」的结果。做法：克隆一份 db，在克隆上跑一遍与生产同一套派生函数，
+     再逐字段与真库比对。返回差异数组（空 = 一致）。
+     为什么要它：这一轮四个 bug 全是「撤销/改数后镜像没跟上」，以前只能等随机体检撞上才暴露；
+     有了这个自检，任何写操作之后都能当场验「镜像 == 派生」，不用等对账。 */
+  function derivedDiffs(opt) {
+    opt = opt || {};
+    var out = [];
+    if (!db || !db.records) return out;
+    var live = db;
+    var clone = JSON.parse(JSON.stringify(db));
+    try { refreshOpenAmts(clone); } catch (e) { }
+    try { refreshClaims(clone); } catch (e) { }
+    try { refreshAppliedMirrors(clone); } catch (e) { }
+    try { refreshActualMirrors(clone); } catch (e) { }
+    if (opt.collected !== false) {
+      var ms = {};
+      ['income', 'collect'].forEach(function (k) {
+        (clone.records[k] || []).forEach(function (r) { var mk = String(r.date || '').slice(0, 7); if (mk) ms[mk] = 1; });
+      });
+      Object.keys(ms).forEach(function (m) { try { allocateCollected(clone, m); } catch (e) { } });
+    }
+    var F = {
+      receivable: ['openAmt'],
+      payable: ['openAmt', 'applied', 'settled'],
+      collect: ['applied', 'settled'],
+      income: ['actualIn', 'collected'],
+      expense: ['actualOut'],
+      fund: ['claims']
+    };
+    Object.keys(F).forEach(function (k) {
+      var a = live.records[k] || [], b = clone.records[k] || [];
+      var bm = {};
+      b.forEach(function (r) { bm[String(r.id)] = r; });
+      a.forEach(function (x) {
+        var y = bm[String(x.id)];
+        if (!y) return;
+        F[k].forEach(function (f) {
+          var va = x[f], vb = y[f];
+          if (f === 'openAmt' || f === 'actualIn' || f === 'actualOut' || f === 'collected' || f === 'settled') {
+            if (Math.abs((+va || 0) - (+vb || 0)) > 0.005) out.push({ mod: k, id: x.id, field: f, got: va, want: vb });
+          } else if (JSON.stringify(va == null ? [] : va) !== JSON.stringify(vb == null ? [] : vb)) {
+            out.push({ mod: k, id: x.id, field: f, got: va, want: vb });
+          }
+        });
+      });
+    });
+    return out;
+  }
+  function assertDerived(opt) {
+    var d = derivedDiffs(opt);
+    if (d.length) {
+      var e = new Error('派生字段与链接不一致：' + d.length + ' 处，例如 ' + JSON.stringify(d[0]));
+      e.diffs = d;
+      throw e;
+    }
+    return true;
   }
   /* 把「目标未结额」落成链接：want 比链接算出来的更小 → 补一条 adj 链接；
      更大（链接记超）→ 调 trimDocClaims 退回多余部分。 */
@@ -1765,7 +1837,9 @@
            （seed 7 第 32 步）。 */
         if (x.fund || x.collect || x.contra || x.netting) return;
         fallbackIdx = i;
-        if (month && String(x.at || '') === String(month)) pickIdx = i;
+        /* v192：带 lid 按身份摘；没带 lid（老条目）才按月份认 */
+        if (it.lid) { if (x.lid === it.lid) pickIdx = i; }
+        else if (month && String(x.at || '') === String(month)) pickIdx = i;
       });
       if (pickIdx < 0) pickIdx = fallbackIdx;
       var hit = pickIdx >= 0;

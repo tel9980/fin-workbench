@@ -9692,6 +9692,45 @@ group('v191 付款冲销只摘付款链接 / 撤销删单重算回款 / 改小�
   ok('v191 撤销改金额后差额回到 4316.59', Math.abs(sumD2 - 4316.59) < 0.01, 'sum=' + sumD2);
 })();
 
+group('v192 防漂移：折旧按批次撤销 / 派生自检 / 核销链接 lid 身份');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v192 折旧批次',
+  opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+{
+  FB.addRecord('asset', { date: '2026-01-10', title: '设备甲', original: 120000, dep: 0, life: 10, status: '已完成' });
+  FB.runDepreciation('2026-03');
+  const cnt1 = FB.db.records.asset.filter(r => r.source === 'depreciation').length;
+  eq('第一批 2 条（2、3 月）', cnt1, 2);
+  FB.addRecord('asset', { date: '2026-02-10', title: '设备乙', original: 60000, dep: 0, life: 10, status: '已完成' });
+  const run2 = FB.runDepreciation('2026-03');
+  eq('第二批只补新资产 1 条', run2.total, 1);
+  const u = FB.undoDepreciation('2026-03');
+  eq('undoDepreciation 只撤最近一批', u.removed, 1);
+  eq('更早那批的记录还在', FB.db.records.asset.filter(r => r.source === 'depreciation').length, cnt1);
+  eq('撤销后 3 月折旧回到第一批的数', FB.incomeStatement('2026-03').admin, 1000);
+  // 再撤一次 → 撤第一批
+  eq('再撤一次撤掉第一批', FB.undoDepreciation('2026-03').removed, 2);
+  eq('全撤干净', FB.db.records.asset.filter(r => r.source === 'depreciation').length, 0);
+}
+{
+  // 派生自检：正常操作后镜像 == 派生
+  eq('derivedDiffs 初始为空', FB.derivedDiffs().length, 0);
+  FB.addRecord('receivable', { date: '2026-04-05', title: '货款', party: '客户A', amount: 5000 });
+  FB.addRecord('collect', { date: '2026-04-20', title: '回款', party: '客户A', amount: 2000 });
+  eq('收款后 derivedDiffs 仍为空', FB.derivedDiffs().length, 0);
+  ok('assertDerived 不抛', FB.assertDerived() === true);
+  // 核销链接带 lid：两笔同额各带各的身份
+  const rc = FB.addRecord('receivable', { date: '2026-05-05', title: '同额单', party: '客户B', amount: 600 });
+  const s1 = FB.settleInMonth(300, '2026-05', '客户B');
+  const s2 = FB.settleInMonth(300, '2026-05', '客户B');
+  ok('两次同额核销都落账', s1.applied.length === 1 && s2.applied.length === 1, JSON.stringify([s1.applied, s2.applied]));
+  const R1 = FB.db.records.receivable.filter(x => x.id === rc.id)[0];
+  const lids = (R1.settledBy || []).map(x => x.lid).filter(Boolean);
+  eq('两条核销链接各带 lid', lids.length, 2);
+  ok('两条 lid 不同', lids[0] !== lids[1], JSON.stringify(lids));
+  eq('应收已结清', R1.openAmt, 0);
+  eq('核销后 derivedDiffs 为空', FB.derivedDiffs().length, 0);
+}
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

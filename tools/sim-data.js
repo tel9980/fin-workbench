@@ -38,7 +38,14 @@ function argNum(name, dflt) {
 const OPT = {
   books: argNum('books', 24),
   ops: argNum('ops', 30),
-  seed: argNum('seed', 20261215),
+  /* v192：不给 --seed 就随机 —— 固定种子跑一万遍也只覆盖同一批状态；
+     随机后每跑一次都是新账套，失败了打印 seed 可复现。要固定可传 --seed 或 SIM_SEED。 */
+  seed: (function () {
+    if (process.argv.indexOf('--seed') >= 0) return argNum('seed', 0);
+    const ev = Number(process.env.SIM_SEED);
+    if (process.env.SIM_SEED && isFinite(ev) && ev >= 0) return ev;
+    return Math.floor(Math.random() * 100000000);
+  })(),
   verbose: process.argv.includes('--verbose'),
 };
 
@@ -349,6 +356,17 @@ function checkOnePager(tag, month) {
 
 /* ---------- 不变量 13：openAmt = amount − 已冲销链接（v183 Step 1 派生收敛） ---------- */
 const LINKSTAT = { docs: 0, drift: 0, negOpen: 0, overOpen: 0, sample: [] };
+/* v192：派生一致性 —— 镜像字段必须等于「按链接重算」的结果（FB.derivedDiffs 在克隆上重算后比对） */
+const DERIVED = { n: 0, bad: 0, sample: [] };
+function checkDerived(tag) {
+  if (typeof FB.derivedDiffs !== 'function') return;
+  const d = FB.derivedDiffs();
+  DERIVED.n++;
+  if (!d.length) { checks++; return; }
+  DERIVED.bad++;
+  if (DERIVED.sample.length < 5) DERIVED.sample.push(tag + ' ' + JSON.stringify(d.slice(0, 3)));
+  ok('派生字段与链接一致（' + tag + '）', false, JSON.stringify(d.slice(0, 3)));
+}
 function checkLinks(tag) {
   const d = FB.db;
   if (!d || !d.records) return;
@@ -892,10 +910,10 @@ function applyDeprec(R) {
   if (R.chance(0.5)) {
     const u = FB.undo();
     ok('折旧后 undo 应回 depreciation 条目', !!(u && u.type === 'depreciation'), 'undo=' + JSON.stringify(u && u.type));
-    eq('折旧→undo 后逐月报数回到折旧前', snapshot(), before);
+    { const _a = snapshot(); if (_a !== before) console.log('  差异：' + snapDiff(before, _a)); eq('折旧→undo 后逐月报数回到折旧前', _a, before); }
   } else if (R.chance(0.35)) {
     FB.undoDepreciation(m);
-    eq('undoDepreciation 后逐月报数回到折旧前', snapshot(), before);
+    { const _a = snapshot(); if (_a !== before) console.log('  差异：' + snapDiff(before, _a)); eq('undoDepreciation 后逐月报数回到折旧前', _a, before); }
   }
   return '折旧 ' + m + '（' + r.total + ' 条 ¥' + r.amount + '）';
 }
@@ -1046,7 +1064,7 @@ for (let bi = 0; bi < OPT.books && !stopAll; bi++) {
     checkAging(tag, ms[R.int(0, ms.length - 1)]);
     checkAging(tag, ms[R.int(0, ms.length - 1)]);
     checkOnePager(tag, ms[R.int(0, ms.length - 1)]);
-    checkLinks(tag); checkMirrors(tag);
+    checkLinks(tag); checkMirrors(tag); checkDerived(tag);
     // 每 6 步：区间之和 + 存盘回读
     if (step % 6 === 0) {
       aIdx = R.next(); rangeSpan = R.int(1, 5);

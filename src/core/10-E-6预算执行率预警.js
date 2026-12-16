@@ -723,13 +723,34 @@
   }
   function undoDepreciation(month) {
     // v15：按「本次计提批次」撤销 —— 补提会把往月记录一起建出来，只删当月会留下半截数据。
-    var created = (db.records.asset || []).filter(function (r) {
-      return r.source === 'depreciation' && (r.depRun === month || (!r.depRun && r.depMonth === month));
+    // v192：同一月份可能计提过多批（又买了资产 / 撤销后再提），depRun 是「计提月份」不是「批次」。
+    // 以前按 depRun===month 一把全删，会把更早那批的往月记录（如 2026-11）也抹掉 ——
+    // 现在只认撤销栈里最近一个「还有记录在册」的同月批次；找不到批次才退回按 depRun 过滤。
+    var liveIds = {};
+    (db.records.asset || []).forEach(function (r) {
+      if (r.source === 'depreciation') liveIds[r.id] = 1;
     });
+    var pick = null;
+    try {
+      for (var i = undoStack.length - 1; i >= 0; i--) {
+        var e = undoStack[i];
+        if (!e || e.type !== 'depreciation' || e.month !== month) continue;
+        var ids = {};
+        var n = 0;
+        (e.created || []).forEach(function (c) {
+          if (c && c.rec && liveIds[c.rec.id]) { ids[c.rec.id] = 1; n++; }
+        });
+        if (n) { pick = ids; break; }
+      }
+    } catch (x) { pick = null; }
+    var hit = function (r) {
+      if (r.source !== 'depreciation') return false;
+      if (pick) return !!pick[r.id];
+      return r.depRun === month || (!r.depRun && r.depMonth === month);
+    };
+    var created = (db.records.asset || []).filter(hit);
     if (!created.length) return null;
-    db.records.asset = (db.records.asset || []).filter(function (r) {
-      return !(r.source === 'depreciation' && (r.depRun === month || (!r.depRun && r.depMonth === month)));
-    });
+    db.records.asset = (db.records.asset || []).filter(function (r) { return !hit(r); });
     logAudit('depreciationUndo', 'asset', null, { month: month, count: created.length });
     rebuildMonths(); rebuildAllSeries(); save(true);
     return { month: month, removed: created.length };
