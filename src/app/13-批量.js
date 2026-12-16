@@ -719,6 +719,22 @@
         toast('这笔钱没对上任何应收，已记成预收 ' + moneyFmt(saved.leftover) +
           '；若客户确实还欠，先去「应收账款 → 月度对账单导入」把应收挂上', 'warn');
       }
+      /* v197：收入/费用只进了利润表、钱和往来都没落 —— 报表权益就会是「资产 − 负债」倒挤的。
+         这里不拦，但当场说清这笔差多少、本月因此差多少、去哪儿补，别等股东版月报上看到差额才明白。 */
+      if ((k === 'income' || k === 'expense') && saved && recMonth) {
+        var actKey = (k === 'income') ? 'actualIn' : 'actualOut';
+        var restNow = (+saved.amount || 0) - (+saved[actKey] || 0);
+        if (restNow > 0.005 && !saved.linkedPnl) {
+          var trNow = FB.reportTruth(recMonth);
+          if (trNow && trNow.equity && Math.abs(trNow.equity.gapNew) > 0.005) {
+            setTimeout(function () {
+              toast('这笔' + (k === 'income' ? '收入' : '费用') + '还有 ' + moneyFmt(restNow) + ' 没' +
+                (k === 'income' ? '填实际到账' : '填实际付款') + '、也没挂' + (k === 'income' ? '应收' : '应付') +
+                ' —— 本月权益因此' + (trNow.equity.gapNew < 0 ? '少 ' : '多 ') + moneyFmt(Math.abs(trNow.equity.gapNew)) + '，报表对不上股东', 'warn');
+            }, 240);
+          }
+        }
+      }
       // v73：编辑时点「保存并下一条」——改完这条，直接开一张新单，沿用日期/对象/维度
       if (keepOpen && id) {
         var pfNext = {};

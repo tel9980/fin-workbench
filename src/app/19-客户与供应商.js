@@ -336,7 +336,9 @@
       '<div class="sx-paper" id="sxPaper">' +
         '<div class="sx-top"><div><div class="sx-eyebrow">SHAREHOLDER MONTHLY · 一页纸</div>' +
         '<div class="sx-title">' + (FB.bookName() ? esc(FB.bookName()) + ' · ' : '') + esc(sh.label) + '经营月报</div>' +
-        '<div class="sx-sub">口径：权责发生制（收入按确认，不看钱到没到）· 金额单位：元 · 生成于 ' + esc(new Date().toLocaleDateString('zh-CN')) + '</div></div>' +
+        '<div class="sx-sub">口径：' + esc(FB.basisLabel()) +
+          (FB.basis() === 'cash' ? '（实收实付；对外报送请切权责发生制）' : '（收入按确认，不看钱到没到）') +
+          ' · 金额单位：元 · 生成于 ' + esc(new Date().toLocaleDateString('zh-CN')) + '</div></div>' +
         '<div class="sx-brand">财务工作台</div></div>' +
         '<div class="sx-kpi">' +
           '<div class="sx-kpi-c"><span>营业收入</span><b>' + moneyFmt(sh.rev) + '</b><i>上月 ' + moneyFmt(FB.shareholderSheet(FB.prevMonth(m)).rev) + '</i></div>' +

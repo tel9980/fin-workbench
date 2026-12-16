@@ -1439,6 +1439,9 @@
     var cfOk = !!cb.balanced;
     var level = fails.length ? 'bad' : ((eqOk && cfOk) ? 'ok' : 'warn');
     var money = function (v) { return '¥' + num(v, 0); };
+    /* v197：差额是「资产 − 负债」比业务推导少/多出来的钱，带符号的 ¥-30,000 老板看不懂，
+       统一写成「少 ¥30,000 / 多 ¥30,000」—— 负号藏在字里，方向一眼看得出来。 */
+    var gapTxt = function (v) { return (v < 0 ? '少 ' : '多 ') + money(Math.abs(v)); };
     var rows = [
       { k: 'reconcile', label: '三表勾稽（' + rc.total + ' 项）',
         value: fails.length ? (fails.length + ' 项不通过') : '全部通过',
@@ -1447,12 +1450,12 @@
           ? fails.slice(0, 2).map(function (x) { return '第 ' + x.no + ' 项 ' + x.name; }).join('；')
           : '收入费用、往来、资金、税费各口径互相对得上' },
       { k: 'equity', label: '所有者权益能否推导',
-        value: eqOk ? '能' : ('差额 ' + money(eqAdj)),
+        value: eqOk ? '能' : ('差额 ' + gapTxt(eqAdj)),
         tone: eqOk ? 'ok' : 'warn',
         note: eqOk
           ? '实收资本 + 本年利润 + 以前年度留存 = 所有者权益'
           : ('报表权益 ' + money(bs.totalEquity) + '，按业务推导 ' + money(bs.equityDerived) +
-             '，差 ' + money(eqAdj) + '（有损益没挂到钱或往来上）') },
+             '，' + gapTxt(eqAdj) + '（有损益没挂到钱或往来上）') },
       { k: 'cash', label: '净利润 → 现金变动',
         value: cfOk ? '能对上' : ('差 ' + money(cb.residual)),
         tone: cfOk ? 'ok' : 'warn',
@@ -1465,17 +1468,17 @@
         tone: un.length ? 'warn' : 'ok',
         note: un.length
           ? ('本月还有 ' + un.length + ' 笔收入/费用既没填实收实付、也没挂应收应付，合计 ' + money(unAmt) +
-             '；本月新增的平衡差额 ' + money(gapNew) + '（累计 ' + money(eqAdj) + '）就出在这批单上')
+             '；本月新增的平衡差额 ' + gapTxt(gapNew) + '（累计 ' + gapTxt(eqAdj) + '）就出在这批单上')
           : (Math.abs(gapNew) <= 1
             ? '每笔收入/费用都能在资金或往来上找到落点'
-            : ('本月没有未联动的收入/费用，但平衡差额又多了 ' + money(gapNew) +
+            : ('本月没有未联动的收入/费用，但平衡差额又变了：' + gapTxt(gapNew) +
                '：多半是收回前期应收/应付（钱到了、老单清了），核一笔就知道')) }
     ];
     var headline = level === 'bad'
       ? ('有 ' + fails.length + ' 项勾稽不通过，先把账修好再给股东看。')
       : (level === 'warn'
         ? ('账没有硬错，但权益是倒挤的：累计差额 ' + money(eqAdj) +
-           (Math.abs(gapNew) > 1 ? '（本月新增 ' + money(gapNew) + '）' : '（本月没再增加）') + '。')
+           (Math.abs(gapNew) > 1 ? '（本月新增 ' + gapTxt(gapNew) + '）' : '（本月没再增加）') + '。')
         : '三张表能互相推导，这份报表可以直接给股东看。');
     return {
       month: month, label: mLabel(month), level: level, ok: level === 'ok', headline: headline,

@@ -9818,6 +9818,63 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v196 补齐后可信度 ok', FB.reportTruth('2026-08').level, 'ok');
 }
 
+{
+  /* v197：报表可信度往下扎一层 —— 不变式与边界。
+     给股东看的数，最怕的不是错，而是「有时对有时错」。这里把结论和它依赖的三个数钉死：
+     level=ok 必须同时意味着 权益能推导 + 现金桥对得上 + 勾稽 0 项不通过；
+     level=warn 必须意味着 差额真的不为 0；账期外/空月份不能抛错。 */
+  FB.initBook({ mode: 'blank', start: '2026-09', name: 'v197不变式',
+    opening: { cash: 200000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 200000 });
+  const outOfRange = FB.reportTruth('2025-01');
+  ok('v197 账期外月份不抛错且给结论', !!outOfRange && !!outOfRange.headline && outOfRange.rows.length === 4,
+    JSON.stringify(outOfRange && outOfRange.level));
+  const emptyMonth = FB.reportTruth('2026-12');
+  ok('v197 空月份不抛错且四行体检', !!emptyMonth && emptyMonth.rows.length === 4,
+    JSON.stringify(emptyMonth && emptyMonth.level));
+
+  FB.addRecord('income', { date: '2026-09-10', title: '服务费', amount: 80000, actualIn: 80000 });
+  FB.addRecord('expense', { date: '2026-09-12', title: '房租', amount: 20000, actualOut: 20000, budgetItem: '管理费用' });
+  const good = FB.reportTruth('2026-09');
+  eq('v197 实收实付 → 级别 ok', good.level, 'ok');
+  eq('v197 四行体检', good.rows.length, 4);
+  eq('v197 ok 时权益差额为 0', good.equity.adjust, 0);
+  ok('v197 ok 时现金桥必然对得上', good.cash.balanced === true, JSON.stringify(good.cash));
+  eq('v197 ok 时勾稽 0 项不通过', good.checks.failed, 0);
+
+  /* 再加一笔没落点的收入：必须从 ok 掉到 warn，且「本月新增」正好是这笔的金额 */
+  const unlinkedRec = FB.addRecord('income', { date: '2026-09-20', title: '赊销', amount: 30000 });
+  const warned = FB.reportTruth('2026-09');
+  eq('v197 未落点收入 → warn', warned.level, 'warn');
+  eq('v197 本月新增差额 = -30000（权益比推导少）', warned.equity.gapNew, -30000);
+  eq('v197 未联动金额 = 30000', warned.unlinked.amount, 30000);
+  ok('v197 warn 时权益差额不为 0', Math.abs(warned.equity.adjust) > 0.005, String(warned.equity.adjust));
+  ok('v197 warn 时结论点出倒挤', /倒挤/.test(warned.headline), warned.headline);
+
+  FB.updateRecord('income', unlinkedRec.id, { actualIn: 30000 });
+  const backOk = FB.reportTruth('2026-09');
+  eq('v197 补实收后回到 ok', backOk.level, 'ok');
+  eq('v197 补实收后累计差额归零', backOk.equity.adjust, 0);
+  eq('v197 补实收后本月新增归零', backOk.equity.gapNew, 0);
+
+  /* 上月留下的尾巴，不能算成「本月新增」—— 老板问的是「这个月又多欠了多少」 */
+  FB.initBook({ mode: 'blank', start: '2026-08', name: 'v197上月尾巴',
+    opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+  FB.addRecord('income', { date: '2026-08-10', title: '八月赊销', amount: 40000 });
+  eq('v197 八月累计差额 -40000', FB.pnlGap('2026-08'), -40000);
+  FB.addRecord('income', { date: '2026-09-10', title: '九月现销', amount: 10000, actualIn: 10000 });
+  const sep = FB.reportTruth('2026-09');
+  eq('v197 九月本月新增为 0（尾巴是八月的）', sep.equity.gapNew, 0);
+  eq('v197 九月累计差额仍是 -40000', sep.equity.adjust, -40000);
+  ok('v197 结论说本月没再增加', /本月没再增加/.test(sep.headline), sep.headline);
+
+  /* 记账口径标签：股东版月报原来写死「权责发生制」，切了现金口径就成了一句假话 */
+  eq('v197 默认口径标签', FB.basisLabel(), '权责发生制');
+  FB.setBasis('cash');
+  eq('v197 现金口径标签', FB.basisLabel(), '收付实现制（现金制）');
+  FB.setBasis('accrual');
+  eq('v197 切回权责口径', FB.basisLabel(), '权责发生制');
+}
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
