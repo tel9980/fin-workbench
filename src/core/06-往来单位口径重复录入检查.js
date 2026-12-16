@@ -204,15 +204,17 @@
         var br = recOf(c.mod, c.docId);
         if (br && c.mod === 'income') {
           /* v103：批量里混着「认成收入单实收」的，退回方式与单笔 claimIncome 一样
-             v187：actualIn 由挂单流水派生 —— 把流水的 sourceId 退回去，实收自己就回落 */
-          if (bf) { bf.source = c.prevSource || ''; bf.sourceId = c.prevSourceId || null; }
-          if (typeof refreshActualOf === 'function') { try { refreshActualOf('income', br); } catch (e) { } }
-          if (!(br.actualIn > 0.005)) br.actualLocked = '';
+             v187：actualIn 由挂单流水派生 —— 把流水的 sourceId 退回去，实收自己就回落
+             v190：income 认领也在 claims 里 —— 先摘链接、重建 claims，再算实收 */
           var bsb2 = Array.isArray(br.settledBy) ? br.settledBy : [];
           for (var bk = bsb2.length - 1; bk >= 0; bk--) {
             if (String(bsb2[bk].fund) === String(c.fundId) && Math.abs((+bsb2[bk].amt || 0) - (+c.take || 0)) < 0.005) { bsb2.splice(bk, 1); break; }
           }
           br.settledBy = bsb2;
+          if (bf) { bf.source = c.prevSource || ''; bf.sourceId = c.prevSourceId || null; }
+          if (bf && typeof refreshClaimsOf === 'function') refreshClaimsOf(bf);
+          if (typeof refreshActualOf === 'function') { try { refreshActualOf('income', br); } catch (e) { } }
+          if (!(br.actualIn > 0.005)) br.actualLocked = '';
           return;
         }
         if (br) {
@@ -463,18 +465,39 @@
     } else if (e.type === 'claimIncome') {
       /* v102：认成了收入单 —— 流水退回成自由流水，收入单的实收减回去 */
       var icf = recOf('fund', e.fundId);
-      if (icf) { icf.source = e.prevSource || ''; icf.sourceId = e.prevSourceId || null; }
       var icr = recOf('income', e.docId);
       if (icr) {
-        /* v187：流水的 source/sourceId 已退回 → 实收由派生自己回落 */
-        if (typeof refreshActualOf === 'function') { try { refreshActualOf('income', icr); } catch (x) { } }
-        if (!(icr.actualIn > 0.005)) icr.actualLocked = '';
         var isb = Array.isArray(icr.settledBy) ? icr.settledBy : [];
         for (var ik = isb.length - 1; ik >= 0; ik--) {
           if (String(isb[ik].fund) === String(e.fundId) && Math.abs((+isb[ik].amt || 0) - (+e.take || 0)) < 0.005) { isb.splice(ik, 1); break; }
         }
         icr.settledBy = isb;
       }
+      if (icf) {
+        icf.source = e.prevSource || ''; icf.sourceId = e.prevSourceId || null;
+        /* v190：income 认领在 claims 里 —— 摘链接后先重建 claims，实收派生才会回落 */
+        if (typeof refreshClaimsOf === 'function') refreshClaimsOf(icf);
+      }
+      if (icr) {
+        /* v187：流水的 source/sourceId 已退回 → 实收由派生自己回落 */
+        if (typeof refreshActualOf === 'function') { try { refreshActualOf('income', icr); } catch (x) { } }
+        if (!(icr.actualIn > 0.005)) icr.actualLocked = '';
+      }
+    } else if (e.type === 'unclaim' && e.mod === 'income') {
+      /* v190：收入单的撤销认领 —— 收入单没有 openAmt/paid/status 可退，只挂回链接 */
+      var uicr = recOf('income', e.docId);
+      var uicf = recOf('fund', e.fundId);
+      if (uicr) {
+        if (!Array.isArray(uicr.settledBy)) uicr.settledBy = [];
+        uicr.settledBy.push({ fund: e.fundId, at: e.at || new Date().toISOString().slice(0, 7), amt: e.take, date: (uicf && uicf.date) || '' });
+        uicr.actualLocked = e.lock0 != null ? e.lock0 : uicr.actualLocked;
+      }
+      if (uicf) {
+        uicf.source = e.prevSource || 'income';
+        uicf.sourceId = e.prevSourceId !== undefined ? e.prevSourceId : e.docId;
+        if (typeof refreshClaimsOf === 'function') refreshClaimsOf(uicf);
+      }
+      if (uicr && typeof refreshActualOf === 'function') { try { refreshActualOf('income', uicr); } catch (x2) { } }
     } else if (e.type === 'claim' || e.type === 'unclaim') {
       // v45：认领是「流水 + 单据」两边一起动的，撤销要两边一起退/一起补
       /* v185：claims 由链接派生（save→dropIndex 重建）；撤销只退单据侧链接 */
@@ -1036,14 +1059,15 @@
     return n;
   }
   /* v184 Step 2（镜像收敛）：flow.claims 不是独立事实 —— 它由单据 settledBy[].fund 派生。
-     每次索引失效（增删改/存盘）按链接重建；只收 receivable/payable 两种单据（income 的认领
-     历史上不写 claims，保持原语义）。认领时间用链接上的 at/日期兜底。 */
+     每次索引失效（增删改/存盘）按链接重建。v190：income 认领也进 claims —— 收入单的
+     settledBy 同样是「这笔钱认到哪张单」的链接，不进 claims 就漏算 flowClaims.left
+     （同一笔流水能被认两次、部分认领后实收按整笔流水多计）。认领时间用链接上的 at/日期兜底。 */
   function refreshClaims(d) {
     d = d || (typeof db !== 'undefined' ? db : null);
     if (!d || !d.records || !d.records.fund) return 0;
     var by = {};
     (d.records.fund || []).forEach(function (f) { if (f) by[f.id] = []; });
-    ['receivable', 'payable'].forEach(function (k) {
+    ['receivable', 'payable', 'income'].forEach(function (k) {
       (d.records[k] || []).forEach(function (r) {
         if (!r) return;
         (r.settledBy || []).forEach(function (x) {
@@ -1072,7 +1096,7 @@
     var d = (typeof db !== 'undefined' ? db : null);
     if (!d || !d.records) return 0;
     var arr = [];
-    ['receivable', 'payable'].forEach(function (k) {
+    ['receivable', 'payable', 'income'].forEach(function (k) {
       (d.records[k] || []).forEach(function (r) {
         if (!r) return;
         (r.settledBy || []).forEach(function (x) {
@@ -1142,8 +1166,19 @@
     var out = { income: {}, expense: {} };
     if (!d || !d.records) return out;
     (d.records.fund || []).forEach(function (f) {
-      if (!f || (f.source !== 'income' && f.source !== 'expense')) return;
-      if (String(f.status || '') === '已作废') return;
+      if (!f || String(f.status || '') === '已作废') return;
+      /* v190：income 单按 claims(kind=income) 的认领额计 —— 部分认领只算认领的那一截；
+         身上一条 income 认领都没有、但 source=income 的流水是「实收登记自动生成的」，按整笔计 */
+      var hasIncClaim = false;
+      (Array.isArray(f.claims) ? f.claims : []).forEach(function (c) {
+        if (!c || c.kind !== 'income') return;
+        var cid = String(c.id || '');
+        if (!cid) return;
+        hasIncClaim = true;
+        out.income[cid] = round2((out.income[cid] || 0) + Math.abs(+c.amount || 0));
+      });
+      if (hasIncClaim) return;
+      if (f.source !== 'income' && f.source !== 'expense') return;
       var sid = String(f.sourceId || '');
       if (!sid) return;
       out[f.source][sid] = round2((out[f.source][sid] || 0) + Math.abs(+f.amount || 0));

@@ -74,6 +74,8 @@
       if (mk !== 'fund') return;
       (d.records[mk] || []).forEach(function (f) {
         (f.claims || []).forEach(function (c) {
+          /* v190：income 认领不是核销（主表只记应收/应付），重建时跳过 */
+          if (c && c.kind === 'income') return;
           pool.push({ flowId: f.id, kind: c.kind === 'payable' ? 'payable' : 'receivable', docId: c.id, amount: +c.amount || 0, date: String(f.date || '') });
         });
       });
@@ -216,6 +218,7 @@
     });
     (d.records.fund || []).forEach(function (f) {
       (f.claims || []).forEach(function (c) {
+        if (c && c.kind === 'income') return;
         var dt = c.kind === 'payable' ? 'pay' : 'recv';
         var amt = round2(+c.amount || 0);
         if (Math.abs(amt) < 0.005) return;
@@ -444,7 +447,10 @@
     Object.keys(db.records || {}).forEach(function (mk) {
       if (mk !== 'fund') return;
       (db.records[mk] || []).forEach(function (f) {
-        (f.claims || []).forEach(function (c) { claimsN++; claimsSum += +c.amount || 0; });
+        (f.claims || []).forEach(function (c) {
+          if (c && c.kind === 'income') return;
+          claimsN++; claimsSum += +c.amount || 0;
+        });
       });
     });
     var recvSettled = sum(function (s) { return s.docType === 'recv'; });

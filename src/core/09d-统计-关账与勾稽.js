@@ -1289,7 +1289,11 @@
       if (typeof settleHeal === 'function') settleHeal(db);
       (db.records.fund || []).forEach(function (f) {
         if (!live(f)) return;
-        var mc = flowClaims(f).sum;
+        /* v190：income 认领也进了 claims（实收派生的镜子），但核销主表 db.settles 只记
+           应收/应付核销 —— 27 项只比这两类，否则每笔收入认领都会报一条假差。 */
+        var mc = flowClaims(f).sum - (Array.isArray(f.claims) ? f.claims : []).reduce(function (a, c) {
+          return a + ((c && c.kind === 'income') ? (+c.amount || 0) : 0);
+        }, 0);
         var ms = (settleByFlow(f.id) || []).reduce(function (a, x) { return a + (+x.amount || 0); }, 0);
         if (Math.abs(round2(mc) - round2(ms)) > 0.01) badFlow.push(String(f.id));
       });
@@ -1360,13 +1364,10 @@
        按 sourceId 精确配对（不只看 source 标记），两种来路都能罩住：
        「填实收自动生成的流水」和「先有流水再认成实收」。 */
     var incBad = [], incChecked = 0, incWant = 0, incGot = 0;
-    var fundByInc = {};
-    (db.records.fund || []).forEach(function (f) {
-      if (!live(f) || String(f.status || '') === '已作废') return;
-      var sid = String(f.sourceId || '');
-      if (!sid) return;
-      fundByInc[sid] = round2((fundByInc[sid] || 0) + Math.abs(+f.amount || 0));
-    });
+    /* v190：收入单的实收来源有两种镜子 —— 认领链接（claims kind=income，按认领额）和
+       实收登记自动生成的流水（source=income，按整笔）。actualSumMap 就是派生实收用的同一张表，
+       28 项直接拿它当「流水侧」，才和实收的算法同源（部分认领不再按整笔多计）。 */
+    var fundByInc = (typeof actualSumMap === 'function') ? actualSumMap(db).income : {};
     (db.records.income || []).forEach(function (r) {
       if (!live(r) || String(r.status || '') === '已作废') return;
       var want = round2(+r.actualIn || 0), got = round2(fundByInc[r.id] || 0);

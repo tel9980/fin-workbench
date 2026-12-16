@@ -49,7 +49,9 @@
       // v66：由收入/费用单「实收/实付登记」自动生成的流水自带 source+sourceId，
       // 它天生就不该再挂一次应收应付单 —— 原来也走进来报「没挂单」，每录一笔实收
       // 就多一条假警报，待办里永远清不干净。这类流水直接排除。
-      if (f.source && f.sourceId) return;
+      // v190：income 认领现在进 claims —— 认了一部分、还剩的钱仍可再认；只有「实收/实付登记
+      // 自动生成、身上一条认领都没有」的流水才天生不该再挂单
+      if (f.source && f.sourceId && !(f.claims && f.claims.length)) return;
       // v68：对账单导入生成的实收/实付流水写的是 src:'statement'（老数据没有 source/sourceId），
       // 上面那条排除条件正好落空 —— 每导一次对账单就凭空多几条「收付没挂单」，而认领会把
       // 已经冲销过的余额再冲一次。这里把两种字段名都排除掉。
@@ -362,6 +364,8 @@
     rec.actualLocked = 1;
     if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
     rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
+    /* v190：income 认领也进 claims（flowClaims.left / 实收派生都读它） */
+    if (typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
     if (typeof refreshActualOf === 'function') refreshActualOf('income', rec);
     pushUndo({ type: 'claimIncome', mod: 'income', docId: rec.id, fundId: f.id, take: take,
       prevSource: prevSource, prevSourceId: prevSourceId,
@@ -457,6 +461,7 @@
         rec.actualLocked = 1;
         if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
         rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
+        if (typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
         if (typeof refreshActualOf === 'function') refreshActualOf('income', rec);
       } else {
         status0 = claimCore(f, kind, rec, take);
@@ -570,6 +575,32 @@
     var c = claims[idx];
     var status0 = rec.status;
     var amt = +c.amount || 0;
+    if (kind === 'income') {
+      /* v190：收入单的认领没有 openAmt/paid/status 可退 —— 只摘 settledBy 链接 + 重建 claims/实收 */
+      var ilock0 = rec.actualLocked || '';
+      var iprevSource = f.source || '', iprevSourceId = f.sourceId || null;
+      var isb0 = Array.isArray(rec.settledBy) ? rec.settledBy : [];
+      var iat0 = String(f.date || '').slice(0, 7);
+      for (var iq = isb0.length - 1; iq >= 0; iq--) {
+        if (String(isb0[iq].fund) === String(f.id) && Math.abs((+isb0[iq].amt || 0) - amt) < 0.005) { iat0 = isb0[iq].at || iat0; isb0.splice(iq, 1); break; }
+      }
+      rec.settledBy = isb0;
+      if (typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
+      /* 摘掉后若这笔流水还认着别的收入单，sourceId 指向剩下那条；都没了才清掉 */
+      var irest = (Array.isArray(f.claims) ? f.claims : []).filter(function (x) { return x && x.kind === 'income'; }).pop();
+      if (irest) { f.source = 'income'; f.sourceId = irest.id; }
+      else if (f.source === 'income' && String(f.sourceId) === String(rec.id)) { f.source = ''; f.sourceId = null; }
+      if (typeof refreshActualOf === 'function') refreshActualOf('income', rec);
+      if (!(rec.actualIn > 0.005)) rec.actualLocked = '';
+      pushUndo({ type: 'unclaim', mod: 'income', docId: rec.id, fundId: f.id, take: amt, at: iat0,
+        prevSource: iprevSource, prevSourceId: iprevSourceId, lock0: ilock0, label: '撤销认领 ' + money(amt) });
+      logAudit('unclaim', kind, rec, { note: '撤销流水 ' + f.id + ' 的认领 ' + money(amt) });
+      rebuildMonths();
+      rebuildRecvPaySeries();
+      syncCollected(String(rec.date || '').slice(0, 7));
+      save(true);
+      return { ok: true, take: amt };
+    }
     var sb = Array.isArray(rec.settledBy) ? rec.settledBy : [];
     /* v189：撤销时记下被摘掉那条链接的月份 —— 撤销「撤销认领」要按原月份还原，
        不能拿「现在」的月份补进去（跨月补错月，月报/账龄全跟着错） */
@@ -632,20 +663,25 @@
            第 15 项是全库合计、不跳过作废单据；流水这侧 claims 清了、作废单那侧还挂着
            50,000，立刻报假差。作废单只摘镜子，不动 openAmt/paid/status。 */
         var _docVoided = String(rec.status || '') === '已作废';
+        var _isIncome190 = kind === 'income';
         backup.claims.push({ kind: kind, id: did, amount: amt, at: c.at || '',
           docPrev: _docVoided ? { voided: true }
-            : { openAmt: rec.openAmt, paid: rec.paid, status: rec.status } });
+            : (_isIncome190 ? { income: true, lock0: rec.actualLocked || '' }
+              : { openAmt: rec.openAmt, paid: rec.paid, status: rec.status }) });
         var sb = Array.isArray(rec.settledBy) ? rec.settledBy : [];
         for (var j = sb.length - 1; j >= 0; j--) {
           if (String(sb[j].fund) === String(f.id) && Math.abs((+sb[j].amt || 0) - amt) < 0.005) { sb.splice(j, 1); break; }
         }
         rec.settledBy = sb;
-        if (!_docVoided) {
+        if (!_docVoided && !_isIncome190) {
           rec.openAmt = round2((rec.openAmt == null ? 0 : +rec.openAmt || 0) + amt);
           if (kind === 'payable') rec.paid = round2(Math.max(0, (+rec.paid || 0) - amt));
           if (rec.openAmt > 0.005 && rec.status === '已完成') rec.status = '处理中';
         }
-        if (typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
+        if (_isIncome190) {
+          if (typeof refreshActualOf === 'function') { try { refreshActualOf('income', rec); } catch (e2i) { } }
+        }
+        if (!_isIncome190 && typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
           var alive = settleAliveOf().filter(function (x) {
             return String(x.flowId) === String(f.id) && String(x.docId) === String(rec.id) &&
               Math.abs((+x.amount || 0) - amt) < 0.005;
@@ -697,6 +733,16 @@
       if (!rec) return;
       var amt = round2(+c.amount || 0);
       var voided181 = !!(c.docPrev && c.docPrev.voided);
+      if (c.docPrev && c.docPrev.income) {
+        /* v190：收入单认领回挂 —— 没有 openAmt 可退，按「收入单还差多少没收」封顶 */
+        var iopen = round2((+rec.amount || 0) - (+rec.actualIn || 0));
+        amt = round2(Math.min(amt, Math.max(0, iopen)));
+        if (!(amt > 0.005)) return;
+        if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
+        rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: amt, date: f.date });
+        if (typeof refreshActualOf === 'function') { try { refreshActualOf('income', rec); } catch (e2r) { } }
+        return;
+      }
       if (!voided181) {
         /* v181：流水作废期间这张单可能已经被别的钱收完、或者改过金额 —— 恢复时不能拿旧快照
            把 openAmt 硬写回去，只能按「现在还剩多少未结」封顶挂回，没余额就不挂
@@ -811,14 +857,15 @@
     flows.forEach(function (f) {
       var d = flowDirOf(f);
       var amt = +f.amount || 0;
-      /* v123：认到「收入单」上的流水不写 claims（写的是 f.source/sourceId + 单据 actualIn），
-         以前这里只数 claims，于是这笔钱明明挂好了，挂接率还说它没挂 —— 与 unclaimedFlows
-         的 v66 排除规则自相矛盾。带 source+sourceId 的流水视为已挂满。 */
-      if (f.source && f.sourceId) {
+      /* v123：认到「收入单」上的流水（实收登记自动生成的）不写 claims，只带 f.source/sourceId ——
+         这笔钱挂好了，挂接率不能说它没挂。
+         v190：收入单认领也进 claims 了 —— 有认领链接的按链接额算（部分认领只算认领的那截），
+         只有「身上一条认领都没有、靠 sourceId 指向单据」的自动流水才视为已挂满。 */
+      var c = flowClaims(f);
+      if (!c.list.length && f.source && f.sourceId) {
         if (d === 'out') { outAll += amt; outClaimed += amt; } else { inAll += amt; inClaimed += amt; }
         return;
       }
-      var c = flowClaims(f);
       if (d === 'out') { outAll += amt; outClaimed += c.sum; } else { inAll += amt; inClaimed += c.sum; }
       if (c.left > 0.005) {
         if (d === 'out') nOut++; else nIn++;

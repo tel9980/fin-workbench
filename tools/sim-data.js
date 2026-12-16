@@ -463,6 +463,17 @@ function checkMirrors(tag) {
   const ACT = { income: {}, expense: {} };
   (d.records.fund || []).forEach(function (f) {
     if (f.status === '已作废') return;
+    /* v190：认成收入单的流水进了 claims（按认领额算实收）；身上没有 income 认领的
+       source=income 流水是实收登记自动生成的，按整笔算 */
+    let hasInc = false;
+    (Array.isArray(f.claims) ? f.claims : []).forEach(function (c) {
+      if (!c || c.kind !== 'income') return;
+      const cid = String(c.id || '');
+      if (!cid) return;
+      hasInc = true;
+      ACT.income[cid] = (ACT.income[cid] || 0) + Math.abs(+c.amount || 0);
+    });
+    if (hasInc) return;
     if (f.source !== 'income' && f.source !== 'expense') return;
     if (f.sourceId == null || f.sourceId === '') return;
     const key = String(f.sourceId);

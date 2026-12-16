@@ -27,6 +27,11 @@
        再按 actualIn 反写流水，就会把认来的那笔钱改大，现金凭空多一份。 */
     if (rec.actualLocked && want > 0.005) { if (!batch) rebaseCashSeries(); return existing[0] || null; }
     if (want <= 0.005) {
+      /* v190：认领到这张收入单的流水也带着 source=income/sourceId（claimIncome 写的），
+         它不是「实收登记自动生成」的那条 —— 实收改 0 时不能把它删掉（删了认领链接跟着没，
+         钱凭空少一笔）。只删身上没有认领的自动流水，认领来的留给 refreshActualOf 去重算。 */
+      var _claimed190 = existing.filter(function (r) { return Array.isArray(r.claims) && r.claims.length; });
+      if (_claimed190.length) { if (!batch) rebaseCashSeries(); return null; }
       if (existing.length) {
         db.records.fund = (db.records.fund || []).filter(function (r) { return !(r.source === k && r.sourceId === rec.id); });
         for (var i = 0; i < db.records.fund.length; i++) { /* noop */ }

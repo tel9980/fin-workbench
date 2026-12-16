@@ -9575,6 +9575,69 @@ group('模拟数据查漏补缺六轮（v189）');
   ok('v189 撤销认领后勾稽第 27 项通过', !!it27 && it27.ok === true, JSON.stringify(it27));
 })();
 
+
+group('收入认领进 claims（v190）');
+(function () {
+  FB.initBook({ name: '单测 v190a', start: '2026-08', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const F = (id) => FB.db.records.fund.filter(x => x.id === id)[0];
+  const I = (id) => FB.db.records.income.filter(x => x.id === id)[0];
+  const inc = FB.addRecord('income', { date: '2026-08-02', title: '服务费', party: '客户丙', amount: 600 });
+  const f1 = FB.addRecord('fund', { date: '2026-08-05', title: '收款', direction: '流入', amount: 1000, status: '已完成', account: '基本户' });
+  /* ① 部分认领：认 600 进收入单，claims 记 600，剩余 400 还能认 */
+  const c1 = FB.claimIncome(f1.id, inc.id, 600);
+  eq('v190 认领成功', c1.ok, true);
+  eq('v190 流水 claims 记了 income 600', (F(f1.id).claims || []).filter(c => c.kind === 'income').map(c => c.amount).join(','), '600');
+  near('v190 收入单实收 = 认领额 600（不是整笔 1000）', I(inc.id).actualIn, 600);
+  near('v190 流水剩余可认 400', FB.flowClaims(F(f1.id)).left, 400);
+  /* ② 同一张收入单已收满 → 再认失败；流水本身还剩 400 */
+  const c2 = FB.claimIncome(f1.id, inc.id, 400);
+  eq('v190 收入单已收满，再认失败', c2.ok, false);
+  /* ③ 剩下的 400 认到应收单（先建一张） */
+  const r1 = FB.addRecord('receivable', { date: '2026-08-03', title: '应收', party: '客户丙', amount: 400 });
+  const c3 = FB.claimFlow(f1.id, 'receivable', r1.id, 400);
+  eq('v190 剩余 400 可认到应收单', c3.ok, true);
+  eq('v190 认领后 left 归 0', FB.flowClaims(F(f1.id)).left, 0);
+  near('v190 收入单实收仍是 600', I(inc.id).actualIn, 600);
+  /* ④ 勾稽 27 / 28 在收入认领存在时都通过 */
+  const rp = FB.reconcile('2026-08');
+  const it27 = rp.items.filter(x => String(x.no) === '27')[0];
+  const it28 = rp.items.filter(x => String(x.no) === '28')[0];
+  ok('v190 勾稽27（主表 ↔ 镜子）通过', !!it27 && it27.ok === true, JSON.stringify(it27));
+  ok('v190 勾稽28（收入实收 ↔ 挂单流水）通过', !!it28 && it28.ok === true, JSON.stringify(it28));
+  /* ⑤ 撤销认领（income）：实收回落、claims 摘掉、source 清空；undo 回来 */
+  const u1 = FB.unclaimFlow(f1.id, 'income', inc.id);
+  eq('v190 撤销收入认领成功', u1.ok, true);
+  near('v190 撤销后实收归 0', I(inc.id).actualIn, 0);
+  eq('v190 撤销后 income claim 摘掉', (F(f1.id).claims || []).filter(c => c.kind === 'income').length, 0);
+  eq('v190 撤销后流水 source 清空', String(F(f1.id).source || '') + '|' + String(F(f1.id).sourceId || ''), '|');
+  FB.undo();
+  near('v190 撤销「撤销认领」→ 实收回到 600', I(inc.id).actualIn, 600);
+  eq('v190 撤销后 income claim 回来', (F(f1.id).claims || []).filter(c => c.kind === 'income').length, 1);
+  /* ⑥ 撤销认领（claimIncome 的 undo）：实收回落、claims 摘掉、剩余额度回来 */
+  FB.undo();  /* 先退掉上一步的 undo（回到 unclaim 后状态） */
+  const f2 = FB.addRecord('fund', { date: '2026-08-09', title: '收款2', direction: '流入', amount: 500, status: '已完成', account: '基本户' });
+  const inc2 = FB.addRecord('income', { date: '2026-08-10', title: '服务费2', party: '客户丁', amount: 500 });
+  FB.claimIncome(f2.id, inc2.id, 500);
+  near('v190 全额认领后实收 500', I(inc2.id).actualIn, 500);
+  FB.undo();
+  near('v190 撤销认领后实收归 0', I(inc2.id).actualIn, 0);
+  eq('v190 撤销认领后 claims 清空', (F(f2.id).claims || []).length, 0);
+  near('v190 撤销认领后流水全额可认 500', FB.flowClaims(F(f2.id)).left, 500);
+  /* ⑦ 实收改 0 不会把认领来的流水删掉（只删实收登记自动生成的） */
+  const inc3 = FB.addRecord('income', { date: '2026-08-12', title: '服务费3', party: '客户戊', amount: 300 });
+  const f3 = FB.addRecord('fund', { date: '2026-08-13', title: '收款3', direction: '流入', amount: 300, status: '已完成', account: '基本户' });
+  FB.claimIncome(f3.id, inc3.id, 300);
+  FB.updateRecord('income', inc3.id, { actualIn: 0 });
+  eq('v190 实收改 0 后认领来的流水还在', !!F(f3.id), true);
+  near('v190 实收仍按认领额派生 300', I(inc3.id).actualIn, 300);
+  /* ⑧ 自动生成的流水（无认领）实收改 0 仍会被删 */
+  const inc4 = FB.addRecord('income', { date: '2026-08-14', title: '服务费4', party: '客户己', amount: 200, actualIn: 200 });
+  eq('v190 实收登记自动生成了流水', FB.db.records.fund.filter(x => x.source === 'income' && x.sourceId === inc4.id).length, 1);
+  FB.updateRecord('income', inc4.id, { actualIn: 0 });
+  eq('v190 实收改 0 后自动流水被删', FB.db.records.fund.filter(x => x.source === 'income' && x.sourceId === inc4.id).length, 0);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
