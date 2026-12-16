@@ -629,6 +629,43 @@ function applyUndo(R) {
   return '改金额 ' + k + ' → 撤销（' + (changed ? '数字变过' : '数字没变') + '）';
 }
 
+/* v188：删 → 撤（撤销栈只存事实）—— 单据删掉再撤回来，冲销链接/未结额必须原样恢复。
+   收款单与付款单（payable 付款凭证）删的时候会摘链接，撤销要按 appliedFact 重挂；
+   应收/应付删的时候会打负核销行，撤销要摘掉负行、原核销行复活。 */
+function applyUndoDel(R) {
+  const k = R.pick(['collect', 'receivable', 'payable']);
+  const pool = (FB.records(k) || []).filter(function (r) { return r.status !== '已作废' && r.status !== '已核销'; });
+  if (!pool.length) return null;
+  const rec = pool[R.int(0, pool.length - 1)];
+  const before = snapshot();
+  const side = k === 'collect' ? 'collect' : 'pay';
+  const linksOf = function (id) {
+    let n = 0, amt = 0;
+    ['receivable', 'payable'].forEach(function (kk) {
+      (FB.records(kk) || []).forEach(function (r) {
+        (r.settledBy || []).forEach(function (x) {
+          if (x[side] != null && String(x[side]) === String(id)) { n++; amt += (+x.amt || 0); }
+        });
+      });
+    });
+    return { n: n, amt: Math.round(amt * 100) / 100 };
+  };
+  const l0 = linksOf(rec.id);
+  const okDel = FB.deleteRecord(k, rec.id);
+  if (!okDel) return null;
+  const changed = snapshot() !== before;
+  if (side === 'collect' || k === 'payable') {
+    const l1 = linksOf(rec.id);
+    ok('撤销删：删除 ' + k + ' 后它留下的冲销链接应摘净', l1.n === 0, '剩 ' + l1.n + ' 条');
+  }
+  const u = FB.undo();
+  ok('撤销删：undo 应返回 delete 条目', !!(u && u.type === 'delete'), 'undo=' + JSON.stringify(u && u.type));
+  eq('撤销删：逐月报数回到删之前', snapshot(), before);
+  const l2 = linksOf(rec.id);
+  eq('撤销删：' + k + ' 的冲销链接条数与金额恢复', l2.n + '|' + l2.amt, l0.n + '|' + l0.amt);
+  return '删 ' + k + ' → 撤销（链接 ' + l0.n + '→' + l2.n + '，' + (changed ? '数字变过' : '数字没变') + '）';
+}
+
 function applyDeleteMany(R) {
   const k = R.pick(EDITABLE);
   const pool = (FB.records(k) || []).filter(function (r) { return r.status !== '已作废'; });
@@ -691,7 +728,7 @@ const OP_WEIGHTS = [
   ['add:income', 14], ['add:cost', 8], ['add:expense', 10], ['add:payroll', 6], ['add:fund', 10],
   ['add:receivable', 7], ['add:payable', 6], ['add:collect', 7], ['add:pay', 3], ['add:invoice', 6], ['add:tax', 6], ['add:asset', 4],
   ['edit:amount', 8], ['edit:void', 5], ['edit:day', 4], ['edit:month', 5],
-  ['delete', 6], ['deleteMany', 4], ['undo', 4], ['copy', 4], ['close', 3], ['yearEnd', 2]
+  ['delete', 6], ['deleteMany', 4], ['undo', 4], ['undoDel', 5], ['copy', 4], ['close', 3], ['yearEnd', 2]
 ];
 const OP_TOTAL = OP_WEIGHTS.reduce((s, x) => s + x[1], 0);
 function pickOp(R) {
@@ -712,6 +749,7 @@ function doOp(opName, R) {
     case 'delete': return applyEdit('delete', R);
     case 'deleteMany': return applyDeleteMany(R);
     case 'undo': return applyUndo(R);
+    case 'undoDel': return applyUndoDel(R);
     case 'copy': return applyCopy(R);
     case 'close': return applyCloseTest(R);
     case 'yearEnd': return applyYearEnd(R);

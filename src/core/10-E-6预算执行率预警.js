@@ -424,7 +424,8 @@
           }).forEach(function (s) {
             settleAddRaw(db, { flowId: s.flowId, kind: s.kind, docType: s.docType, docId: s.docId,
               amount: -(+s.amount || 0), bizParty: s.bizParty, settleParty: s.settleParty,
-              date: new Date().toISOString().slice(0, 10), note: '删除单据，撤销认领 ' + s.id, undoOf: s.id });
+              date: new Date().toISOString().slice(0, 10), note: '删除单据，撤销认领 ' + s.id, undoOf: s.id,
+              delDocId: r.id });   /* v188：记下是为哪张被删的单打的负行，撤销删除时按它摘掉 */
           });
         }
         return;

@@ -106,9 +106,83 @@
     }
     db.undoStack = undoStack;
   }
+  /* ---------- v188（Step 4）：撤销栈只存事实 ----------
+     派生镜像（applied / settled / openAmt / claims / actualIn / actualOut）是从事实算出来的。
+     把它们存进撤销栈，撤销时就得「把旧镜像抄回去」—— 一改一撤对不上就成假差。
+     所以进栈的单据一律过 factOf 剥掉镜像，清单一律从事实重放：
+       · 收款单冲过谁 → appliedFact（改前/删前 applied 的深拷贝，这是关系事实）
+       · 付款单（payable 里的付款凭证）冲过谁 → 同样 appliedFact，按 pay 链接重挂/摘
+       · 应收/应付被删时 unlinkSettlements 打的负核销行带 delDocId，撤销时摘掉、原核销行复活
+       · 收尾统一 rederiveOne：openAmt / applied / settled / claims / actual 按事实重算
+     income/expense 的 actualIn/actualOut 例外：它是「自动流水金额的输入值」，
+     撤销时还得靠它把流水改回原额，所以单独记在 entry.actualPrev / entry.actualPrevs。 */
+  var UNDO_DERIVED = {
+    fund: ['claims', 'claimedAmt'],
+    collect: ['applied', 'settled'],
+    receivable: ['openAmt'],
+    payable: ['openAmt'],
+    income: ['actualIn'],
+    expense: ['actualOut']
+  };
+  function factOf(kind, rec) {
+    if (!rec || typeof rec !== 'object') return rec;
+    var out = JSON.parse(JSON.stringify(rec));
+    (UNDO_DERIVED[kind] || []).forEach(function (f) { delete out[f]; });
+    return out;
+  }
+  function rederiveOne(kind, rec) {
+    if (!kind || !rec || typeof rec !== 'object') return rec;
+    try {
+      if (kind === 'receivable' || kind === 'payable') {
+        rec.openAmt = round2(Math.max(0, (+rec.amount || 0) - settledLinksOf(rec)));
+      }
+      if (kind === 'collect' || kind === 'payable') {
+        if (typeof refreshAppliedOf === 'function') refreshAppliedOf(kind, rec);
+      }
+      if (kind === 'income' || kind === 'expense') {
+        if (typeof refreshActualOf === 'function') refreshActualOf(kind, rec);
+      }
+      if (kind === 'fund') {
+        if (typeof refreshClaimsOf === 'function') refreshClaimsOf(rec);
+      }
+    } catch (x) { softFail('撤销后按事实重算镜像', x); }
+    return rec;
+  }
+  function stripUndoDerived(entry) {
+    if (!entry || typeof entry !== 'object') return entry;
+    var fieldOf = function (m) { return m === 'income' ? 'actualIn' : (m === 'expense' ? 'actualOut' : ''); };
+    if (entry.rec && typeof entry.rec === 'object' && entry.mod) {
+      var _f = fieldOf(entry.mod);
+      if (_f && entry.rec[_f] !== undefined && entry.actualPrev === undefined) entry.actualPrev = entry.rec[_f];
+      entry.rec = factOf(entry.mod, entry.rec);
+    }
+    if (Array.isArray(entry.recs)) {
+      entry.recs = entry.recs.map(function (x) {
+        var m = (x && x.rec ? (x.mod || entry.mod) : entry.mod);
+        var r = (x && x.rec ? x.rec : x);
+        if (!r || typeof r !== 'object') return x;
+        var f = fieldOf(m);
+        if (f && r[f] !== undefined && r.id != null) {
+          if (!entry.actualPrevs) entry.actualPrevs = {};
+          if (entry.actualPrevs[r.id] === undefined) entry.actualPrevs[r.id] = r[f];
+        }
+        var c = factOf(m, r);
+        if (x && x.rec) { x.rec = c; return x; }
+        return c;
+      });
+    }
+    if (Array.isArray(entry.created)) {
+      entry.created = entry.created.map(function (x) {
+        if (x && x.rec && typeof x.rec === 'object') x.rec = factOf(x.mod || entry.mod, x.rec);
+        return x;
+      });
+    }
+    return entry;
+  }
   function pushUndo(entry) {
     if (!entry.at) entry.at = new Date().toISOString();
     entry.actor = entry.actor || operatorName();
+    try { stripUndoDerived(entry); } catch (x) { softFail('撤销条目剥镜像', x); }
     undoStack.push(entry);
     persistUndo();
   }
@@ -169,13 +243,31 @@
     if (e.type === 'delete') {
       db.records[e.mod] = db.records[e.mod] || [];
       db.records[e.mod].push(e.rec);
-      if (e.mod === 'income' || e.mod === 'expense') { syncActualFlow(e.mod, e.rec); if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, e.rec); }
+      /* v188：删单时被撤掉的冲销/认领按事实重放回单据侧；负核销行（delDocId）摘掉、原核销行复活 */
+      if (e.mod === 'collect') {
+        var _ap188d = e.appliedFact || (e.rec && e.rec.applied) || [];
+        if (_ap188d.length) { try { replaySettlement(e.rec, _ap188d); } catch (x) { softFail('撤销删除收款单时恢复冲销', x); } }
+      }
+      if (e.mod === 'payable' && e.appliedFact && e.appliedFact.length) {
+        try { restoreAppliedPay(e.rec, e.appliedFact); } catch (x) { softFail('撤销删除付款单时恢复冲销', x); }
+      }
+      if ((e.mod === 'receivable' || e.mod === 'payable') && Array.isArray(db.settles)) {
+        db.settles = db.settles.filter(function (s) { return String(s.delDocId || '') !== String(e.rec.id); });
+      }
+      if (e.mod === 'income' || e.mod === 'expense') {
+        var _iFld188d = e.mod === 'income' ? 'actualIn' : 'actualOut';
+        var _iTmp188d = Object.assign({}, e.rec);
+        if (e.actualPrev !== undefined) { _iTmp188d[_iFld188d] = e.actualPrev; }
+        syncActualFlow(e.mod, _iTmp188d);
+        if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, e.rec);
+      }
+      rederiveOne(e.mod, e.rec);
       /* v181：删流水时 releaseFundRefs 把认领/单据实收退掉了，撤销删除只把记录塞回去 ——
          认领没还、单据实收没还，勾稽 15/27/28 报差。备份就在 undo 条目里，一并还原。 */
       if (e.mod === 'fund' && e.backup) { try { restoreFundRefs(e.rec, e.backup); } catch (x) { softFail('撤销删除流水时恢复认领', x); } }
     } else if (e.type === 'update') {
       /* v181：撤销「改收款单金额/日期」—— 冲销先按当前记录退掉，还原记录后再把改前的
-         冲销按 e.rec.applied 打回去，否则应收 openAmt/settledBy 停在改后状态。 */
+         冲销按事实（v188：e.appliedFact，e.rec 只存事实不含 applied）打回去。 */
       if (e.mod === 'collect') {
         var _cu181 = recOf('collect', e.rec.id);
         if (_cu181) revertSettlement(_cu181);
@@ -184,10 +276,24 @@
       var _curRec181 = recOf(e.mod, e.rec.id);
       if (_curRec181) _curDate181 = _curRec181.date;
       updateRecordRaw(e.mod, e.rec.id, e.rec);
-      if (e.mod === 'collect' && e.rec.applied && e.rec.applied.length) replaySettlement(e.rec, e.rec.applied);
+      /* v188：还原出来的记录没有镜像字段，先按事实补齐（openAmt / applied） */
+      if (e.mod === 'receivable' || e.mod === 'payable' || e.mod === 'collect') rederiveOne(e.mod, recOf(e.mod, e.rec.id));
+      if (e.mod === 'collect') {
+        var _ap188u = e.appliedFact || (e.rec && e.rec.applied) || [];
+        if (_ap188u.length) replaySettlement(e.rec, _ap188u);
+      }
       /* v181：撤销「改小单据金额」—— trimDocClaims 退掉的认领/冲销得整份放回 */
       if (e.trimBackup) { try { restoreDocSettleState(e.trimBackup); } catch (x) { softFail('撤销改小单据金额时恢复核销', x); } }
-      if (e.mod === 'income' || e.mod === 'expense') { syncActualFlow(e.mod, e.rec, { prevDate: _curDate181 }); if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, e.rec); }
+      if (e.mod === 'income' || e.mod === 'expense') {
+        /* v188：actualIn/Out 不在 e.rec 里（派生镜像），用 entry.actualPrev 还原自动流水金额 */
+        var _iRec188 = recOf(e.mod, e.rec.id) || e.rec;
+        var _iFld188 = e.mod === 'income' ? 'actualIn' : 'actualOut';
+        var _iTmp188 = Object.assign({}, _iRec188);
+        if (e.actualPrev !== undefined) { _iTmp188[_iFld188] = e.actualPrev; }
+        else if (e.rec[_iFld188] !== undefined) { _iTmp188[_iFld188] = e.rec[_iFld188]; }
+        syncActualFlow(e.mod, _iTmp188, { prevDate: _curDate181 });
+        if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, _iRec188);
+      }
       if (e.mod === 'fund') {
         /* v181：撤销「改流水金额」—— v179 改金额时顺手改了来源单的实收/实付/税额（还锁了），
            只把流水退回去、单据不退，勾稽 22/28 当场差（模拟体检 seed 20300810 第 24 步）。 */
@@ -211,6 +317,14 @@
         }
       }
     } else if (e.type === 'create') {
+      /* v188：撤销新建要连冲销一起退 —— 收款单按 appliedFact 退回应收单；
+         付款单（payable 里的付款凭证）把提到应付单上的 pay 链接摘掉 */
+      if (e.mod === 'collect' && e.appliedFact && e.appliedFact.length) {
+        try { revertSettlement(Object.assign({}, e.rec, { applied: e.appliedFact })); } catch (x) { softFail('撤销新建收款单时退回冲销', x); }
+      }
+      if (e.mod === 'payable' && e.appliedFact && e.appliedFact.length) {
+        try { revertAppliedPay(e.rec.id, e.appliedFact); } catch (x) { softFail('撤销新建付款单时退回冲销', x); }
+      }
       db.records[e.mod] = (db.records[e.mod] || []).filter(function (r) { return r.id !== e.rec.id; });
       if (e.mod === 'income' || e.mod === 'expense') removeActualFlow(e.mod, e.rec.id);
     } else if (e.type === 'netting') {
@@ -238,7 +352,30 @@
       rebuildMonths(); rebuildRecvPaySeries(); save(true);
     } else if (e.type === 'batchDelete') {
       db.records[e.mod] = (db.records[e.mod] || []).concat(e.recs);
-      if (e.mod === 'income' || e.mod === 'expense') (e.recs || []).forEach(function (r) { syncActualFlow(e.mod, r); if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, r); });
+      /* v188：批量删的冲销按 appliedFacts 重放；负核销行（delDocId ∈ 本批）摘掉 */
+      (e.recs || []).forEach(function (r) {
+        var ap = (e.appliedFacts && e.appliedFacts[r.id]) || (r.applied || []);
+        if (e.mod === 'collect') {
+          if (ap.length) { try { replaySettlement(r, ap); } catch (x) { softFail('撤销批量删收款单时恢复冲销', x); } }
+        } else if (e.mod === 'payable') {
+          if (ap.length) { try { restoreAppliedPay(r, ap); } catch (x) { softFail('撤销批量删付款单时恢复冲销', x); } }
+        }
+        rederiveOne(e.mod, r);
+      });
+      if ((e.mod === 'receivable' || e.mod === 'payable') && Array.isArray(db.settles)) {
+        var _delIds188 = {};
+        (e.recs || []).forEach(function (r) { _delIds188[String(r.id)] = 1; });
+        db.settles = db.settles.filter(function (s) { return !s.delDocId || !_delIds188[String(s.delDocId)]; });
+      }
+      if (e.mod === 'income' || e.mod === 'expense') {
+        var _bFld188 = e.mod === 'income' ? 'actualIn' : 'actualOut';
+        (e.recs || []).forEach(function (r) {
+          var _bTmp188 = Object.assign({}, r);
+          if (e.actualPrevs && e.actualPrevs[r.id] !== undefined) { _bTmp188[_bFld188] = e.actualPrevs[r.id]; }
+          syncActualFlow(e.mod, _bTmp188);
+          if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, r);
+        });
+      }
       if (e.mod === 'fund' && e.backups) (e.recs || []).forEach(function (r) {
         if (e.backups[r.id]) { try { restoreFundRefs(r, e.backups[r.id]); } catch (x) { softFail('撤销批量删流水时恢复认领', x); } }
       });
@@ -249,6 +386,7 @@
         var r = (db.records[it.mod] || []).filter(function (x) { return x.id === it.rec.id; })[0];
         if (!r) return;
         if (it.mod === 'collect') revertSettlement(r);
+        if (it.mod === 'payable' && r.applied && r.applied.length) { try { revertAppliedPay(r.id, r.applied); } catch (x) { softFail('撤销批量新增付款单时退回冲销', x); } }
       });
       (e.recs || []).forEach(function (it) {
         if (it.mod === 'income' || it.mod === 'expense') removeActualFlow(it.mod, it.rec.id);
@@ -564,6 +702,39 @@
     });
     refreshAppliedOf('collect', rec);
     return round2(took);
+  }
+  /* ---------- v188：付款单（payable 里的付款凭证）的冲销按事实摘/挂 ----------
+     付款单冲应付时在应付单 settledBy 里留 {pay: 付款单id, at, amt}，paid 追加 take。
+     撤销新建/删除付款单要把这些链接按单摘掉（结算暂时不重排），撤销删除再挂回来。 */
+  function revertAppliedPay(recId, applied) {
+    (applied || []).forEach(function (a) {
+      var t = recOf('payable', a.id);
+      if (!t) return;
+      var hit = false;
+      t.settledBy = (t.settledBy || []).filter(function (x) {
+        if (hit || x.adj || x.fund || x.seed || x.contra || x.netting) return true;
+        if (+x.amt !== +a.amt) return true;
+        if (x.pay != null && String(x.pay) === String(recId)) { hit = true; return false; }
+        return true;
+      });
+      if (!hit) return;
+      t.paid = round2(Math.max(0, (+t.paid || 0) - (+a.amt || 0)));
+      t.openAmt = round2(Math.max(0, (+t.amount || 0) - settledLinksOf(t)));
+      if (t.openAmt > 0.005 && t.status === '已完成') t.status = '处理中';
+    });
+  }
+  function restoreAppliedPay(rec, applied) {
+    var rid = rec && rec.id;
+    var at = String((rec && rec.date) || '').slice(0, 7);
+    (applied || []).forEach(function (a) {
+      var t = recOf('payable', a.id);
+      if (!t) return;
+      t.settledBy = t.settledBy || [];
+      t.settledBy.push({ pay: rid, at: at, amt: +a.amt || 0 });
+      t.paid = round2((+t.paid || 0) + (+a.amt || 0));
+      t.openAmt = round2(Math.max(0, (+t.amount || 0) - settledLinksOf(t)));
+      if (t.openAmt <= 0.005) { t.openAmt = 0; if (t.status !== '已作废') t.status = '已完成'; }
+    });
   }
   /* ---------- v88：税点另收 / 另付（指南 5.3） ----------
      场景：货款 11300（含税），客户把税钱也一起打过来，实际到账 12600。

@@ -560,7 +560,14 @@
       if (opt.batch) _batchCollectedMonths[_mk] = 1;
       else syncCollected(_mk);
     }
-    if (!opt.noUndo) pushUndo({ type: 'create', mod: k, rec: Object.assign({}, rec), label: '新增「' + (rec.title || rec.id) + '」' });
+    if (!opt.noUndo) {
+      /* v188：撤销栈只存事实 —— 冲销事实（applied）单独记，记录本身由 pushUndo 剥镜像 */
+      var _ce188 = { type: 'create', mod: k, rec: Object.assign({}, rec), label: '新增「' + (rec.title || rec.id) + '」' };
+      if ((k === 'collect' || k === 'payable') && rec.applied && rec.applied.length) {
+        try { _ce188.appliedFact = JSON.parse(JSON.stringify(rec.applied)); } catch (e) { }
+      }
+      pushUndo(_ce188);
+    }
     if (!opt.silent) logAudit('create', k, rec);
     // v16：批量场景（如一次补提几百条折旧）逐条重建+落盘会把 500 条拖到秒级，
     // 交给调用方在最后统一 rebuild/save；单条写入仍走原路径。
@@ -576,6 +583,10 @@
         if (!guardClosed(k, arr[i].date, patch)) return null;
         if (!guardClosed(k, (patch && patch.date) || arr[i].date, patch)) return null;
         var before = Object.assign({}, arr[i]);
+        /* v188：撤销栈只存事实 —— 改前的冲销事实（applied）与自动流水输入值（actualIn/Out）单独记 */
+        var _ap188u = ((k === 'collect' || k === 'payable') && arr[i].applied && arr[i].applied.length)
+          ? JSON.parse(JSON.stringify(arr[i].applied)) : null;
+        var _actPrev188 = k === 'income' ? arr[i].actualIn : (k === 'expense' ? arr[i].actualOut : undefined);
         /* v179：资金流水被作废 / 从作废恢复 —— 它身上挂的认领与单据实收必须一起动 */
         var _fundVoidTo = (k === 'fund' && patch && patch.status != null &&
           String(patch.status || '') === '已作废' && String(arr[i].status || '') !== '已作废');
@@ -696,6 +707,8 @@
         // v88：税单改成「上缴」会生成/更新那条缴税流出，改回「计提」就摘掉
         if (k === 'tax') { try { syncTaxFlow(arr[i]); } catch (e) { softFail('改税单后同步资金流出', e); } }
         var _updEntry179 = { type: 'update', mod: k, rec: before, label: '编辑「' + (arr[i].title || id) + '」' };
+        if (_ap188u) _updEntry179.appliedFact = _ap188u;
+        if (_actPrev188 !== undefined) _updEntry179.actualPrev = _actPrev188;
         if (_voidBk179) _updEntry179.voidBackup = _voidBk179;
         if (_srcPrev179) _updEntry179.srcPrev = _srcPrev179;
         if (_trimBk181) _updEntry179.trimBackup = _trimBk181;
@@ -713,8 +726,14 @@
     var arr = db.records[k] || [];
     var rec = arr.filter(function (r) { return r.id === id; })[0];
     if (rec && !guardClosed(k, rec.date, opt)) return false;
+    /* v188：撤销栈只存事实 —— 在改之前拍快照：剥镜像的记录 + 冲销事实（appliedFact） */
+    var _fact188 = rec ? factOf(k, rec) : null;
+    var _apFact188 = (rec && (k === 'collect' || k === 'payable') && rec.applied && rec.applied.length)
+      ? JSON.parse(JSON.stringify(rec.applied)) : null;
+    var _actPrev188d = rec && k === 'income' ? rec.actualIn : (rec && k === 'expense' ? rec.actualOut : undefined);
     if (rec && k === 'collect') { revertSettlement(rec); rebuildRecvPaySeries(); }
     if (rec && (k === 'receivable' || k === 'payable')) unlinkSettlements(k, rec);
+    if (rec && k === 'payable' && _apFact188) { try { revertAppliedPay(rec.id, _apFact188); } catch (e) { softFail('删付款单时退回冲销', e); } }
     if (rec && (k === 'income' || k === 'expense')) removeActualFlow(k, rec.id);
     if (rec && k === 'tax') { try { removeTaxFlow(rec.id); } catch (e) { softFail('删税单后摘除资金流出', e); } }
     /* v179：删掉一笔资金流水，它挂的认领（claims / settledBy / 核销主表 / 单据实收）一并退回。
@@ -728,8 +747,10 @@
     syncSeriesFor(k);
     if (rec && (k === 'collect' || k === 'income')) syncCollected(String(rec.date || '').slice(0, 7));
     if (rec) {
-      var _undoEntry179 = { type: 'delete', mod: k, rec: rec, label: '删除「' + (rec.title || id) + '」' };
+      var _undoEntry179 = { type: 'delete', mod: k, rec: _fact188, label: '删除「' + (rec.title || id) + '」' };
       if (_delBackup179) _undoEntry179.backup = _delBackup179;
+      if (_apFact188) _undoEntry179.appliedFact = _apFact188;
+      if (_actPrev188d !== undefined) _undoEntry179.actualPrev = _actPrev188d;
       pushUndo(_undoEntry179);
       logAudit('delete', k, rec);
     }
@@ -750,8 +771,21 @@
       noteBlocked('批量删 ' + blocked.length + ' 条', '里面有已关账月份的记录，先开账再删', { mod: k, month: String((blocked[0] && blocked[0].date) || '').slice(0, 7), count: blocked.length });
       return false;
     }
+    /* v188：撤销栈只存事实 —— 改之前拍快照（剥镜像）与冲销事实 */
+    var _delFacts188 = removed.map(function (r) { return factOf(k, r); });
+    var _delAp188 = {}, _delAct188 = {};
+    removed.forEach(function (r) {
+      if ((k === 'collect' || k === 'payable') && r.applied && r.applied.length) {
+        try { _delAp188[r.id] = JSON.parse(JSON.stringify(r.applied)); } catch (e) { }
+      }
+      if (k === 'income') _delAct188[r.id] = r.actualIn;
+      if (k === 'expense') _delAct188[r.id] = r.actualOut;
+    });
     if (k === 'collect') removed.forEach(function (r) { revertSettlement(r); });
     if (k === 'receivable' || k === 'payable') removed.forEach(function (r) { unlinkSettlements(k, r); });
+    if (k === 'payable') removed.forEach(function (r) {
+      if (r.applied && r.applied.length) { try { revertAppliedPay(r.id, r.applied); } catch (e) { softFail('批量删付款单时退回冲销', e); } }
+    });
     if (k === 'income' || k === 'expense') removed.forEach(function (r) { removeActualFlow(k, r.id); });
     if (k === 'tax') removed.forEach(function (r) { try { removeTaxFlow(r.id); } catch (e) { softFail('批量删税单后摘除资金流出', e); } });
     var _batchBackups179 = {};
@@ -766,8 +800,10 @@
       removed.forEach(function (r) { ms[String(r.date || '').slice(0, 7)] = 1; });
       Object.keys(ms).forEach(function (m) { syncCollected(m); });
     }
-    var _bu179 = { type: 'batchDelete', mod: k, recs: removed, label: '批量删除 ' + removed.length + ' 条' };
+    var _bu179 = { type: 'batchDelete', mod: k, recs: _delFacts188, label: '批量删除 ' + removed.length + ' 条' };
     if (k === 'fund') _bu179.backups = _batchBackups179;
+    if (Object.keys(_delAp188).length) _bu179.appliedFacts = _delAp188;
+    if (k === 'income' || k === 'expense') _bu179.actualPrevs = _delAct188;
     pushUndo(_bu179);
     logAudit('batchDelete', k, null, { count: removed.length });
     rebuildMonths();

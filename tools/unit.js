@@ -9465,6 +9465,80 @@ group('模拟数据查漏补缺五轮（v181）');
   ok('v187 勾稽 28 项恒通过', it28c.ok === true, JSON.stringify(it28c));
 }
 
+/* v188 Step 4：撤销栈只存事实 —— 镜像（applied/openAmt/claims…）不进栈，撤销按事实重放链接 */
+(function () {
+  FB.initBook({ name: '单测 v188a', start: '2026-06', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const R = id => FB.db.records.receivable.filter(x => x.id === id)[0];
+  const P = id => FB.db.records.payable.filter(x => x.id === id)[0];
+  const C = id => FB.db.records.collect.filter(x => x.id === id)[0];
+  const rdoc = FB.addRecord('receivable', { date: '2026-06-03', title: '应收A', party: '客户甲', amount: 1000 });
+  const cdoc = FB.addRecord('collect', { date: '2026-06-10', title: '回款A', party: '客户甲', amount: 400 });
+  eq('v188 建收款单后冲掉应收 400', R(rdoc.id).openAmt + '|' + (R(rdoc.id).settledBy || []).length, '600|1');
+  /* ① 撤销新建收款单：链接退掉、应收回到 1000 */
+  FB.undo();
+  eq('v188 撤销新建收款单 → 应收 openAmt 回 1000、链接摘净', R(rdoc.id).openAmt + '|' + (R(rdoc.id).settledBy || []).length + '|' + FB.db.records.collect.filter(x => x.id === cdoc.id).length, '1000|0|0');
+  /* ② 删收款单 → 撤销：链接按 appliedFact 重放、applied 回来 */
+  const c2 = FB.addRecord('collect', { date: '2026-06-11', title: '回款B', party: '客户甲', amount: 300 });
+  eq('v188 建第二张收款单冲 300', R(rdoc.id).openAmt + '|' + (R(rdoc.id).settledBy || []).length, '700|1');
+  FB.deleteRecord('collect', c2.id);
+  eq('v188 删收款单 → 链接摘掉', R(rdoc.id).openAmt + '|' + (R(rdoc.id).settledBy || []).length, '1000|0');
+  FB.undo();
+  eq('v188 撤销删收款单 → 链接/applied 回来', R(rdoc.id).openAmt + '|' + (R(rdoc.id).settledBy || []).length + '|' + ((C(c2.id) || {}).applied || []).length, '700|1|1');
+  /* ③ 撤销条目只存事实：rec 里无 applied/openAmt，appliedFact 单独记 */
+  FB.deleteRecord('collect', c2.id);
+  const _ue188 = FB.db.undoStack[FB.db.undoStack.length - 1];
+  ok('v188 撤销条目只存事实（rec 无 applied/openAmt、appliedFact 另存）',
+    !!_ue188 && _ue188.type === 'delete' && _ue188.rec.openAmt === undefined && _ue188.rec.applied === undefined &&
+      Array.isArray(_ue188.appliedFact) && _ue188.appliedFact.length === 1,
+    JSON.stringify(_ue188 && { type: _ue188.type, keys: Object.keys(_ue188.rec || {}), af: _ue188.appliedFact }));
+  FB.undo();
+  /* ④ 删应收单（带收款链接）→ 撤销：单据与链接都回来 */
+  const r2 = FB.addRecord('receivable', { date: '2026-06-05', title: '应收B', party: '客户乙', amount: 800 });
+  const c3 = FB.addRecord('collect', { date: '2026-06-13', title: '回款C', party: '客户乙', amount: 500 });
+  eq('v188 应收B 被冲 500', R(r2.id).openAmt, 300);
+  FB.deleteRecord('receivable', r2.id);
+  eq('v188 删应收B → 收款单 applied 清空', ((C(c3.id) || {}).applied || []).length + '|' + (C(c3.id) || {}).settled, '0|0');
+  FB.undo();
+  eq('v188 撤销删应收B → 单据与链接回来', !!R(r2.id) + '|' + (R(r2.id) || {}).openAmt + '|' + ((C(c3.id) || {}).applied || []).length, 'true|300|1');
+  /* ⑤ 删应收单（带流水认领）→ 撤销：负核销行摘掉、原核销行复活、流水 claims 回来 */
+  const r3 = FB.addRecord('receivable', { date: '2026-06-06', title: '应收C', party: '客户丙', amount: 900 });
+  const fl3 = FB.addRecord('fund', { date: '2026-06-14', title: '回款D', direction: '流入', amount: 600, status: '已完成', account: '基本户' });
+  FB.claimFlow(fl3.id, 'receivable', r3.id, 600);
+  eq('v188 认领后应收C 未结 300', R(r3.id).openAmt, 300);
+  FB.deleteRecord('receivable', r3.id);
+  eq('v188 删应收C → 流水 claims 清空', (FB.db.records.fund.filter(x => x.id === fl3.id)[0].claims || []).length, 0);
+  FB.undo();
+  eq('v188 撤销删应收C → 单据/链接/claims 回来', !!R(r3.id) + '|' + (R(r3.id) || {}).openAmt + '|' + (FB.db.records.fund.filter(x => x.id === fl3.id)[0].claims || []).length, 'true|300|1');
+  const it27_188 = FB.reconcile('2026-06').items.filter(x => String(x.no) === '27')[0];
+  ok('v188 撤销删应收后勾稽 27 项通过', it27_188.ok === true, JSON.stringify(it27_188));
+  /* ⑥ 付款单（payable 付款凭证）：删 → 应付未结恢复；撤销 → pay 链接/paid 回来 */
+  const ap1 = FB.addRecord('payable', { date: '2026-06-02', title: '应付A', supplier: '恒盛', party: '恒盛', amount: 1000 });
+  const pm1 = FB.addRecord('payable', { date: '2026-06-15', title: '付款A', supplier: '恒盛', party: '恒盛', amount: 400, paid: 400 });
+  eq('v188 付款单冲应付 400', P(ap1.id).openAmt + '|' + P(ap1.id).paid, '600|400');
+  FB.deleteRecord('payable', pm1.id);
+  eq('v188 删付款单 → 应付未结/已付回来', P(ap1.id).openAmt + '|' + P(ap1.id).paid + '|' + (P(ap1.id).settledBy || []).filter(x => x.pay).length, '1000|0|0');
+  FB.undo();
+  eq('v188 撤销删付款单 → pay 链接/paid 回来', P(ap1.id).openAmt + '|' + P(ap1.id).paid + '|' + (P(ap1.id).settledBy || []).filter(x => x.pay).length, '600|400|1');
+  /* ⑦ 撤销新建付款单：应付回全额 */
+  const pm2 = FB.addRecord('payable', { date: '2026-06-16', title: '付款B', supplier: '恒盛', party: '恒盛', amount: 200, paid: 200 });
+  eq('v188 第二张付款单冲 200', P(ap1.id).openAmt, 400);
+  FB.undo();
+  eq('v188 撤销新建付款单 → 应付回 600、链接摘净', P(ap1.id).openAmt + '|' + (P(ap1.id).settledBy || []).filter(x => x.pay).length, '600|1');
+  /* ⑧ 撤销改收款单金额：按 appliedFact 重放回改前冲销 */
+  FB.updateRecord('collect', c2.id, { amount: 100 });
+  eq('v188 改小收款单金额 → 冲销按新额重排', R(rdoc.id).openAmt, 900);
+  FB.undo();
+  eq('v188 撤销改金额 → 冲销回 300、应收回 700', R(rdoc.id).openAmt + '|' + ((C(c2.id) || {}).applied || []).length, '700|1');
+  /* ⑨ 撤销改收入单实收：自动流水金额跟着回退 */
+  const inc188 = FB.addRecord('income', { date: '2026-06-20', title: '服务', party: '客户甲', amount: 2000, actualIn: 500 });
+  FB.updateRecord('income', inc188.id, { actualIn: 900 });
+  const fl188 = () => FB.db.records.fund.filter(x => x.source === 'income' && String(x.sourceId) === String(inc188.id));
+  eq('v188 改实收 900 → 流水 900', fl188()[0].amount, 900);
+  FB.undo();
+  eq('v188 撤销改实收 → 流水回 500、实收 500', fl188()[0].amount + '|' + FB.records('income').filter(x => x.id === inc188.id)[0].actualIn, '500|500');
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

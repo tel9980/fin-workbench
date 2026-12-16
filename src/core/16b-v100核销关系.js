@@ -53,7 +53,8 @@
       date: String(o.date || ''),
       note: String(o.note || ''),
       createdAt: new Date().toISOString(),
-      undoOf: o.undoOf || null
+      undoOf: o.undoOf || null,
+      delDocId: o.delDocId == null ? null : String(o.delDocId)
     };
     settlesOf(d).push(rec);
     return rec;
