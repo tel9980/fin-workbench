@@ -519,8 +519,7 @@
       });
       back += a.amt;
     });
-    rec.applied = [];
-    rec.settled = 0;
+    refreshAppliedOf('collect', rec);
     return round2(back);
   }
   /* v181：把收款单记在应收上的冲销按备份原样打回去 —— 撤销「改收款单金额/日期」用。
@@ -530,16 +529,9 @@
      核销主表 / 收款单 applied 四处一起改）。撤销「改金额」只还原单据本身，这四处回不去 ——
      所以改之前先拍一份相关状态的快照，撤销时整份放回。 */
   function snapDocSettleState(kind, rec) {
-    var bk = { kind: kind, id: rec.id, settledBy: JSON.parse(JSON.stringify(rec.settledBy || [])), collects: [], settles: [] };
-    (rec.settledBy || []).forEach(function (x) {
-      /* v185：funds 的 claims 快照删了 —— claims 由 settledBy 链接派生，恢复链接即恢复 claims */
-      if (x.collect) {
-        var c = recOf('collect', x.collect);
-        if (c && !bk.collects.some(function (z) { return z.id === c.id; })) {
-          bk.collects.push({ id: c.id, applied: JSON.parse(JSON.stringify(c.applied || [])), settled: c.settled });
-        }
-      }
-    });
+    /* v186：collect.applied 也是派生的 —— 恢复了 settledBy 链接，收款单的 applied 自己就回来了，
+       不用再拍 collects 快照（v185 已删 claims 快照） */
+    var bk = { kind: kind, id: rec.id, settledBy: JSON.parse(JSON.stringify(rec.settledBy || [])), settles: [] };
     if (typeof settlesOf === 'function') {
       bk.settles = JSON.parse(JSON.stringify(settlesOf().filter(function (s) { return String(s.docId) === String(rec.id); })));
     }
@@ -549,10 +541,6 @@
     if (!bk) return;
     var d = recOf(bk.kind, bk.id);
     if (d) d.settledBy = JSON.parse(JSON.stringify(bk.settledBy || []));
-    (bk.collects || []).forEach(function (z) {
-      var c = recOf('collect', z.id);
-      if (c) { c.applied = JSON.parse(JSON.stringify(z.applied || [])); c.settled = z.settled; }
-    });
     if (bk.settles && typeof settlesOf === 'function') {
       var all = settlesOf();
       var keep = all.filter(function (s) { return String(s.docId) !== String(bk.id); });
@@ -573,8 +561,7 @@
       t.settledBy.push({ collect: rec.id, at: String(rec.date || '').slice(0, 7), amt: a.amt });
       took += a.amt;
     });
-    rec.applied = applied.slice();
-    rec.settled = round2(took);
+    refreshAppliedOf('collect', rec);
     return round2(took);
   }
   /* ---------- v88：税点另收 / 另付（指南 5.3） ----------
@@ -888,6 +875,47 @@
     f.claims = arr;
     f.claimedAmt = round2(arr.reduce(function (a, c) { return a + (+c.amount || 0); }, 0));
     return changed ? 1 : 0;
+  }
+  /* v186 Step 2（镜像收敛）：collect.applied / settled 与付款单 payable.applied 也是镜像 ——
+     收款单冲了哪几张单 = 应收单据 settledBy 里 collect===本单 id 的链接；
+     付款单冲了哪几张应付 = 应付单据 settledBy 里 pay===本单 id 的链接。
+     写入只剩 dropIndex 的全量重建（refreshAppliedMirrors）与单笔就地拉齐（refreshAppliedOf）。 */
+  function appliedOf(kind, rec) {
+    var out = { applied: [], total: 0 };
+    if (!rec || rec.id == null) return out;
+    var d = (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records) return out;
+    var isCollect = kind !== 'payable';
+    var key = isCollect ? 'collect' : 'pay';
+    var docs = d.records[isCollect ? 'receivable' : 'payable'] || [];
+    docs.forEach(function (r) {
+      if (!r) return;
+      (r.settledBy || []).forEach(function (x) {
+        if (!x || x[key] == null || String(x[key]) !== String(rec.id)) return;
+        out.applied.push({ id: r.id, amt: round2(+x.amt || 0), date: r.date, title: r.title,
+          party: isCollect ? r.party : (r.supplier || r.party) });
+        out.total += +x.amt || 0;
+      });
+    });
+    out.total = round2(out.total);
+    return out;
+  }
+  function refreshAppliedOf(kind, rec) {
+    if (!rec) return 0;
+    var a = appliedOf(kind, rec);
+    if (rec.applied === undefined && rec.settled === undefined && !a.applied.length) return 0;
+    var changed = JSON.stringify(rec.applied || []) !== JSON.stringify(a.applied) || +rec.settled !== a.total;
+    rec.applied = a.applied;
+    rec.settled = a.total;
+    return changed ? 1 : 0;
+  }
+  function refreshAppliedMirrors(d) {
+    d = d || (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records) return 0;
+    var n = 0;
+    (d.records.collect || []).forEach(function (c) { try { n += refreshAppliedOf('collect', c); } catch (e) { } });
+    (d.records.payable || []).forEach(function (p) { try { n += refreshAppliedOf('payable', p); } catch (e) { } });
+    return n;
   }
   /* 把「目标未结额」落成链接：want 比链接算出来的更小 → 补一条 adj 链接；
      更大（链接记超）→ 调 trimDocClaims 退回多余部分。 */
@@ -1486,7 +1514,8 @@
     var c = JSON.parse(JSON.stringify(src));
     delete c.id;
     c.title = (src.title || '') + '（副本）';
-    c.applied = []; c.settled = 0; c.settledBy = [];
+    /* v186：applied / settled 是派生的，副本只要清掉新单自己的链接（settledBy），镜像自然空 */
+    delete c.applied; delete c.settled; c.settledBy = [];
     /* v183 Step1：副本的核销/冲减链接也不带（openAmt 由链接派生，留着 writeOffLog/diffLog 会扣出余额） */
     if (k === 'receivable' || k === 'payable') {
       delete c.writeOffLog; delete c.diffLog; delete c.writtenOff;

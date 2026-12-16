@@ -2591,8 +2591,8 @@
           return typeof t === 'string' ? { id: t } : t;
         }), date.slice(0, 7), { party: party, cross: !!raw.cross, tail: raw.tail !== false, noRebuild: true });
         currentCollectId = null; currentPayId = null;
-        saved.applied = st.applied;
-        saved.settled = st.total;
+        /* v186：applied / settled 由链接派生，就地拉齐（下面还要读 saved.applied / saved.settled） */
+        try { if (typeof refreshAppliedOf === 'function') refreshAppliedOf(kind === 'collect' ? 'collect' : 'payable', saved); } catch (e) { }
         if (st.leftover > 0.005) saved.leftover = st.leftover;
         /* 指单时余款在 st 里；不指单时在 saved 里 —— 两处都得算进合计，
            否则「余款留作预收」的提示永远是 0。 */

@@ -998,6 +998,8 @@
        都按链接回填一遍，写点漏写 openAmt 也没事。 */
     try { if (typeof refreshOpenAmts === 'function') refreshOpenAmts(); } catch (e) { }
     try { if (typeof refreshClaims === 'function') refreshClaims(); } catch (e) { }
+    /* v186：收款单 applied / settled、付款单 applied 也是链接的派生（settledBy[].collect / .pay） */
+    try { if (typeof refreshAppliedMirrors === 'function') refreshAppliedMirrors(); } catch (e) { }
   }
   function idxBuild() {
     mIdxCache = {};

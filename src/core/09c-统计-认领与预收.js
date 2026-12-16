@@ -770,38 +770,8 @@
           }
         }
       }
-      var _isCollectRow = (x.collect !== undefined && x.collect !== null) ||
-          (x.collect == null && x.pay == null && x.fund == null && x.contra == null &&
-           x.netting == null && x.seed == null);
-        if (_isCollectRow) {
-          /* v179 四轮（模拟体检 seed 8952 第 36 步）：收款单挂在单据上的 settledBy 被冲回时，
-             收款单自己的 applied（钱冲了哪几张单）也要同步减掉，否则一边减一边不减 ——
-             第 15 项「收款单冲销 ↔ 应收已冲销」当场差 102.93 报出来。
-             自动生成/自动分摊的 settledBy 行 collect 可能是 null（currentCollectId 没带上），
-             这时按 applied 里同一张单的同额条目去找收款单。 */
-          var _co = x.collect ? recOf('collect', x.collect) : null;
-          if (!_co) {
-            (db.records.collect || []).forEach(function (c) {
-              if (_co || !Array.isArray(c.applied)) return;
-              if (c.applied.some(function (a) {
-                return String(a.id) === String(rec.id) && Math.abs((+a.amt || 0) - cut) < 0.005;
-              })) _co = c;
-            });
-          }
-          if (_co && Array.isArray(_co.applied)) {
-            for (var _m = _co.applied.length - 1; _m >= 0; _m--) {
-              var _a = _co.applied[_m];
-              if (String(_a.id) !== String(rec.id)) continue;
-              var _aa = round2(+_a.amt || 0);
-              if (Math.abs(cut - _aa) < 0.005) _co.applied.splice(_m, 1);
-              else _a.amt = round2(_aa - cut);
-              break;
-            }
-            var _cs = 0;
-            _co.applied.forEach(function (a) { _cs += (+a.amt || 0); });
-            _co.settled = round2(_cs);
-          }
-      }
+      /* v186：收款单 applied/settled 由链接派生 —— 这里把 settledBy 摘掉/改小，镜像在
+         refreshAppliedMirrors（dropIndex）时自动一致，不再手改收款单 */
       if (Math.abs(cut - amt) < 0.005) sb.splice(i, 1);
       else x.amt = round2(amt - cut);
       if (kind === 'payable') rec.paid = round2(Math.max(0, (+rec.paid || 0) - cut));

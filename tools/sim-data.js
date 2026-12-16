@@ -352,7 +352,7 @@ function checkLinks(tag) {
 }
 
 /* ---------- Step 2 勘察：镜像键多重集对比（claims↔settledBy{fund}；collect.applied↔settledBy{collect}） ---------- */
-const MIRRORSTAT = { fkeys: 0, fmiss: 0, fsum: 0, ckeys: 0, cmiss: 0, csum: 0, sample: [] };
+const MIRRORSTAT = { fkeys: 0, fmiss: 0, fsum: 0, ckeys: 0, cmiss: 0, csum: 0, pkeys: 0, pmiss: 0, psum: 0, sample: [] };
 function checkMirrors(tag) {
   const d = FB.db;
   if (!d || !d.records) return;
@@ -409,6 +409,30 @@ function checkMirrors(tag) {
     if (!(k in CA)) { MIRRORSTAT.cmiss++; if (MIRRORSTAT.sample.length < 14) MIRRORSTAT.sample.push(tag + ' collect 仅单据有 ' + k + ' ' + b); }
     else if (!(k in CB)) { MIRRORSTAT.cmiss++; if (MIRRORSTAT.sample.length < 14) MIRRORSTAT.sample.push(tag + ' collect 仅钱单有 ' + k + ' ' + a); }
     else if (Math.abs(a - b) > 0.01) { MIRRORSTAT.csum++; if (MIRRORSTAT.sample.length < 14) MIRRORSTAT.sample.push(tag + ' collect 和不同 ' + k + ' 钱单 ' + a + ' 单据 ' + b); }
+  });
+  /* v186：付款单 payable.applied ↔ 应付单据 settledBy[].pay */
+  const PA = {}, PB = {};
+  (d.records.payable || []).forEach(function (p) {
+    (p.applied || []).forEach(function (a) {
+      const key = p.id + '|' + a.id;
+      PA[key] = (PA[key] || 0) + (+a.amt || 0);
+    });
+    (p.settledBy || []).forEach(function (x) {
+      if (x && x.pay) {
+        const key = x.pay + '|' + p.id;
+        PB[key] = (PB[key] || 0) + (+x.amt || 0);
+      }
+    });
+  });
+  const kp = {};
+  Object.keys(PA).forEach(function (k) { kp[k] = 1; });
+  Object.keys(PB).forEach(function (k) { kp[k] = 1; });
+  Object.keys(kp).forEach(function (k) {
+    MIRRORSTAT.pkeys++;
+    const a = Math.round((PA[k] || 0) * 100) / 100, b = Math.round((PB[k] || 0) * 100) / 100;
+    if (!(k in PA)) { MIRRORSTAT.pmiss++; if (MIRRORSTAT.sample.length < 18) MIRRORSTAT.sample.push(tag + ' pay 仅单据有 ' + k + ' ' + b); }
+    else if (!(k in PB)) { MIRRORSTAT.pmiss++; if (MIRRORSTAT.sample.length < 18) MIRRORSTAT.sample.push(tag + ' pay 仅付款单有 ' + k + ' ' + a); }
+    else if (Math.abs(a - b) > 0.01) { MIRRORSTAT.psum++; if (MIRRORSTAT.sample.length < 18) MIRRORSTAT.sample.push(tag + ' pay 和不同 ' + k + ' 付款单 ' + a + ' 单据 ' + b); }
   });
 }
 
@@ -493,6 +517,14 @@ function applyAdd(kind, R) {
   // 15% 概率往账期外（后一个月）加，验月份表自动扩展
   let m = R.pick(months);
   if (R.chance(0.15)) m = '2027-' + String(R.int(1, 6)).padStart(2, '0');
+  /* v186：付款单（payable 里 paid=amount 那种）走 payInMonth 冲应付 —— 补上这条路，让
+     payable.applied / settledBy[].pay 的派生在随机体检里有真实轨迹 */
+  if (kind === 'pay') {
+    const sup = R.pick(P.suppliers), amt = R.money();
+    const rec = { date: mkDate(m, R), title: '付款 · ' + R.pick(['货款', '服务费']), party: sup, supplier: sup, amount: amt, paid: amt, status: '已完成' };
+    const ret = FB.addRecord('payable', rec);
+    return '付款 ' + m + ' ¥' + amt + (ret ? '' : '（被拦）');
+  }
   const rec = makeRec(kind, m, R);
   const ret = FB.addRecord(kind, rec);
   return kind + ' ' + m + ' ¥' + rec.amount + (ret ? '' : '（被拦）');
@@ -625,7 +657,7 @@ function applyYearEnd(R) {
 /* ---------- 变更权重 ---------- */
 const OP_WEIGHTS = [
   ['add:income', 14], ['add:cost', 8], ['add:expense', 10], ['add:payroll', 6], ['add:fund', 10],
-  ['add:receivable', 7], ['add:payable', 6], ['add:collect', 7], ['add:invoice', 6], ['add:tax', 6], ['add:asset', 4],
+  ['add:receivable', 7], ['add:payable', 6], ['add:collect', 7], ['add:pay', 3], ['add:invoice', 6], ['add:tax', 6], ['add:asset', 4],
   ['edit:amount', 8], ['edit:void', 5], ['edit:day', 4], ['edit:month', 5],
   ['delete', 6], ['deleteMany', 4], ['undo', 4], ['copy', 4], ['close', 3], ['yearEnd', 2]
 ];

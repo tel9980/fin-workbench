@@ -515,8 +515,7 @@
           dryRun: false
         });
         currentCollectId = null;
-        rec.applied = st.applied;
-        rec.settled = st.total;
+        /* v186：applied / settled 由链接派生，push 进库后 refreshAppliedOf 回填 */
         if (st.flat) { rec.diffAmt = st.flat; rec.diffDocs = st.flatDocs || 0; }
         if (st.flatRefused) { rec.diffRefused = st.flatRefused; }
         /* v89：收多了的钱要留痕。以前只有「付款单」会记 leftover，
@@ -535,8 +534,6 @@
       currentPayId = rec.id;
       var pt80 = payInMonth(pAmt80, String(rec.date || '').slice(0, 7), rec.supplier || rec.party, false, !!rec.cross);
       currentPayId = null;
-      rec.applied = pt80.applied;
-      rec.settled = pt80.total;
       if (pt80.leftover > 0.005) rec.leftover = pt80.leftover;
       if (!opt.batch) rebuildRecvPaySeries();
     }
@@ -544,6 +541,8 @@
     // v67：开票不再回写收入。发票是独立台账（票面 / 税额 / 进销项），
     // 应收与收入的唯一来源是对账单（importStatement）。
     db.records[k].push(rec);
+    /* v186：收款单 / 付款单的 applied、settled 由 settledBy 链接派生（须在 push 之后算） */
+    if (k === 'collect' || k === 'payable') { try { refreshAppliedOf(k, rec); } catch (e) { } }
     syncSeriesFor(k, opt);
     // 收入/支出单填了「实际到账 / 实际付款」金额时，同步生成对应资金台账流水
     if (k === 'income' || k === 'expense') syncActualFlow(k, rec, opt);
@@ -601,8 +600,7 @@
             currentCollectId = arr[i].id;
             var st2 = settleInMonth(nAmt, String((patch.date || arr[i].date) || '').slice(0, 7), patch.party != null ? patch.party : arr[i].party);
             currentCollectId = null;
-            patch.applied = st2.applied;
-            patch.settled = st2.total;
+            /* v186：applied / settled 派生于链接，下面 assign 后 refreshAppliedOf 回填 */
           }
           rebuildRecvPaySeries();
         }
@@ -634,6 +632,7 @@
           delete patch.openAmt;
         }
         arr[i] = Object.assign({}, arr[i], patch);
+        if (k === 'collect' || k === 'payable') { try { refreshAppliedOf(k, arr[i]); } catch (e) { } }
         if (k === 'receivable' || k === 'payable') {
           if (_oWant182 != null) forceOpenByLinks(arr[i], _oWant182, _oAt182, k);
           else arr[i].openAmt = openAmtOf(arr[i]);

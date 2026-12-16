@@ -9362,6 +9362,45 @@ group('模拟数据查漏补缺五轮（v181）');
   eq('v184 认领后未结额 7500', r184b.openAmt, 7500);
 }
 
+{
+  /* v186 Step 2（镜像收敛）：collect.applied / settled、付款单 payable.applied 由链接派生 */
+  FB.initBook({ name: '单测 v186a', start: '2026-06', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const r186 = FB.addRecord('receivable', { date: '2026-06-05', title: '应收', party: '客户甲', amount: 8000, status: '处理中' });
+  const c186 = FB.addRecord('collect', { date: '2026-06-20', title: '回款', party: '客户甲', amount: 3000, status: '已完成' });
+  eq('v186 收款单 applied/settled 由链接派生',
+    (c186.applied || []).length + '|' + (c186.applied || []).map(function (a) { return a.id + ':' + a.amt; }).join(',') + '|' + c186.settled,
+    '1|' + r186.id + ':3000|3000');
+  /* 手写一个错的 applied：dropIndex 必须按链接拉回真相 */
+  const c186t = FB.db.records.collect.filter(function (x) { return x.id === c186.id; })[0];
+  c186t.applied = [{ id: 'bogus', amt: 999 }];
+  c186t.settled = 999;
+  FB.dropIndex();
+  const c186b = FB.records('collect').filter(function (x) { return x.id === c186.id; })[0];
+  eq('v186 收款单手写 applied 被派生覆盖', c186b.applied.length + '|' + c186b.applied[0].id + '|' + c186b.settled, '1|' + r186.id + '|3000');
+  /* 付款侧：收入一笔付款单（挂在 payable 表里），自动冲掉同供应商应付 */
+  const p186 = FB.addRecord('payable', { date: '2026-06-10', title: '应付', party: '供应商乙', supplier: '供应商乙', amount: 6000, status: '处理中' });
+  const pay186 = FB.addRecord('payable', { date: '2026-06-25', title: '付款', party: '供应商乙', supplier: '供应商乙', amount: 6000, paid: 6000, status: '已完成' });
+  eq('v186 付款单 applied/settled 由 pay 链接派生',
+    (pay186.applied || []).length + '|' + (pay186.applied || []).map(function (a) { return a.id + ':' + a.amt; }).join(',') + '|' + pay186.settled,
+    '1|' + p186.id + ':6000|6000');
+  eq('v186 付款后应付未结额归零', FB.records('payable').filter(function (x) { return x.id === p186.id; })[0].openAmt, 0);
+  const pay186t = FB.db.records.payable.filter(function (x) { return x.id === pay186.id; })[0];
+  pay186t.applied = [{ id: 'x', amt: 1 }];
+  pay186t.settled = 1;
+  FB.dropIndex();
+  const pay186b = FB.records('payable').filter(function (x) { return x.id === pay186.id; })[0];
+  eq('v186 付款单手写 applied 被派生覆盖', pay186b.applied.length + '|' + pay186b.applied[0].id + '|' + pay186b.settled, '1|' + p186.id + '|6000');
+  /* 撤销改金额：收款单 applied 随链接一起回退 */
+  const c186c = FB.addRecord('collect', { date: '2026-07-05', title: '回款2', party: '客户甲', amount: 2000, status: '已完成' });
+  FB.updateRecord('collect', c186c.id, { amount: 500 });
+  const c186d = FB.records('collect').filter(function (x) { return x.id === c186c.id; })[0];
+  eq('v186 改小收款单金额后 applied 同步变小', (c186d.applied || []).reduce(function (a, x) { return a + x.amt; }, 0) + '|' + c186d.settled, '500|500');
+  FB.undo();
+  const c186e = FB.records('collect').filter(function (x) { return x.id === c186c.id; })[0];
+  eq('v186 撤销改金额后 applied 回到 2000', (c186e.applied || []).reduce(function (a, x) { return a + x.amt; }, 0) + '|' + c186e.settled, '2000|2000');
+}
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

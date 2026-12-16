@@ -429,10 +429,7 @@
         }
         return;
       }
-      var c = (db.records[side] || []).filter(function (o) { return o.id === (x[key] != null ? x[key] : x.collect); })[0];
-      if (!c || !c.applied) return;
-      c.applied = c.applied.filter(function (a) { return a.id !== r.id; });
-      c.settled = round2(Math.max(0, (+c.settled || 0) - (+x.amt || 0)));
+      /* v186：c.applied / c.settled 由链接派生，链接随 r.settledBy=[] 一起没了，镜像自动一致 */
     });
     r.settledBy = [];
     /* v181：已作废流水的认领快照（__voidRefs.claims）里也可能挂着这张单 —— 单删了，快照里的
