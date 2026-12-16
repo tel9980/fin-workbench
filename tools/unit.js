@@ -571,12 +571,15 @@ eq('对上两笔（一笔一分不差，一笔抹零差 1 元）', fm1.pairs.len
 eq('先排一分不差的那笔', fm1.pairs[0].party + ',' + fm1.pairs[0].exact, '流152甲,true');
 eq('抹零那笔差 1 元', fm1.pairs[1].party + ',' + Math.abs(fm1.pairs[1].flowAmount - fm1.pairs[1].amount), '流152乙,1');
 eq('差超过 7 天的不配', fm1.unmatched.map((x) => x.party).join(','), '流152丙');
-/* 已认领的流水不参与 */
-fA.claims = [{ kind: 'receivable', id: 'R-x', amount: 5000 }];
+/* 已认领的流水不参与（v184：claims 由单据 settledBy[].fund 派生 —— 造一条链接） */
+const r152x = FB.addRecord('receivable', { date: '2026-02-10', title: '临时挂账152', customer: '流152甲', amount: 5000, status: '处理中' });
+r152x.settledBy = [{ fund: fA.id, at: '2026-02', amt: 5000 }];
+r152x.openAmt = 0; r152x.status = '已完成';
 FB.dropIndex(); FB.save(true);
 const fm2 = FB.stmtFlowMatch('receivable', '2026-02');
 ok('已认领的流水不再当候选', !fm2.pairs.some((p) => p.flowId === fA.id), fm2.pairs.map((p) => p.flowId).join(','));
-delete fA.claims;
+FB.db.records.receivable = FB.db.records.receivable.filter(function (r) { return r.id !== r152x.id; });
+FB.dropIndex();
 /* 没有逐笔行时按合计匹配（同月、金额相等） */
 FB.db.stmt.receivable['2026-02'].raw = [];
 const fm3 = FB.stmtFlowMatch('receivable', '2026-02');
@@ -772,9 +775,11 @@ const fB159 = FB.addRecord('fund', { date: '2027-04-11', title: '收撤159乙', 
 FB.save(true);
 const pl159 = FB.stmtFlowConfirmPlan('receivable', '2027-04', []);
 FB.stmtFlowConfirm('receivable', '2027-04', pl159.items);
-/* 人为把乙标成「已认领」，看列表能不能区分 */
+/* 人为把乙标成「已认领」，看列表能不能区分（v184：claims 由单据 settledBy[].fund 派生） */
 const fBrec = FB.db.records.fund.filter(function (x) { return x.id === fB159.id; })[0];
-fBrec.claims = [{ kind: 'receivable', id: 'R-x', amount: 900 }];
+const r159x = FB.addRecord('receivable', { date: '2027-04-11', title: '临时挂账159', customer: '撤159乙', amount: 900, status: '处理中' });
+r159x.settledBy = [{ fund: fBrec.id, at: '2027-04', amt: 900 }];
+r159x.openAmt = 0; r159x.status = '已完成';
 FB.dropIndex(); FB.save(true);
 const L1 = FB.stmtFlowCheckedList('receivable', '2027-04');
 eq('核对了 2 笔', L1.count, 2);
@@ -3724,7 +3729,7 @@ bk45.data.version = 44;
 (FB.records('fund') || []).forEach(function (f) { delete f.claims; });
 FB.importData(bk45);
 eq('老库 44 迁到 57', FB.db.version, 73);
-ok('老库流水没有被塞进空的 claims 数组', (FB.records('fund') || []).every(function (f) { return f.claims === undefined; }));
+ok('老库流水没有被塞进空的 claims 数组', (FB.records('fund') || []).every(function (f) { return f.claims === undefined || f.claims.length > 0; })); // v184：claims 改由链接派生，挂过单的可还原
 // 空账套不炸
 FB.initBook({ mode: 'blank', start: '2026-06', name: 'v45 空账套' });
 var cs45b = FB.claimSummary('2026-06');
@@ -9326,6 +9331,35 @@ group('模拟数据查漏补缺五轮（v181）');
   FB.updateRecord('receivable', ar181e.id, { amount: 35832.27 });
   const ag181e = FB.agingBuckets('receivable', '2027-04').total;
   eq('v181 改小应收金额后余额序列跟着重建', FB.balanceOf('receivable', '2027-04'), ag181e);
+}
+
+
+{
+  /* v184 Step 2（镜像收敛）：flow.claims 由单据 settledBy[].fund 派生，dropIndex 全量重建 */
+  FB.initBook({ name: '单测 v184a', start: '2026-06', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const r184 = FB.addRecord('receivable', { date: '2026-06-05', title: '应收货款', party: '客户甲', amount: 10000, status: '处理中' });
+  const f184 = FB.addRecord('fund', { date: '2026-06-08', title: '收货款', dim: '流入', amount: 6000, status: '已完成' });
+  const f184b = FB.addRecord('fund', { date: '2026-06-09', title: '没挂单的流水', dim: '流入', amount: 300, status: '已完成' });
+  eq('v184 没挂过单的流水不塞空 claims', f184b.claims, undefined);
+  /* 只挂链接、手写一个错的 claims：dropIndex 后 claims 必须回到链接的真相 */
+  FB.db.records.receivable.filter(function (x) { return x.id === r184.id; })[0].settledBy = [{ fund: f184.id, at: '2026-06', amt: 4000 }];
+  f184.claims = [{ kind: 'payable', id: 'bogus', amount: 999 }];
+  FB.dropIndex();
+  const f184d = FB.records('fund').filter(function (x) { return x.id === f184.id; })[0];
+  eq('v184 claims 由链接重建（条数）', f184d.claims.length, 1);
+  eq('v184 claims 由链接重建（单据/金额）', f184d.claims[0].kind + '|' + f184d.claims[0].id + '|' + f184d.claims[0].amount, 'receivable|' + r184.id + '|4000');
+  eq('v184 claimedAmt 同步派生', f184d.claimedAmt, 4000);
+  FB.db.records.receivable.filter(function (x) { return x.id === r184.id; })[0].settledBy = [];
+  FB.dropIndex();
+  eq('v184 链接撤掉后 claims 清空', FB.records('fund').filter(function (x) { return x.id === f184.id; })[0].claims.length, 0);
+  /* 真实认领走后 claims 一致 */
+  const rc184 = FB.claimFlow(f184.id, 'receivable', r184.id, 2500);
+  ok('v184 认领成功', rc184 && rc184.ok === true, JSON.stringify(rc184));
+  const f184e = FB.records('fund').filter(function (x) { return x.id === f184.id; })[0];
+  eq('v184 真实认领后 claims 1 条 2500', (f184e.claims || []).length + '|' + (f184e.claims || []).map(function (c) { return c.amount; }).join(','), '1|2500');
+  const r184b = FB.records('receivable').filter(function (x) { return x.id === r184.id; })[0];
+  eq('v184 认领后未结额 7500', r184b.openAmt, 7500);
 }
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

@@ -997,6 +997,7 @@
     /* v183 Step1：openAmt 不是独立事实，是链接的派生 —— 每次索引失效（增删改/存盘/装载）
        都按链接回填一遍，写点漏写 openAmt 也没事。 */
     try { if (typeof refreshOpenAmts === 'function') refreshOpenAmts(); } catch (e) { }
+    try { if (typeof refreshClaims === 'function') refreshClaims(); } catch (e) { }
   }
   function idxBuild() {
     mIdxCache = {};

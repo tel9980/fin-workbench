@@ -351,6 +351,67 @@ function checkLinks(tag) {
   });
 }
 
+/* ---------- Step 2 勘察：镜像键多重集对比（claims↔settledBy{fund}；collect.applied↔settledBy{collect}） ---------- */
+const MIRRORSTAT = { fkeys: 0, fmiss: 0, fsum: 0, ckeys: 0, cmiss: 0, csum: 0, sample: [] };
+function checkMirrors(tag) {
+  const d = FB.db;
+  if (!d || !d.records) return;
+  const A = {}, B = {};
+  (d.records.fund || []).forEach(function (f) {
+    (f.claims || []).forEach(function (c) {
+      const key = f.id + '|' + c.kind + '|' + c.id;
+      A[key] = (A[key] || 0) + (+c.amount || 0);
+    });
+  });
+  ['receivable', 'payable', 'income'].forEach(function (k) {
+    (d.records[k] || []).forEach(function (r) {
+      (r.settledBy || []).forEach(function (x) {
+        if (x && x.fund) {
+          const key = x.fund + '|' + k + '|' + r.id;
+          B[key] = (B[key] || 0) + (+x.amt || 0);
+        }
+      });
+    });
+  });
+  const keys = {};
+  Object.keys(A).forEach(function (k) { keys[k] = 1; });
+  Object.keys(B).forEach(function (k) { keys[k] = 1; });
+  Object.keys(keys).forEach(function (k) {
+    MIRRORSTAT.fkeys++;
+    const a = Math.round((A[k] || 0) * 100) / 100, b = Math.round((B[k] || 0) * 100) / 100;
+    if (!(k in A)) { MIRRORSTAT.fmiss++; if (MIRRORSTAT.sample.length < 10) MIRRORSTAT.sample.push(tag + ' 仅单据有 ' + k + ' ' + b); }
+    else if (!(k in B)) { MIRRORSTAT.fmiss++; if (MIRRORSTAT.sample.length < 10) MIRRORSTAT.sample.push(tag + ' 仅流水有 ' + k + ' ' + a); }
+    else if (Math.abs(a - b) > 0.01) { MIRRORSTAT.fsum++; if (MIRRORSTAT.sample.length < 10) MIRRORSTAT.sample.push(tag + ' 和不同 ' + k + ' 流水 ' + a + ' 单据 ' + b); }
+  });
+  const CA = {}, CB = {};
+  (d.records.collect || []).forEach(function (c) {
+    (c.applied || []).forEach(function (a) {
+      const key = c.id + '|' + a.id;
+      CA[key] = (CA[key] || 0) + (+a.amt || 0);
+    });
+  });
+  ['receivable', 'payable'].forEach(function (k) {
+    (d.records[k] || []).forEach(function (r) {
+      (r.settledBy || []).forEach(function (x) {
+        if (x && x.collect) {
+          const key = x.collect + '|' + r.id;
+          CB[key] = (CB[key] || 0) + (+x.amt || 0);
+        }
+      });
+    });
+  });
+  const ks = {};
+  Object.keys(CA).forEach(function (k) { ks[k] = 1; });
+  Object.keys(CB).forEach(function (k) { ks[k] = 1; });
+  Object.keys(ks).forEach(function (k) {
+    MIRRORSTAT.ckeys++;
+    const a = Math.round((CA[k] || 0) * 100) / 100, b = Math.round((CB[k] || 0) * 100) / 100;
+    if (!(k in CA)) { MIRRORSTAT.cmiss++; if (MIRRORSTAT.sample.length < 14) MIRRORSTAT.sample.push(tag + ' collect 仅单据有 ' + k + ' ' + b); }
+    else if (!(k in CB)) { MIRRORSTAT.cmiss++; if (MIRRORSTAT.sample.length < 14) MIRRORSTAT.sample.push(tag + ' collect 仅钱单有 ' + k + ' ' + a); }
+    else if (Math.abs(a - b) > 0.01) { MIRRORSTAT.csum++; if (MIRRORSTAT.sample.length < 14) MIRRORSTAT.sample.push(tag + ' collect 和不同 ' + k + ' 钱单 ' + a + ' 单据 ' + b); }
+  });
+}
+
 /* ---------- 不变量 12：导出 → 导入 往返不丢数（v181） ---------- */
 function checkExportRoundTrip(tag) {
   tagNow = tag;
@@ -625,7 +686,7 @@ for (let bi = 0; bi < OPT.books && !stopAll; bi++) {
     checkAging(tag, ms[R.int(0, ms.length - 1)]);
     checkAging(tag, ms[R.int(0, ms.length - 1)]);
     checkOnePager(tag, ms[R.int(0, ms.length - 1)]);
-    checkLinks(tag);
+    checkLinks(tag); checkMirrors(tag);
     // 每 6 步：区间之和 + 存盘回读
     if (step % 6 === 0) {
       aIdx = R.next(); rangeSpan = R.int(1, 5);
@@ -646,7 +707,7 @@ for (let bi = 0; bi < OPT.books && !stopAll; bi++) {
     aIdx = 0.2; rangeSpan = 3; checkRanges(tailTag);
     checkSaveRoundTrip(tailTag);
     checkExportRoundTrip(tailTag);
-    checkLinks(tailTag);
+    checkLinks(tailTag); checkMirrors(tailTag);
   }
   if (fails.length > bookFailStart) failBookCount.push(seed);
 }
@@ -660,7 +721,7 @@ if (fails.length) {
   console.log('  取一个 seed 复跑：node tools/sim-data.js --seed ' + (failBookCount[0] || OPT.seed) + ' --books 1 --ops ' + OPT.ops + ' --verbose');
   process.exit(1);
 }
-console.log('LINKSTAT ' + JSON.stringify(LINKSTAT));
+console.log('MIRRORSTAT ' + JSON.stringify(MIRRORSTAT)); console.log('LINKSTAT ' + JSON.stringify(LINKSTAT));
 console.log('✓ 全部通过：' + checks.toLocaleString() + ' 项断言，' + sec + 's');
 console.log('（reconcile 的 fail 类提示项命中，按出现次数：）');
 const ks = Object.keys(failItemHit);

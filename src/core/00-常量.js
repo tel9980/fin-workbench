@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 183;  // v183：派生收敛 Step 1 —— openAmt 改由链接派生（ΣsettledBy + writeOffLog + diffLog[out]），写点不再裸写余额
+    var VERSION = 184;  // v184：派生收敛 Step 2 —— flow.claims 改由单据 settledBy[].fund 派生（dropIndex 统一重建）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

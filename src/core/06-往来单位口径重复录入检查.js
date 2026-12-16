@@ -878,6 +878,36 @@
     });
     return n;
   }
+  /* v184 Step 2（镜像收敛）：flow.claims 不是独立事实 —— 它由单据 settledBy[].fund 派生。
+     每次索引失效（增删改/存盘）按链接重建；只收 receivable/payable 两种单据（income 的认领
+     历史上不写 claims，保持原语义）。认领时间用链接上的 at/日期兜底。 */
+  function refreshClaims(d) {
+    d = d || (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records || !d.records.fund) return 0;
+    var by = {};
+    (d.records.fund || []).forEach(function (f) { if (f) by[f.id] = []; });
+    ['receivable', 'payable'].forEach(function (k) {
+      (d.records[k] || []).forEach(function (r) {
+        if (!r) return;
+        (r.settledBy || []).forEach(function (x) {
+          if (!x || !x.fund) return;
+          var arr = by[x.fund];
+          if (!arr) return;
+          arr.push({ kind: k, id: r.id, amount: round2(+x.amt || 0), at: String(x.at || x.date || r.date || '').slice(0, 10) });
+        });
+      });
+    });
+    var n = 0;
+    (d.records.fund || []).forEach(function (f) {
+      if (!f) return;
+      var arr = by[f.id] || [];
+      if (!arr.length && f.claims === undefined) return;  // 老库流水保持原样，不塞空数组
+      if (JSON.stringify(f.claims || []) !== JSON.stringify(arr)) n++;
+      f.claims = arr;
+      f.claimedAmt = round2(arr.reduce(function (a, c) { return a + (+c.amount || 0); }, 0));
+    });
+    return n;
+  }
   /* 把「目标未结额」落成链接：want 比链接算出来的更小 → 补一条 adj 链接；
      更大（链接记超）→ 调 trimDocClaims 退回多余部分。 */
   function forceOpenByLinks(r, wantOpen, atMonth, kind) {
