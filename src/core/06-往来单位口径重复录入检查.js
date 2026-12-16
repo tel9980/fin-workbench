@@ -489,7 +489,8 @@
           if (e.status0 != null) ur.status = e.status0;
           else if (ur.openAmt > 0.005 && ur.status === '已完成') ur.status = '处理中';
         } else {
-          usb.push({ fund: e.fundId, at: new Date().toISOString().slice(0, 7), amt: e.take });
+          /* v189：按原链接月份还原（e.at 是 unclaim 时记下的事实）；老数据无 e.at 才退回当月 */
+          usb.push({ fund: e.fundId, at: e.at || new Date().toISOString().slice(0, 7), amt: e.take });
           ur.openAmt = round2(Math.max(0, (ur.openAmt == null ? 0 : +ur.openAmt || 0) - e.take));
           if (ur.openAmt <= 0.005) { ur.openAmt = 0; ur.status = '已完成'; }
           else if (e.status0 != null) ur.status = e.status0;
@@ -506,6 +507,43 @@
             ur.paid = e.type === 'claim'
               ? round2(Math.max(0, (+ur.paid || 0) - e.take))
               : round2((+ur.paid || 0) + e.take);
+          }
+        }
+      }
+      /* v189：核销主表 db.settles 要跟着镜子（链接）同向走 ——
+         「这一对流水-单据」主表在册（alive）金额 = 认领链接应抹去的金额。
+         撤销认领（摘链接）→ 要冲掉在册行；撤销「撤销认领」（补回链接）→ 要补回一条在册行。
+         不补的话勾稽第 27 项「主表 ↔ 流水认领额」立刻报差（模拟体检 seed 42 抓到的就是这一条）。
+         注意 settleAlive 的规则：带 undoOf 的行本身不计入，且会把被它 undoOf 的原行判死，
+         所以「冲掉」= 新增 undoOf 行；「补回」= 新增普通在册行（不能挂 undoOf）。 */
+      if (typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
+        var aliveNow = settleAliveOf().filter(function (x) {
+          return String(x.flowId) === String(e.fundId) && String(x.docId) === String(e.docId);
+        });
+        var alSum = round2(aliveNow.reduce(function (a, x) { return a + (+x.amount || 0); }, 0));
+        var wantLinkS = e.type === 'claim' ? 0 : round2(+e.take || 0);
+        var dltS = round2(wantLinkS - alSum);
+        if (Math.abs(dltS) > 0.005) {
+          var hitS = null;
+          aliveNow.forEach(function (x) { if (Math.abs((+x.amount || 0) - (-dltS)) < 0.005) hitS = x; });
+          if (hitS) {
+            settleAddRaw(db, {
+              flowId: hitS.flowId, kind: hitS.kind, docType: hitS.docType, docId: hitS.docId,
+              amount: -(+hitS.amount || 0), bizParty: hitS.bizParty, settleParty: hitS.settleParty,
+              date: new Date().toISOString().slice(0, 10),
+              note: (e.type === 'claim' ? '撤销认领 ' : '撤销「撤销认领」 ') + hitS.id,
+              undoOf: hitS.id
+            });
+          } else {
+            var refS = aliveNow[0] || (typeof settlesOf === 'function' ? (settlesOf(db) || []).filter(function (x) {
+              return String(x.flowId) === String(e.fundId) && String(x.docId) === String(e.docId);
+            })[0] : null);
+            settleAddRaw(db, {
+              flowId: e.fundId, kind: 'normal', docType: e.mod === 'payable' ? 'pay' : 'recv', docId: e.docId,
+              amount: dltS, bizParty: (refS && refS.bizParty) || '', settleParty: (refS && refS.settleParty) || '',
+              date: new Date().toISOString().slice(0, 10),
+              note: (e.type === 'claim' ? '撤销认领（补差） ' : '撤销「撤销认领」（补差） ') + e.fundId
+            });
           }
         }
       }
@@ -1663,6 +1701,23 @@
         if (hit || x.adj || +x.amt !== +it.amt || x.seed) return true;
         hit = true; return false;
       });
+      /* v189：付款链接摘掉后，核销主表里那条「补挂」行也要同向冲回（settleHeal 在收尾/勾稽时
+         按 settledBy 补挂过它）—— 否则下次体检算到「主表在册额 > 单据已清额」，
+         反向修会把别的行倒着作废，变成「撤销付款、单子却看起来全额未付」的鬼账。
+         只认 flowId 为空、kind normal 的应付侧行（付款链接不是资金流水，主表行没挂流水）。 */
+      if (hit && typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
+        var payRow = settleAliveOf().filter(function (x) {
+          return x.kind === 'normal' && x.docType === 'pay' && String(x.docId) === String(t.id) &&
+            !x.flowId && Math.abs((+x.amount || 0) - (+it.amt || 0)) < 0.005;
+        }).pop();
+        if (payRow) {
+          settleAddRaw(db, {
+            flowId: payRow.flowId || null, kind: payRow.kind, docType: payRow.docType, docId: payRow.docId,
+            amount: -(+payRow.amount || 0), bizParty: payRow.bizParty, settleParty: payRow.settleParty,
+            date: new Date().toISOString().slice(0, 10), note: '撤销付款冲回 ' + payRow.id, undoOf: payRow.id
+          });
+        }
+      }
       back += it.amt;
     });
     rebuildRecvPaySeries();

@@ -508,7 +508,9 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v46 · 资产负债表带预付账款行', /\{ label: '预付账款', value: ppBook\.pfd \}/.test(html));
   ok('v46 · 资产合计含预付', /totalAssets = r2\(cash \+ recv \+ assetNet \+ prepaid\.total \+ ppBook\.pfd\)/.test(html));
   ok('v46 · 负债合计含预收', /totalLiab = r2\(payable \+ taxPayable \+ ppBook\.adv\)/.test(html));
-  ok('v46 · 认领后清预收标记', /if \(prepaidTagOf\(f\)\) \{ f\.prepaid = ''/.test(html));
+  /* v189：认领时不再抹掉预收/预付标记（标记是事实；计不计入由 prepaidBook 按 flowClaims===0 派生） */
+  ok('v46/v189 · 认领不再抹预收标记，预收计入改由认领派生',
+    !/if \(prepaidTagOf\(f\)\) \{ f\.prepaid = ''/.test(html) && /if \(flowClaims\(f\)\.sum > 0\.005\) return;/.test(html));
   ok('v46 · 现金流按摘要判方向（cashClass）', /var out = flowDirOf\(r\) === 'out';/.test(html));
   ok('v46 · 台账余额按摘要判方向', /flows\[mm\] = \(flows\[mm\] \|\| 0\) \+ \(flowDirOf\(r\) === 'out'/.test(html));
   ok('v46 · 勾稽第 3 项按摘要判方向', /return flowDirOf\(r\) === 'out' \? -Math\.abs/.test(html));

@@ -269,8 +269,9 @@
         settleParty: st.settleParty || partyOf(rec), date: String(f.date || ''), note: st.note || ''
       });
     }
-    // 认领之后这笔钱就挂在单据上了，不再是「预收/预付」
-    if (prepaidTagOf(f)) { f.prepaid = ''; f.prepaidNote = ''; f.prepaidAt = ''; }
+    /* v189：认领/核销时不再抹掉「预收/预付」标记 —— 标记是事实，计不计入由 prepaidBook 的
+       「flowClaims(f).sum === 0」派生。以前在认领时把标记清掉，撤销认领/撤销核销后标签就永远
+       回不来了（预收/预付从报表上消失）。标记留着，挂单期间自动不计入，撤了又计回来。 */
     if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
     rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
     rec.openAmt = round2(open - take);
@@ -570,8 +571,11 @@
     var status0 = rec.status;
     var amt = +c.amount || 0;
     var sb = Array.isArray(rec.settledBy) ? rec.settledBy : [];
+    /* v189：撤销时记下被摘掉那条链接的月份 —— 撤销「撤销认领」要按原月份还原，
+       不能拿「现在」的月份补进去（跨月补错月，月报/账龄全跟着错） */
+    var at0 = String(f.date || '').slice(0, 7);
     for (var j = sb.length - 1; j >= 0; j--) {
-      if (sb[j].fund === f.id && Math.abs((+sb[j].amt || 0) - amt) < 0.005) { sb.splice(j, 1); break; }
+      if (sb[j].fund === f.id && Math.abs((+sb[j].amt || 0) - amt) < 0.005) { at0 = sb[j].at || at0; sb.splice(j, 1); break; }
     }
     rec.settledBy = sb;
     rec.openAmt = round2((rec.openAmt == null ? 0 : +rec.openAmt || 0) + amt);
@@ -592,7 +596,7 @@
       }
     }
 
-    pushUndo({ type: 'unclaim', mod: kind, docId: rec.id, fundId: f.id, take: amt, status0: status0,
+    pushUndo({ type: 'unclaim', mod: kind, docId: rec.id, fundId: f.id, take: amt, status0: status0, at: at0,
       label: '撤销认领 ' + money(amt) });
     logAudit('unclaim', kind, rec, { note: '撤销流水 ' + f.id + ' 的认领 ' + money(amt) });
     rebuildMonths();

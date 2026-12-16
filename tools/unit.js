@@ -9539,6 +9539,42 @@ group('模拟数据查漏补缺五轮（v181）');
   eq('v188 撤销改实收 → 流水回 500、实收 500', fl188()[0].amount + '|' + FB.records('income').filter(x => x.id === inc188.id)[0].actualIn, '500|500');
 })();
 
+
+/* v189：查漏补缺六轮 —— 撤销认领/核销主表同向同步、预收标记不再被认领抹掉、核销关系对账只清孤儿行 */
+group('模拟数据查漏补缺六轮（v189）');
+(function () {
+  FB.initBook({ name: '单测 v189a', start: '2026-06', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const sumByFlow = (fid) => (FB.settleByFlow(fid) || []).reduce((a, x) => a + (+x.amount || 0), 0);
+  const R = (id) => FB.db.records.receivable.filter(x => x.id === id)[0];
+  const F = (id) => FB.db.records.fund.filter(x => x.id === id)[0];
+  /* ① 认领 → 核销主表在册 600；撤销认领 → 主表冲回 0、链接摘掉 */
+  const r1 = FB.addRecord('receivable', { date: '2026-06-02', title: '应收A', party: '客户甲', amount: 1000 });
+  const f1 = FB.addRecord('fund', { date: '2026-06-05', title: '回款A', direction: '流入', amount: 600, status: '已完成', account: '基本户' });
+  FB.claimFlow(f1.id, 'receivable', r1.id, 600);
+  eq('v189 认领后核销主表在册 600', sumByFlow(f1.id), 600);
+  FB.undo();
+  eq('v189 撤销认领 → 主表在册归 0、链接清空', sumByFlow(f1.id) + '|' + (R(r1.id).settledBy || []).length, '0|0');
+  /* ② 撤销「撤销认领」（unclaim 的 undo）→ 主表在册与链接都回来 */
+  const f2 = FB.addRecord('fund', { date: '2026-06-06', title: '回款B', direction: '流入', amount: 300, status: '已完成', account: '基本户' });
+  FB.claimFlow(f2.id, 'receivable', r1.id, 300);
+  FB.unclaimFlow(f2.id, 'receivable', r1.id);
+  eq('v189 撤销认领(unclaim) → 主表在册归 0、链接摘掉', sumByFlow(f2.id) + '|' + (R(r1.id).settledBy || []).length, '0|0');
+  FB.undo();
+  eq('v189 撤销「撤销认领」→ 主表在册 300 回来、链接回来', sumByFlow(f2.id) + '|' + (R(r1.id).settledBy || []).length, '300|1');
+  /* ③ 预收标记不因认领被抹掉：认领期间不计入预收，撤销后自动计回 */
+  const f3 = FB.addRecord('fund', { date: '2026-07-03', title: '预收款', direction: '流入', amount: 500, status: '已完成', account: '基本户' });
+  FB.markPrepaid(f3.id, 'adv', '预收');
+  eq('v189 记预收后计入 500', +FB.prepaidBook('2026-07').adv || 0, 500);
+  const r2 = FB.addRecord('receivable', { date: '2026-07-05', title: '应收B', party: '客户乙', amount: 500 });
+  FB.claimFlow(f3.id, 'receivable', r2.id, 500);
+  eq('v189 认领后预收标记还在、预收额归 0', FB.prepaidTagOf(F(f3.id)) + '|' + (+FB.prepaidBook('2026-07').adv || 0), 'adv|0');
+  FB.unclaimFlow(f3.id, 'receivable', r2.id);
+  eq('v189 撤销认领后预收额自动回来 500', +FB.prepaidBook('2026-07').adv || 0, 500);
+  const it27 = FB.reconcile('2026-07').items.filter(x => String(x.no) === '27')[0];
+  ok('v189 撤销认领后勾稽第 27 项通过', !!it27 && it27.ok === true, JSON.stringify(it27));
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

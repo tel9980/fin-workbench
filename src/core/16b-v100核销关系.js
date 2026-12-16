@@ -202,7 +202,7 @@
         (Array.isArray(doc.settledBy) ? doc.settledBy : []).forEach(function (sb) {
           var amt = round2(+sb.amt || 0);
           if (Math.abs(amt) < 0.005) return;
-          if (pr[1] === 'pay' && netted['pay|' + doc.id] != null && Math.abs(Math.abs(netted['pay|' + doc.id]) - Math.abs(amt)) < 0.005) return;
+          if (pr[1] === 'pay' && sb.netting && netted['pay|' + doc.id] != null && Math.abs(Math.abs(netted['pay|' + doc.id]) - Math.abs(amt)) < 0.005) return;
           var k = pr[1] + '|' + doc.id + '|' + amt;
           seen[doc.id + '|' + amt] = 1;
           if (cnt[k] > 0) { cnt[k]--; return; }
@@ -229,28 +229,34 @@
         cnt[k] = (cnt[k] || 0) + 1; added++;
       });
     });
-    /* 反向也要修：对账单说「这张单还欠着」（importArAp 把 openAmt 改回去了），
-       主表里却还留着当初的核销记录 —— 那就按日期倒着作废多出来的部分。
-       业务口径是「以对账单为准」，所以 openAmt 赢，核销记录让路。 */
+    /* 反向也要修：主表里「没有链接撑着」的行是孤儿（撤销/删单/改价时链接摘了、主表
+       行没跟着冲），直接作废。v189 前这里是「按日期倒序硬砍到（amount − openAmt）」——
+       v182 起已清额由链接派生，硬砍只会错杀后来的合法行：seed 42 第 132 步时，
+       2026-07-20 的陈旧付款链接行把 2026-07-25 的 10000 认领行挤掉了，勾稽 27 报差。
+       现在按「金额多重集」对链接：每条链接撑一行，撑不住的才作废。 */
     var trimmed = 0;
     [['receivable', 'recv'], ['payable', 'pay']].forEach(function (pr) {
       (d.records[pr[0]] || []).forEach(function (doc) {
         if (doc.status === '已作废') return;
-        var amt = round2(Math.abs(+doc.amount || 0));
-        var open = doc.openAmt == null ? amt : round2(Math.abs(+doc.openAmt || 0));
-        var cleared = round2(Math.max(0, amt - open));
+        var need = {};
+        (Array.isArray(doc.settledBy) ? doc.settledBy : []).forEach(function (sb) {
+          var v = round2(+sb.amt || 0);
+          if (Math.abs(v) < 0.005) return;
+          if (pr[1] === 'pay' && sb.netting && netted['pay|' + doc.id] != null && Math.abs(Math.abs(netted['pay|' + doc.id]) - Math.abs(v)) < 0.005) return;
+          need[v] = (need[v] || 0) + 1;
+        });
         var mine = settleAlive(d.settles).filter(function (x) {
           return x.docType === pr[1] && String(x.docId) === String(doc.id);
-        }).sort(function (a, b) { return String(a.date || '') < String(b.date || '') ? -1 : 1; });
-        var sum = mine.reduce(function (a, x) { return a + (+x.amount || 0); }, 0);
-        for (var i = mine.length - 1; i >= 0 && round2(sum) > cleared + 0.005; i--) {
-          var rec = (d.settles || []).filter(function (x) { return String(x.id) === String(mine[i].id); })[0];
-          if (!rec) continue;
+        }).sort(function (a, b) { return String(a.date || '') < String(b.date || '') ? 1 : -1; });
+        mine.forEach(function (m) {
+          var v = round2(+m.amount || 0);
+          if ((need[v] || 0) > 0) { need[v]--; return; }
+          var rec = (d.settles || []).filter(function (x) { return String(x.id) === String(m.id); })[0];
+          if (!rec) return;
           rec.voidAt = new Date().toISOString();
-          rec.voidReason = '对账单口径调整（未结额上调）';
-          sum = round2(sum - (+rec.amount || 0));
+          rec.voidReason = '无链接支撑（核销关系对账清理）';
           trimmed++;
-        }
+        });
       });
     });
     return { added: added, trimmed: trimmed };

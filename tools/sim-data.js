@@ -284,6 +284,29 @@ function checkReconcile(tag) {
 }
 
 /* ---------- 不变量 8：save → reload 来回一致 ---------- */
+
+function snapDiff(a, b) {
+  if (a === b) return '';
+  const pa = a.split('§'), pb = b.split('§'), out = [];
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if (pa[i] === pb[i]) continue;
+    const fa = String(pa[i] || '').split('#'), fb = String(pb[i] || '').split('#');
+    const names = ['P&L', 'BS', 'CF'];
+    for (let j = 0; j < 3; j++) {
+      if (fa[j] === fb[j]) continue;
+      const ka = String(fa[j] || '').split('|'), kb = String(fb[j] || '').split('|');
+      const keys = new Set([].concat(ka.map(x => x.split(':')[0]), kb.map(x => x.split(':')[0])));
+      for (const k of keys) {
+        const va = (ka.find(x => x.split(':')[0] === k) || '').split(':')[1];
+        const vb = (kb.find(x => x.split(':')[0] === k) || '').split(':')[1];
+        if (va !== vb) out.push('月' + i + ' ' + names[j] + ' ' + k + ': ' + va + ' → ' + vb);
+      }
+    }
+  }
+  return out.slice(0, 12).join('; ');
+}
+function dbgDiff(tag, before) { const n = snapshot(); if (n !== before) console.log('   DIFF ' + tag + ': ' + snapDiff(before, n)); }
+
 function snapshot() {
   return FB.MONTHS.map(m => sigOf(FB.incomeStatement(m)) + '#' + sigOf(FB.balanceSheet(m)) + '#' + sigOf(FB.cashFlow(m))).join('§');
 }
@@ -666,6 +689,222 @@ function applyUndoDel(R) {
   return '删 ' + k + ' → 撤销（链接 ' + l0.n + '→' + l2.n + '，' + (changed ? '数字变过' : '数字没变') + '）';
 }
 
+/* ---------- v189 查漏补缺：把单测里跑过、模拟里从没跑过的核心路径搬进随机体检 ----------
+   认领/撤销认领、收入认领、核销、差额、对冲、多单核销、折旧、付款冲销、批量认领预演…… */
+function simFlowDir(f) {
+  const d = String((f && (f.direction || f.dim)) || '');
+  if (/流入|收入|收款/.test(d)) return 'in';
+  if (/流出|支出|付款/.test(d)) return 'out';
+  const t = String((f && f.title) || '');
+  if (/付款|发放|缴纳|缴税|支出|购买|采购|报销|划转|还款|付/.test(t)) return 'out';
+  return 'in';
+}
+function simClaimableFunds() {
+  return (FB.records('fund') || []).filter(function (f) {
+    return f.status !== '已作废' && f.src !== 'statement' && f.source !== 'statement' && !(f.source && f.sourceId);
+  });
+}
+function simPickOpen(kind, R) {
+  const pool = (FB.records(kind) || []).filter(function (r) {
+    return r.status !== '已作废' && (+r.openAmt || 0) > 0.005;
+  });
+  if (!pool.length) return null;
+  return pool[R.int(0, pool.length - 1)];
+}
+function simPickOpenIncome(R) {
+  const pool = (FB.records('income') || []).filter(function (r) {
+    return r.status !== '已作废' && ((+r.amount || 0) - (+r.actualIn || 0)) > 0.005;
+  });
+  if (!pool.length) return null;
+  return pool[R.int(0, pool.length - 1)];
+}
+
+/* 认领：流水 → 应收/应付；以及「认成收入单实收」；有 claims 时走撤销认领 + undo 还原 */
+function applyClaim(R) {
+  const funds = simClaimableFunds();
+  if (!funds.length) return null;
+  const withC = funds.filter(function (f) { return (f.claims || []).length > 0; });
+  if (withC.length && R.chance(0.3)) {
+    const f = withC[R.int(0, withC.length - 1)];
+    const c = f.claims[R.int(0, f.claims.length - 1)];
+    const before = snapshot();
+    const r = FB.unclaimFlow(f.id, c.kind, c.id);
+    if (!r || !r.ok) return '撤销认领被拦：' + (r && r.msg);
+    if (R.chance(0.7)) {
+      const u = FB.undo();
+      ok('撤销认领后 undo 应回 unclaim/claim 条目', !!(u && (u.type === 'unclaim' || u.type === 'claim')), 'undo=' + JSON.stringify(u && u.type));
+      eq('撤销认领→undo 后逐月报数回到原样', snapshot(), before);
+    }
+    return '流水 ' + f.id + ' 撤销认领（' + c.kind + ' ' + c.id + '）';
+  }
+  const f = funds[R.int(0, funds.length - 1)];
+  const dir = simFlowDir(f);
+  let kind = dir === 'out' ? 'payable' : 'receivable';
+  let mode = 'flow';
+  let rec = null;
+  if (dir === 'in' && R.chance(0.2)) {
+    rec = simPickOpenIncome(R);
+    if (rec) mode = 'income';
+  }
+  if (!rec) rec = simPickOpen(kind, R);
+  if (!rec) return '认领：没有可认的未结单';
+  const before = snapshot();
+  const ret = mode === 'income' ? FB.claimIncome(f.id, rec.id, null) : FB.claimFlow(f.id, kind, rec.id, null);
+  if (!ret || !ret.ok) return null;
+  if (R.chance(0.45)) {
+    const u = FB.undo();
+    ok('认领后 undo 应回 claim/claimIncome 条目', !!(u && (u.type === 'claim' || u.type === 'claimIncome')), 'undo=' + JSON.stringify(u && u.type));
+    dbgDiff('claim-undo', before);
+    eq('认领→undo 后逐月报数回到认领前', snapshot(), before);
+  }
+  return '认领 ' + mode + ' ' + f.id + ' → ' + kind + ' ' + rec.id + ' ¥' + (ret.take || 0);
+}
+
+/* 核销：writeOff / undoWriteOff / undo(update) 三条退路都跑 */
+function applyWriteOff(R) {
+  const kind = R.pick(['receivable', 'payable']);
+  const rec = simPickOpen(kind, R);
+  if (!rec) return null;
+  const open = +rec.openAmt || 0;
+  const amt = R.chance(0.3) ? open : Math.round(open * (0.2 + 0.6 * R.next()) * 100) / 100;
+  if (!(amt > 0.005)) return null;
+  const before = snapshot();
+  const r = FB.writeOff(kind, rec.id, amt, '体检核销', '');
+  if (!r || !r.ok) return '核销被拦：' + (r && r.msg);
+  if (R.chance(0.45)) {
+    const u = FB.undo();
+    ok('核销后 undo 应回 update 条目', !!(u && u.type === 'update'), 'undo=' + JSON.stringify(u && u.type));
+    eq('核销→undo 后逐月报数回到核销前', snapshot(), before);
+  } else if (R.chance(0.5)) {
+    const wl = rec.writeOffLog || [];
+    const ok2 = FB.undoWriteOff(kind, rec.id, wl.length - 1);
+    ok('undoWriteOff 应成功', ok2 === true);
+    eq('undoWriteOff 后逐月报数回到核销前', snapshot(), before);
+  }
+  return '核销 ' + kind + ' ' + rec.id + ' ¥' + amt;
+}
+
+/* 差额：settleDiff（out 冲未结/in 挂多收）+ undoDiff / undo(update) */
+function applyDiff(R) {
+  const kind = R.pick(['receivable', 'payable']);
+  const rec = simPickOpen(kind, R);
+  if (!rec) return null;
+  const dir = R.chance(0.7) ? 'out' : 'in';
+  const open = +rec.openAmt || 0;
+  const amt = dir === 'out'
+    ? Math.round(open * (0.02 + 0.5 * R.next()) * 100) / 100
+    : Math.round((10 + R.next() * 500) * 100) / 100;
+  if (!(amt > 0.005)) return null;
+  const before = snapshot();
+  const r = FB.settleDiff(kind, rec.id, amt, dir, '体检差额', '');
+  if (!r || !r.ok) return null;
+  if (R.chance(0.45)) {
+    const u = FB.undo();
+    ok('差额后 undo 应回 update 条目', !!(u && u.type === 'update'), 'undo=' + JSON.stringify(u && u.type));
+    eq('差额→undo 后逐月报数回到差额前', snapshot(), before);
+  } else if (R.chance(0.5)) {
+    const dl = rec.diffLog || [];
+    const ok2 = FB.undoDiff(kind, rec.id, dl.length - 1);
+    ok('undoDiff 应成功', ok2 === true);
+    eq('undoDiff 后逐月报数回到差额前', snapshot(), before);
+  }
+  return '差额 ' + kind + ' ' + rec.id + ' ' + dir + ' ¥' + amt;
+}
+
+/* 对冲：netting → unNetting / undo(netting) */
+function applyNetting(R) {
+  const rc = simPickOpen('receivable', R);
+  const py = simPickOpen('payable', R);
+  if (!rc || !py) return null;
+  const maxAmt = Math.min(+rc.openAmt || 0, +py.openAmt || 0);
+  if (!(maxAmt > 0.005)) return null;
+  const amt = R.chance(0.3) ? maxAmt : Math.round(maxAmt * (0.1 + 0.8 * R.next()) * 100) / 100;
+  if (!(amt > 0.005)) return null;
+  const before = snapshot();
+  const r = FB.netting(rc.id, py.id, amt, String(rc.date || '').slice(0, 10), '体检对冲');
+  if (!r || !r.ok) return '对冲被拦：' + (r && r.why);
+  if (R.chance(0.5)) {
+    const un = FB.unNetting(r.id);
+    if (un && un.ok) eq('unNetting 后逐月报数回到对冲前', snapshot(), before);
+  } else if (R.chance(0.6)) {
+    const u = FB.undo();
+    ok('对冲后 undo 应回 netting 条目', !!(u && u.type === 'netting'), 'undo=' + JSON.stringify(u && u.type));
+    eq('对冲→undo 后逐月报数回到对冲前', snapshot(), before);
+  }
+  return '对冲 ' + rc.id + ' × ' + py.id + ' ¥' + amt;
+}
+
+/* 多单核销：settle(flowId, allocs) → undo(settle) */
+function applySettle(R) {
+  const funds = simClaimableFunds();
+  if (!funds.length) return null;
+  const f = funds[R.int(0, funds.length - 1)];
+  const dir = simFlowDir(f);
+  const kind = dir === 'out' ? 'payable' : 'receivable';
+  let left = (+f.amount || 0) - (f.claims || []).reduce(function (s, c) { return s + (+c.amount || 0); }, 0);
+  left = Math.round(left * 100) / 100;
+  if (!(left > 0.005)) return null;
+  const docs = (FB.records(kind) || []).filter(function (r) {
+    return r.status !== '已作废' && (+r.openAmt || 0) > 0.005;
+  });
+  if (!docs.length) return null;
+  const allocs = [];
+  const used = {};
+  const n = Math.min(docs.length, R.int(1, 2));
+  for (let i = 0; i < n && left > 0.005; i++) {
+    const d = docs[R.int(0, docs.length - 1)];
+    if (used[d.id]) continue;
+    used[d.id] = 1;
+    const take = Math.round(Math.min(left, +d.openAmt || 0) * 100) / 100;
+    if (take > 0.005) { allocs.push({ docId: d.id, take: take }); left = Math.round((left - take) * 100) / 100; }
+  }
+  if (!allocs.length) return null;
+  const before = snapshot();
+  const r = FB.settle(f.id, allocs, {});
+  if (!r || !r.ok) return '核销被拦：' + (r && r.msg);
+  if (R.chance(0.5)) {
+    const u = FB.undo();
+    ok('settle 后 undo 应回 settle 条目', !!(u && u.type === 'settle'), 'undo=' + JSON.stringify(u && u.type));
+    dbgDiff('settle-undo', before);
+    eq('settle→undo 后逐月报数回到核销前', snapshot(), before);
+  }
+  return '核销 ' + kind + ' ' + allocs.length + ' 单（' + f.id + '）';
+}
+
+/* 折旧：runDepreciation → undo(depreciation) / undoDepreciation */
+function applyDeprec(R) {
+  const m = R.pick(FB.MONTHS.slice());
+  const before = snapshot();
+  const r = FB.runDepreciation(m, {});
+  if (!r || r.blocked) return null;
+  if (!r.total) return null;
+  if (R.chance(0.5)) {
+    const u = FB.undo();
+    ok('折旧后 undo 应回 depreciation 条目', !!(u && u.type === 'depreciation'), 'undo=' + JSON.stringify(u && u.type));
+    eq('折旧→undo 后逐月报数回到折旧前', snapshot(), before);
+  } else if (R.chance(0.35)) {
+    FB.undoDepreciation(m);
+    eq('undoDepreciation 后逐月报数回到折旧前', snapshot(), before);
+  }
+  return '折旧 ' + m + '（' + r.total + ' 条 ¥' + r.amount + '）';
+}
+
+/* 付款冲销：doPay → undo(pay) */
+function applyPay(R) {
+  const m = R.pick(FB.MONTHS.slice());
+  const party = R.chance(0.5) ? R.pick(P.suppliers) : '';
+  const amt = R.money();
+  const before = snapshot();
+  const r = FB.doPay(amt, party, m);
+  if (!r || !r.applied || !r.applied.length) return null;
+  if (R.chance(0.5)) {
+    const u = FB.undo();
+    ok('付款后 undo 应回 pay 条目', !!(u && u.type === 'pay'), 'undo=' + JSON.stringify(u && u.type));
+    eq('付款→undo 后逐月报数回到付款前', snapshot(), before);
+  }
+  return '付款 ' + m + ' ¥' + amt + ' 冲 ' + r.applied.length + ' 单';
+}
+
 function applyDeleteMany(R) {
   const k = R.pick(EDITABLE);
   const pool = (FB.records(k) || []).filter(function (r) { return r.status !== '已作废'; });
@@ -728,7 +967,8 @@ const OP_WEIGHTS = [
   ['add:income', 14], ['add:cost', 8], ['add:expense', 10], ['add:payroll', 6], ['add:fund', 10],
   ['add:receivable', 7], ['add:payable', 6], ['add:collect', 7], ['add:pay', 3], ['add:invoice', 6], ['add:tax', 6], ['add:asset', 4],
   ['edit:amount', 8], ['edit:void', 5], ['edit:day', 4], ['edit:month', 5],
-  ['delete', 6], ['deleteMany', 4], ['undo', 4], ['undoDel', 5], ['copy', 4], ['close', 3], ['yearEnd', 2]
+  ['delete', 6], ['deleteMany', 4], ['undo', 4], ['undoDel', 5], ['copy', 4], ['close', 3], ['yearEnd', 2],
+  ['claim', 4], ['writeoff', 3], ['diff', 3], ['netting', 3], ['settle', 3], ['deprec', 2], ['pay', 2]
 ];
 const OP_TOTAL = OP_WEIGHTS.reduce((s, x) => s + x[1], 0);
 function pickOp(R) {
@@ -753,6 +993,13 @@ function doOp(opName, R) {
     case 'copy': return applyCopy(R);
     case 'close': return applyCloseTest(R);
     case 'yearEnd': return applyYearEnd(R);
+    case 'claim': return applyClaim(R);
+    case 'writeoff': return applyWriteOff(R);
+    case 'diff': return applyDiff(R);
+    case 'netting': return applyNetting(R);
+    case 'settle': return applySettle(R);
+    case 'deprec': return applyDeprec(R);
+    case 'pay': return applyPay(R);
   }
   return null;
 }
@@ -798,9 +1045,9 @@ for (let bi = 0; bi < OPT.books && !stopAll; bi++) {
     // 每 12 步：导出 → 导入 往返
     if (step % 12 === 0) checkExportRoundTrip(tag);
   }
+  const tailTag = 'seed=' + seed + ' 收尾';
   if (!stopAll && fails.length === bookFailStart) {
     // 收尾体检：reconcile 恒等 + 全月区间 + 全月日期形态
-    const tailTag = 'seed=' + seed + ' 收尾';
     tagNow = tailTag;
     checkReconcile(tailTag);
     const ms = FB.MONTHS.slice();
