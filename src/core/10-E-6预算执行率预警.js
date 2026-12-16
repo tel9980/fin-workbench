@@ -417,12 +417,7 @@
          否则钱那头还记着冲过这张单，勾稽 15 与 27 对不上。 */
       if (x.fund) {
         var f = (db.records.fund || []).filter(function (o) { return o.id === x.fund; })[0];
-        if (f && Array.isArray(f.claims)) {
-          f.claims = f.claims.filter(function (c) {
-            return !(String(c.id) === String(r.id) && String(c.kind || '') === kind);
-          });
-          f.claimedAmt = round2(flowClaims(f).sum);
-        }
+        /* v185：claims 派生自链接，删单由 deleteRecord→save→dropIndex 重建 */
         if (typeof settleAliveOf === 'function' && typeof settleAddRaw === 'function') {
           settleAliveOf().filter(function (s) {
             return String(s.flowId) === String(x.fund) && String(s.docId) === String(r.id);

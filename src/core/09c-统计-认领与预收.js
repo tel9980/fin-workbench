@@ -227,8 +227,7 @@
      余额一分不动。 */
   function attachFlow(f, kind, rec, take, st) {
     st = st || {};
-    if (!Array.isArray(f.claims)) f.claims = [];
-    f.claims.push({ kind: kind, id: rec.id, amount: take, at: new Date().toISOString() });
+    /* v185：claims 由单据链接派生（末尾 refreshClaimsOf 就地拉齐） */
     if (typeof settleAddRaw === 'function') {
       settleAddRaw(db, {
         flowId: f.id, kind: st.kind || 'normal', docType: kind === 'payable' ? 'pay' : 'recv',
@@ -236,7 +235,6 @@
         settleParty: st.settleParty || partyOf(rec), date: String(f.date || ''), note: st.note || '补流水'
       });
     }
-    f.claimedAmt = round2(flowClaims(f).sum);
     if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
     /* v183 Step1：openAmt 由链接派生 —— 补流水本来补的就是「手填的已收/已付」，
        在 v183 里它是一条 adj 差额链接。先把 adj 兑掉再挂流水链接，不能叠加，
@@ -253,6 +251,7 @@
     if (adjSwap > 0.005) sbEntry.adjSwap = adjSwap;
     rec.settledBy.push(sbEntry);
     if (typeof openAmtOf === 'function') rec.openAmt = openAmtOf(rec);
+    if (typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
     return rec.status;
   }
 
@@ -260,8 +259,7 @@
     st = st || {};
     var status0 = rec.status;
     var open = rec.openAmt == null ? (+rec.amount || 0) : (+rec.openAmt || 0);
-    if (!Array.isArray(f.claims)) f.claims = [];
-    f.claims.push({ kind: kind, id: rec.id, amount: take, at: new Date().toISOString() });
+    /* v185：claims 由单据链接派生，不再手写 */
     /* v100：claims 只是镜子，真正的主表是 db.settles —— 老路径（单笔认领、批量认领）也要落一条，
        否则主表会和镜子对不上，勾稽第 27 项立刻报差异。settle() 自己写的时候传 noSettle。 */
     if (!st.noSettle && typeof settleAddRaw === 'function') {
@@ -271,7 +269,6 @@
         settleParty: st.settleParty || partyOf(rec), date: String(f.date || ''), note: st.note || ''
       });
     }
-    f.claimedAmt = round2(flowClaims(f).sum);
     // 认领之后这笔钱就挂在单据上了，不再是「预收/预付」
     if (prepaidTagOf(f)) { f.prepaid = ''; f.prepaidNote = ''; f.prepaidAt = ''; }
     if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
@@ -289,6 +286,7 @@
       rec.settledBy.forEach(function (x) { if (x.fund) sbSum += (+x.amt || 0); });
       rec.paid = round2(Math.min(+rec.amount || 0, Math.max(+rec.paid || 0, sbSum)));
     }
+    if (typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
     return status0;
   }
 
@@ -569,8 +567,6 @@
     if (idx < 0) return { ok: false, msg: '这笔流水没有认领过这张单' };
     var c = claims[idx];
     var status0 = rec.status;
-    claims.splice(idx, 1);
-    f.claimedAmt = round2(flowClaims(f).sum);
     var amt = +c.amount || 0;
     var sb = Array.isArray(rec.settledBy) ? rec.settledBy : [];
     for (var j = sb.length - 1; j >= 0; j--) {
@@ -580,6 +576,7 @@
     rec.openAmt = round2((rec.openAmt == null ? 0 : +rec.openAmt || 0) + amt);
     if (rec.openAmt > 0.005 && rec.status === '已完成') rec.status = '处理中';
     if (kind === 'payable') rec.paid = round2(Math.max(0, (+rec.paid || 0) - amt));
+    if (typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
     /* v100：撤销认领同样要在主表留痕（金额取反 + undoOf），不物理删 */
     if (typeof settleAliveOf === 'function') {
       var alive = settleAliveOf().filter(function (x) {
@@ -660,8 +657,7 @@
         backup.claims.push({ kind: kind, id: did, amount: amt, at: c.at || '', docPrev: null });
       }
     });
-    f.claims = [];
-    f.claimedAmt = 0;
+    if (typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
     /* 自动生成的实收/实付流水：单据的实收/实付跟着减 */
     if (f.source && f.sourceId && (f.source === 'income' || f.source === 'expense')) {
       var sd = recOf(f.source, f.sourceId);
@@ -689,7 +685,6 @@
   function restoreFundRefs(f, backup) {
     if (!f || !backup) return false;
     (backup.claims || []).forEach(function (c) {
-      if (!Array.isArray(f.claims)) f.claims = [];
       var rec = recOf(c.kind, c.id);
       /* v181：单已经删了就别把认领塞回去 —— 认领回得来、settledBy 回不来，勾稽 15 必差 */
       if (!rec) return;
@@ -703,7 +698,6 @@
         amt = round2(Math.min(amt, Math.max(0, open181)));
         if (!(amt > 0.005)) return;
       }
-      f.claims.push({ kind: c.kind, id: c.id, amount: amt, at: c.at || new Date().toISOString() });
       if (c.docPrev) {
         if (!voided181) {
           rec.openAmt = round2(Math.max(0, (rec.openAmt == null ? Math.abs(+rec.amount || 0) : +rec.openAmt || 0) - amt));
@@ -725,7 +719,7 @@
         }
       }
     });
-    f.claimedAmt = round2(flowClaims(f).sum);
+    if (typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
     if (backup.source && backup.sourceId) {
       /* v181：来源单在流水作废期间被删了就别挂回去 —— 挂回去就是「流水指向已删除的单据」，
          勾稽 22 当场报差（模拟体检 seed 39718 第 61 步：撤销作废流水，来源收入单已删）。 */
@@ -747,6 +741,7 @@
   function trimDocClaims(kind, rec, keep) {
     if (!rec) return 0;
     var sb = Array.isArray(rec.settledBy) ? rec.settledBy : [];
+    var origSb = sb.slice();
     var total = 0;
     sb.forEach(function (x) { total += (+x.amt || 0); });
     var excess = round2(total - Math.max(0, keep || 0));
@@ -757,18 +752,7 @@
       if (!(amt > 0.005)) continue;
       var cut = round2(Math.min(amt, excess));
       if (x.fund) {
-        var f = recOf('fund', x.fund);
-        if (f && Array.isArray(f.claims)) {
-          for (var j = f.claims.length - 1; j >= 0; j--) {
-            if (f.claims[j].kind === kind && String(f.claims[j].id) === String(rec.id) &&
-                Math.abs((+f.claims[j].amount || 0) - amt) < 0.005) {
-              if (Math.abs(cut - amt) < 0.005) f.claims.splice(j, 1);
-              else f.claims[j].amount = round2(amt - cut);
-              break;
-            }
-          }
-          f.claimedAmt = round2(flowClaims(f).sum);
-        }
+        /* v185：claims 由链接派生，不再这里改；函数末尾统一 refreshClaimsOf 涉及的流水 */
         if (typeof settleAliveOf === 'function') {
           /* v179 四轮：冲减主表认领额时只能改「活着」的记录本身（改小 / 清零作废）。
              写一条 undoOf 的负数记录是错的：settleAlive 会把原记录判死、又把负数行排除，
@@ -825,6 +809,12 @@
       done += cut;
     }
     rec.settledBy = sb;
+    if (typeof refreshClaimsOf === 'function') {
+      var _fseen = {};
+      origSb.forEach(function (x) {
+        if (x && x.fund && !_fseen[x.fund]) { _fseen[x.fund] = 1; var _f = recOf('fund', x.fund); if (_f) refreshClaimsOf(_f); }
+      });
+    }
     return round2(done);
   }
 

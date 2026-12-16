@@ -126,12 +126,7 @@
   function revertClaimList(list) {
       (list || []).slice().reverse().forEach(function (c) {
         var bf = recOf('fund', c.fundId);
-        if (bf && Array.isArray(bf.claims)) {
-          for (var bi = bf.claims.length - 1; bi >= 0; bi--) {
-            if (bf.claims[bi].id === c.docId && Math.abs((+bf.claims[bi].amount || 0) - c.take) < 0.005) { bf.claims.splice(bi, 1); break; }
-          }
-          bf.claimedAmt = round2(flowClaims(bf).sum);
-        }
+        /* v185：claims 是派生缓存，不再逐条摘 —— 撤销完由 save→dropIndex 重建 */
         var br = recOf(c.mod, c.docId);
         if (br && c.mod === 'income') {
           /* v103：批量里混着「认成收入单实收」的，退回方式与单笔 claimIncome 一样 */
@@ -205,13 +200,11 @@
             else delete _sd181.actualLocked;
           }
         }
-        /* v181：撤销「作废流水」—— before 副本里 claims 还在（release 是整数组换掉的），
-           但单据侧的 settledBy/openAmt/paid 已经被退掉了。先清空 claims 再用备份整份重建，
-           否则 restoreFundRefs 会把同一批认领 push 第二遍。 */
+        /* v181：撤销「作废流水」—— 单据侧的 settledBy/openAmt/paid 已被退掉，按备份重挂；
+           v185 后 claims 由链接派生（restoreFundRefs 末尾 refreshClaimsOf），不用先清空。 */
         if (e.voidBackup) {
           var _fr181 = recOf('fund', e.rec.id);
           if (_fr181) {
-            _fr181.claims = []; _fr181.claimedAmt = 0;
             delete _fr181.__voidRefs;
             try { restoreFundRefs(_fr181, e.voidBackup); } catch (x) { softFail('撤销作废流水时恢复认领', x); }
           }
@@ -297,13 +290,6 @@
          单据那侧只退「关系」（claims / settledBy / settles），余额一分不动
          （余额本来就没错，钱在导入时就记成已收/已付了）。 */
       (e.list || []).slice().reverse().forEach(function (c) {
-        var bf = recOf('fund', c.fundId);
-        if (bf && Array.isArray(bf.claims)) {
-          for (var bi = bf.claims.length - 1; bi >= 0; bi--) {
-            if (bf.claims[bi].id === c.docId && Math.abs((+bf.claims[bi].amount || 0) - (+c.take || 0)) < 0.005) { bf.claims.splice(bi, 1); break; }
-          }
-          bf.claimedAmt = round2(flowClaims(bf).sum);
-        }
         var br = recOf(c.mod, c.docId);
         if (br) {
           var bsb = Array.isArray(br.settledBy) ? br.settledBy : [];
@@ -352,16 +338,7 @@
       }
     } else if (e.type === 'claim' || e.type === 'unclaim') {
       // v45：认领是「流水 + 单据」两边一起动的，撤销要两边一起退/一起补
-      var uf = recOf('fund', e.fundId);
-      var uc = (uf && Array.isArray(uf.claims)) ? uf.claims : [];
-      if (e.type === 'claim') {
-        for (var ci = uc.length - 1; ci >= 0; ci--) {
-          if (uc[ci].id === e.docId) { uc.splice(ci, 1); break; }
-        }
-      } else {
-        uc.push({ kind: e.mod, id: e.docId, amount: e.take, at: new Date().toISOString() });
-      }
-      if (uf) { uf.claims = uc; uf.claimedAmt = round2(flowClaims(uf).sum); }
+      /* v185：claims 由链接派生（save→dropIndex 重建）；撤销只退单据侧链接 */
       var ur = recOf(e.mod, e.docId);
       if (ur) {
         var usb = Array.isArray(ur.settledBy) ? ur.settledBy : [];
@@ -398,13 +375,6 @@
       var sf = recOf('fund', e.flowId);
       (e.items || []).forEach(function (it) {
         var sr = recOf(e.mod, it.docId);
-        if (sf) {
-          var scl = Array.isArray(sf.claims) ? sf.claims : [];
-          for (var si = scl.length - 1; si >= 0; si--) {
-            if (String(scl[si].id) === String(it.docId) && Math.abs((+scl[si].amount || 0) - it.take) < 0.005) { scl.splice(si, 1); break; }
-          }
-          sf.claims = scl;
-        }
         if (sr) {
           var ssb = Array.isArray(sr.settledBy) ? sr.settledBy : [];
           for (var sj = ssb.length - 1; sj >= 0; sj--) {
@@ -427,7 +397,6 @@
           }
         }
       });
-      if (sf) sf.claimedAmt = round2(flowClaims(sf).sum);
     } else if (e.type === 'unsettle') {
       /* 撤销「撤销」：把冲回记录再冲一次，等于恢复 */
       var back = (db.settles || []).filter(function (x) { return String(x.id) === String(e.backId); })[0];
@@ -561,14 +530,9 @@
      核销主表 / 收款单 applied 四处一起改）。撤销「改金额」只还原单据本身，这四处回不去 ——
      所以改之前先拍一份相关状态的快照，撤销时整份放回。 */
   function snapDocSettleState(kind, rec) {
-    var bk = { kind: kind, id: rec.id, settledBy: JSON.parse(JSON.stringify(rec.settledBy || [])), funds: [], collects: [], settles: [] };
+    var bk = { kind: kind, id: rec.id, settledBy: JSON.parse(JSON.stringify(rec.settledBy || [])), collects: [], settles: [] };
     (rec.settledBy || []).forEach(function (x) {
-      if (x.fund) {
-        var f = recOf('fund', x.fund);
-        if (f && !bk.funds.some(function (z) { return z.id === f.id; })) {
-          bk.funds.push({ id: f.id, claims: JSON.parse(JSON.stringify(f.claims || [])), claimedAmt: f.claimedAmt });
-        }
-      }
+      /* v185：funds 的 claims 快照删了 —— claims 由 settledBy 链接派生，恢复链接即恢复 claims */
       if (x.collect) {
         var c = recOf('collect', x.collect);
         if (c && !bk.collects.some(function (z) { return z.id === c.id; })) {
@@ -585,10 +549,6 @@
     if (!bk) return;
     var d = recOf(bk.kind, bk.id);
     if (d) d.settledBy = JSON.parse(JSON.stringify(bk.settledBy || []));
-    (bk.funds || []).forEach(function (z) {
-      var f = recOf('fund', z.id);
-      if (f) { f.claims = JSON.parse(JSON.stringify(z.claims || [])); f.claimedAmt = z.claimedAmt; }
-    });
     (bk.collects || []).forEach(function (z) {
       var c = recOf('collect', z.id);
       if (c) { c.applied = JSON.parse(JSON.stringify(z.applied || [])); c.settled = z.settled; }
@@ -907,6 +867,27 @@
       f.claimedAmt = round2(arr.reduce(function (a, c) { return a + (+c.amount || 0); }, 0));
     });
     return n;
+  }
+  /* v185：单笔流水就地重建 claims（同一操作里「先挂链接再读 claims」用；
+     落盘 save → dropIndex 会全量重建，这里只是让中途读到的数不滞后）。 */
+  function refreshClaimsOf(f) {
+    if (!f) return 0;
+    var d = (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records) return 0;
+    var arr = [];
+    ['receivable', 'payable'].forEach(function (k) {
+      (d.records[k] || []).forEach(function (r) {
+        if (!r) return;
+        (r.settledBy || []).forEach(function (x) {
+          if (x && String(x.fund || '') === String(f.id)) arr.push({ kind: k, id: r.id, amount: round2(+x.amt || 0), at: String(x.at || x.date || r.date || '').slice(0, 10) });
+        });
+      });
+    });
+    if (!arr.length && f.claims === undefined) { f.claimedAmt = 0; return 0; }
+    var changed = JSON.stringify(f.claims || []) !== JSON.stringify(arr);
+    f.claims = arr;
+    f.claimedAmt = round2(arr.reduce(function (a, c) { return a + (+c.amount || 0); }, 0));
+    return changed ? 1 : 0;
   }
   /* 把「目标未结额」落成链接：want 比链接算出来的更小 → 补一条 adj 链接；
      更大（链接记超）→ 调 trimDocClaims 退回多余部分。 */

@@ -410,14 +410,7 @@
         rec.agentLog = (rec.agentLog || []).slice(0, -1);
       }
     }
-    if (f) {
-      var cl = Array.isArray(f.claims) ? f.claims : [];
-      for (var j = cl.length - 1; j >= 0; j--) {
-        if (String(cl[j].id) === String(s.docId) && Math.abs((+cl[j].amount || 0) - amt) < 0.005) { cl.splice(j, 1); break; }
-      }
-      f.claims = cl;
-      f.claimedAmt = round2(flowClaims(f).sum);
-    }
+    /* v185：claims 派生自链接（save→dropIndex 重建） */
     var back = settleAddRaw(db, {
       flowId: s.flowId, kind: s.kind, docType: s.docType, docId: s.docId, counterDocId: s.counterDocId,
       amount: -amt, bizParty: s.bizParty, settleParty: s.settleParty,
