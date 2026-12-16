@@ -792,7 +792,7 @@
       t.openAmt = round2(Math.max(0, (+t.openAmt || 0) - a.amt));
       if (t.openAmt <= 0.005) { t.openAmt = 0; if (t.status !== '已作废') t.status = '已完成'; }
       t.settledBy = t.settledBy || [];
-      t.settledBy.push({ lid: a.lid || newLid(), collect: rec.id, at: String(rec.date || '').slice(0, 7), amt: a.amt });
+      t.settledBy.push({ lid: a.lid || newLid(), collect: rec.id, at: a.at || String(rec.date || '').slice(0, 7), amt: a.amt });
       took += a.amt;
     });
     refreshAppliedOf('collect', rec);
@@ -820,12 +820,13 @@
   }
   function restoreAppliedPay(rec, applied) {
     var rid = rec && rec.id;
-    var at = String((rec && rec.date) || '').slice(0, 7);
+    var at0 = String((rec && rec.date) || '').slice(0, 7);
     (applied || []).forEach(function (a) {
       var t = recOf('payable', a.id);
       if (!t) return;
       t.settledBy = t.settledBy || [];
-      t.settledBy.push({ lid: a.lid || newLid(), pay: rid, at: at, amt: +a.amt || 0 });
+      /* v194：按链接原结算月 at 挂回（付款单日期后来被改过时，at ≠ 付款单日期月） */
+      t.settledBy.push({ lid: a.lid || newLid(), pay: rid, at: a.at || at0, amt: +a.amt || 0 });
       t.paid = round2((+t.paid || 0) + (+a.amt || 0));
       t.openAmt = round2(Math.max(0, (+t.amount || 0) - settledLinksOf(t)));
       if (t.openAmt <= 0.005) { t.openAmt = 0; if (t.status !== '已作废') t.status = '已完成'; }
@@ -1163,7 +1164,10 @@
       (r.settledBy || []).forEach(function (x) {
         if (!x || x[key] == null || String(x[key]) !== String(rec.id)) return;
         out.applied.push({ id: r.id, amt: round2(+x.amt || 0), date: r.date, title: r.title,
-          party: isCollect ? r.party : (r.supplier || r.party) });
+          party: isCollect ? r.party : (r.supplier || r.party),
+          /* v194：链接上的结算月 at 与 lid 是事实 —— 删单撤销时要用它把链接按原样挂回去，
+             只拿 rec.date 的月份会让余额在「付款月 → 原结算月」之间差一截（seed 471881903） */
+          at: x.at || String(r.date || '').slice(0, 7), lid: x.lid || null });
         out.total += +x.amt || 0;
       });
     });

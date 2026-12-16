@@ -9766,6 +9766,22 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v193 12 月账龄合计 = 应付余额', FB.agingBuckets('payable', '2026-12').total, 0);
 }
 
+{
+  /* v194：付款单日期被改到别的月份后，删单撤销要把冲销链接按原结算月挂回。
+     seed 471881903 第 140 步：付款单 2026-11 删掉再撤销，链接 at 从 2027-02 变成 2026-11，
+     12 月应付余额差 70.35。 */
+  FB.initBook({ mode: 'blank', start: '2026-07', name: 'v194', opening: { cash: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 100000 });
+  FB.addRecord('payable', { date: '2026-07-20', title: '原材料款', party: '恒盛材料', supplier: '恒盛材料', amount: 40000 });
+  const pay = FB.addRecord('payable', { date: '2026-07-25', title: '付款 · 货款', party: '恒盛材料', supplier: '恒盛材料', amount: 40000, paid: 40000, status: '已完成' });
+  FB.updateRecord('payable', pay.id, { date: '2026-11-25' });
+  const srcOf = () => (FB.records('payable') || []).filter(r => r.id !== pay.id)[0];
+  const at0 = (srcOf().settledBy || []).map(x => x.at).join(',');
+  FB.deleteRecord('payable', pay.id);
+  FB.undo();
+  eq('v194 撤销删付款单后链接回到原结算月', (srcOf().settledBy || []).map(x => x.at).join(','), at0);
+  eq('v194 撤销后余额回到删之前', FB.balanceOf('payable', '2026-11'), 0);
+}
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
