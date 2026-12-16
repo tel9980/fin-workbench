@@ -514,6 +514,30 @@ function checkMirrors(tag) {
 }
 
 /* ---------- 不变量 12：导出 → 导入 往返不丢数（v181） ---------- */
+/* v195：关账体检（closeCheck）在模拟账上跑一遍 —— 每一项都要有名字、勾稽项必须 ok；
+   别的 fail 项（现金为负 / 损益联动新增差额）只统计，模拟数据本来就允许出现。
+   这一步补的是「体检面板会不会在真实数据上崩/误报」的覆盖。 */
+const CLOSESTAT = {};
+function checkCloseCheck(tag) {
+  tagNow = tag;
+  const ms = FB.MONTHS.slice();
+  ms.forEach(m => {
+    let ck;
+    try { ck = FB.closeCheck(m); } catch (e) {
+      bad('closeCheck(' + m + ') 抛错：' + (e && e.message || e));
+      return;
+    }
+    eq('closeCheck(' + m + ') 返回 items', !!(ck && Array.isArray(ck.items)), true);
+    const rc = (ck.items || []).filter(i => i.key === 'reconcile')[0];
+    eq('closeCheck(' + m + ') 有勾稽项', !!rc, true);
+    if (rc) eq('closeCheck(' + m + ') 勾稽项为 ok', rc.sev, 'ok');
+    (ck.items || []).forEach(i => {
+      eq('closeCheck(' + m + ') 项 ' + i.key + ' 有名字', typeof i.name === 'string' && i.name.length > 0, true);
+      if (i.sev === 'fail') CLOSESTAT[i.key] = (CLOSESTAT[i.key] || 0) + 1;
+    });
+  });
+}
+
 function checkExportRoundTrip(tag) {
   tagNow = tag;
   const before = snapshot();
@@ -1085,6 +1109,7 @@ for (let bi = 0; bi < OPT.books && !stopAll; bi++) {
     aIdx = 0.2; rangeSpan = 3; checkRanges(tailTag);
     checkSaveRoundTrip(tailTag);
     checkExportRoundTrip(tailTag);
+    checkCloseCheck(tailTag);
     checkLinks(tailTag); checkMirrors(tailTag);
   }
   if (fails.length > bookFailStart) failBookCount.push(seed);
@@ -1099,6 +1124,7 @@ if (fails.length) {
   console.log('  取一个 seed 复跑：node tools/sim-data.js --seed ' + (failBookCount[0] || OPT.seed) + ' --books 1 --ops ' + OPT.ops + ' --verbose');
   process.exit(1);
 }
+console.log('CLOSESTAT ' + JSON.stringify(CLOSESTAT));
 console.log('MIRRORSTAT ' + JSON.stringify(MIRRORSTAT)); console.log('LINKSTAT ' + JSON.stringify(LINKSTAT)); console.log('ACTSTAT ' + JSON.stringify(ACTSTAT));
 console.log('✓ 全部通过：' + checks.toLocaleString() + ' 项断言，' + sec + 's');
 console.log('（reconcile 的 fail 类提示项命中，按出现次数：）');
