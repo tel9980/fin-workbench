@@ -1399,3 +1399,98 @@
       warnCount: warns.length
     };
   }
+
+  /* ---------- v196：报表可信度（给老板/股东看之前，先看这一段） ----------
+     老板只问三句：赚了多少、有多少家底、这个数靠不靠得住。前两句三张表能答，
+     第三句以前散在「数据勾稽校验」的 29 项里 —— 股东版月报看不到，于是报表
+     长得像真的，权益却是「资产 − 负债」倒挤出来的。
+     这里把三件事收成一处：
+       · 三表勾稽：fail 项 0 条才算账没错（第 19/21 项是 warn，说明权益/间接法还没对上）
+       · 未联动损益：收入/费用没挂资金或往来的笔数与金额（平衡差额就出在这）
+       · 利润→现金桥：residual
+     返回 level：ok 能直接给股东 / warn 能看但要交代差额 / bad 先修账再给。 */
+  function reportTruth(month) {
+    month = monthKey(month || DATA_END);
+    var rc = reconcileCached(month);
+    var bs = balanceSheet(month);
+    var cb = cashBridge(month);
+    /* 未联动的口径：一张收入/费用单只要「填了实收实付」（钱已落成流水）或「打了 linkedPnl」
+       就算有落点；没填的按「金额 − 已收付」计缺口 —— 部分到账也能算准。 */
+    var un = [];
+    ['income', 'expense'].forEach(function (k) {
+      monthly(k, month).forEach(function (r) {
+        if (!live(r) || r.linkedPnl) return;
+        var act = +r[k === 'income' ? 'actualIn' : 'actualOut'] || 0;
+        var gapAmt = r2((+r.amount || 0) - act);
+        if (gapAmt > 0.005) {
+          un.push({ mod: k, id: r.id, title: r.title || '', amount: gapAmt });
+        }
+      });
+    });
+    var unAmt = r2(sum(un, function (x) { return +x.amount || 0; }));
+    var fails = rc.issues || [];
+    var eqAdj = r2(bs.equityAdjust || 0);
+    /* 差额是建账以来的累计数（本年利润/留存都是累计），老板要问的是「这月又多欠了多少」——
+       所以跟「本月未联动」比的是「本月新增差额」，不是累计差额。 */
+    var _pm = mPrevRaw(month);
+    var gapPrev = (_pm && mIdx(_pm) >= 0) ? pnlGap(_pm) : 0;
+    var gapNew = r2(eqAdj - gapPrev);
+    var eqOk = Math.abs(eqAdj) <= 0.01;
+    var cfOk = !!cb.balanced;
+    var level = fails.length ? 'bad' : ((eqOk && cfOk) ? 'ok' : 'warn');
+    var money = function (v) { return '¥' + num(v, 0); };
+    var rows = [
+      { k: 'reconcile', label: '三表勾稽（' + rc.total + ' 项）',
+        value: fails.length ? (fails.length + ' 项不通过') : '全部通过',
+        tone: fails.length ? 'bad' : 'ok',
+        note: fails.length
+          ? fails.slice(0, 2).map(function (x) { return '第 ' + x.no + ' 项 ' + x.name; }).join('；')
+          : '收入费用、往来、资金、税费各口径互相对得上' },
+      { k: 'equity', label: '所有者权益能否推导',
+        value: eqOk ? '能' : ('差额 ' + money(eqAdj)),
+        tone: eqOk ? 'ok' : 'warn',
+        note: eqOk
+          ? '实收资本 + 本年利润 + 以前年度留存 = 所有者权益'
+          : ('报表权益 ' + money(bs.totalEquity) + '，按业务推导 ' + money(bs.equityDerived) +
+             '，差 ' + money(eqAdj) + '（有损益没挂到钱或往来上）') },
+      { k: 'cash', label: '净利润 → 现金变动',
+        value: cfOk ? '能对上' : ('差 ' + money(cb.residual)),
+        tone: cfOk ? 'ok' : 'warn',
+        note: cfOk
+          ? '净利润经折旧、应收应付、预收预付调整后 = 现金净变动 ' + money(cb.cashNet)
+          : ('净利润 ' + money(incomeStatement(month).netProfit) + '，桥表合计 ' + money(cb.total) +
+             '，现金实际净变动 ' + money(cb.cashNet) + '，差 ' + money(cb.residual)) },
+      { k: 'unlinked', label: '损益未挂资金/往来',
+        value: un.length ? (un.length + ' 笔 · ' + money(unAmt)) : '0 笔',
+        tone: un.length ? 'warn' : 'ok',
+        note: un.length
+          ? ('本月还有 ' + un.length + ' 笔收入/费用既没填实收实付、也没挂应收应付，合计 ' + money(unAmt) +
+             '；本月新增的平衡差额 ' + money(gapNew) + '（累计 ' + money(eqAdj) + '）就出在这批单上')
+          : (Math.abs(gapNew) <= 1
+            ? '每笔收入/费用都能在资金或往来上找到落点'
+            : ('本月没有未联动的收入/费用，但平衡差额又多了 ' + money(gapNew) +
+               '：多半是收回前期应收/应付（钱到了、老单清了），核一笔就知道')) }
+    ];
+    var headline = level === 'bad'
+      ? ('有 ' + fails.length + ' 项勾稽不通过，先把账修好再给股东看。')
+      : (level === 'warn'
+        ? ('账没有硬错，但权益是倒挤的：累计差额 ' + money(eqAdj) +
+           (Math.abs(gapNew) > 1 ? '（本月新增 ' + money(gapNew) + '）' : '（本月没再增加）') + '。')
+        : '三张表能互相推导，这份报表可以直接给股东看。');
+    return {
+      month: month, label: mLabel(month), level: level, ok: level === 'ok', headline: headline,
+      equity: { total: r2(bs.totalEquity), derived: r2(bs.equityDerived), adjust: eqAdj, gapNew: gapNew, ok: eqOk },
+      cash: { residual: r2(cb.residual), balanced: cfOk, net: r2(cb.cashNet), total: r2(cb.total) },
+      unlinked: {
+        count: un.length, amount: unAmt,
+        rows: un.slice(0, 6).map(function (x) {
+          return { mod: x.mod, id: x.id, title: x.title, amount: r2(x.amount) };
+        })
+      },
+      checks: {
+        total: rc.total, failed: fails.length, warns: (rc.warns || []).length,
+        failRows: fails.slice(0, 4).map(function (x) { return { no: x.no, name: x.name }; })
+      },
+      rows: rows
+    };
+  }

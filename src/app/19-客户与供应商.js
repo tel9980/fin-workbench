@@ -244,7 +244,22 @@
     '.sx-line{margin:2px 0;font-size:12px}',
     '.sx-good{color:#1f7a45}.sx-warn{color:#8a5a00}.sx-bad{color:#b4342b}',
     '.sx-sign{display:flex;gap:28px;margin-top:16px;padding-top:8px;border-top:1px dashed #c8c8cc;font-size:11px;color:#6b6b70}',
-    '@media print{body{margin:0;padding:0;background:#fff}.sx-paper{padding:0;border-radius:0;box-shadow:none}@page{size:A4;margin:14mm}}'
+    /* v196：报表可信度 —— 给股东看之前先看这一段，账对不上就别装作对得上 */
+    '.sx-trust{margin:12px 0 2px;border:1px solid #e3e3e6;border-left:4px solid #8a8a8e;border-radius:5px;padding:9px 12px}',
+    '.sx-trust.sx-trust-ok{border-left-color:#1f7a45}',
+    '.sx-trust.sx-trust-warn{border-left-color:#c99a2e}',
+    '.sx-trust.sx-trust-bad{border-left-color:#b4342b}',
+    '.sx-trust-h{font-size:12px;font-weight:700;margin-bottom:5px}',
+    '.sx-truth-tbl{font-size:11px}',
+    '.sx-truth-tbl td.dim{color:#6b6b70;font-size:10.5px;line-height:1.45}',
+    '.sx-truth-tbl td:first-child{width:132px;white-space:nowrap}',
+    '.sx-truth-tbl td.num{width:118px;white-space:nowrap}',
+    '.sx-ytd{font-size:10.5px;color:#6b6b70;margin-top:6px}',
+    '@media print{body{margin:0;padding:0;background:#fff}.sx-paper{padding:0;border-radius:0;box-shadow:none}@page{size:A4;margin:14mm}}',
+    /* v196：加了可信度、家底、现金桥三块之后，打印时压一压行高与字号，尽量还是落在一页里 */
+    '@media print{.sx-paper{font-size:11px}.sx-kpi{margin:8px 0 2px}.sx-cols{margin-top:8px}' +
+      '.sx-tbl td{padding:2.4px 4px}.sx-trust{margin:7px 0 2px;padding:7px 10px}' +
+      '.sx-truth-tbl{font-size:10.5px}.sx-sign{margin-top:10px}}'
   ].join('');
   /* ---------- v64 股东版月报一页纸 ---------- */
   // 股东只问三件事：赚了多少、账上还有多少钱、外面还欠我多少。所以这一页只放这四个数 +
@@ -272,6 +287,39 @@
         '<td class="num">' + U.pct(sh.rev ? x.amount / sh.rev : 0, 0) + '</td></tr>';
     }).join('') : '<tr><td colspan="4" class="dim">本月还没有收入单据</td></tr>';
 
+    /* v196：报表可信度（三表勾稽 / 权益可推导 / 利润→现金 / 未联动损益）—— 一页纸最前面那一格。
+       老板问「这数靠得住吗」，以前这一页答不上来，现在答在纸面上。 */
+    var tr = (FB.reportTruth ? FB.reportTruth(m) : null);
+    var bsM = FB.balanceSheet(m);
+    var cbM = FB.cashBridge(m);
+    var ytd = FB.ytdRange ? FB.ytdRange(m) : null;
+    var ytdIs = ytd ? FB.incomeStatementRange(ytd.from, ytd.to) : null;
+    var truthHtml = '';
+    if (tr) {
+      truthHtml = '<div class="sx-trust sx-trust-' + tr.level + '">' +
+        '<div class="sx-trust-h">报表可信度 · ' + esc(tr.headline) + '</div>' +
+        '<table class="sx-tbl sx-truth-tbl"><tbody>' +
+        tr.rows.map(function (r) {
+          return '<tr><td>' + esc(r.label) + '</td><td class="num ' + (r.tone === 'ok' ? 'sx-good' : (r.tone === 'bad' ? 'sx-bad' : 'sx-warn')) + '">' +
+            esc(r.value) + '</td><td class="dim">' + esc(r.note) + '</td></tr>';
+        }).join('') +
+        '</tbody></table></div>';
+    }
+    var bsRows = [
+      ['资产合计', bsM.totalAssets], ['负债合计', bsM.totalLiab],
+      ['所有者权益', bsM.totalEquity],
+      ['　其中：实收资本', bsM.paidIn], ['　其中：留存收益', bsM.retained],
+      ['平衡差额（未联动损益）', bsM.equityAdjust]
+    ].map(function (x, i) {
+      return '<tr' + (i === 2 ? ' class="sx-strong"' : '') + '><td>' + esc(x[0]) + '</td><td class="num">' + moneyFmt(x[1]) + '</td></tr>';
+    }).join('');
+    var cbRows = cbM.terms.map(function (t) {
+      return '<tr><td>' + esc(t.name) + '</td><td class="num">' + moneyFmt(t.amount) + '</td></tr>';
+    }).join('') +
+      '<tr class="sx-strong"><td>桥表合计</td><td class="num">' + moneyFmt(cbM.total) + '</td></tr>' +
+      '<tr><td>现金实际净变动</td><td class="num">' + moneyFmt(cbM.cashNet) + '</td></tr>' +
+      (cbM.balanced ? '' : '<tr><td>还差</td><td class="num sx-warn">' + moneyFmt(cbM.residual) + '</td></tr>');
+
     if (!document.getElementById('sxStyle')) {
       var st = document.createElement('style');
       st.id = 'sxStyle';
@@ -296,6 +344,9 @@
           '<div class="sx-kpi-c"><span>现金余额</span><b>' + moneyFmt(sh.cash) + '</b><i>' + (sh.cashDelta >= 0 ? '比上月末多 ' : '比上月末少 ') + moneyFmt(Math.abs(sh.cashDelta)) + '</i></div>' +
           '<div class="sx-kpi-c"><span>应收未收</span><b>' + moneyFmt(sh.arTotal) + '</b><i>其中逾期 ' + moneyFmt(sh.arOverdue) + '</i></div>' +
         '</div>' +
+        (ytdIs ? '<div class="sx-ytd">' + esc(ytd.name || '本年累计') + '：营业收入 ' + moneyFmt(ytdIs.rev) +
+          ' · 净利润 ' + moneyFmt(ytdIs.netProfit) + ' · 已含 ' + ytdIs.months + ' 个月</div>' : '') +
+        truthHtml +
         (function () {
           var ex = FB.shareholderExtras ? FB.shareholderExtras(m) : { lines: [] };
           if (!ex.lines || !ex.lines.length) return '';
@@ -324,6 +375,14 @@
             '<table class="sx-tbl"><thead><tr><th>供应商</th><th class="num">未付余额</th></tr></thead><tbody>' + apRows + '</tbody></table>' +
             '<div class="sx-apnote">共 ' + sh.apCount + ' 家 · 合计 ' + moneyFmt(sh.apTotal) + '（欠得越久越要先付，见「该付名单」）</div>' +
           '</div>' +
+        '</div>' +
+        '<div class="sx-cols">' +
+          '<div class="sx-col"><h4>家底（截至 ' + esc(sh.label) + '）</h4>' +
+            '<table class="sx-tbl"><tbody>' + bsRows + '</tbody></table>' +
+            '<div class="sx-apnote">资产 − 负债 = 所有者权益；差额不为 0 说明有损益没挂到钱或往来上（见上方「报表可信度」）</div></div>' +
+          '<div class="sx-col"><h4>利润怎么变成现金</h4>' +
+            '<table class="sx-tbl"><tbody>' + cbRows + '</tbody></table>' +
+            '<div class="sx-apnote">' + esc(cbM.note) + '</div></div>' +
         '</div>' +
         '<div class="sx-concl"><h4>一句话结论</h4><ul>' + concl + '</ul></div>' +
         '<div class="sx-sign"><span>制表：__________</span><span>复核：__________</span><span>日期：' + esc(new Date().toLocaleDateString('zh-CN')) + '</span></div>' +

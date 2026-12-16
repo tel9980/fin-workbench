@@ -524,9 +524,15 @@
       }
     } else {
       var targetK = k === 'income' ? 'receivable' : 'payable';
+      /* v196：已经收/付掉的那部分不该再挂往来 —— 收入 50000、实收 30000 的单子按全额建应收，
+         会把已收的 30000 重复计一遍资产，平衡差额从 −20000 变成 +30000（越补越错）。
+         往来口径只补「未收/未付」的差额；已全额收付的直接跳过。 */
+      var actAmt = r2(+r[k === 'income' ? 'actualIn' : 'actualOut'] || 0);
+      var remain = r2(amt - actAmt);
+      if (remain <= 0.005) return null;
       var rec2 = {
         date: r.date, title: (k === 'income' ? '补齐应收 · ' : '补齐应付 · ') + (r.title || ''),
-        party: r.party || '', amount: amt, openAmt: amt, status: '待审核',
+        party: r.party || '', amount: remain, openAmt: remain, status: '待审核',
         source: 'pnlLink', sourceId: r.id, sourceMod: k
       };
       var ar = addRecord(targetK, rec2, { noUndo: true });

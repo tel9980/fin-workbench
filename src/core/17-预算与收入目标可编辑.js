@@ -286,7 +286,7 @@
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
     yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,
     isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth, afterCloseState: afterCloseState,
-    reconcile: reconcile, reconcileCached: reconcileCached,
+    reconcile: reconcile, reconcileCached: reconcileCached, reportTruth: reportTruth,
     incomeCollected: incomeCollected,
     collectedOf: collectedOf,
     syncCollected: syncCollected,

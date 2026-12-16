@@ -9782,6 +9782,42 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v194 撤销后余额回到删之前', FB.balanceOf('payable', '2026-11'), 0);
 }
 
+{
+  /* v196：报表可信度 reportTruth —— 报表能不能直接给股东看，取决于三件事：
+     三表勾稽、权益能不能推导、利润能不能变成现金。
+     一张收入单没填实收、也没挂应收，权益就是「资产 − 负债」倒挤出来的 —— 这一条必须被说出来。 */
+  FB.initBook({ mode: 'blank', start: '2026-07', name: 'v196可信度',
+    opening: { cash: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 100000 });
+  const inc = FB.addRecord('income', { date: '2026-07-10', title: '货款', party: '华东商贸', amount: 50000 });
+  let t = FB.reportTruth('2026-07');
+  eq('v196 未填实收 → 平衡差额 −50000', t.equity.adjust, -50000);
+  eq('v196 未联动 1 笔', t.unlinked.count, 1);
+  eq('v196 未联动金额 50000', t.unlinked.amount, 50000);
+  eq('v196 级别 warn', t.level, 'warn');
+  ok('v196 结论点明权益是倒挤的', /倒挤/.test(t.headline), t.headline);
+  eq('v196 现金桥对不上', t.cash.balanced, false);
+
+  FB.updateRecord('income', inc.id, { actualIn: 50000 });
+  t = FB.reportTruth('2026-07');
+  eq('v196 填实收后差额归零', t.equity.adjust, 0);
+  eq('v196 未联动清零', t.unlinked.count, 0);
+  eq('v196 级别 ok', t.level, 'ok');
+  eq('v196 现金桥能对上', t.cash.balanced, true);
+  ok('v196 结论说能直接给股东', /可以直接给股东看/.test(t.headline), t.headline);
+
+  /* 部分到账：往来口径只补「未收」的那部分 —— 以前按全额建应收，
+     已收的 30000 被重复计一遍资产，差额从 −20000 变成 +30000（越补越错）。 */
+  FB.initBook({ mode: 'blank', start: '2026-08', name: 'v196部分到账',
+    opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+  const p1 = FB.addRecord('income', { date: '2026-08-05', title: '部分收款', amount: 50000, actualIn: 30000 });
+  t = FB.reportTruth('2026-08');
+  eq('v196 部分到账缺口 20000', t.unlinked.amount, 20000);
+  FB.linkPnl('income', p1.id, 'arap');
+  eq('v196 往来补齐只补未收部分', FB.balanceOf('receivable', '2026-08'), 20000);
+  eq('v196 补齐后差额归零', FB.pnlGap('2026-08'), 0);
+  eq('v196 补齐后可信度 ok', FB.reportTruth('2026-08').level, 'ok');
+}
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

@@ -984,7 +984,22 @@
         var html = '<div class="op-top op-' + one.worst + '">' +
           '<div class="op-t-label">' + esc(one.bookName) + ' · ' + esc(one.label) + ' 经营摘要</div>' +
           '<div class="op-t-verdict">' + esc(one.verdicts.length ? one.verdicts[0].text : '本月没有需要特别说明的问题。') + '</div>' +
-          '</div><div class="op-grid">';
+          '</div>';
+        /* v196：报表可信度 —— 老板先问「这数靠得住吗」。三表勾稽、权益能不能推导、
+           利润→现金桥、未联动损益四行，放在摘要最前面；不通过就直说，不装作没这回事。 */
+        if (FB.reportTruth) {
+          var tr2 = FB.reportTruth(sp.to);
+          var tcol = tr2.level === 'ok' ? '#1f7a45' : (tr2.level === 'bad' ? '#b4342b' : '#c99a2e');
+          html += '<div style="border:1px solid #e3e3e6;border-left:4px solid ' + tcol +
+            ';border-radius:5px;padding:8px 12px;margin:8px 0 2px">' +
+            '<div style="font-weight:700;font-size:12.5px;margin-bottom:3px">报表可信度 · ' + esc(tr2.headline) + '</div>' +
+            tr2.rows.map(function (r) {
+              return '<div style="font-size:11.5px;color:#5a5a5f;margin-top:3px">' +
+                '<span style="display:inline-block;min-width:150px">' + esc(r.label) + '</span>' +
+                '<b>' + esc(r.value) + '</b>　' + esc(r.note) + '</div>';
+            }).join('') + '</div>';
+        }
+        html += '<div class="op-grid">';
         one.items.forEach(function (it) {
           html += '<div class="op-card op-' + it.tone + '"><div class="op-k">' + esc(it.label) + '</div>' +
             '<div class="op-v">' + esc(vTxt(it)) + '</div>' +
