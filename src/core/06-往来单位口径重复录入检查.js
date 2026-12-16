@@ -129,9 +129,10 @@
         /* v185：claims 是派生缓存，不再逐条摘 —— 撤销完由 save→dropIndex 重建 */
         var br = recOf(c.mod, c.docId);
         if (br && c.mod === 'income') {
-          /* v103：批量里混着「认成收入单实收」的，退回方式与单笔 claimIncome 一样 */
+          /* v103：批量里混着「认成收入单实收」的，退回方式与单笔 claimIncome 一样
+             v187：actualIn 由挂单流水派生 —— 把流水的 sourceId 退回去，实收自己就回落 */
           if (bf) { bf.source = c.prevSource || ''; bf.sourceId = c.prevSourceId || null; }
-          br.actualIn = round2(Math.max(0, (+br.actualIn || 0) - (+c.take || 0)));
+          if (typeof refreshActualOf === 'function') { try { refreshActualOf('income', br); } catch (e) { } }
           if (!(br.actualIn > 0.005)) br.actualLocked = '';
           var bsb2 = Array.isArray(br.settledBy) ? br.settledBy : [];
           for (var bk = bsb2.length - 1; bk >= 0; bk--) {
@@ -168,7 +169,7 @@
     if (e.type === 'delete') {
       db.records[e.mod] = db.records[e.mod] || [];
       db.records[e.mod].push(e.rec);
-      if (e.mod === 'income' || e.mod === 'expense') syncActualFlow(e.mod, e.rec);
+      if (e.mod === 'income' || e.mod === 'expense') { syncActualFlow(e.mod, e.rec); if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, e.rec); }
       /* v181：删流水时 releaseFundRefs 把认领/单据实收退掉了，撤销删除只把记录塞回去 ——
          认领没还、单据实收没还，勾稽 15/27/28 报差。备份就在 undo 条目里，一并还原。 */
       if (e.mod === 'fund' && e.backup) { try { restoreFundRefs(e.rec, e.backup); } catch (x) { softFail('撤销删除流水时恢复认领', x); } }
@@ -186,15 +187,14 @@
       if (e.mod === 'collect' && e.rec.applied && e.rec.applied.length) replaySettlement(e.rec, e.rec.applied);
       /* v181：撤销「改小单据金额」—— trimDocClaims 退掉的认领/冲销得整份放回 */
       if (e.trimBackup) { try { restoreDocSettleState(e.trimBackup); } catch (x) { softFail('撤销改小单据金额时恢复核销', x); } }
-      if (e.mod === 'income' || e.mod === 'expense') syncActualFlow(e.mod, e.rec, { prevDate: _curDate181 });
+      if (e.mod === 'income' || e.mod === 'expense') { syncActualFlow(e.mod, e.rec, { prevDate: _curDate181 }); if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, e.rec); }
       if (e.mod === 'fund') {
         /* v181：撤销「改流水金额」—— v179 改金额时顺手改了来源单的实收/实付/税额（还锁了），
            只把流水退回去、单据不退，勾稽 22/28 当场差（模拟体检 seed 20300810 第 24 步）。 */
         if (e.srcPrev) {
           var _sd181 = recOf(e.srcPrev.kind, e.srcPrev.id);
           if (_sd181) {
-            if (e.srcPrev.actualIn !== undefined) _sd181.actualIn = e.srcPrev.actualIn;
-            if (e.srcPrev.actualOut !== undefined) _sd181.actualOut = e.srcPrev.actualOut;
+            /* v187：actualIn/actualOut 由流水派生，流水退了金额，实收自己就跟回去，不用再抄快照 */
             if (e.srcPrev.taxAmt !== undefined) _sd181.taxAmt = e.srcPrev.taxAmt;
             if (e.srcPrev.actualLocked !== undefined) _sd181.actualLocked = e.srcPrev.actualLocked;
             else delete _sd181.actualLocked;
@@ -238,7 +238,7 @@
       rebuildMonths(); rebuildRecvPaySeries(); save(true);
     } else if (e.type === 'batchDelete') {
       db.records[e.mod] = (db.records[e.mod] || []).concat(e.recs);
-      if (e.mod === 'income' || e.mod === 'expense') (e.recs || []).forEach(function (r) { syncActualFlow(e.mod, r); });
+      if (e.mod === 'income' || e.mod === 'expense') (e.recs || []).forEach(function (r) { syncActualFlow(e.mod, r); if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, r); });
       if (e.mod === 'fund' && e.backups) (e.recs || []).forEach(function (r) {
         if (e.backups[r.id]) { try { restoreFundRefs(r, e.backups[r.id]); } catch (x) { softFail('撤销批量删流水时恢复认领', x); } }
       });
@@ -328,7 +328,8 @@
       if (icf) { icf.source = e.prevSource || ''; icf.sourceId = e.prevSourceId || null; }
       var icr = recOf('income', e.docId);
       if (icr) {
-        icr.actualIn = round2(Math.max(0, (+icr.actualIn || 0) - (+e.take || 0)));
+        /* v187：流水的 source/sourceId 已退回 → 实收由派生自己回落 */
+        if (typeof refreshActualOf === 'function') { try { refreshActualOf('income', icr); } catch (x) { } }
         if (!(icr.actualIn > 0.005)) icr.actualLocked = '';
         var isb = Array.isArray(icr.settledBy) ? icr.settledBy : [];
         for (var ik = isb.length - 1; ik >= 0; ik--) {
@@ -915,6 +916,56 @@
     var n = 0;
     (d.records.collect || []).forEach(function (c) { try { n += refreshAppliedOf('collect', c); } catch (e) { } });
     (d.records.payable || []).forEach(function (p) { try { n += refreshAppliedOf('payable', p); } catch (e) { } });
+    return n;
+  }
+  /* v187 Step 3（自动流水虚拟化）：实收 / 实付（actualIn / actualOut）由资金流水派生 ——
+     事实是资金台账里那笔钱；收入/支出单上的「实际到账 / 实际付款」不再各记一份写死，
+     而是按「挂在单上的流水」求和（与勾稽第 28 项同一口径）：
+       收入单 actualIn  = Σ 活着且 source==='income' && sourceId===单.id 的流水.amount
+       支出单 actualOut = Σ 活着且 source==='expense' && sourceId===单.id 的流水.amount
+     改流水金额、删流水、作废、认领 / 撤销认领、单据改金额 —— 都不必再回头手改这个数
+     （v179 的 srcPrev、v181 的「改流水金额不同步来源单」整类问题结构消失）。
+     工具其余地方读 actualIn / actualOut 照旧（字段还在，只是由 dropIndex 全量回填）。 */
+  /* 一次遍历把「挂在单上的流水」按单 id 汇总成两张表（income/expense），
+     全量对拍 O(单+流水)；单笔刷新时再按需现算（或传已有表）。 */
+  function actualSumMap(d) {
+    d = d || (typeof db !== 'undefined' ? db : null);
+    var out = { income: {}, expense: {} };
+    if (!d || !d.records) return out;
+    (d.records.fund || []).forEach(function (f) {
+      if (!f || (f.source !== 'income' && f.source !== 'expense')) return;
+      if (String(f.status || '') === '已作废') return;
+      var sid = String(f.sourceId || '');
+      if (!sid) return;
+      out[f.source][sid] = round2((out[f.source][sid] || 0) + Math.abs(+f.amount || 0));
+    });
+    return out;
+  }
+  function actualOf(kind, rec, map) {
+    if (!rec) return 0;
+    if (kind !== 'income' && kind !== 'expense') return 0;
+    var d = (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records) return round2(+rec[kind === 'income' ? 'actualIn' : 'actualOut'] || 0);
+    var m = map || actualSumMap(d);
+    return round2(m[kind][String(rec.id || '')] || 0);
+  }
+  function refreshActualOf(kind, rec, map) {
+    if (!rec || (kind !== 'income' && kind !== 'expense')) return 0;
+    var fld = kind === 'income' ? 'actualIn' : 'actualOut';
+    var v = actualOf(kind, rec, map);
+    var had = rec[fld] != null;
+    if (!had && !(v > 0.005)) return 0;
+    var changed = +rec[fld] !== v;
+    rec[fld] = v;
+    return changed ? 1 : 0;
+  }
+  function refreshActualMirrors(d) {
+    d = d || (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records) return 0;
+    var map = actualSumMap(d);
+    var n = 0;
+    (d.records.income || []).forEach(function (r) { try { n += refreshActualOf('income', r, map); } catch (e) { } });
+    (d.records.expense || []).forEach(function (r) { try { n += refreshActualOf('expense', r, map); } catch (e) { } });
     return n;
   }
   /* 把「目标未结额」落成链接：want 比链接算出来的更小 → 补一条 adj 链接；

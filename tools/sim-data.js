@@ -353,6 +353,8 @@ function checkLinks(tag) {
 
 /* ---------- Step 2 勘察：镜像键多重集对比（claims↔settledBy{fund}；collect.applied↔settledBy{collect}） ---------- */
 const MIRRORSTAT = { fkeys: 0, fmiss: 0, fsum: 0, ckeys: 0, cmiss: 0, csum: 0, pkeys: 0, pmiss: 0, psum: 0, sample: [] };
+/* v187：income.actualIn / expense.actualOut ↔ 挂单流水（source === 单类 && sourceId === 单 id，活着的） */
+const ACTSTAT = { keys: 0, miss: 0, sum: 0, sample: [] };
 function checkMirrors(tag) {
   const d = FB.db;
   if (!d || !d.records) return;
@@ -434,6 +436,29 @@ function checkMirrors(tag) {
     else if (!(k in PB)) { MIRRORSTAT.pmiss++; if (MIRRORSTAT.sample.length < 18) MIRRORSTAT.sample.push(tag + ' pay 仅付款单有 ' + k + ' ' + a); }
     else if (Math.abs(a - b) > 0.01) { MIRRORSTAT.psum++; if (MIRRORSTAT.sample.length < 18) MIRRORSTAT.sample.push(tag + ' pay 和不同 ' + k + ' 付款单 ' + a + ' 单据 ' + b); }
   });
+  /* v187：实收 / 实付 ↔ 挂单流水 */
+  const ACT = { income: {}, expense: {} };
+  (d.records.fund || []).forEach(function (f) {
+    if (f.status === '已作废') return;
+    if (f.source !== 'income' && f.source !== 'expense') return;
+    if (f.sourceId == null || f.sourceId === '') return;
+    const key = String(f.sourceId);
+    ACT[f.source][key] = (ACT[f.source][key] || 0) + Math.abs(+f.amount || 0);
+  });
+  ['income', 'expense'].forEach(function (k) {
+    const fld = k === 'income' ? 'actualIn' : 'actualOut';
+    const ks2 = {};
+    Object.keys(ACT[k]).forEach(function (id) { ks2[id] = 1; });
+    (d.records[k] || []).forEach(function (r) { if ((+r[fld] || 0) > 0.005) ks2[r.id] = 1; });
+    Object.keys(ks2).forEach(function (id) {
+      ACTSTAT.keys++;
+      const want = Math.round((ACT[k][id] || 0) * 100) / 100;
+      const r = (d.records[k] || []).filter(function (x) { return String(x.id) === id; })[0];
+      const got = r ? Math.round((+r[fld] || 0) * 100) / 100 : NaN;
+      if (!r) { ACTSTAT.miss++; if (ACTSTAT.sample.length < 5) ACTSTAT.sample.push(tag + ' 流水指向不存在的 ' + k + ' ' + id); }
+      else if (Math.abs(want - got) > 0.01) { ACTSTAT.sum++; if (ACTSTAT.sample.length < 5) ACTSTAT.sample.push(tag + ' ' + k + ' ' + id + ' 流水 ' + want + ' 实收 ' + got); }
+    });
+  });
 }
 
 /* ---------- 不变量 12：导出 → 导入 往返不丢数（v181） ---------- */
@@ -478,10 +503,17 @@ function makeRec(kind, m, R) {
       const r = { date, title: R.pick(['销售商品', '提供服务', '收到项目款', '技术服务费']), party: R.pick(P.customers), dim, amount: money, status: '已完成' };
       if (dim === '投资收益') r.invest = true;
       if (dim === '营业外收入') r.nonOp = true;
+      /* v187：三成收入单带实收 —— addRecord 落成挂单流水，实收是流水派生值 */
+      if (R.chance(0.3)) r.actualIn = Math.round(money * R.pick([0.3, 0.5, 1]) * 100) / 100;
       return r;
     }
     case 'cost': return { date, title: R.pick(['采购原材料', '领用材料', '生产领料']), party: R.pick(P.suppliers), dim: R.pick(P.costDims), amount: money, qty: R.int(1, 50), status: '已完成' };
-    case 'expense': return { date, title: R.pick(['报销差旅费', '购买办公用品', '支付业务招待费', '支付手续费']), party: R.pick(P.centers), dim: R.pick(P.expenseDims), budgetItem: R.pick(P.expenseItems), amount: money, status: '已完成' };
+    case 'expense': {
+      const e = { date, title: R.pick(['报销差旅费', '购买办公用品', '支付业务招待费', '支付手续费']), party: R.pick(P.centers), dim: R.pick(P.expenseDims), budgetItem: R.pick(P.expenseItems), amount: money, status: '已完成' };
+      /* v187：两成支出单带实付（= 落成挂单流水的实付派生值） */
+      if (R.chance(0.2)) e.actualOut = Math.round(money * R.pick([0.2, 0.6, 1]) * 100) / 100;
+      return e;
+    }
     case 'payroll': return { date, title: m.slice(5) + '月工资', party: R.pick(P.centers), amount: money, status: '已完成' };
     case 'fund': {
       const t = R.pick(['in', 'out', 'out', 'fin', 'inv']);
@@ -753,7 +785,7 @@ if (fails.length) {
   console.log('  取一个 seed 复跑：node tools/sim-data.js --seed ' + (failBookCount[0] || OPT.seed) + ' --books 1 --ops ' + OPT.ops + ' --verbose');
   process.exit(1);
 }
-console.log('MIRRORSTAT ' + JSON.stringify(MIRRORSTAT)); console.log('LINKSTAT ' + JSON.stringify(LINKSTAT));
+console.log('MIRRORSTAT ' + JSON.stringify(MIRRORSTAT)); console.log('LINKSTAT ' + JSON.stringify(LINKSTAT)); console.log('ACTSTAT ' + JSON.stringify(ACTSTAT));
 console.log('✓ 全部通过：' + checks.toLocaleString() + ' 项断言，' + sec + 's');
 console.log('（reconcile 的 fail 类提示项命中，按出现次数：）');
 const ks = Object.keys(failItemHit);

@@ -545,7 +545,11 @@
     if (k === 'collect' || k === 'payable') { try { refreshAppliedOf(k, rec); } catch (e) { } }
     syncSeriesFor(k, opt);
     // 收入/支出单填了「实际到账 / 实际付款」金额时，同步生成对应资金台账流水
-    if (k === 'income' || k === 'expense') syncActualFlow(k, rec, opt);
+    if (k === 'income' || k === 'expense') {
+      syncActualFlow(k, rec, opt);
+      /* v187：实收/实付由挂单流水派生 —— 表单填的 actualIn 已落成流水，这里把字段拉回派生值 */
+      if (typeof refreshActualOf === 'function') refreshActualOf(k, rec);
+    }
     // v88：税单标「上缴」时生成一条资金流出（只动现金、不动利润）
     if (k === 'tax') { try { syncTaxFlow(rec, opt); } catch (e) { softFail('税单同步资金流出', e); } }
     // 收款单是回款口径的唯一数据源：新增/删除后立刻把收入单的「回款金额」重算一遍
@@ -638,7 +642,7 @@
           else arr[i].openAmt = openAmtOf(arr[i]);
         }
         syncSeriesFor(k);
-        if (k === 'income' || k === 'expense') syncActualFlow(k, arr[i], { prevDate: before.date });
+        if (k === 'income' || k === 'expense') { syncActualFlow(k, arr[i], { prevDate: before.date }); if (typeof refreshActualOf === 'function') refreshActualOf(k, arr[i]); }
         /* v179（模拟数据随机体检三轮查漏）：流水作废 / 恢复时要退/还认领（claims、settledBy、
            openAmt、paid、核销主表、单据实收），否则「钱已经不算了，单却还显示收齐」——
            reconcile 15 / 27 / 28 / 29 全对不上。 */
@@ -659,11 +663,12 @@
               if (_sd179) {
                 /* v181：把单据侧改动前的值记进撤销条目 —— 撤销「改流水金额」时单据得原样退回，
                    只退流水不退实收，勾稽 28 报「实收 220,710／流水 60,000」（模拟体检 seed 20300810）。 */
-                _srcPrev179 = { kind: arr[i].source, id: _sd179.id, actualIn: _sd179.actualIn,
-                  actualOut: _sd179.actualOut, taxAmt: _sd179.taxAmt, actualLocked: _sd179.actualLocked };
-                if (arr[i].source === 'income') { _sd179.actualIn = round2(+arr[i].amount || 0); _sd179.actualLocked = 1; }
-                else if (arr[i].source === 'expense') { _sd179.actualOut = round2(+arr[i].amount || 0); _sd179.actualLocked = 1; }
-                else if (arr[i].source === 'tax') { _sd179.taxAmt = round2(+arr[i].amount || 0); }
+                /* v187：actualIn/actualOut 由流水派生 —— 流水金额改了，单据实收/实付自动跟着改，
+                   不用再手写、也不用再存 srcPrev 里的旧实收值（税额仍要走快照，税款字段不是派生） */
+                _srcPrev179 = { kind: arr[i].source, id: _sd179.id, taxAmt: _sd179.taxAmt, actualLocked: _sd179.actualLocked };
+                if (arr[i].source === 'income' || arr[i].source === 'expense') _sd179.actualLocked = 1;
+                else if (arr[i].source === 'tax') _sd179.taxAmt = round2(+arr[i].amount || 0);
+                if (typeof refreshActualOf === 'function') refreshActualOf(arr[i].source, _sd179);
               }
             }
           } catch (e) { softFail('流水作废/恢复时退回认领', e); }

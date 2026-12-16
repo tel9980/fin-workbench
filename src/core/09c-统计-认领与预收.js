@@ -357,11 +357,11 @@
     var prevSource = f.source || '', prevSourceId = f.sourceId || null;
     f.source = 'income';
     f.sourceId = rec.id;
-    rec.actualIn = round2(got + take);
-    // 认过的收入单，实收由「流水」说了算：syncActualFlow 不能再按表里的数改流水金额
+    // v187：实收由「挂单流水」派生 —— 流水挂上 sourceId，实收自己加（不再手写 rec.actualIn）
     rec.actualLocked = 1;
     if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
     rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
+    if (typeof refreshActualOf === 'function') refreshActualOf('income', rec);
     pushUndo({ type: 'claimIncome', mod: 'income', docId: rec.id, fundId: f.id, take: take,
       prevSource: prevSource, prevSourceId: prevSourceId,
       label: '把流水认成收入单实收 ' + money(take) + ' → ' + (partyOf(rec) || rec.id) });
@@ -452,10 +452,11 @@
         /* 与 claimIncome 同一套动作，但不单独落撤销 —— 整批由 claimBatch 一起退 */
         prevSource = f.source || ''; prevSourceId = f.sourceId || null;
         f.source = 'income'; f.sourceId = rec.id;
-        rec.actualIn = round2((+rec.actualIn || 0) + take);
+        /* v187：实收由挂单流水派生（见 claimIncome） */
         rec.actualLocked = 1;
         if (!Array.isArray(rec.settledBy)) rec.settledBy = [];
         rec.settledBy.push({ fund: f.id, at: String(f.date || '').slice(0, 7), amt: take, date: f.date });
+        if (typeof refreshActualOf === 'function') refreshActualOf('income', rec);
       } else {
         status0 = claimCore(f, kind, rec, take);
       }
@@ -670,10 +671,12 @@
           if (String(sb2[k2].fund) === String(f.id)) { sb2.splice(k2, 1); break; }
         }
         sd.settledBy = sb2;
-        sd[fld] = round2(Math.max(0, (+sd[fld] || 0) - (+f.amount || 0)));
         sd.actualLocked = '';
       }
+      var _sk187 = f.source;
       delete f.source; delete f.sourceId;
+      /* v187：流水不再挂单（source/sourceId 摘了）→ 实收/实付由派生自动回落 */
+      if (sd && typeof refreshActualOf === 'function') { try { refreshActualOf(_sk187, sd); } catch (e2) { } }
     }
     /* v179：claims 一退，应收/应付余额序列必须立刻重算 —— 原先只有 syncSeriesFor('payable')
        才重建它，作废/删除一笔挂过认领的流水时 k==='fund' 只重算资金序列，账面余额还停在
@@ -723,12 +726,15 @@
     if (backup.source && backup.sourceId) {
       /* v181：来源单在流水作废期间被删了就别挂回去 —— 挂回去就是「流水指向已删除的单据」，
          勾稽 22 当场报差（模拟体检 seed 39718 第 61 步：撤销作废流水，来源收入单已删）。 */
-      if (recOf(backup.source, backup.sourceId)) { f.source = backup.source; f.sourceId = backup.sourceId; }
+      if (recOf(backup.source, backup.sourceId)) {
+        f.source = backup.source; f.sourceId = backup.sourceId;
+        /* v187：链接挂回 → 实收/实付由派生自己回来（beforeVal 不再手抄） */
+        if (typeof refreshActualOf === 'function') { try { refreshActualOf(backup.source, recOf(backup.source, backup.sourceId)); } catch (e3) { } }
+      }
     }
     if (backup.sourceDoc) {
       var sd = recOf(backup.sourceDoc.kind, backup.sourceDoc.id);
       if (sd) {
-        sd[backup.sourceDoc.field] = backup.sourceDoc.beforeVal;
         if (backup.sourceDoc.beforeLock) sd.actualLocked = backup.sourceDoc.beforeLock;
       }
     }

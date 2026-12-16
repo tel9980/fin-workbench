@@ -517,6 +517,8 @@
       if (!stmtFlow && useAmt > 0.005 && !existingFlow.length) {
         r[field] = useAmt;
         var fl = syncActualFlow(k, r);
+        /* v187：实收/实付由流水派生 —— 流水造出来了就把字段拉回派生值 */
+        if (typeof refreshActualOf === 'function') { try { refreshActualOf(k, r); } catch (e) { } }
         if (fl) created.push({ mod: 'fund', rec: fl });
       }
     } else {
@@ -561,7 +563,9 @@
       created.forEach(function (x) { db.records[mod === 'income' ? 'receivable' : 'payable'] = (db.records[mod === 'income' ? 'receivable' : 'payable'] || []).filter(function (y) { return y.id !== x.id; }); });
     } else {
       removeActualFlow(mod, id);
-      r[mod === 'income' ? 'actualIn' : 'actualOut'] = 0;
+      /* v187：挂单流水删了 → 实收/实付由派生归零 */
+      if (typeof refreshActualOf === 'function') { try { refreshActualOf(mod, r); } catch (e) { } }
+      else r[mod === 'income' ? 'actualIn' : 'actualOut'] = 0;
     }
     delete r.linkedPnl;
     logAudit('pnlUnlink', mod, r, { mode: mode });

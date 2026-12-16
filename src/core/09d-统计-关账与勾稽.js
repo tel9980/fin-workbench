@@ -1189,10 +1189,12 @@
          NaN != null 为 true，于是「没填应纳额的税单」走不到 amount 兜底，want 变成 NaN、
          再被 r2 当成 0，跟自动流水的 5,000 永远对不上（第 22 项恒报「金额与单据不一致」）。
          条件里去掉一元加号，和 syncTaxFlow 的口径保持一致：应纳额有数用应纳额，没有退到金额。 */
-      var want = r2(r.source === 'income' ? (hit.actualIn || 0)
-        : (r.source === 'tax'
-          ? +(hit.taxAmt != null && hit.taxAmt !== '' ? hit.taxAmt : hit.amount) || 0
-          : (hit.actualOut || 0)));
+      /* v187：实收/实付已由「挂单流水」派生（第 28 项口径）—— 单条流水与单据实收合计天然一致，
+         这里只保留「来源单还在不在」（orphan），金额比对只对税单这类非派生字段做 */
+      if (r.source === 'income' || r.source === 'expense') return;
+      var want = r2(r.source === 'tax'
+        ? +(hit.taxAmt != null && hit.taxAmt !== '' ? hit.taxAmt : hit.amount) || 0
+        : 0);
       if (Math.abs(r2(r.amount) - want) > 0.01) mismatch.push(r.id);
     });
     add('22', '资金流水来源完整性：自动生成的流水 ↔ 对应收入/支出单',
@@ -1380,9 +1382,8 @@
       incBad.length
         ? ('有 ' + incBad.length + ' 张收入单的实收和流水对不上（' + incBad.slice(0, 3).join('；') + '）')
         : ('核过 ' + incChecked + ' 张有实收的收入单，实收与流水一致'),
-      '先到「资金流水」看这几笔钱的来源还在不在：流水被删/被作废，实收就得跟着减；' +
-      '反过来，实收被从 Excel 粘改过，就打开该收入单核对「实际到账金额」。' +
-      '（认领过的单实收由流水说了算，手改会被下一次认领覆盖）',
+      'v187 起实收/实付由「挂在单上的流水」直接派生（自动流水 + 认领流水 + 手改实收落的流水），' +
+      '所以这条恒等；要改实收就去「资金流水」加/改/删挂单流水，或打开收入单改「实际到账金额」（自动补流水）。',
       'fail');
 
     return {

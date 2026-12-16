@@ -1000,6 +1000,8 @@
     try { if (typeof refreshClaims === 'function') refreshClaims(); } catch (e) { }
     /* v186：收款单 applied / settled、付款单 applied 也是链接的派生（settledBy[].collect / .pay） */
     try { if (typeof refreshAppliedMirrors === 'function') refreshAppliedMirrors(); } catch (e) { }
+    /* v187 Step3：实收/实付（actualIn / actualOut）由挂单流水派生（source===单类 && sourceId===单.id） */
+    try { if (typeof refreshActualMirrors === 'function') refreshActualMirrors(); } catch (e) { }
   }
   function idxBuild() {
     mIdxCache = {};

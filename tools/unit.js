@@ -204,16 +204,24 @@ FB.setOpening(op0);
 group('勾稽那一步（v135）：对不上时给一个能点开的入口');
 const rc135 = () => FB.wizardState('2026-06').steps.filter((s) => s.id === 'reconcile')[0];
 ok('演示账套全对得上 → 不给按钮', rc135().status === 'ok' && !rc135().fix, JSON.stringify(rc135().fix));
-const inc135 = FB.db.records.income[0];
-const keep135 = inc135.actualIn;
-inc135.actualIn = (keep135 || 0) + 5000;
+/* v187：actualIn 已由挂单流水派生，手改单据字段会被覆盖 —— 要造勾稽红灯，改真正的事实：
+   孤儿流水（22 项）、差额记超（25 项）、税点填得比货款还大（26 项）。 */
+const recv135 = FB.db.records.receivable.filter((r) => r.status !== '已作废')[0];
+const oldDiff135 = recv135.diffLog;
+recv135.diffLog = (oldDiff135 || []).concat([{ dir: 'out', amount: (+recv135.amount || 0) + 5000, at: '2026-06' }]);
+const coll135 = FB.db.records.collect.filter((r) => r.status !== '已作废')[0];
+const oldTax135 = coll135.taxExtra;
+coll135.taxExtra = 999999;
+FB.db.records.fund.push({ id: 'fund-fake135', date: '2026-06-09', month: '2026-06', title: '孤儿流水', dim: '流入', amount: 333, status: '已完成', account: '基本户', source: 'income', sourceId: 'no-such-income-135' });
 FB.save(true);
 const bad135 = rc135();
-ok('改坏一张收入单的实收 → 这一步变红', bad135.status === 'bad', bad135.status);
+ok('改坏三处事实 → 这一步变红', bad135.status === 'bad', bad135.status);
 ok('说清有几项、头两项是什么', /项对不上：\d+\. /.test(bad135.detail), bad135.detail);
 ok('给「看哪几项」入口', !!(bad135.fix && bad135.fix[0] && bad135.fix[0].label === '看哪几项'), JSON.stringify(bad135.fix));
 ok('多于两项时带「等」字', /等$/.test(bad135.detail), bad135.detail);
-inc135.actualIn = keep135;
+if (oldDiff135 == null) delete recv135.diffLog; else recv135.diffLog = oldDiff135;
+if (oldTax135 == null) delete coll135.taxExtra; else coll135.taxExtra = oldTax135;
+FB.db.records.fund = FB.db.records.fund.filter((f) => f.id !== 'fund-fake135');
 FB.save(true);
 ok('改回去 → 恢复绿灯、按钮消失', rc135().status === 'ok' && !rc135().fix, rc135().status);
 
@@ -8352,9 +8360,24 @@ ok('还没有实收时，该项按 0=0 通过', it28a.ok === true, JSON.stringif
 var fl104 = FB.addRecord('fund', { date: '2026-05-07', title: '收到 散客周 维修费', direction: '流入', amount: 3000, status: '已完成', account: '微信' });
 FB.claimIncome(fl104.id, inc104.id, 3000);
 FB.updateRecord('income', inc104.id, { actualIn: 5000 });
+// v187：实收由挂单流水派生 —— 手改被覆盖回 3000，28 项恒通过（旧版这里会报差 −2000）
+var inc104c = FB.records('income').filter(function (x) { return x.id === inc104.id; })[0];
+eq('手改锁定单的实收被流水覆盖（仍 3000）', inc104c.actualIn, 3000);
 var it28b = FB.reconcile('2026-05').items.filter(function (x) { return String(x.no) === '28'; })[0];
-ok('手改实收后第 28 项报出来', it28b.ok === false, JSON.stringify(it28b));
-eq('差额 = 流水 3000 − 实收 5000', it28b.diff, -2000);
+ok('手改实收后第 28 项仍通过（实收由流水派生）', it28b.ok === true, JSON.stringify(it28b));
+eq('差额 0', it28b.diff, 0);
+// 没锁的单手改实收 → syncActualFlow 造/改流水，派生跟着变
+var inc104b = FB.addRecord('income', { date: '2026-05-08', title: '零星收入', customer: '散客李', amount: 3000, status: '处理中' });
+FB.updateRecord('income', inc104b.id, { actualIn: 2000 });
+var inc104d = FB.records('income').filter(function (x) { return x.id === inc104b.id; })[0];
+eq('手改未锁实收 2000 → 落成流水后派生 2000', inc104d.actualIn, 2000);
+var f104b = FB.db.records.fund.filter(function (x) { return x.source === 'income' && String(x.sourceId) === String(inc104b.id); });
+eq('对应流水自动生成 1 条', f104b.length, 1);
+eq('流水金额 = 2000', f104b[0].amount, 2000);
+// 删掉流水 → 实收由派生回落 0
+FB.deleteRecord('fund', f104b[0].id);
+var inc104e = FB.records('income').filter(function (x) { return x.id === inc104b.id; })[0];
+eq('流水删掉 → 实收回落 0', inc104e.actualIn, 0);
 
 
 // ============================================================
@@ -9399,6 +9422,47 @@ group('模拟数据查漏补缺五轮（v181）');
   FB.undo();
   const c186e = FB.records('collect').filter(function (x) { return x.id === c186c.id; })[0];
   eq('v186 撤销改金额后 applied 回到 2000', (c186e.applied || []).reduce(function (a, x) { return a + x.amt; }, 0) + '|' + c186e.settled, '2000|2000');
+}
+
+{
+  /* v187 Step 3：收入单实收 / 支出单实付由「挂单流水」派生（source === 单类 && sourceId === 单 id） */
+  FB.initBook({ name: '单测 v187a', start: '2026-06', mode: 'blank',
+    opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0, taxRate: 0.05 });
+  const inc187 = FB.addRecord('income', { date: '2026-06-05', title: '销售', party: '客户乙', amount: 3000, actualIn: 1200, status: '已完成' });
+  const f187 = FB.db.records.fund.filter(function (x) { return x.source === 'income' && String(x.sourceId) === String(inc187.id); });
+  eq('v187 填实收 → 自动落 1 条挂单流水', f187.length + '|' + f187[0].amount, '1|1200');
+  eq('v187 实收 = 流水派生', FB.records('income').filter(function (x) { return x.id === inc187.id; })[0].actualIn, 1200);
+  /* 手写一个错的实收 → dropIndex 按流水拉回真相 */
+  const inc187t = FB.db.records.income.filter(function (x) { return x.id === inc187.id; })[0];
+  inc187t.actualIn = 5000;
+  FB.dropIndex();
+  eq('v187 手写实收被派生覆盖（回 1200）', FB.records('income').filter(function (x) { return x.id === inc187.id; })[0].actualIn, 1200);
+  /* 改挂单流水金额 → 实收跟着变（不动单据） */
+  FB.updateRecord('fund', f187[0].id, { amount: 1500 });
+  eq('v187 改挂单流水 1500 → 实收 1500', FB.records('income').filter(function (x) { return x.id === inc187.id; })[0].actualIn, 1500);
+  /* 未锁单改实收 → 流水跟着改 */
+  const inc187b = FB.addRecord('income', { date: '2026-06-08', title: '服务', party: '客户乙', amount: 2000, status: '处理中' });
+  FB.updateRecord('income', inc187b.id, { actualIn: 800 });
+  const f187b = FB.db.records.fund.filter(function (x) { return x.source === 'income' && String(x.sourceId) === String(inc187b.id); });
+  eq('v187 改实收 → 流水金额变 800', f187b.length + '|' + f187b[0].amount, '1|800');
+  /* 删单 → 挂单流水一起删，不留孤儿 */
+  FB.deleteRecord('income', inc187b.id);
+  eq('v187 删收入单 → 挂单流水清掉', FB.db.records.fund.filter(function (x) { return String(x.sourceId) === String(inc187b.id); }).length, 0);
+  /* 流水认领 → 实收由流水派生跟着涨 */
+  const fl187 = FB.addRecord('fund', { date: '2026-06-12', title: '回款', direction: '流入', amount: 900, status: '已完成', account: '基本户' });
+  FB.claimIncome(fl187.id, inc187.id, 900);
+  eq('v187 认领 900 → 实收 1500+900', FB.records('income').filter(function (x) { return x.id === inc187.id; })[0].actualIn, 2400);
+  FB.undo();
+  eq('v187 撤销认领 → 实收回 1500', FB.records('income').filter(function (x) { return x.id === inc187.id; })[0].actualIn, 1500);
+  /* 支出单同口径：actualOut ↔ 挂单流水 */
+  const exp187 = FB.addRecord('expense', { date: '2026-06-09', title: '差旅', party: '行政部', amount: 600, actualOut: 400, status: '已完成' });
+  eq('v187 支出单实付 = 挂单流水派生', FB.records('expense').filter(function (x) { return x.id === exp187.id; })[0].actualOut, 400);
+  const f187c = FB.db.records.fund.filter(function (x) { return x.source === 'expense' && String(x.sourceId) === String(exp187.id); });
+  eq('v187 支出单落 1 条流出流水 400', f187c.length + '|' + f187c[0].amount + '|' + f187c[0].dim, '1|400|流出');
+  /* 勾稽 28：实收恒等于流水（旧语义的「手改报差」已不存在） */
+  FB.save(true);
+  const it28c = FB.reconcile('2026-06').items.filter(function (x) { return String(x.no) === '28'; })[0];
+  ok('v187 勾稽 28 项恒通过', it28c.ok === true, JSON.stringify(it28c));
 }
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
