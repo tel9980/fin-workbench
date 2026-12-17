@@ -10,7 +10,7 @@
 | 照着把乱账录进去（六种常见情形） | [小会计操作卡.md](小会计操作卡.md) |
 | 看每一版改了什么、为什么改 | [优化方案.md](优化方案.md) |
 | 查某一轮的详细方案 | [docs/ 索引](docs/README.md) |
-| 改代码 / 跑测试 | `npm test`（25 步体检一次跑完：构建 / 单测 4030 / 数据层覆盖率基线 / 性能闸门 / 切模块体感 / 产物冒烟 / 发布产物压缩 / 股东借钱 / 勾稽 29 项 / 六场景 / 模拟数据随机体检 / 教程数据层回归 / 教程建账演练 / 死代码 / 镜像赋值点只减不增 / CSS 层级 / 对比度 / 版本号 / 文案一致 / SW 版本 / 代码地图 / 按钮级（空账套）/ 按钮级端到端 / 浏览器端到端 1410 项 / 界面层覆盖率（吃 e2e 成品））；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
+| 改代码 / 跑测试 | `npm test`（25 步体检一次跑完：构建 / 单测 4044 / 数据层覆盖率基线 / 性能闸门 / 切模块体感 / 产物冒烟 / 发布产物压缩 / 股东借钱 / 勾稽 29 项 / 六场景 / 模拟数据随机体检 / 教程数据层回归 / 教程建账演练 / 死代码 / 镜像赋值点只减不增 / CSS 层级 / 对比度 / 版本号 / 文案一致 / SW 版本 / 代码地图 / 按钮级（空账套）/ 按钮级端到端 / 浏览器端到端 1410 项 / 界面层覆盖率（吃 e2e 成品））；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
 | 想知道某函数在哪 | 搜 [`docs/代码地图.md`](docs/代码地图.md)（962 个函数 → `文件:行` + 一句话说明），或直接翻 `src/core/` `src/app/` 里按章节切好的文件 |
 | 装到别人电脑上（不装环境） | `npm run pack` → `dist/财务工作台_v96_windows_x64.exe`（免安装）＋ 镜像 `ghcr.io/tel9980/fin-workbench:v96`（或 `docker build -t fin-workbench packaging/docker`），详见 [docs/方案_分发打包.md](docs/方案_分发打包.md) |
 | 看同类开源项目怎么做的 | [开源调研.md](开源调研.md) |
@@ -30,7 +30,7 @@ node tools/e2e.js                    # 指定浏览器：PW_CHROMIUM=/path/to/ch
 
 **直接用**：[cw.1211.cc.cd](https://cw.1211.cc.cd/)（镜像 [fin-workbench-7pj.pages.dev](https://fin-workbench-7pj.pages.dev/)）—— 数据存在本机浏览器，不需要账号。
 
-**数据不会只锁在浏览器里**：v96 起支持「本地同步」—— 选一个文件夹（建议放网盘同步目录），每次保存自动写一份 JSON 备份进去，数据在自己电脑上、网盘再存一份异地副本，不经过任何服务器。
+**数据不会只锁在浏览器里**：v96 起支持「本地同步」—— 选一个文件夹（建议放网盘同步目录），每次保存自动写一份 JSON 备份进去，数据在自己电脑上、网盘再存一份异地副本，不经过任何服务器。v208 起可选「云备份」：备份在**本机先用同步码加密**（PBKDF2 → AES-GCM 256），只把密文传到 Cloudflare 免费空间（Worker + D1）—— 服务端解不开、看不到账。入口在「数据备份与恢复」→ 云备份；同步码只存在这台设备的浏览器里，丢了就解不开云端备份。
 
 **三种装法**（都不需要 Node、不需要数据库）：
 
@@ -264,6 +264,8 @@ node tools/e2e.js                    # 指定浏览器：PW_CHROMIUM=/path/to/ch
 备用地址：https://fin-workbench-7pj.pages.dev/ （Pages 原生域名）、https://fin-workbench.tel9980.workers.dev/ （Worker 回退通道）。
 
 发布：`bash tools/deploy-pages.sh` 是主站通道（Pages）；`bash tools/deploy-cf.sh` 只更新 Worker 回退通道。push 到 master 后 GitHub Actions 会两条都发（需要在仓库 Secrets 里配 `CLOUDFLARE_API_TOKEN`）。
+
+云备份服务：`bash tools/deploy-cloud.sh` 部署云端 Worker `fin-workbench-cloud`（https://fin-workbench-cloud.tel9980.workers.dev ，D1 库 `fin-workbench-cloud`，表 `backups` 只存密文）；客户端代码在 `src/core/16c-云备份.js` + `src/app/20b-云备份面板.js`，不随 Pages 站点一起发（同一个 Worker 独立部署）。
 
 > 注意：浏览器按「源」隔离存储，`file://` 打开的和 `https://` 打开的是**两套数据**。想从本地迁到线上，先在本地「数据备份与恢复」导出 JSON，再在线上导入。
 

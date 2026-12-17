@@ -22,7 +22,9 @@ const ctx = {
   console, Date, Math, JSON, parseInt, parseFloat, isNaN, isFinite,
   Object, Array, String, Number, Boolean, RegExp, Error,
   setTimeout, clearTimeout, TextEncoder, TextDecoder,
+  crypto: require('crypto').webcrypto,
   atob: s => Buffer.from(s, 'base64').toString('binary'),
+  btoa: s => Buffer.from(s, 'binary').toString('base64'),
   localStorage
 };
 ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
@@ -10234,6 +10236,66 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v207 本月应纳税额 = 销项 − 进项 = 700（不是 1,300）', FB.kpi('tax', '2026-01').filter(function (x) { return x.label === '本月应纳税额'; })[0].value, '¥700');
 })();
 
+/* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
+(async function () {
+  group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');
+  const PASS = 'fw-sync-pass-208';
+  eq('v208 同步码 7 位被拒', FB.cloudPassOk('1234567'), false);
+  eq('v208 同步码 8 位可用', FB.cloudPassOk('12345678'), true);
+  const a1 = await FB.cloudAuth(PASS), a2 = await FB.cloudAuth(PASS), a3 = await FB.cloudAuth(PASS + 'x');
+  ok('v208 同一同步码 → 同一上传凭证（64 位十六进制）', a1 === a2 && /^[0-9a-f]{64}$/.test(a1));
+  ok('v208 不同同步码 → 不同凭证', a1 !== a3);
+  const plain = JSON.stringify({ records: { income: [{ amount: 12345.67, note: '客户甲 货款' }] }, 备注: '中文' });
+  const cipher = await FB.cloudEncrypt(PASS, plain);
+  ok('v208 上传的是密文（不含明文数字/中文）', cipher.indexOf('12345') < 0 && cipher.indexOf('客户') < 0 && cipher.length > 40);
+  eq('v208 解密还原原文（含中文）', await FB.cloudDecrypt(PASS, cipher), plain);
+  let bad = null; try { await FB.cloudDecrypt(PASS + 'x', cipher); } catch (e) { bad = e.message; }
+  ok('v208 同步码不对解不开', !!bad && /同步码不对/.test(bad), bad);
+
+  // 假 Worker（同路由同语义）：PUT/GET /v1/backup、GET /v1/meta
+  const kv = {};
+  const fakeFetch = async function (url, opt) {
+    opt = opt || {};
+    const tok = (opt.headers && (opt.headers.Authorization || opt.headers.authorization)) || '';
+    const jsonRes = (status, obj) => ({ ok: status >= 200 && status < 300, status, json: async () => obj });
+    if (/\/v1\/backup$/.test(url) && opt.method === 'PUT') {
+      const row = { cipher: opt.body, size: opt.body.length, updatedAt: new Date().toISOString() };
+      kv[tok] = row;
+      return jsonRes(200, { ok: true, size: row.size, updatedAt: row.updatedAt });
+    }
+    if (/\/v1\/backup$/.test(url) && (!opt.method || opt.method === 'GET')) {
+      if (!kv[tok]) return jsonRes(404, { error: 'no backup' });
+      return jsonRes(200, kv[tok]);
+    }
+    if (/\/v1\/meta$/.test(url)) {
+      if (!kv[tok]) return jsonRes(404, { error: 'no backup' });
+      return jsonRes(200, { size: kv[tok].size, updatedAt: kv[tok].updatedAt });
+    }
+    return jsonRes(404, { error: 'not found' });
+  };
+  const net = { fetch: fakeFetch, url: 'https://cloud.test' };
+
+  const none = await FB.cloudMeta(PASS, net);
+  eq('v208 云端没备份时 cloudMeta → null', none, null);
+  const up = await FB.cloudPush(PASS, plain, net);
+  ok('v208 cloudPush 成功并记下上传时间/大小', up.size > 0 && !!up.updatedAt && FB.cloudCfg().lastSize === up.size, JSON.stringify(up));
+  const meta = await FB.cloudMeta(PASS, net);
+  ok('v208 cloudMeta 读回大小/时间', !!meta && meta.size === up.size && meta.updatedAt === up.updatedAt);
+  const pulled = await FB.cloudPull(PASS, net);
+  eq('v208 cloudPull 解密还原原文', pulled.text, plain);
+  let miss = null; try { await FB.cloudPull('another-pass-208', net); } catch (e) { miss = (e && e.message) || ''; }
+  ok('v208 换同步码取 → 找不到自己的备份（不同槽位）', /云端还没有备份/.test(miss || ''), miss);
+  ok('v208 云端槽位里放的是密文（看不到明文）', kv['Bearer ' + a1].cipher.indexOf('12345') < 0);
+  FB.cloudSetCfg({ pass: PASS });
+  const stTxt = FB.cloudStatusText();
+  ok('v208 状态文案带上「上次上传」', /上次上传/.test(stTxt), stTxt);
+  FB.cloudSetCfg({ pass: '', lastAt: '', lastSize: 0, lastErr: '' });
+})().then(__unitReport, function (e) {
+  fail++; fails.push('v208 云备份用例抛错：' + ((e && e.stack) || e));
+  __unitReport();
+});
+
+function __unitReport() {
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
@@ -10243,3 +10305,4 @@ try {
   fs.writeFileSync(path.join(dir, 'unit-count.json'), JSON.stringify({ n: pass, fail: fail, at: new Date().toISOString() }));
 } catch (e) { /* 写不了不影响单测结论 */ }
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }
+}

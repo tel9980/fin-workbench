@@ -1,0 +1,12 @@
+# 财务工作台 · 云备份 Worker（Cloudflare 免费空间 · D1）
+# 部署：bash tools/deploy-cloud.sh    （需要 CLOUDFLARE_DNS_TOKEN + CLOUDFLARE_ACCOUNT_ID，见脚本）
+# 地址：https://fin-workbench-cloud.<你的 workers 子域>.workers.dev
+name = "fin-workbench-cloud"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fin-workbench-cloud"
+database_id = "4a61260c-89c0-4483-9f99-c35b14293825"

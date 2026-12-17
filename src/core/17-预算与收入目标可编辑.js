@@ -395,6 +395,11 @@
     syncConfig: syncConfig, setSyncConfig: setSyncConfig, syncDue: syncDue,
     markSynced: markSynced, backupFileName: backupFileName, backupsToPrune: backupsToPrune,
     inspectBackup: inspectBackup, syncStatusText: syncStatusText,
+    // v208：云备份（Cloudflare 免费空间 · 端到端加密）
+    cloudCfg: cloudCfg, cloudSetCfg: cloudSetCfg, cloudPassOk: cloudPassOk,
+    cloudAuth: cloudAuth, cloudEncrypt: cloudEncrypt, cloudDecrypt: cloudDecrypt,
+    cloudPush: cloudPush, cloudPull: cloudPull, cloudMeta: cloudMeta,
+    cloudStatusText: cloudStatusText, cloudUrl: cloudUrl,
     _internal: { generateMonth: generateMonth, freshDB: freshDB, seedInto: seedInto }
   };
 })();
