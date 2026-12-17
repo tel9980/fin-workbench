@@ -8609,6 +8609,85 @@ function loadPlaywright() {
     await page.evaluate(() => window.FBApp.closeAllModals());
   }
 
+  console.log('\n— 20V18a. v201 往来有单、损益没记（差额向导补一张同额损益单）');
+  {
+    const r201 = await page.evaluate(async () => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v201');
+      FB.initBook({ name: 'e2e v201', start: '2027-04', mode: 'blank',
+        opening: { cash: 120000, bank: 0, receivable: 30000, payable: 10000, assetOrig: 0, assetDep: 0 }, equity: 140000, taxRate: 0.05 });
+      /* 只走对账单导入：应收 12.6 万 / 收 6 万、采购 3 万 / 付 2 万 */
+      FB.importStatement([{ party: '华东商贸', added: 126000, cleared: 60000 }], { kind: 'receivable', month: '2027-04', fund: true, report: true });
+      FB.importStatement([{ party: '华南包材', added: 30000, cleared: 20000, belong: '管理费用' }], { kind: 'payable', month: '2027-04', fund: true, report: true });
+      const beforeImport = FB.reportTruth('2027-04');
+      const cb0 = FB.cashBridge('2027-04');
+      /* 手工建一张应收：只有往来、没记收入 */
+      const ar = FB.addRecord('receivable', { date: '2027-04-20', party: '西城客户', title: '赊销设备', amount: 18800 });
+      window.FBApp.state.month = '2027-04';
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 300));
+      const tr = FB.reportTruth('2027-04');
+
+      /* ① 经营摘要 → 可信度 → 看差额是哪几笔 */
+      document.querySelector('[data-act="reports"]').click();
+      await new Promise((r) => setTimeout(r, 700));
+      let mk = [...document.querySelectorAll('.modal')].pop();
+      const hasRow = /往来单未配损益/.test(mk.innerText);
+      const guideBtn = mk.querySelector('[data-gap-guide]');
+      if (guideBtn) guideBtn.click();
+      await new Promise((r) => setTimeout(r, 700));
+
+      /* ② 向导：一行「赊销设备」，只有「补损益单」按钮，没有资金/往来按钮 */
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const gRows = [...mk.querySelectorAll('tbody tr')].map((tr) => tr.innerText.replace(/\s+/g, ' '));
+      const rowTxt = gRows.find((t) => /赊销设备/.test(t)) || '';
+      const docBtn = mk.querySelector('tbody tr[data-i] [data-link="docpnl"]');
+      const otherBtns = mk.querySelectorAll('tbody tr[data-i] [data-link="fund"], tbody tr[data-i] [data-link="arap"]').length;
+      const subTxt = mk.innerText.replace(/\s+/g, ' ');
+
+      /* ③ 点「补损益单」→ 补一张同额收入单、不造流水、向导清零 */
+      const fundBefore = FB.records('fund').length;
+      if (docBtn) docBtn.click();
+      await new Promise((r) => setTimeout(r, 800));
+      const fundAfter = FB.records('fund').length;
+      const t2 = FB.reportTruth('2027-04');
+      const g2 = FB.unlinkedGuide('2027-04');
+      const inc = FB.records('income').filter((x) => x.linkedDoc === ar.id);
+      const toastTxt = [...document.querySelectorAll('.toast,.toast-box .toast')].map((t) => t.innerText.replace(/\s+/g, ' ')).join(' / ');
+      window.FBApp.closeAllModals();
+
+      return { beforeLevel: beforeImport.level, beforeUnlinked: beforeImport.unlinked.count, beforeDoc: beforeImport.docpnl.count,
+        cb0Ok: cb0.balanced, cb0Res: cb0.residual,
+        level: tr.level, docCount: tr.docpnl.count, docAmt: tr.docpnl.amount, gapNew: tr.equity.gapNew,
+        hasRow, gRows, rowTxt, hasDocBtn: !!docBtn, otherBtns, subTxt,
+        fundBefore, fundAfter, level2: t2.level, adjust2: t2.equity.adjust, g2: g2.count,
+        incCount: inc.length, incAmt: inc.length ? inc[0].amount : 0, toastTxt,
+        arBal: FB.balanceOf('receivable', '2027-04'), cb2Ok: FB.cashBridge('2027-04').balanced };
+    });
+    ok('v201 只有对账单的账套 可信度 ok', r201.beforeLevel === 'ok', r201.beforeLevel);
+    ok('v201 对账单导入不算未联动损益', r201.beforeUnlinked === 0, String(r201.beforeUnlinked));
+    ok('v201 对账单导入不算往来未配损益', r201.beforeDoc === 0, String(r201.beforeDoc));
+    ok('v201 首月桥表配平', r201.cb0Ok === true && r201.cb0Res === 0, r201.cb0Res + '');
+    ok('v201 手工应收 → 可信度 warn', r201.level === 'warn', r201.level);
+    ok('v201 手工应收被列成往来未配损益 1 笔 18800', r201.docCount === 1 && r201.docAmt === 18800, r201.docCount + ' / ' + r201.docAmt);
+    ok('v201 平衡差额 +18800', r201.gapNew === 18800, String(r201.gapNew));
+    ok('v201 经营摘要可信度里有「往来单未配损益」这一行', r201.hasRow === true, '');
+    ok('v201 向导列出那一行', r201.gRows.length === 1 && /赊销设备/.test(r201.rowTxt), JSON.stringify(r201.gRows).slice(0, 100));
+    ok('v201 那一行写「只有往来、没记收入」', /只有往来.*没记收入|没记收入/.test(r201.rowTxt), r201.rowTxt.slice(0, 120));
+    ok('v201 那一行只有「补损益单」按钮', r201.hasDocBtn === true && r201.otherBtns === 0, String(r201.otherBtns));
+    ok('v201 向导副标题写了补损益笔数', /补损益 1 笔/.test(r201.subTxt), r201.subTxt.slice(0, 120));
+    ok('v201 补损益不造资金流水', r201.fundAfter === r201.fundBefore, r201.fundBefore + ' → ' + r201.fundAfter);
+    ok('v201 补出一张同额收入单', r201.incCount === 1 && r201.incAmt === 18800, r201.incCount + ' / ' + r201.incAmt);
+    ok('v201 补完 向导清零', r201.g2 === 0, String(r201.g2));
+    ok('v201 补完 平衡差额归零', r201.adjust2 === 0, String(r201.adjust2));
+    ok('v201 补完 可信度 ok', r201.level2 === 'ok', r201.level2);
+    ok('v201 补完 桥表仍配平', r201.cb2Ok === true, '');
+    ok('v201 应收余额 = 期初 3 万 + 开单 12.6 万 − 收 6 万 + 手工 1.88 万', r201.arBal === 114800, String(r201.arBal));
+    ok('v201 补完给了提示', /补齐/.test(r201.toastTxt), r201.toastTxt.slice(0, 80));
+    await page.evaluate(() => window.FBApp.closeAllModals());
+  }
+
   console.log('\n— 20V18. v199 报表每一行都能点开（明细合计 = 报表数）');
   {
     const r199 = await page.evaluate(async () => {

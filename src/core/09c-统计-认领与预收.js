@@ -1035,7 +1035,12 @@
      自洽的账（闭环示例账套）这一行必须是 0；演示账套不是 0，界面会如实标出来。 */
   function cashBridge(month) {
     var pm = mIdx(month) > 0 ? MONTHS[mIdx(month) - 1] : '';
-    function bal(k, m) { return m ? balanceOf(k, m) : 0; }
+    /* v201：账套首月没有上月，往来要拿「期初余额」当基数 —— 以前这里返回 0，
+       首月的应收/应付增加额就变成期末余额全额，桥表凭空多差一笔：
+       实测期初应收 3 万 / 应付 1 万、本月开单 12.6 万 / 收 6 万、采购 3 万 / 付 2 万，
+       cashNet 4 万，桥表只到 2 万，residual 2 万 —— 报「还差 20,000 对不上」，
+       其实是期初往来没进桥。 */
+    function bal(k, m) { return m ? balanceOf(k, m) : ((db.opening || {})[k] || 0); }
     var is = incomeStatement(month);
     var cf = cashFlow(month);
     var dbk = depreciationBreak(month);

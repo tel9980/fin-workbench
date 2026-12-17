@@ -735,6 +735,20 @@
           }
         }
       }
+      /* v201：手工建了应收/应付，收入/费用没确认 —— 权益照样被「资产 − 负债」倒挤（多出来），
+         当场说清差多少、去哪儿补，别等股东版月报上看到「平衡差额」才明白。 */
+      if ((k === 'receivable' || k === 'payable') && saved && !id) {
+        var trDoc = (FB.reportTruth ? FB.reportTruth(recMonth) : null);
+        if (trDoc && trDoc.docpnl && trDoc.docpnl.count > 0 &&
+            trDoc.docpnl.rows.some(function (x) { return x.id === saved.id; })) {
+          setTimeout(function () {
+            toast('这张' + (k === 'receivable' ? '应收' : '应付') + '只挂了往来、还没记' +
+              (k === 'receivable' ? '收入' : '费用') + ' —— 本月权益因此' +
+              ((trDoc.equity.gapNew || 0) < 0 ? '少 ' : '多 ') + moneyFmt(Math.abs(trDoc.equity.gapNew || 0)) +
+              '；去「报表可信度 → 差额向导」补一张同额' + (k === 'receivable' ? '收入' : '费用') + '单（只补损益、不造钱）', 'warn');
+          }, 240);
+        }
+      }
       // v73：编辑时点「保存并下一条」——改完这条，直接开一张新单，沿用日期/对象/维度
       if (keepOpen && id) {
         var pfNext = {};
@@ -930,4 +944,3 @@
       render();
     });
   }
-

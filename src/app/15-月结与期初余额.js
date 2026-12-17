@@ -1024,7 +1024,7 @@
           '<div class="op-t-verdict">' + esc(one.verdicts.length ? one.verdicts[0].text : '本月没有需要特别说明的问题。') + '</div>' +
           '</div>';
         /* v196：报表可信度 —— 老板先问「这数靠得住吗」。三表勾稽、权益能不能推导、
-           利润→现金桥、未联动损益四行，放在摘要最前面；不通过就直说，不装作没这回事。 */
+           利润→现金桥、未联动损益、往来单未配损益五行，放在摘要最前面；不通过就直说，不装作没这回事。 */
         if (FB.reportTruth) {
           var tr2 = FB.reportTruth(sp.to);
           var tcol = tr2.level === 'ok' ? '#1f7a45' : (tr2.level === 'bad' ? '#b4342b' : '#c99a2e');
@@ -1764,11 +1764,12 @@
   function openGapGuide(month) {
     var g = FB.unlinkedGuide(month);
     if (!g || !g.count) {
-      toast(U.mLabel(month) + ' 没有未落点的收入/费用 —— 差额不是这批单造成的（多为收回前期应收/应付）', 'ok');
+      toast(U.mLabel(month) + ' 没有未落点的收入/费用、也没有只挂了往来没记损益的单 —— 差额不是这批单造成的（多为收回前期应收/应付）', 'ok');
       return null;
     }
     var body = '<p class="rpt-note-s">下面 ' + g.count + ' 笔合计缺口 ' + moneyFmt(g.amount) + '。' +
-      '逐笔看建议再补：<b>已有流水</b>的按资金补齐只打标记、不会再造一条钱；其余按往来补齐，只建未收/未付的那部分。' +
+      '逐笔看建议再补：<b>已有流水</b>的按资金补齐只打标记、不会再造一条钱；其余按往来补齐，只建未收/未付的那部分；' +
+      '<b>只有往来、没记损益</b>的单（手工建应收/应付）补一张同额收入/费用单，只补损益、不造钱。' +
       (g.blocked ? '<br><b>' + g.blocked + ' 笔在本月已关账</b>：先在「月结向导」重开本月，再补。' : '') + '</p>' +
       '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr>' +
       '<th>日期</th><th>单据</th><th>对象</th><th class="num">金额</th><th class="num">已收付</th><th class="num">缺口</th>' +
@@ -1776,7 +1777,9 @@
       g.items.map(function (x, i) {
         return '<tr data-i="' + i + '">' +
           '<td>' + esc(x.date) + '</td>' +
-          '<td>' + (x.mod === 'income' ? '<span class="up">收入</span>' : '<span class="cl-out">费用</span>') +
+          '<td>' + (x.mod === 'income' ? '<span class="up">收入</span>'
+            : (x.mod === 'expense' ? '<span class="cl-out">费用</span>'
+              : (x.mod === 'receivable' ? '<span class="up">应收</span>' : '<span class="cl-out">应付</span>'))) +
           ' ' + esc(x.title || '—') + '</td>' +
           '<td>' + esc(x.party || '（没写单位）') + '</td>' +
           '<td class="num">' + moneyFmt(x.amount) + '</td>' +
@@ -1784,8 +1787,10 @@
           '<td class="num strong">' + moneyFmt(x.gap) + '</td>' +
           '<td class="dim">' + esc(x.advice) + '</td>' +
           '<td>' + (x.closed ? '<span class="dim">已关账</span>' :
-            '<button class="btn ghost sm" data-link="fund">按资金补齐</button> ' +
-            '<button class="btn ghost sm" data-link="arap">按往来补齐</button>') + '</td></tr>';
+            (x.mode === 'docpnl'
+              ? '<button class="btn ghost sm" data-link="docpnl">补损益单</button>'
+              : '<button class="btn ghost sm" data-link="fund">按资金补齐</button> ' +
+                '<button class="btn ghost sm" data-link="arap">按往来补齐</button>')) + '</td></tr>';
       }).join('') +
       '</tbody></table></div>' +
       '<div class="rpt-note-s">补完回「三大财务报表 → 经营摘要」看「报表可信度」，差额会往下走；' +
@@ -1794,6 +1799,7 @@
       eyebrow: '差额从哪来',
       title: U.mLabel(month) + '：' + g.count + ' 笔还没落点',
       sub: '合计缺口 ' + moneyFmt(g.amount) + ' · 建议按资金 ' + g.fundable + ' 笔 / 按往来 ' + g.arapable + ' 笔' +
+        (g.docable ? ' / 补损益 ' + g.docable + ' 笔' : '') +
         (g.dupRisk ? ' · 其中 ' + g.dupRisk + ' 笔已有流水，不会重复造钱' : ''),
       body: body,
       footer: '<button class="btn ghost" data-close>先不补</button>' +
@@ -1806,28 +1812,30 @@
       if (!tr) return;
       var x = g.items[+tr.getAttribute('data-i')];
       var mode = b.getAttribute('data-link');
-      var res = FB.linkPnl(x.mod, x.id, mode);
+      var res = mode === 'docpnl' ? FB.linkDocPnl(x.mod, x.id) : FB.linkPnl(x.mod, x.id, mode);
       if (!res) { toast('这笔补不了：可能已关账，或已经挂过了', 'warn'); return; }
       closeModal(mask);
       render();
-      toast('已按' + (mode === 'fund' ? '资金' : '往来') + '补齐 1 笔，缺口 ' + moneyFmt(x.gap), 'ok');
+      toast('已按' + (mode === 'fund' ? '资金' : (mode === 'arap' ? '往来' : '损益')) + '补齐 1 笔，缺口 ' + moneyFmt(x.gap), 'ok');
       openGapGuide(month);
     });
     var goBtn = mask.querySelector('#gapGo');
     if (goBtn) goBtn.addEventListener('click', function () {
-      var fids = [], aids = [];
+      var fids = [], aids = [], dids = [];
       g.items.forEach(function (x) {
         if (x.closed) return;
-        (x.mode === 'fund' ? fids : aids).push(x.mod + ':' + x.id);
+        if (x.mode === 'docpnl') dids.push(x.mod + ':' + x.id);
+        else (x.mode === 'fund' ? fids : aids).push(x.mod + ':' + x.id);
       });
       var r1 = fids.length ? FB.linkPnlMany(month, 'fund', fids) : { done: 0, skipped: 0 };
       var r2 = aids.length ? FB.linkPnlMany(month, 'arap', aids) : { done: 0, skipped: 0 };
-      var done = (r1.done || 0) + (r2.done || 0);
-      var skip = (r1.skipped || 0) + (r2.skipped || 0);
+      var r3 = dids.length ? FB.linkDocPnlMany(month, dids) : { done: 0, skipped: 0 };
+      var done = (r1.done || 0) + (r2.done || 0) + (r3.done || 0);
+      var skip = (r1.skipped || 0) + (r2.skipped || 0) + (r3.skipped || 0);
       closeModal(mask);
       render();
       if (!done) { toast('一笔都没补成' + (g.blocked ? '：本月已关账，先在月结向导重开本月' : ''), 'warn'); return; }
-      toast('已补齐 ' + done + ' 笔（资金 ' + (r1.done || 0) + ' / 往来 ' + (r2.done || 0) + '）' +
+      toast('已补齐 ' + done + ' 笔（资金 ' + (r1.done || 0) + ' / 往来 ' + (r2.done || 0) + ' / 补损益 ' + (r3.done || 0) + '）' +
         (skip ? '，' + skip + ' 笔跳过' : ''), skip ? 'warn' : 'ok');
     });
     return mask;

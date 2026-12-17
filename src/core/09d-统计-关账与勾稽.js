@@ -1409,17 +1409,49 @@
        · 未联动损益：收入/费用没挂资金或往来的笔数与金额（平衡差额就出在这）
        · 利润→现金桥：residual
      返回 level：ok 能直接给股东 / warn 能看但要交代差额 / bad 先修账再给。 */
+  /* v201：「往来有单、损益没记」——手工建的应收/应付单只有资产/负债那一头，
+     收入/费用没确认，权益就被「资产 − 负债」倒挤（平衡差额多出这张单的金额）。
+     以前 reportTruth / unlinkedGuide 只扫收入/费用两个方向，这类差额向导显示 0 笔，
+     可信度却把它归成「多半是收回前期应收/应付」—— 说错了。
+     不列四种：期初挂账（init）、按往来补齐建出来的（source=pnlLink，本来就有损益单）、
+     已经挂了收入/费用单的（linkedDoc 指回这张单）、付款单（paid 有值且 openAmt=0，钱已付、不是欠款）。
+     收付实现制下往来本来就不配损益，整段跳过。 */
+  function docUnlinked(month) {
+    var out = [];
+    if (typeof basis === 'function' && basis() === 'cash') return out;
+    month = monthKey(month || DATA_END);
+    ['receivable', 'payable'].forEach(function (k) {
+      var pnlK = k === 'receivable' ? 'income' : 'expense';
+      var hasPnl = {};
+      (db.records[pnlK] || []).forEach(function (x) { if (x.linkedDoc) hasPnl[x.linkedDoc] = 1; });
+      monthly(k, month).forEach(function (r) {
+        if (!live(r) || r.init || r.source === 'pnlLink' || hasPnl[r.id]) return;
+        if ((+r.paid || 0) > 0.005 && (+r.openAmt || 0) <= 0.005) return;
+        var amt = r2(+r.amount || 0);
+        if (amt <= 0.005) return;
+        out.push({
+          mod: k, id: r.id, title: r.title || '', party: r.party || r.supplier || '',
+          date: r.date || '', amount: amt
+        });
+      });
+    });
+    return out;
+  }
   function reportTruth(month) {
     month = monthKey(month || DATA_END);
     var rc = reconcileCached(month);
     var bs = balanceSheet(month);
     var cb = cashBridge(month);
     /* 未联动的口径：一张收入/费用单只要「填了实收实付」（钱已落成流水）或「打了 linkedPnl」
-       就算有落点；没填的按「金额 − 已收付」计缺口 —— 部分到账也能算准。 */
+       就算有落点；没填的按「金额 − 已收付」计缺口 —— 部分到账也能算准。
+       v201：对账单导入的收入/费用单带 linkedDoc（指回它配的那张应收/应付单）——
+       它已经有往来落点，不能再算「未联动」，否则一张完全正确的对账单也会让可信度报黄：
+       实测「只走对账单导入、差额 0」的账套，v200 及以前这里会列出 2 笔、合计 15.6 万，
+       可信度写「账没有硬错，但权益是倒挤的：累计差额 ¥0」—— 自相矛盾。 */
     var un = [];
     ['income', 'expense'].forEach(function (k) {
       monthly(k, month).forEach(function (r) {
-        if (!live(r) || r.linkedPnl) return;
+        if (!live(r) || r.linkedPnl || r.linkedDoc) return;
         var act = +r[k === 'income' ? 'actualIn' : 'actualOut'] || 0;
         var gapAmt = r2((+r.amount || 0) - act);
         if (gapAmt > 0.005) {
@@ -1428,6 +1460,11 @@
       });
     });
     var unAmt = r2(sum(un, function (x) { return +x.amount || 0; }));
+    /* v201：反方向 —— 「往来有单、损益没记」。手工建的应收/应付单只有资产/负债那一头，
+       收入/费用没确认，权益照样被「资产 − 负债」倒挤，而且是最容易看漏的一种：
+       向导只扫收入/费用两个方向，差额却明明白白在股东版上。 */
+    var docUn = docUnlinked(month);
+    var docUnAmt = r2(sum(docUn, function (x) { return +x.amount || 0; }));
     var fails = rc.issues || [];
     var eqAdj = r2(bs.equityAdjust || 0);
     /* 差额是建账以来的累计数（本年利润/留存都是累计），老板要问的是「这月又多欠了多少」——
@@ -1471,14 +1508,28 @@
              '；本月新增的平衡差额 ' + gapTxt(gapNew) + '（累计 ' + gapTxt(eqAdj) + '）就出在这批单上')
           : (Math.abs(gapNew) <= 1
             ? '每笔收入/费用都能在资金或往来上找到落点'
-            : ('本月没有未联动的收入/费用，但平衡差额又变了：' + gapTxt(gapNew) +
-               '：多半是收回前期应收/应付（钱到了、老单清了），核一笔就知道')) }
+            : (docUn.length
+              ? ('本月没有未联动的收入/费用，但平衡差额又变了：' + gapTxt(gapNew) +
+                 ' —— 是 ' + docUn.length + ' 张应收/应付单没配收入/费用（合计 ' + money(docUnAmt) + '）造成的')
+              : ('本月没有未联动的收入/费用，但平衡差额又变了：' + gapTxt(gapNew) +
+                 '：多半是收回前期应收/应付（钱到了、老单清了），核一笔就知道'))) },
+      { k: 'docpnl', label: '往来单未配损益',
+        value: docUn.length ? (docUn.length + ' 笔 · ' + money(docUnAmt)) : '0 笔',
+        tone: docUn.length ? 'warn' : 'ok',
+        note: docUn.length
+          ? ('本月有 ' + docUn.length + ' 张应收/应付单只有资产/负债、没确认收入/费用，合计 ' + money(docUnAmt) +
+             '：赊销/赊购请在「差额向导」里一键补一张同额收入/费用单（只补损益、不造钱），期初挂账/调整可忽略')
+          : '每张应收/应付单都有配套的收入/费用（期初挂账、按往来补齐建的单不算）' }
     ];
     var headline = level === 'bad'
       ? ('有 ' + fails.length + ' 项勾稽不通过，先把账修好再给股东看。')
       : (level === 'warn'
-        ? ('账没有硬错，但权益是倒挤的：累计差额 ' + money(eqAdj) +
-           (Math.abs(gapNew) > 1 ? '（本月新增 ' + gapTxt(gapNew) + '）' : '（本月没再增加）') + '。')
+        /* v201：权益对得上、只是桥表差钱时，以前也写「权益是倒挤的：累计差额 ¥0」—— 自相矛盾 */
+        ? (!eqOk
+          ? ('账没有硬错，但权益是倒挤的：累计差额 ' + money(eqAdj) +
+             (Math.abs(gapNew) > 1 ? '（本月新增 ' + gapTxt(gapNew) + '）' : '（本月没再增加）') + '。')
+          : ('账没有硬错，权益也对得上；但「净利润 → 现金」差 ' + money(cb.residual) +
+             '，先核一下桥表再给股东看。'))
         : '三张表能互相推导，这份报表可以直接给股东看。');
     return {
       month: month, label: mLabel(month), level: level, ok: level === 'ok', headline: headline,
@@ -1487,6 +1538,12 @@
       unlinked: {
         count: un.length, amount: unAmt,
         rows: un.slice(0, 6).map(function (x) {
+          return { mod: x.mod, id: x.id, title: x.title, amount: r2(x.amount) };
+        })
+      },
+      docpnl: {
+        count: docUn.length, amount: docUnAmt,
+        rows: docUn.slice(0, 6).map(function (x) {
           return { mod: x.mod, id: x.id, title: x.title, amount: r2(x.amount) };
         })
       },
@@ -1521,7 +1578,8 @@
     var items = [];
     ['income', 'expense'].forEach(function (k) {
       monthly(k, month).forEach(function (r) {
-        if (!live(r) || r.linkedPnl) return;
+        /* v201：对账单导入的单带 linkedDoc（指回它配的那张应收/应付单），已经有往来落点 */
+        if (!live(r) || r.linkedPnl || r.linkedDoc) return;
         var amt = r2(+r.amount || 0);
         var act = r2(+r[k === 'income' ? 'actualIn' : 'actualOut'] || 0);
         var gap = r2(amt - act);
@@ -1549,12 +1607,28 @@
         });
       });
     });
+    /* v201：反方向 —— 往来有单、损益没记。这类只能补损益（不造钱），所以单列一个 mode */
+    docUnlinked(month).forEach(function (r) {
+      var amt = r2(+r.amount || 0);
+      var pnlK = r.mod === 'receivable' ? 'income' : 'expense';
+      items.push({
+        mod: r.mod, id: r.id, date: r.date || '', title: r.title || '', party: r.party || '',
+        amount: amt, actual: 0, gap: amt,
+        hasFlow: false, hasStmtFlow: false, closed: closed,
+        mode: 'docpnl', risk: 'none',
+        advice: closed
+          ? '本月已关账：先在「月结向导」重开本月，再补'
+          : ('这张' + (r.mod === 'receivable' ? '应收' : '应付') + '单只有往来、没记' + (pnlK === 'income' ? '收入' : '费用') +
+             '：一键补一张同额' + (pnlK === 'income' ? '收入' : '费用') + '单（只补损益、不造钱）')
+      });
+    });
     return {
       month: month, label: mLabel(month), items: items,
       count: items.length,
       amount: r2(sum(items, function (x) { return x.gap; })),
       fundable: items.filter(function (x) { return x.mode === 'fund' && !x.closed; }).length,
       arapable: items.filter(function (x) { return x.mode === 'arap' && !x.closed; }).length,
+      docable: items.filter(function (x) { return x.mode === 'docpnl' && !x.closed; }).length,
       blocked: items.filter(function (x) { return x.closed; }).length,
       dupRisk: items.filter(function (x) { return x.risk === 'dup'; }).length
     };

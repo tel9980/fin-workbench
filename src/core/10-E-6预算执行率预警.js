@@ -579,6 +579,50 @@
     rebuildMonths(); rebuildAllSeries(); save(true);
     return { mod: mod, id: id, mode: mode, removed: created.length };
   }
+  /* v201：往来有单、损益没记 —— 给一张只有资产/负债一头的应收/应付单，补一张同额收入/费用单。
+     只补损益那一半：不造资金流水、不改原单金额（钱已经在，或本来就还欠着）。
+     补出来的单带 linkedDoc 指回这张往来单，报告和向导据此不再把它报成「未联动」。
+     收付实现制下往来本来就不配损益；已关账、期初挂账、已配过的不补。 */
+  function linkDocPnl(k, id) {
+    if (k !== 'receivable' && k !== 'payable') return null;
+    var arr = db.records[k] || [];
+    var r = null;
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) { r = arr[i]; break; }
+    if (!r || !live(r) || r.init || r.source === 'pnlLink') return null;
+    if (typeof basis === 'function' && basis() === 'cash') return null;
+    var pnlK = k === 'receivable' ? 'income' : 'expense';
+    if ((db.records[pnlK] || []).some(function (x) { return x.linkedDoc === r.id; })) return null;
+    if (isClosed(monthKey(String(r.date || '').slice(0, 7)))) return null;
+    var amt = r2(+r.amount || 0);
+    if (amt <= 0.005) return null;
+    var rec = {
+      date: r.date, title: (pnlK === 'income' ? '补记收入 · ' : '补记费用 · ') + (r.title || ''),
+      party: r.party || '', amount: amt,
+      linkedDoc: r.id, source: 'docPnl', sourceId: r.id, sourceMod: k
+    };
+    var ar = addRecord(pnlK, rec, { noUndo: true });
+    if (!ar) return null;
+    pushUndo({
+      type: 'docPnl', mod: pnlK, rec: Object.assign({}, ar),
+      label: '往来补损益「' + (r.title || r.id) + '」'
+    });
+    logAudit('docPnl', pnlK, ar, { doc: r.id, amount: amt });
+    rebuildMonths(); rebuildAllSeries(); save(true);
+    return { mod: pnlK, id: ar.id, docMod: k, docId: r.id, amount: amt };
+  }
+  // v201：批量补「往来单未配损益」。ids 形如 'receivable:rec-xxx'
+  function linkDocPnlMany(month, ids) {
+    var ok = 0, skipped = 0;
+    (ids || []).forEach(function (token) {
+      var i = String(token).indexOf(':');
+      if (i <= 0) { skipped++; return; }
+      var k = String(token).slice(0, i), id = String(token).slice(i + 1);
+      var r = linkDocPnl(k, id);
+      if (r) ok++; else skipped++;
+    });
+    if (ok) { rebuildMonths(); rebuildAllSeries(); save(true); }
+    return { month: month, done: ok, skipped: skipped };
+  }
   function linkPnlAll(month, mode) {
     var gapBefore = pnlGap(month);              // 必须在循环前捕获，否则 before/after 恒等
     var rows = pnlLinkStatus(month).filter(function (x) { return !x.linked; });

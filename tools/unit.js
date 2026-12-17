@@ -9830,17 +9830,17 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   FB.initBook({ mode: 'blank', start: '2026-09', name: 'v197不变式',
     opening: { cash: 200000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 200000 });
   const outOfRange = FB.reportTruth('2025-01');
-  ok('v197 账期外月份不抛错且给结论', !!outOfRange && !!outOfRange.headline && outOfRange.rows.length === 4,
+  ok('v197 账期外月份不抛错且给结论', !!outOfRange && !!outOfRange.headline && outOfRange.rows.length === 5,
     JSON.stringify(outOfRange && outOfRange.level));
   const emptyMonth = FB.reportTruth('2026-12');
-  ok('v197 空月份不抛错且四行体检', !!emptyMonth && emptyMonth.rows.length === 4,
+  ok('v197 空月份不抛错且五行体检', !!emptyMonth && emptyMonth.rows.length === 5,
     JSON.stringify(emptyMonth && emptyMonth.level));
 
   FB.addRecord('income', { date: '2026-09-10', title: '服务费', amount: 80000, actualIn: 80000 });
   FB.addRecord('expense', { date: '2026-09-12', title: '房租', amount: 20000, actualOut: 20000, budgetItem: '管理费用' });
   const good = FB.reportTruth('2026-09');
   eq('v197 实收实付 → 级别 ok', good.level, 'ok');
-  eq('v197 四行体检', good.rows.length, 4);
+  eq('v197 五行体检', good.rows.length, 5);
   eq('v197 ok 时权益差额为 0', good.equity.adjust, 0);
   ok('v197 ok 时现金桥必然对得上', good.cash.balanced === true, JSON.stringify(good.cash));
   eq('v197 ok 时勾稽 0 项不通过', good.checks.failed, 0);
@@ -9992,6 +9992,62 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v199 摊销月管理费用 = 10000', d4.value, 10000);
   eq('v199 摊销月管理费用明细也 = 10000', d4.sum, 10000);
   eq('v199 摊销月管理费用合计对得上', d4.ok, true);
+}
+{
+  /* v201：往来有单、损益没记 —— 手工建的应收/应付只有资产/负债那一头，收入/费用没确认，
+     权益就被「资产 − 负债」倒挤（多出来）。向导要能列出这类单，一键补一张同额损益单（不造钱）。 */
+  FB.initBook({ mode: 'blank', start: '2027-03', name: 'v201往来补损益',
+    opening: { cash: 120000, receivable: 30000, payable: 10000, assetOrig: 0, assetDep: 0 }, equity: 140000 });
+  FB.setBasis('accrual');
+  FB.importStatement([{ party: '华东商贸', added: 126000, cleared: 60000 }], { kind: 'receivable', month: '2027-03', fund: true, report: true });
+  FB.importStatement([{ party: '华南包材', added: 30000, cleared: 20000, belong: '管理费用' }], { kind: 'payable', month: '2027-03', fund: true, report: true });
+  var trA = FB.reportTruth('2027-03');
+  /* 对账单导入的单带 linkedDoc（指回配的应收/应付单），不能再算「未联动」 */
+  eq('v201 对账单导入不算未联动损益', trA.unlinked.count, 0);
+  eq('v201 对账单导入不算往来未配损益', trA.docpnl.count, 0);
+  eq('v201 只有对账单的账套 可信度 ok', trA.level, 'ok');
+  eq('v201 只有对账单的账套 权益可推导', trA.equity.adjust, 0);
+  /* 首月（账套第一个月）往来增加额要减期初 —— 桥表才配平 */
+  var cbA = FB.cashBridge('2027-03');
+  eq('v201 首月桥表 应收增加额 = 66000（期末 96000 − 期初 30000）', cbA.terms[2].amount, -66000);
+  eq('v201 首月桥表 应付增加额 = 10000（期末 20000 − 期初 10000）', cbA.terms[3].amount, 10000);
+  eq('v201 首月桥表 配平', cbA.balanced, true);
+  eq('v201 首月桥表 residual 0', cbA.residual, 0);
+  /* 手工建一张应收：只有往来、没收入 */
+  var arA = FB.addRecord('receivable', { date: '2027-03-20', party: '西城客户', title: '赊销设备', amount: 18800 });
+  var trB = FB.reportTruth('2027-03');
+  eq('v201 手工应收 被列成往来未配损益 1 笔', trB.docpnl.count, 1);
+  eq('v201 手工应收 金额 18800', trB.docpnl.amount, 18800);
+  eq('v201 手工应收 平衡差额 +18800', trB.equity.adjust, 18800);
+  eq('v201 手工应收 可信度 warn', trB.level, 'warn');
+  var gB = FB.unlinkedGuide('2027-03');
+  eq('v201 向导列出 1 笔', gB.count, 1);
+  eq('v201 向导 mode = docpnl', gB.items[0].mode, 'docpnl');
+  eq('v201 向导 docable 1', gB.docable, 1);
+  eq('v201 向导金额 18800', gB.amount, 18800);
+  /* 一键补损益：建同额收入单、linkedDoc 指回原单，不造资金流水 */
+  var v201FundBefore = FB.records('fund').length;
+  var lr = FB.linkDocPnl('receivable', arA.id);
+  ok('v201 linkDocPnl 建出收入单', !!lr && lr.mod === 'income', lr ? lr.mod : 'null');
+  eq('v201 linkDocPnl 不改资金流水', FB.records('fund').length, v201FundBefore);
+  eq('v201 补完 往来未配损益归零', FB.reportTruth('2027-03').docpnl.count, 0);
+  eq('v201 补完 平衡差额归零', FB.reportTruth('2027-03').equity.adjust, 0);
+  eq('v201 补完 可信度 ok', FB.reportTruth('2027-03').level, 'ok');
+  eq('v201 补出来的收入单 linkedDoc 指回应收', FB.records('income').filter(function (x) { return x.linkedDoc === arA.id; }).length, 1);
+  ok('v201 已配过的不能再补', FB.linkDocPnl('receivable', arA.id) === null);
+  /* 撤销：只删补出来的收入单，应收单原样留着 */
+  var ue = FB.undo();
+  eq('v201 撤销类型 docPnl', ue && ue.type, 'docPnl');
+  eq('v201 撤销后 往来未配损益回到 1 笔', FB.reportTruth('2027-03').docpnl.count, 1);
+  eq('v201 撤销后 应收单还在', FB.records('receivable').filter(function (x) { return x.id === arA.id; }).length, 1);
+  /* 现金制：往来本来就不配损益，不列 */
+  FB.setBasis('cash');
+  eq('v201 现金制不列往来未配损益', FB.reportTruth('2027-03').docpnl.count, 0);
+  eq('v201 现金制 linkDocPnl 不补', FB.linkDocPnl('receivable', arA.id) === null, true);
+  FB.setBasis('accrual');
+  /* 期初挂账不算「没配损益」 */
+  var trInit = FB.reportTruth('2027-03');
+  ok('v201 期初挂账不列进往来未配损益', trInit.docpnl.rows.every(function (x) { return x.id !== 'init-recv' && x.id !== 'init-pay'; }));
 }
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

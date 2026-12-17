@@ -429,6 +429,9 @@
         else db.records[c.mod] = (db.records[c.mod] || []).filter(function (x) { return x.id !== c.rec.id; });
       });
       updateRecordRaw(e.mod, e.rec.id, e.rec);
+    } else if (e.type === 'docPnl') {
+      /* v201：往来补损益 —— 只删补出来的那张收入/费用单，原应收/应付单一分不动 */
+      db.records[e.mod] = (db.records[e.mod] || []).filter(function (x) { return x.id !== e.rec.id; });
     } else if (e.type === 'depreciation') {
       // 只删当月计提记录；累计折旧由剩余 source='depreciation' 记录的 dep 之和重算，母资产不回写。
       (e.created || []).forEach(function (c) {

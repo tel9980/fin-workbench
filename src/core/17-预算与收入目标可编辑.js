@@ -344,7 +344,7 @@
     OPENING_HEAD: OPENING_HEAD, OPENING_PACK: OPENING_PACK,
     syncActualFlow: syncActualFlow, removeActualFlow: removeActualFlow, actualFlowOf: actualFlowOf,
     // v14 新增：损益补齐 / 折旧计提
-    pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll, linkPnlMany: linkPnlMany,
+    pnlGap: pnlGap, pnlLinkStatus: pnlLinkStatus, linkPnl: linkPnl, unlinkPnl: unlinkPnl, linkPnlAll: linkPnlAll, linkPnlMany: linkPnlMany, linkDocPnl: linkDocPnl, linkDocPnlMany: linkDocPnlMany,
     depreciationPlan: depreciationPlan, depreciationDone: depreciationDone, depreciationPending: depreciationPending,
     depStartMonth: depStartMonth, depActive: depActive,
     runDepreciation: runDepreciation, undoDepreciation: undoDepreciation,
