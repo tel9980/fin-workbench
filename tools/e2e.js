@@ -8793,6 +8793,66 @@ function loadPlaywright() {
     ok('v202 服务器更新时提示刷新', /→ v999/.test(r202c.txt) && r202c.newer, r202c.txt);
   } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
 
+  console.log('\n— 20V20. v203 真实经营：征收率 / 各项税率可自定义');
+  try {
+    const r203a = await page.evaluate(async () => {
+      FBApp.go('overview');
+      const orig = JSON.parse(JSON.stringify(FB.settings() || {}));
+      const btn = document.querySelector('[data-act="bossSheet"]');
+      if (!btn) return { ok: false, why: '无入口' };
+      btn.click();
+      await new Promise((r) => setTimeout(r, 300));
+      let m = [...document.querySelectorAll('.modal')].pop();
+      if (!m) return { ok: false, why: '没打开' };
+      const hasCustomOpt = !!m.querySelector('#bsLevy option[value="custom"]');
+      const sel = m.querySelector('#bsLevy');
+      sel.value = 'custom'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const customShown = m.querySelector('#bsLevyCustomWrap').style.display !== 'none';
+      // 越界值 50% 不能保存：弹窗还在、设置没被改
+      m.querySelector('#bsLevyCustom').value = '50';
+      m.querySelector('#bsTaxSave').click();
+      await new Promise((r) => setTimeout(r, 120));
+      const stillOpen = [...document.querySelectorAll('.modal')].indexOf(m) >= 0;
+      const badToast = [...document.querySelectorAll('.toast')].map((x) => x.textContent).join(' ');
+      const levAfterBad = FB.settings().vatLevy;
+      // 合法值：2.5% 征收率 + 6% 附加 + 10% 所得税 + 核定 8% 应税所得率
+      m.querySelector('#bsLevyCustom').value = '2.5';
+      m.querySelector('#bsSurRate').value = '6';
+      m.querySelector('#bsCitRate').value = '10';
+      const cm = m.querySelector('#bsCitMode');
+      cm.value = 'deemed'; cm.dispatchEvent(new Event('change', { bubbles: true }));
+      const deemedShown = m.querySelector('#bsDeemedWrap').style.display !== 'none';
+      m.querySelector('#bsDeemed').value = '8';
+      m.querySelector('#bsTaxSave').click();
+      await new Promise((r) => setTimeout(r, 400));
+      m = [...document.querySelectorAll('.modal')].pop();
+      const t = m ? m.innerText.replace(/\s+/g, ' ') : '';
+      const s = FB.settings();
+      return {
+        ok: true, orig, hasCustomOpt, customShown, deemedShown, stillOpen, badToast, levAfterBad,
+        vatLevy: s.vatLevy, surtaxRate: s.surtaxRate, citRate: s.citRate, deemedRate: s.deemedRate, citMode: s.citMode, t
+      };
+    });
+    ok('v203 征收率有「自定义…」档', r203a.ok && r203a.hasCustomOpt === true, JSON.stringify(r203a).slice(0, 100));
+    ok('v203 选自定义后输入框出现', r203a.customShown === true, String(r203a.customShown));
+    ok('v203 选核定后「应税所得率」出现', r203a.deemedShown === true, String(r203a.deemedShown));
+    ok('v203 越界值 50% 被拦、弹窗不关', r203a.stillOpen === true && /0 ~ 13/.test(r203a.badToast || ''), (r203a.badToast || '').slice(0, 60));
+    ok('v203 越界时没有写进设置', r203a.levAfterBad !== 0.5, String(r203a.levAfterBad));
+    ok('v203 自定义征收率 2.5% 写进设置', Math.abs(r203a.vatLevy - 0.025) < 1e-9, String(r203a.vatLevy));
+    ok('v203 附加税率 6% 写进设置', Math.abs(r203a.surtaxRate - 0.06) < 1e-9, String(r203a.surtaxRate));
+    ok('v203 所得税率 10% 写进设置', Math.abs(r203a.citRate - 0.1) < 1e-9, String(r203a.citRate));
+    ok('v203 应税所得率 8% 写进设置', Math.abs(r203a.deemedRate - 0.08) < 1e-9, String(r203a.deemedRate));
+    ok('v203 重算后的表按新税率显示', /增值税 × 6%/.test(r203a.t || '') && /应税所得率 8% × 10%/.test(r203a.t || '') && (/征收率 2\.5%/.test(r203a.t || '') || /免征/.test(r203a.t || '')), (r203a.t || '').slice(0, 120));
+    // 还原原设置，别影响后面的段
+    await page.evaluate((s) => {
+      FB.setSettings({
+        taxpayer: s.taxpayer, vatLevy: s.vatLevy, citMode: s.citMode,
+        surtaxRate: s.surtaxRate, citRate: s.citRate, deemedRate: s.deemedRate
+      });
+      if (window.FBApp && FBApp.closeAllModals) FBApp.closeAllModals();
+    }, r203a.ok ? r203a.orig : {});
+  } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

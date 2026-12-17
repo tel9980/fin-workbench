@@ -253,7 +253,8 @@
   function openBossSheet() {
     var b = FB.bossSheet(ST.month);
     var nb = b.noBill || {}, ab = b.addBack || {};
-    function pct(x) { return (Math.round(x * 10) / 10) + '%'; }
+    function pct(x) { return (Math.round(x * 100) / 100) + '%'; }
+    function pNum(v) { return String(Math.round(v * 100) / 100); }
     function r2n(x) { return Math.round((+x || 0) * 100) / 100; }
     var card = function (label, val, sub, cls) {
       return '<div class="bs-card ' + (cls || '') + '"><div class="bs-lb">' + label + '</div>' +
@@ -295,19 +296,29 @@
             (p.mode === 'deemed' ? '收入 × 应税所得率 ' + pct(p.deemedRate * 100) + ' × ' + pct(p.citRate * 100) : '利润 ' + moneyFmt(ts.profit) + ' × ' + pct(p.citRate * 100)) + '</td></tr>' +
           '<tr class="sum"><td>本月税费合计</td><td class="ta-r">' + moneyFmt(ts.total) + '</td><td>不算在成本里，单列</td></tr>' +
           '</tbody></table>' +
-          '<div class="fb-opts bs-taxset">' +
+          (function () {
+            var preset = [0, 0.01, 0.03].some(function (x) { return Math.abs(p.levy - x) < 1e-6; });
+            return '<div class="fb-opts bs-taxset">' +
           '<label class="chk">身份 <select class="inp" id="bsTaxpayer">' +
             '<option value="small"' + (p.taxpayer === 'small' ? ' selected' : '') + '>小规模纳税人</option>' +
             '<option value="general"' + (p.taxpayer === 'general' ? ' selected' : '') + '>一般纳税人</option></select></label>' +
           '<label class="chk">征收率 <select class="inp" id="bsLevy">' +
             '<option value="0.01"' + (Math.abs(p.levy - 0.01) < 1e-6 ? ' selected' : '') + '>1%</option>' +
             '<option value="0.03"' + (Math.abs(p.levy - 0.03) < 1e-6 ? ' selected' : '') + '>3%</option>' +
-            '<option value="0"' + (p.levy === 0 ? ' selected' : '') + '>免税 / 不开票</option></select></label>' +
+            '<option value="0"' + (p.levy === 0 ? ' selected' : '') + '>免税 / 不开票</option>' +
+            '<option value="custom"' + (preset ? '' : ' selected') + '>自定义…</option></select></label>' +
+          '<label class="chk" id="bsLevyCustomWrap"' + (preset ? ' style="display:none"' : '') + '>自定义征收率 ' +
+            '<input class="inp num" id="bsLevyCustom" type="number" step="0.01" min="0" max="13" value="' + (preset ? '' : pNum(p.levy * 100)) + '">%</label>' +
           '<label class="chk">所得税 <select class="inp" id="bsCitMode">' +
             '<option value="audit"' + (p.mode === 'audit' ? ' selected' : '') + '>查账征收</option>' +
             '<option value="deemed"' + (p.mode === 'deemed' ? ' selected' : '') + '>核定征收</option></select></label>' +
+          '<label class="chk">附加税率 <input class="inp num" id="bsSurRate" type="number" step="0.01" min="0" max="100" value="' + pNum(p.surtaxRate * 100) + '">%</label>' +
+          '<label class="chk">所得税率 <input class="inp num" id="bsCitRate" type="number" step="0.01" min="0" max="100" value="' + pNum(p.citRate * 100) + '">%</label>' +
+          '<label class="chk" id="bsDeemedWrap"' + (p.mode === 'deemed' ? '' : ' style="display:none"') + '>应税所得率 ' +
+            '<input class="inp num" id="bsDeemed" type="number" step="0.01" min="0" max="100" value="' + pNum(p.deemedRate * 100) + '">%</label>' +
           '<button class="btn ghost sm" id="bsTaxSave">按这个口径重算</button>' +
           '</div>';
+          })();
       })() +
       '<div class="bs-note">' +
       '<b>' + (ab.year || '') + ' 年无票成本累计 ' + moneyFmt(ab.costNoBill || 0) + '</b>' +
@@ -326,12 +337,51 @@
       footer: '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn primary" id="bsExport">导出这张表</button>'
     });
+    mask.querySelector('#bsLevy').addEventListener('change', function () {
+      var w = mask.querySelector('#bsLevyCustomWrap');
+      if (w) w.style.display = this.value === 'custom' ? '' : 'none';
+    });
+    mask.querySelector('#bsCitMode').addEventListener('change', function () {
+      var w = mask.querySelector('#bsDeemedWrap');
+      if (w) w.style.display = this.value === 'deemed' ? '' : 'none';
+    });
     mask.querySelector('#bsTaxSave').addEventListener('click', function () {
       var tp = mask.querySelector('#bsTaxpayer').value;
-      var levy = +mask.querySelector('#bsLevy').value;
+      var lvRaw = mask.querySelector('#bsLevy').value;
+      var levy;
+      if (lvRaw === 'custom') {
+        var lvIn = mask.querySelector('#bsLevyCustom');
+        var lvTxt = lvIn ? String(lvIn.value).trim() : '';
+        levy = lvTxt === '' ? NaN : +lvTxt / 100;
+        if (!isFinite(levy) || levy < 0 || levy > 0.13) {
+          toast('自定义征收率请填 0 ~ 13 之间的数（单位 %）', 'err');
+          if (lvIn) lvIn.focus();
+          return;
+        }
+      } else {
+        levy = +lvRaw;
+      }
       var cm = mask.querySelector('#bsCitMode').value;
-      FB.setSettings({ taxpayer: tp, vatLevy: levy, citMode: cm });
-      toast('已按 ' + (tp === 'general' ? '一般纳税人' : '小规模') + ' / ' + (cm === 'deemed' ? '核定' : '查账') + ' 重算');
+      var rateIn = function (id) {
+        var el = mask.querySelector('#' + id);
+        if (!el) return NaN;
+        var s = String(el.value).trim();
+        if (s === '') return NaN;
+        var v = +s;
+        return (isFinite(v) && v >= 0 && v <= 100) ? Math.round(v * 100) / 10000 : NaN;
+      };
+      var sur = rateIn('bsSurRate'), cit = rateIn('bsCitRate');
+      var deemed = cm === 'deemed' ? rateIn('bsDeemed') : NaN;
+      if (!isFinite(sur) || !isFinite(cit) || (cm === 'deemed' && !isFinite(deemed))) {
+        toast('税率请填 0 ~ 100 之间的数（单位 %）', 'err');
+        return;
+      }
+      var patch = { taxpayer: tp, vatLevy: levy, citMode: cm };
+      patch.surtaxRate = sur; patch.citRate = cit;
+      if (isFinite(deemed)) patch.deemedRate = deemed;
+      FB.setSettings(patch);
+      toast('已按 ' + (tp === 'general' ? '一般纳税人' : '小规模') + ' / 征收率 ' + pct(levy * 100) +
+        ' / ' + (cm === 'deemed' ? '核定' : '查账') + ' 重算');
       mask.remove();
       openBossSheet();
     });
@@ -349,4 +399,3 @@
       } catch (e) { toast('导出失败：' + e.message, 'err'); }
     });
   }
-

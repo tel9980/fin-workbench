@@ -743,6 +743,12 @@ ok('保存按钮', /id="bsTaxSave"/.test(html));
 ok('选了会写回设置', /taxpayer:\s*tp,\s*vatLevy:\s*levy,\s*citMode:\s*cm/.test(html));
 ok('免征线写在表里', /不超 10 万，免征/.test(html));
 
+console.log('\n— v203 · 真实经营税率自定义');
+ok('征收率有「自定义…」档 + 输入框', /id="bsLevyCustom"/.test(html) && />自定义…<\/option>/.test(html));
+ok('附加税率 / 所得税率 / 应税所得率都能填', /id="bsSurRate"/.test(html) && /id="bsCitRate"/.test(html) && /id="bsDeemed"/.test(html));
+ok('越界自定义征收率会被拦', /自定义征收率请填 0 ~ 13 之间的数/.test(html));
+ok('切查账 / 核定联动显示应税所得率', /bsDeemedWrap/.test(html) && /bsLevyCustomWrap/.test(html));
+
 console.log('\n— v85 · 月结体检无票检查');
 ok('体检里有 nobill 项', /add\('nobill'/.test(html));
 ok('无票项能一键去真实经营看', /bsheet:\s*function/.test(html));
