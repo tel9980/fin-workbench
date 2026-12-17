@@ -3716,6 +3716,58 @@ function loadPlaywright() {
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
   await settle(page, 600);
 
+  console.log('\n— 19ad. v200 股东版一页纸上也能点开');
+  await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('overview'); });
+  await settle(page, 400);
+  await page.evaluate(() => { const b = document.querySelector('[data-act="reports"]'); if (b) b.click(); });
+  await settle(page, 800);
+  await page.evaluate(() => { const b = document.querySelector('#rptSheet'); if (b) b.click(); });
+  await settle(page, 900);
+  const v200a = await page.evaluate(async () => {
+    const p = document.querySelector('#sxPaper');
+    if (!p) return { none: true };
+    const rows = [...p.querySelectorAll('.sx-tbl tr[data-drill]')].map((tr) => tr.getAttribute('data-drill'));
+    const kpi = p.querySelector('.sx-kpi-c[data-drill]');
+    const revRow = p.querySelector('.sx-tbl tr[data-drill="rev"]');
+    const go = revRow ? revRow.querySelector('.sx-go') : null;
+    const sheetRev = revRow ? (revRow.querySelector('td.num') || { textContent: '' }).textContent.trim() : '';
+    if (revRow) revRow.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const dk = [...document.querySelectorAll('.modal')].pop();
+    const dTxt = dk ? dk.innerText.replace(/\s+/g, ' ') : '';
+    const dTitle = dk ? (dk.querySelector('.modal-head h3') || { textContent: '' }).textContent.trim() : '';
+    const dRows = dk ? dk.querySelectorAll('tbody tr').length : -1;
+    const dHead = dk ? (dk.querySelector('.op-t-label') || { textContent: '' }).textContent.replace(/\s+/g, ' ') : '';
+    const dOk = /对得上/.test(dTxt);
+    const xb = dk ? dk.querySelector('[data-close]') : null;
+    if (xb) xb.click();
+    await new Promise((r) => setTimeout(r, 550));
+    const p2 = document.querySelector('#sxPaper');
+    const pe = p2 ? p2.querySelector('.sx-tbl tr[data-drill="period"]') : null;
+    if (pe) pe.click();
+    await new Promise((r) => setTimeout(r, 650));
+    const dk2 = [...document.querySelectorAll('.modal')].pop();
+    const d2Title = dk2 ? (dk2.querySelector('.modal-head h3') || { textContent: '' }).textContent.trim() : '';
+    const d2Txt = dk2 ? dk2.innerText.replace(/\s+/g, ' ') : '';
+    window.FBApp.closeAllModals();
+    return {
+      rows, kpi: !!kpi, go: go ? go.textContent.trim() : '',
+      sheetRev, dTitle, dRows, dHead, dOk, d2Title, d2Ok: /对得上/.test(d2Txt)
+    };
+  });
+  ok('v200 股东版四行可点', !v200a.none && v200a.rows.join(',') === 'rev,cost,period,payroll', v200a.rows ? v200a.rows.join(',') : 'no sheet');
+  ok('v200 股东版顶部营业收入卡也可点', v200a.kpi === true);
+  ok('v200 股东版可点的行带 › 标记', v200a.go === '›', v200a.go);
+  ok('v200 股东版点营业收入弹出溯源', v200a.dTitle === '一、营业收入', v200a.dTitle);
+  ok('v200 溯源头顶的报表数就是这一页上的数', (v200a.dHead || '').indexOf('报表数 ' + v200a.sheetRev) >= 0,
+    (v200a.dHead || '').slice(0, 80) + ' / 页上 ' + v200a.sheetRev);
+  ok('v200 溯源列出的笔数与头顶「N 笔」一致',
+    (() => { const m2 = /(\d+) 笔/.exec(v200a.dHead || ''); return !!m2 && v200a.dRows === +m2[1]; })(),
+    (v200a.dRows) + ' 行 / ' + (v200a.dHead || '').slice(0, 60));
+  ok('v200 股东版溯源写「对得上」', v200a.dOk === true);
+  ok('v200 股东版点期间费用弹出溯源', v200a.d2Title === '减：期间费用', v200a.d2Title);
+  ok('v200 股东版期间费用也「对得上」', v200a.d2Ok === true);
+
   console.log('\n— 19ac. v65 本轮先做这三件事');
   await page.evaluate(() => { window.FBApp.state.month = '2026-08'; window.FBApp.go('overview'); });
   await settle(page, 500);

@@ -1394,6 +1394,28 @@
           synth('asset', '折旧（计入' + names[key].replace('减：', '') + '）', dbk2[key], '固定资产按月计提');
         }
       });
+    } else if (key === 'period') {
+      /* v200：股东版一页纸上写的是「期间费用」一个数，点开要看得出它由四类费用组成 */
+      label = '减：期间费用';
+      value = r2(rng.expense);
+      note = '期间费用 = 销售 + 管理 + 研发 + 财务费用。每笔费用按「预算科目」归到其中一项，折旧按功能并入。';
+      eachMonth(function (m) {
+        records('expense').forEach(function (r) {
+          if (r.status === '已作废') return;
+          var a = amortShareOf(r, m);
+          if (a <= 0.005) return;
+          var b = String(r.budgetItem || '');
+          if (b.indexOf('营业外') >= 0) return;
+          if (b.indexOf('营业成本') >= 0 || b.indexOf('其他业务支出') >= 0) return;
+          var k3 = b.indexOf('财务') >= 0 ? '财务费用'
+            : (b.indexOf('销售') >= 0 ? '销售费用'
+              : (b.indexOf('研发') >= 0 ? '研发费用' : '管理费用'));
+          push('expense', r, a, k3 + (b ? '（' + b + '）' : '（未填预算科目 → 管理费用）'));
+        });
+        var dbk3 = depreciationBreak(m);
+        var dp = r2(dbk3.sell + dbk3.admin + dbk3.rd + dbk3.fin);
+        if (Math.abs(dp) > 0.005) synth('asset', '折旧（计入期间费用）', dp, '固定资产按月计提');
+      });
     } else if (key === 'payroll') {
       label = '职工薪酬（辅助）';
       value = r2(rng.payroll);

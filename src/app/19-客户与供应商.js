@@ -230,6 +230,12 @@
     '.sx-tbl td{padding:3.5px 4px;border-bottom:1px dotted #e8e8ea}',
     '.sx-tbl td.num,.sx-tbl th.num{text-align:right;font-variant-numeric:tabular-nums}',
     '.sx-tbl tr.sx-strong td{font-weight:700;border-top:1px solid #d8d8dc}',
+    /* v200：股东版里也能点 —— 老板问「这 125 万收入是哪几笔」，就在这一页点开 */
+    '.sx-tbl tr[data-drill]{cursor:pointer}',
+    '.sx-tbl tr[data-drill]:hover td{background:#f1f7fd}',
+    '.sx-go{color:#9aa4b2;margin-left:4px;font-size:10px}',
+    '.sx-kpi-c[data-drill]{cursor:pointer}',
+    '.sx-kpi-c[data-drill]:hover{border-color:#b9d3ee;background:#f7fbff}',
     '.sx-bars{display:flex;flex-direction:column;gap:5px;margin-bottom:4px}',
     '.sx-bar{display:grid;grid-template-columns:68px 1fr 78px 34px;gap:7px;align-items:center;font-size:11px}',
     '.sx-bar-lab{color:#4a4a4f}',
@@ -259,7 +265,7 @@
     /* v196：加了可信度、家底、现金桥三块之后，打印时压一压行高与字号，尽量还是落在一页里 */
     '@media print{.sx-paper{font-size:11px}.sx-kpi{margin:8px 0 2px}.sx-cols{margin-top:8px}' +
       '.sx-tbl td{padding:2.4px 4px}.sx-trust{margin:7px 0 2px;padding:7px 10px}' +
-      '.sx-truth-tbl{font-size:10.5px}.sx-sign{margin-top:10px}}'
+      '.sx-truth-tbl{font-size:10.5px}.sx-sign{margin-top:10px}.sx-go{display:none}}'
   ].join('');
   /* ---------- v64 股东版月报一页纸 ---------- */
   // 股东只问三件事：赚了多少、账上还有多少钱、外面还欠我多少。所以这一页只放这四个数 +
@@ -341,7 +347,7 @@
           ' · 金额单位：元 · 生成于 ' + esc(new Date().toLocaleDateString('zh-CN')) + '</div></div>' +
         '<div class="sx-brand">财务工作台</div></div>' +
         '<div class="sx-kpi">' +
-          '<div class="sx-kpi-c"><span>营业收入</span><b>' + moneyFmt(sh.rev) + '</b><i>上月 ' + moneyFmt(FB.shareholderSheet(FB.prevMonth(m)).rev) + '</i></div>' +
+          '<div class="sx-kpi-c" data-drill="rev"><span>营业收入<span class="sx-go">›</span></span><b>' + moneyFmt(sh.rev) + '</b><i>上月 ' + moneyFmt(FB.shareholderSheet(FB.prevMonth(m)).rev) + '</i></div>' +
           '<div class="sx-kpi-c"><span>净利润</span><b class="' + (sh.netProfit >= 0 ? 'pos' : 'neg') + '">' + moneyFmt(sh.netProfit) + '</b><i>净利率 ' + U.pct(sh.rev ? sh.netProfit / sh.rev : 0, 1) + '</i></div>' +
           '<div class="sx-kpi-c"><span>现金余额</span><b>' + moneyFmt(sh.cash) + '</b><i>' + (sh.cashDelta >= 0 ? '比上月末多 ' : '比上月末少 ') + moneyFmt(Math.abs(sh.cashDelta)) + '</i></div>' +
           '<div class="sx-kpi-c"><span>应收未收</span><b>' + moneyFmt(sh.arTotal) + '</b><i>其中逾期 ' + moneyFmt(sh.arOverdue) + '</i></div>' +
@@ -360,11 +366,11 @@
           '<div class="sx-col">' +
             '<h4>钱是怎么赚的</h4>' +
             '<table class="sx-tbl"><tbody>' +
-              '<tr><td>营业收入</td><td class="num">' + moneyFmt(sh.rev) + '</td></tr>' +
-              '<tr><td>− 营业成本</td><td class="num">' + moneyFmt(sh.cost) + '</td></tr>' +
+              '<tr data-drill="rev"><td>营业收入<span class="sx-go">›</span></td><td class="num">' + moneyFmt(sh.rev) + '</td></tr>' +
+              '<tr data-drill="cost"><td>− 营业成本<span class="sx-go">›</span></td><td class="num">' + moneyFmt(sh.cost) + '</td></tr>' +
               '<tr class="sx-strong"><td>营业毛利</td><td class="num">' + moneyFmt(sh.gross) + '</td></tr>' +
-              '<tr><td>− 期间费用</td><td class="num">' + moneyFmt(sh.expense) + '</td></tr>' +
-              '<tr><td>　其中职工薪酬</td><td class="num dim">' + moneyFmt(sh.payroll) + '</td></tr>' +
+              '<tr data-drill="period"><td>− 期间费用<span class="sx-go">›</span></td><td class="num">' + moneyFmt(sh.expense) + '</td></tr>' +
+              '<tr data-drill="payroll"><td>　其中职工薪酬<span class="sx-go">›</span></td><td class="num dim">' + moneyFmt(sh.payroll) + '</td></tr>' +
               '<tr class="sx-strong"><td>净利润</td><td class="num">' + moneyFmt(sh.netProfit) + '</td></tr>' +
             '</tbody></table>' +
             '<h4>本月收入前五家</h4>' +
@@ -392,9 +398,17 @@
 
     modal({
       eyebrow: 'REPORT', title: '股东版月报 · ' + sh.label, size: 'wide',
-      sub: '给不参与经营的人看的一页纸：赚了多少、账上多少钱、外面还欠多少。可直接打印或存 PDF。',
+      sub: '给不参与经营的人看的一页纸：赚了多少、账上多少钱、外面还欠多少。可直接打印或存 PDF；点带 › 的数字看它是哪几笔。',
       body: sheet,
-      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn primary" id="sxPrint">打印 / 存 PDF</button>'
+      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn primary" id="sxPrint">打印 / 存 PDF</button>',
+      /* v200：这一页是给老板看的，他问「这 125 万收入是哪几笔」时应该当场点开，而不是再回报表页 */
+      onMount: function (mask) {
+        mask.addEventListener('click', function (e) {
+          var dr = e.target.closest('[data-drill]');
+          if (!dr) return;
+          openReportDrill(m, m, dr.getAttribute('data-drill'));
+        });
+      }
     });
     var pb = document.getElementById('sxPrint');
     if (pb) pb.addEventListener('click', function () {

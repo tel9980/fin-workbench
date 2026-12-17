@@ -74,7 +74,7 @@ const demoBridge46 = FB.cashBridge('2026-08');     // v46：演示账套的桥�
 const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
 /* v199：报表溯源快照 —— 演示账套 8 月，14 个可点行（后面会切到自建账套，必须先存下来） */
-const DRILL_KEYS = ['rev','cost','sell','admin','rd','fin','payroll','taxSurcharge','incomeTax','cash','ar','ap','opNet','net'];
+const DRILL_KEYS = ['rev','cost','period','sell','admin','rd','fin','payroll','taxSurcharge','incomeTax','cash','ar','ap','opNet','net'];
 const demoDrill = {};
 DRILL_KEYS.forEach(k => { demoDrill[k] = FB.reportDrill('2026-08', '2026-08', k); });
 
@@ -9957,6 +9957,14 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v199 货币资金第一行是期初结转', demoDrill.cash.rows[0].title, '期初余额（上月结转）');
   eq('v199 经营活动净额 10 笔', demoDrill.opNet.count, 10);
   eq('v199 未知行返回 null', FB.reportDrill('2026-08', '2026-08', 'nope'), null);
+}
+{
+  /* v200：股东版一页纸上的「期间费用」要能点开，它 = 销售+管理+研发+财务 四类之和 */
+  var dp0 = demoDrill.period;
+  ok('v200 演示账套 8 月期间费用合计对得上', !!dp0 && dp0.ok, dp0 ? ('报表 ' + dp0.value + ' / 明细 ' + dp0.sum) : 'null');
+  eq('v200 期间费用 = 销售+管理+研发+财务',
+    dp0.value, Math.round((demoDrill.sell.value + demoDrill.admin.value + demoDrill.rd.value + demoDrill.fin.value) * 100) / 100);
+  ok('v200 期间费用明细里能看到是哪一类', /销售费用|管理费用|研发费用|财务费用/.test(dp0.rows.map(function (x) { return x.note; }).join(' ')), dp0.rows.length + ' 笔');
 }
 {
   /* 新账套：一笔收入 + 一笔钱，收入与货币资金都要能点开，期初也要算进去 */
