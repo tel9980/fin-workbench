@@ -293,7 +293,7 @@
             (p.taxpayer === 'general' ? '销项 − 进项（按发票台账）' : (ts.exempt ? '月销售额不超 10 万，免征' : '征收率 ' + pct(p.levy * 100))) + '</td></tr>' +
           '<tr><td>附加税费</td><td class="ta-r">' + moneyFmt(ts.surtax) + '</td><td>增值税 × ' + pct(p.surtaxRate * 100) + '</td></tr>' +
           '<tr><td>企业所得税</td><td class="ta-r">' + moneyFmt(ts.cit) + '</td><td>' +
-            (p.mode === 'deemed' ? '收入 × 应税所得率 ' + pct(p.deemedRate * 100) + ' × ' + pct(p.citRate * 100) : '利润 ' + moneyFmt(ts.profit) + ' × ' + pct(p.citRate * 100)) + '</td></tr>' +
+            (p.mode === 'deemed' ? '收入 × 应税所得率 ' + pct(p.deemedRate * 100) + ' × ' + pct(p.citRate * 100) : '利润总额 ' + moneyFmt(ts.profit) + ' × ' + pct(p.citRate * 100)) + '</td></tr>' +
           '<tr class="sum"><td>本月税费合计</td><td class="ta-r">' + moneyFmt(ts.total) + '</td><td>不算在成本里，单列</td></tr>' +
           '</tbody></table>' +
           (function () {

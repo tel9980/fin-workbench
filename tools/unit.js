@@ -10050,6 +10050,53 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   ok('v201 期初挂账不列进往来未配损益', trInit.docpnl.rows.every(function (x) { return x.id !== 'init-recv' && x.id !== 'init-pay'; }));
 }
 
+/* v204：老板 / 股东一页纸的口径三处修正 —— 现金含期初、税基用利润总额、非营业收入不算客户 */
+(function () {
+  group('v204 · 老板一页纸的现金 / 所得税基数 / 股东客户集中度');
+
+  FB.initBook({
+    mode: 'blank', start: '2026-01', name: 'v204 老板纸',
+    opening: { cash: 150000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 },
+    equity: 150000, taxRate: 0.05
+  });
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit', surtaxRate: 0.12, citRate: 0.05 });
+  FB.addRecord('income', { date: '2026-01-05', title: '销售', customer: '华东商贸', dim: '销售商品', amount: 202000, status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('income', { date: '2026-01-11', title: '政府补助', customer: '', dim: '营业外收入', amount: 40000, status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('income', { date: '2026-01-12', title: '理财收益', customer: '', dim: '投资收益', amount: 5000, status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('fund', { date: '2026-01-08', title: '收到货款', party: '华东商贸', dim: '流入', amount: 152000, account: 'G银行', status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('fund', { date: '2026-01-10', title: '付采购款', party: '华南原料', dim: '流出', amount: 100000, account: 'G银行', status: '已完成' }, { silent: true, batch: true });
+  FB.addRecord('tax', { date: '2026-01-20', title: '计提企业所得税', dim: '企业所得税', taxType: '企业所得税', amount: 2000, paid: 0, status: '待缴纳' }, { silent: true, batch: true });
+  FB.addRecord('invoice', { date: '2026-01-05', title: '销项票', party: '华东商贸', amount: 202000, taxAmt: 2020, ivDir: '销项', status: '已完成' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+
+  var bs204 = FB.bossSheet('2026-01');
+  eq('v204 现有现金含期初（15 万 + 5.2 万净流入）', bs204.cashBal, 202000);
+  eq('v204 现有现金 = 现金余额', bs204.cashBal, FB.balanceOf('fund', '2026-01'));
+  eq('v204 三档相加 = 现有现金', Math.round((bs204.billNet + bs204.mixedNet + bs204.cashNetCash) * 100) / 100, bs204.cashBal);
+  eq('v204 税这块的增值税按发票台账（2020）', bs204.tax.vat, 2020);
+  eq('v204 附加按销项应交（2020 × 12%）', bs204.tax.surcharge, 242.4);
+
+  var sh204 = FB.shareholderSheet('2026-01');
+  ok('v204 客户前五不混进政府补助 / 理财收益',
+    sh204.topCust.length === 1 && sh204.topCust[0].party === '华东商贸', JSON.stringify(sh204.topCust));
+  var ex204 = FB.shareholderExtras('2026-01');
+  ok('v204 首月可撑月数 = 现金 ÷ 当月支出（不是除 3）',
+    /够撑 2 个月/.test(ex204.lines[0].text), ex204.lines[0].text);
+  ok('v204 首月文案说「近 1 个月」', /近 1 个月月均支出/.test(ex204.lines[0].text), ex204.lines[0].text);
+  ok('v204 集中度分母只算营业收入（202000，不含 4.5 万非营业）',
+    /占今年收入 100%/.test(ex204.lines[1].text) && /华东商贸/.test(ex204.lines[1].text), ex204.lines[1].text);
+
+  var ts204 = FB.taxSimple('2026-01');
+  eq('v204 增值税销售额只认营业收入（202000 / 1.01）', ts204.salesEx, 200000);
+  eq('v204 小规模增值税 2000（非营业的 4.5 万不计）', ts204.vat, 2000);
+  eq('v204 查账征收基数用利润总额（含 40000 营业外、5000 投资收益）', ts204.profit, 247000);
+  eq('v204 查账征收所得税 = 247000 × 5%', ts204.cit, 12350);
+  /* 已计提所得税不把税基再压一遍：计提前后 citHint 的税基都是 247000 */
+  var ch204 = FB.citHint('2026-01');
+  eq('v204 citHint 的利润总额 = 247000', ch204.profit, 247000);
+  eq('v204 citHint 的应交 = 247000 × 5%', ch204.tax, 12350);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

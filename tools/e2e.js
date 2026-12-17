@@ -8853,6 +8853,53 @@ function loadPlaywright() {
     }, r203a.ok ? r203a.orig : {});
   } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
 
+  console.log('\n— 20V21. v204 老板 / 股东一页纸的口径修正');
+  try {
+    const r204 = await page.evaluate(() => {
+      /* 前面的测试可能把账套建到别的月份了，这里自己建一本小账套，口径才可复现 */
+      FB.initBook({
+        mode: 'blank', start: '2026-01', name: 'v204口径',
+        opening: { cash: 150000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 },
+        equity: 150000, taxRate: 0.05
+      });
+      FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit', surtaxRate: 0.12, citRate: 0.05 });
+      FB.addRecord('income', { date: '2026-01-05', title: '销售', customer: '华东商贸', dim: '销售商品', amount: 202000, status: '已完成' });
+      FB.addRecord('income', { date: '2026-01-11', title: '政府补助', customer: '', dim: '营业外收入', amount: 40000, status: '已完成' });
+      FB.addRecord('fund', { date: '2026-01-08', title: '收货款', party: '华东商贸', dim: '流入', amount: 152000, account: 'G银行', status: '已完成' });
+      FB.addRecord('fund', { date: '2026-01-10', title: '付采购款', party: '华南原料', dim: '流出', amount: 100000, account: 'G银行', status: '已完成' });
+      FB.addRecord('tax', { date: '2026-01-20', title: '计提企业所得税', dim: '企业所得税', taxType: '企业所得税', amount: 2000, paid: 0, status: '待缴纳' });
+      FB.addRecord('invoice', { date: '2026-01-05', title: '销项票', party: '华东商贸', amount: 202000, taxAmt: 2020, ivDir: '销项', status: '已完成' });
+      FB.afterBatch({ noSave: true });
+      const m = '2026-01';
+      const b = FB.bossSheet(m);
+      const f = FB.incomeStatement(m);
+      const ts = FB.taxSimple(m);
+      const ch = FB.citHint(m);
+      const vs = FB.vatSummary(m);
+      const sh = FB.shareholderSheet(m);
+      const ex = FB.shareholderExtras(m);
+      return {
+        m: m, cashBal: b.cashBal, fund: FB.balanceOf('fund', m),
+        sum: Math.round((b.billNet + b.mixedNet + b.cashNetCash) * 100) / 100,
+        vat: b.tax.vat, vatVs: Math.round(Math.max(0, (+vs.payable || 0)) * 100) / 100,
+        tsRev: ts.rev, isRev: f.rev, tsProfit: ts.profit, chProfit: ch.profit,
+        profitTotal: f.profitTotal, cit: ch.tax, rate: ch.rate,
+        topCust: sh.topCust.map((x) => x.party),
+        extText: ex.lines.map((l) => l.text).join(' | ')
+      };
+    });
+    ok('v204 现有现金 = 150000 期初 + 52000 净流入 = 202000', r204.cashBal === 202000, String(r204.cashBal));
+    ok('v204 现有现金 = 现金余额', Math.abs(r204.cashBal - r204.fund) < 0.01, r204.cashBal + ' vs ' + r204.fund);
+    ok('v204 银行/现金三档相加 = 现有现金', Math.abs(r204.sum - r204.cashBal) < 0.01, r204.sum + ' vs ' + r204.cashBal);
+    ok('v204 税这块增值税 = 发票台账应交 2020', Math.abs(r204.vat - r204.vatVs) < 0.01 && r204.vat === 2020, r204.vat + ' vs ' + r204.vatVs);
+    ok('v204 征收方式算的销售额 = 营业收入（不含营业外 4 万）', Math.abs(r204.tsRev - r204.isRev) < 0.01 && r204.isRev === 202000, r204.tsRev + ' vs ' + r204.isRev);
+    ok('v204 查账征收基数 = 利润总额 242000（不是净利）', Math.abs(r204.tsProfit - r204.profitTotal) < 0.01 && r204.profitTotal === 242000, r204.tsProfit + ' vs ' + r204.profitTotal);
+    ok('v204 citHint 的税基 = 利润总额、税 = 利润总额 × 税率', Math.abs(r204.chProfit - r204.profitTotal) < 0.01 && Math.abs(r204.cit - 242000 * 0.05) < 0.01, r204.chProfit + ' / ' + r204.cit);
+    ok('v204 股东前五不混进政府补助', r204.topCust.length === 1 && r204.topCust[0] === '华东商贸', JSON.stringify(r204.topCust));
+    ok('v204 首月可撑月数按 1 个月月均支出算（近 1 个月）', /近 1 个月月均支出/.test(r204.extText), r204.extText.slice(0, 120));
+    ok('v204 股东版集中度只算营业收入（100%）', /前三大客户占今年收入 100%/.test(r204.extText), r204.extText.slice(0, 200));
+  } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

@@ -2,6 +2,13 @@
      股东只问三件事：赚了多少、账上还有多少钱、外面还欠我多少（以及欠多久）。
      一页纸就放这四个数 + 利润表摘要 + 账龄 + 欠款前五 + 一句话结论，别的都不放。
      口径固定权责发生制：收入按开票/对账确认，不看钱收没收到。 */
+  /* v204：只认「真营业收入」。投资收益 / 营业外收入不是客户收入 ——
+     原来用 r.invest / r.nonOp 两个标志过滤，但这两个字段全库没人写，
+     结果政府补助、出售设备款会被算进「客户前五 / 前三大客户占比」。 */
+  function isOperIncome(r) {
+    var d = String((r && r.dim) || '');
+    return d !== '投资收益' && d !== '营业外收入';
+  }
   function shareholderSheet(month) {
     month = /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : MONTH_START;
     var f = monthFigures(month);
@@ -22,7 +29,7 @@
     (db.records.income || []).forEach(function (r) {
       if (r.status === '已作废') return;
       if (String(r.date || '').slice(0, 7) !== month) return;
-      if (r.invest || r.nonOp) return;
+      if (!isOperIncome(r)) return;
       var nm = normParty(String(r.party || r.customer || '').trim()) || '未写客户';
       cust[nm] = round2((cust[nm] || 0) + (+r.amount || 0));
     });
@@ -89,10 +96,14 @@
     var lines = [];
     /* ① 现金安全垫 —— 只算实际付出去的钱，内部转账不算支出 */
     var cash = round2(balanceOf('fund', month));
-    var outSum = 0, outMonths = 0;
+    var outSum = 0, outMonths = 0, nMonths = 0;
     for (var i = 0; i < 3; i++) {
       var mm = mShift(month, -i);
       if (!mm) continue;
+      // v204：账套头两个月 mShift 会钳到首月，同一个月被数两遍再除 3 →
+      // 月均支出被摊薄、能撑的月数虚高。重复月份直接跳出，除数用实际月份数。
+      if (i > 0 && mm === mShift(month, -(i - 1))) break;
+      nMonths++;
       var s3 = round2(monthly('fund', mm).filter(function (f) {
         if (String(f.status || '') === '已作废') return false;
         if (f.src === 'transfer' || f.source === 'transfer') return false;
@@ -101,14 +112,14 @@
       if (s3 > 0.005) outMonths++;
       outSum = round2(outSum + s3);
     }
-    var avgOut = outMonths ? round2(outSum / 3) : 0;
+    var avgOut = outMonths ? round2(outSum / nMonths) : 0;
     var runway = avgOut > 0.005 ? Math.round(cash / avgOut * 10) / 10 : null;
     var rLevel = runway == null ? 'muted' : (runway < 2 ? 'bad' : (runway < 3 ? 'warn' : 'ok'));
     lines.push({
       key: 'runway', level: rLevel, go: 'fund', title: '现金还能撑几个月',
       text: runway == null
-        ? '近 3 个月没有现金支出，算不出还能撑几个月'
-        : '账上的钱够撑 ' + runway + ' 个月（近 3 个月月均支出 ' + moneyShort(avgOut) + '）'
+        ? '近 ' + nMonths + ' 个月没有现金支出，算不出还能撑几个月'
+        : '账上的钱够撑 ' + runway + ' 个月（近 ' + nMonths + ' 个月月均支出 ' + moneyShort(avgOut) + '）'
           + (rLevel === 'bad' ? ' —— 不到 2 个月，该收的钱要抓紧收' : '')
     });
     /* ② 收入集中度 —— 前三大客户占本年累计收入（不含投资收益/营业外） */
@@ -116,7 +127,7 @@
     var byCust = {}, revAll = 0;
     (db.records.income || []).forEach(function (r) {
       if (!live(r)) return;
-      if (r.invest || r.nonOp) return;
+      if (!isOperIncome(r)) return;
       var d = String(r.date || '').slice(0, 7);
       if (!d || d.slice(0, 4) !== fy || d > month) return;
       var p = normParty(String(r.customer || r.party || '')) || '(未填客户)';

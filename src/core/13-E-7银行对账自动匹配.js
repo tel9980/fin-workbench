@@ -119,7 +119,9 @@
     if (!isFinite(rate) || rate <= 0 || rate > 1) rate = 0.05;
     var f = null;
     try { f = incomeStatementRange(q.from, q.to); } catch (e) { f = null; }
-    var profit = f ? (+f.netProfit || 0) : 0;
+    // v204：所得税的基数是利润总额，不是净利。用净利会把已计提的所得税又扣一遍；
+    // 界面上这一行本来就写着「利润总额」，口径得跟标签对上。
+    var profit = f ? (+f.profitTotal || 0) : 0;
     var tax = r2(Math.max(0, profit) * rate);
     var paid = 0;
     monthly('tax', m).forEach(function (r) {
@@ -153,9 +155,12 @@
   function taxSimple(month) {
     var m = String(month || DATA_END).slice(0, 7);
     var p = taxProfile();
-    var rev = r2(total('income', m));
+    // v204：增值税的小规模免税线、核定征收的应税基数都只认「营业收入」——
+    // 用 total('income') 会把政府补助、投资收益也当销售额，税和免税判断都虚高。
+    var rev = r2(bizRev(m));
     var f = incomeStatementRange(m + '-01', m + '-31');
-    var profit = r2(+f.netProfit || 0);
+    // v204：查账征收按「利润总额」算，净利已经扣过所得税，不能再当税基。
+    var profit = r2(+f.profitTotal || 0);
     var vat = 0, surtax = 0, exempt = false, salesEx = rev, vs = null;
     if (p.taxpayer === 'general') {
       vs = vatSummary(m);
@@ -382,14 +387,23 @@
     var ff = fundFlowOf(month);
     var nb = noBillFact(month);
     var ab = accountBalanceByKind(month);
+    /* v204：accountBalance 的合计只是「累计净流入」，不含期初现金 ——
+       别的页面都自己加了 opCash，这里漏了，首月「现有现金」少一期初（实测 7.6 万 vs 22.6 万）。
+       期初现金没有账户归属，按「基本户」归到 bill 档，三档相加才等于现金余额。 */
+    var opCash = r2(+((db.opening || {}).cash) || 0);
+    var vs = vatSummary(month);
     return {
       month: month, label: mLabel(month),
       rev: f.rev, cost: f.cost, profitTotal: f.profitTotal, profit: f.netProfit,
       cashIn: ff.inSum, cashOut: ff.outSum, cashNet: r2(ff.inSum - ff.outSum),
-      cashBal: ab.total, billNet: ab.bill.net, mixedNet: ab.mixed.net, cashNetCash: ab.cash.net,
+      cashBal: r2(balanceOf('fund', month)), billNet: r2(ab.bill.net + opCash),
+      mixedNet: ab.mixed.net, cashNetCash: ab.cash.net,
       recv: r2(balanceOf('receivable', month)), pay: r2(balanceOf('payable', month)),
-      tax: { vat: f.vat, surcharge: f.taxSurcharge, cit: f.incomeTax,
-        total: r2(f.vat + f.taxSurcharge + f.incomeTax) },
+      // v204：这一排的口径文案写的是「按发票台账算，无票业务不产生」，
+      // 但取的是税务模块已记的税单 —— 没记税单时恒显示 0。改用发票台账算出来的应交数。
+      tax: { vat: r2(Math.max(0, +vs.payable || 0)), surcharge: r2(+vs.surtax || 0),
+        cit: f.incomeTax,
+        total: r2(Math.max(0, +vs.payable || 0) + (+vs.surtax || 0) + f.incomeTax) },
       noBill: nb, addBack: citAddBack(month),
       hasInvoiceData: (nb.revBill + nb.costBill) > 0.005
     };
