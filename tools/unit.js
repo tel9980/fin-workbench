@@ -10173,6 +10173,26 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   ok('v205 对账后勾稽仍通过', FB.reconcile('2026-02').ok, JSON.stringify(FB.reconcile('2026-02').issues.map(function (i) { return i.name + '|' + i.hint; }).slice(0, 2)));
 })();
 
+
+/* v206：间接法第 21 项把「应交税费变动」算进去（以前 balanceOf('tax') 恒 0）；银行手续费归经营活动 */
+(function () {
+  group('v206 · 间接法应交税费变动 / 银行手续费归经营活动');
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v206 间接法',
+    opening: { cash: 100000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 100000, taxRate: 0.05 });
+  FB.importStatement([{ party: '客户甲', added: 113000, cleared: 0, rate: '13%' }], { kind: 'receivable', month: '2026-01', report: true });
+  eq('v206 资产负债表应交税费 13,000', FB.balanceSheet('2026-01').taxPayable, 13000);
+  var it206 = FB.reconcile('2026-01').items.filter(function (i) { return i.no === '21'; })[0];
+  ok('v206 首月未缴增值税 13,000：第 21 项通过', it206 && it206.ok, it206 && it206.hint);
+  eq('v206 间接法里应交税费变动 13,000（不再恒 0）', FB.cashFlow('2026-01').opNet, 0);
+
+  FB.addRecord('expense', { date: '2026-01-20', title: '银行手续费', budgetItem: '财务费用', amount: 200, actualOut: 200, status: '已完成' }, { silent: true });
+  var cf206 = FB.cashFlow('2026-01');
+  eq('v206 银行手续费归经营：筹资净额 0', cf206.finNet, 0);
+  eq('v206 银行手续费归经营：经营净额 -200', cf206.opNet, -200);
+  ok('v206 加手续费后第 21 项仍通过', FB.reconcile('2026-01').items.filter(function (i) { return i.no === '21'; })[0].ok);
+  eq('v206 第 21 项口径：净利润 99,800 - 应收增加 113,000 + 应交税费 13,000 = -200', FB.incomeStatement('2026-01').netProfit - 113000 + 13000, -200);
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {

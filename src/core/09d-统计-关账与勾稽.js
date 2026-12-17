@@ -1157,8 +1157,11 @@
     var depM = r2(sum(monthly('asset', month), function (r) { return r.source === 'disposal' ? 0 : (r.dep || 0); }));
     var dAR = r2(recvBal - prevBalOf('receivable'));
     var dAP = r2(payBal - prevBalOf('payable'));
-    var taxBal = balanceOf('tax', month);
-    var dTax = r2(taxBal - prevBalOf('tax'));
+    // v206：应交税费没有余额序列，以前 balanceOf('tax') 恒返回 0 → 这一项等于没算。
+    // 改用与资产负债表「应交税费」同一个函数（taxPayableOf）取本月 / 上月末余额。
+    var taxBal = taxPayableOf(month);
+    var prevTax = mIdx(month) > 0 ? taxPayableOf(MONTHS[mIdx(month) - 1]) : 0;
+    var dTax = r2(taxBal - prevTax);
     // v46：把预收/预付也并进来 —— 否则收了定金/付了定金，这一项必报差。
     // 口径与报表「钱在哪 → 净利润到现金的桥表」完全一致（同一个 cashBridge），避免两处算法打架。
     var ppM = prepaidBook(month), ppMPrev = prevBalOf('prepaid');

@@ -323,6 +323,22 @@
     return { from: String(month).slice(0, 4) + '-01', to: month, name: '本年累计' };
   }
 
+  // 截至某月的应交税费未缴额（税额 − 已缴，带符号累加再夹到 ≥ 0）。
+  // v206：抽出来给勾稽第 21 项复用 —— 那边原来用 balanceOf('tax') 取余额，
+  // 但 'tax' 没有余额序列，恒返回 0，间接法里的「应交税费增加」等于没算。
+  function taxPayableOf(month) {
+    month = monthKey(month);
+    var sum = 0;
+    records('tax').forEach(function (r) {
+      if (!live(r)) return;
+      if (String(r.date || '').slice(0, 7) > month) return;
+      // v70：按带符号累加。价税分离后，进项税记成负数（待抵扣/冲减应交），
+      // 原来取绝对值会把「进项 13,000」也算成「欠 13,000」。
+      sum += (+r.amount || 0) - (+r.paid || 0);
+    });
+    return r2(Math.max(0, sum));
+  }
+
   function balanceSheet(month) {
     var cash = balanceOf('fund', month);
     var recv = balanceOf('receivable', month);
@@ -351,15 +367,7 @@
     // 应交税费：截至本月「税额 − 已缴」的累计未缴额（增值税、企业所得税、个税都算在内）。
     // 《小企业会计准则》第八十条要求负债类单列「应交税费」，以前只有应付账款一项，
     // 导致「税还没交」这件事在资产负债表上完全看不见。
-    var taxPayable = 0;
-    records('tax').forEach(function (r) {
-      if (!live(r)) return;
-      if ((r.date || '').slice(0, 7) > month) return;
-      // v70：按带符号累加。价税分离后，进项税记成负数（待抵扣/冲减应交），
-      // 原来取绝对值会把「进项 13,000」也算成「欠 13,000」。
-      taxPayable += (+r.amount || 0) - (+r.paid || 0);
-    });
-    taxPayable = r2(Math.max(0, taxPayable));
+    var taxPayable = taxPayableOf(month);
     // v46：预收款项（先收钱、单还没开）是负债 —— 钱收了，货/服务还欠着客户。
     var totalLiab = r2(payable + taxPayable + ppBook.adv);
     var equity = r2(totalAssets - totalLiab);
@@ -510,7 +518,9 @@
     if (/筹资|融资/.test(f)) return 'fin';
     if (/经营/.test(f)) return 'op';
     var t = String(r.title || '');
-    if (/借款|还款|贷款|利息|手续费|分红|股利|增资|实收资本|股东|融资|租赁费/.test(t)) return 'fin';
+    // v206：银行手续费是「支付其他与经营活动有关的现金」，不是筹资。
+    // 以前关键词里有「手续费」，一笔 200 的账户管理费就把筹资净额弄成负数。
+    if (/借款|还款|贷款|利息|分红|股利|增资|实收资本|股东|融资|租赁费/.test(t)) return 'fin';
     if (/设备采购|购置|购建|工程款|固定资产|无形资产|长期资产/.test(t)) return 'invest';
     return 'op';
   }
