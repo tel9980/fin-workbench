@@ -8756,6 +8756,43 @@ function loadPlaywright() {
     ok('v199 货币资金合计对得上', r199.cOk === true, r199.cHead.slice(0, 80));
   }
 
+  console.log('\n— 20V19. v202 界面显示版本号 + 查更新');
+  try {
+    const r202 = await page.evaluate(() => {
+      const el = document.getElementById('sideVer');
+      return {
+        exists: !!el,
+        txt: el ? el.textContent.trim() : '',
+        ver: FB.version,
+        title: document.title,
+        role: el ? el.getAttribute('role') : '',
+      };
+    });
+    ok('v202 侧栏显示版本号', r202.exists && r202.txt === 'v' + r202.ver, r202.txt);
+    ok('v202 页面标题带版本号', r202.title.indexOf('v' + r202.ver) >= 0, r202.title);
+    ok('v202 版本号可点（查更新）', r202.role === 'button', String(r202.role));
+    const r202b = await page.evaluate(async () => {
+      const el = document.getElementById('sideVer');
+      const oldFetch = window.fetch;
+      window.fetch = () => Promise.reject(new Error('offline'));
+      el.click();
+      await new Promise((r) => setTimeout(r, 60));
+      window.fetch = oldFetch;
+      return { txt: el.textContent.trim(), ver: FB.version };
+    });
+    ok('v202 查更新失败后仍显示当前版本', r202b.txt === 'v' + r202b.ver, r202b.txt);
+    const r202c = await page.evaluate(async () => {
+      const el = document.getElementById('sideVer');
+      const oldFetch = window.fetch;
+      window.fetch = () => Promise.resolve(new Response('var VERSION = 999;', { status: 200 }));
+      el.click();
+      await new Promise((r) => setTimeout(r, 60));
+      window.fetch = oldFetch;
+      return { txt: el.textContent.trim(), newer: el.classList.contains('newer') };
+    });
+    ok('v202 服务器更新时提示刷新', /→ v999/.test(r202c.txt) && r202c.newer, r202c.txt);
+  } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

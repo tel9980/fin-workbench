@@ -2395,6 +2395,9 @@ html[data-theme="night"] .pp-grp td{background:#1b2420;color:#b9c9c1}
 .mode-pill:hover{border-color:#cfd6c9;color:var(--ink)}
 .mode-pill[data-mode="basic"]{border-color:#cfe3d2;background:#f4f9f4;color:var(--brand-text)}
 .side-note{font-size:11px;color:var(--ink-3)}
+.side-ver{font-size:11px;line-height:18px;color:var(--ink-3);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;border:1px solid var(--line);border-radius:999px;padding:0 8px;cursor:pointer;user-select:none}
+.side-ver:hover{border-color:#cfd6c9;color:var(--ink)}
+.side-ver.newer{color:var(--brand-text);border-color:var(--green-600);font-weight:700}
 .mode-cards{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:0 0 12px}
 .mode-card{text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:var(--r-sm);padding:13px 14px;cursor:pointer;display:flex;flex-direction:column;gap:5px}
 .mode-card:hover{border-color:#cfd6c9}

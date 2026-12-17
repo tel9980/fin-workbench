@@ -90,6 +90,40 @@
     if (/写入失败|空间不足|quota/i.test(String(m || ''))) saveFailedBar();
   };
 
+  /* v202：界面显示程序版本号 + 点一下查有没有新版。
+     读的是同一份 index.html 里的 `VERSION = N`，所以它反映「服务器上现在的版本」；
+     和页面自己跑的 FB.version 一比，就知道有没有更新到。带 ts 参数绕开 Service Worker 缓存。 */
+  function checkUpdate() {
+    var el = $('#sideVer');
+    if (!el) return;
+    var cur = +FB.version || 0;
+    var restore = function (txt, tip) {
+      el.textContent = txt;
+      if (tip) el.title = tip;
+    };
+    el.textContent = '检查中…';
+    fetch('./index.html?ts=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+      .then(function (t) {
+        var m = t.match(/VERSION\s*=\s*(\d+)/);
+        var latest = m ? +m[1] : 0;
+        if (!latest) { restore('v' + cur, '没从页面里读到版本号，稍后再试'); return; }
+        if (latest > cur) {
+          restore('v' + cur + ' → v' + latest + ' · 点我刷新', '发现新版 v' + latest + '，点这里刷新到新版');
+          el.classList.add('newer');
+          el.onclick = function () { location.reload(); };
+          toast('发现新版 v' + latest + '，点左下角版本号刷新', 'ok');
+        } else {
+          restore('v' + cur, '已是最新（服务器上也是 v' + latest + '）· 点一下再查');
+          toast('已是最新版本 v' + cur, 'ok');
+        }
+      })
+      .catch(function () {
+        restore('v' + cur, '网络不通，查不了更新（离线使用不受影响）· 点一下再试');
+        toast('查更新失败：网络不通（离线使用不受影响）', 'err');
+      });
+  }
+
   /* ---------------- 外壳 ---------------- */
   function shell() {
     var s = FB.settings();
@@ -105,7 +139,8 @@
       '<nav class="nav" id="nav"></nav>' +
       '<div class="side-foot"><button class="mode-pill" id="modePill" type="button" data-act="mode" title="切换基本 / 完整模式">' +
       '<span class="live-dot"></span><span id="modePillText">完整模式</span></button>' +
-      '<span class="side-note">数据保存在本机浏览器</span></div>' +
+      '<span class="side-note">数据保存在本机浏览器</span>' +
+      '<span class="side-ver" id="sideVer" role="button" tabindex="0" title="当前版本 v' + FB.version + ' · 点一下检查有没有新版">v' + FB.version + '</span></div>' +
       '</aside>' +
       '<div class="scrim" id="scrim"></div>' +
       '<button class="fab" type="button" data-act="quickAdd" aria-label="记一笔" title="记一笔：收入 / 费用 / 收款 / 付款（Alt+Q）">' +
@@ -144,6 +179,13 @@
       dirty = false;
     });
     $('#scrim').addEventListener('click', closeNav);
+    var sideVer = $('#sideVer');
+    if (sideVer) {
+      sideVer.addEventListener('click', checkUpdate);
+      sideVer.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); checkUpdate(); }
+      });
+    }
     $('#nav').addEventListener('click', function (e) {
       var hd = e.target.closest('[data-navgroup]');
       if (hd) {
@@ -403,7 +445,7 @@
     $('#pageSub').textContent = isOverview
       ? '收入、支出、利润、资金、应收应付 —— 一站式财务全景工作台'
       : M.sub;
-    document.title = FB.moduleName(M.k) + ' · ' + FB.settings().title;
+    document.title = FB.moduleName(M.k) + ' · ' + FB.settings().title + ' · v' + FB.version;
     rememberView();
 
     $$('#nav [data-mod]').forEach(function (b) {
