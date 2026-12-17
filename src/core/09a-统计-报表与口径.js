@@ -44,6 +44,9 @@
     var sur = 0, cit = 0, vat = 0, iit = 0, other = 0, unknown = [];
     monthly('tax', month).forEach(function (r) {
       if (r.status === '已作废') return;
+      // v207：上缴税单是「把欠的税付掉」（借应交税费、贷现金），不是本月的计提数。
+      // 不剔掉的话：1 月计提附加 3,792、2 月上缴再记一张 3,792 → 2 月利润表附加税翻倍。
+      if (String(r.isRemit || '') === '上缴') return;
       var t = String(r.taxType || r.dim || '');
       var a = Math.abs(+r.amount || 0);
       switch (taxKind(t)) {
@@ -258,6 +261,12 @@
     monthly('tax', month).forEach(function (r) {
       if (!live(r) || r.status === '已作废') return;
       if (taxKind(String(r.taxType || r.dim || '')) !== 'vat') return;
+      // v207：上缴单本身就是交出去的增值税，算已缴；它不是合规的计提数
+      if (String(r.isRemit || '') === '上缴') {
+        var payA = (r.taxAmt != null && r.taxAmt !== '') ? +r.taxAmt : +r.amount;
+        if (isFinite(payA)) paid = r2(paid + Math.abs(payA));
+        return;
+      }
       if (r.paid == null) return;
       paid = r2(paid + Math.abs(+r.paid || 0));
     });
@@ -276,6 +285,7 @@
     monthly('tax', month).forEach(function (r) {
       if (!live(r) || r.status === '已作废') return;
       if (taxKind(String(r.taxType || r.dim || '')) !== 'vat') return;
+      if (String(r.isRemit || '') === '上缴') return;   // v207：上缴不算计提
       booked = r2(booked + (+r.amount || 0));
     });
     return {
@@ -1427,6 +1437,7 @@
       note = '只含附加税费 / 印花税等；增值税、企业所得税、个人所得税不进这一行。';
       eachMonth(function (m) {
         liveRows('tax', m).forEach(function (r) {
+          if (String(r.isRemit || '') === '上缴') return;   // v207：上缴单不是当月计提
           var t = String(r.taxType || r.dim || '');
           if (taxKind(t) !== 'sur') return;
           push('tax', r, Math.abs(+r.amount || 0), t);
@@ -1438,6 +1449,7 @@
       note = '取税务模块「企业所得税」的计提数，不按税率估算。';
       eachMonth(function (m) {
         liveRows('tax', m).forEach(function (r) {
+          if (String(r.isRemit || '') === '上缴') return;   // v207：上缴单不是当月计提
           var t = String(r.taxType || r.dim || '');
           if (taxKind(t) !== 'cit') return;
           push('tax', r, Math.abs(+r.amount || 0), t);

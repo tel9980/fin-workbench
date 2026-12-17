@@ -332,6 +332,14 @@
     records('tax').forEach(function (r) {
       if (!live(r)) return;
       if (String(r.date || '').slice(0, 7) > month) return;
+      // v207：上缴税单（isRemit=上缴）是「把欠的税付掉」——借：应交税费，贷：现金/银行。
+      // 以前把它当成又一张计提单（+amount）→ 缴完税反而欠税变两倍。
+      // 实测：1 月销项-进项=26,000，计提+26,000；2 月上缴 26,000 后应交税费变成 52,000。
+      if (String(r.isRemit || '') === '上缴') {
+        var payA = (r.taxAmt != null && r.taxAmt !== '') ? +r.taxAmt : +r.amount;
+        if (isFinite(payA)) sum -= Math.abs(payA);
+        return;
+      }
       // v70：按带符号累加。价税分离后，进项税记成负数（待抵扣/冲减应交），
       // 原来取绝对值会把「进项 13,000」也算成「欠 13,000」。
       sum += (+r.amount || 0) - (+r.paid || 0);

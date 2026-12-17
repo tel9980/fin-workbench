@@ -1046,7 +1046,13 @@
 
     // 10. 可抵扣进项 ≤ 当月税额合计（口径提示：进项是增值税口径，不属于税金及附加）
     var deductible = sum(monthly('verify', month), function (r) { return r.deductible || 0; });
-    var taxAll = total('tax', month);
+    // v207：上缴单是付款、不是计提数，量级校验的「当月税额合计」要把它剔掉
+    var taxAll = 0;
+    monthly('tax', month).forEach(function (r) {
+      if (!live(r) || String(r.isRemit || '') === '上缴') return;
+      taxAll += Math.abs(+r.amount || 0);
+    });
+    taxAll = r2(taxAll);
     var it10 = add('10', '进项核验：可抵扣进项税额 ≤ 当月税额合计', Math.min(deductible, taxAll),
       deductible, 0.01, '进项税属增值税口径，不与利润表的税金及附加同口径，此处只校验量级关系');
 

@@ -436,20 +436,43 @@
           ];
           out.push(ocit);
         }
-        out.push(withMom('tax', '本月应纳税额', '税', 'green'));
-        var rows10 = monthly(k, month);
-        var paid = sum(rows10, function (r) { return r.paid; });
+        // v207：税单分两种 —— 计提（isRemit 空/计提）才是「本月应纳税额」，上缴（借应交税费、贷现金）
+        // 只是把钱交了，不是又产生一笔税。以前 total(k) 不区分：1 月计提 3,792、2 月上缴 3,792，
+        // 2 月的「本月应纳税额」和「已缴纳」都多一倍，缴清率还能超过 100%。
+        function taxAcc(kk, mm) {
+          var acc = 0, pay = 0;
+          monthly(kk, mm).forEach(function (r) {
+            if (!live(r) || r.status === '已作废') return;
+            if (String(r.isRemit || '') === '上缴') {
+              var pa = (r.taxAmt != null && r.taxAmt !== '') ? +r.taxAmt : +r.amount;
+              if (isFinite(pa)) pay += Math.abs(pa);
+              return;
+            }
+            acc += (+r.amount || 0);   // 带符号：进项税是负数，抵扣要冲减应纳税额
+            pay += Math.abs(+r.paid || 0);
+          });
+          return { acc: r2(acc), pay: r2(pay) };
+        }
+        var tm = taxAcc(k, month);
+        var tmPrev = taxAcc(k, prevMonth(month)), tmYoy = taxAcc(k, sameMonthLastYear(month));
+        var o1t = kv('本月应纳税额', money(tm.acc), '税', 'green');
+        o1t.subs = [subLine('环比', change(tm.acc, tmPrev.acc).pct, change(tm.acc, tmPrev.acc).dir),
+          subLine('同比', change(tm.acc, tmYoy.acc).pct, change(tm.acc, tmYoy.acc).dir)];
+        out.push(o1t);
+        var paid = tm.pay;
         var o2 = kv('已缴纳', money(paid), '收', 'blue');
-        o2.subs = [{ text: '缴清率 ' + (total(k, month) ? pct(paid / total(k, month)) : '—'), tone: 'flat' }];
+        o2.subs = [{ text: '本月实缴（含上月税单）' + (tm.acc ? '，本月计提 ' + money(tm.acc) : ''), tone: 'flat' }];
         out.push(o2);
-        var arrear = total(k, month) - paid;
+        // 待缴纳改成「截至本月末的应交税费余额」——原来的「本月计提 − 本月实缴」会出负数
+        // （本月交的是上月的税，本月计提的税下月才交）。
+        var arrear = taxPayableOf(month);
         var o3 = kv('待缴纳', money(arrear), '支', arrear > 0 ? 'amber' : 'green');
-        o3.subs = [{ text: arrear > 0 ? '申报期内完成' : '本月已缴清', tone: arrear > 0 ? 'down' : 'up' }];
+        o3.subs = [{ text: arrear > 0 ? '截至本月应交税费余额（含以前月份）' : '已缴清', tone: arrear > 0 ? 'down' : 'up' }];
         out.push(o3);
         var ytdTax = 0, ytdIncome = 0;
         MONTHS.forEach(function (m) {
           if (mYear(m) === mYear(month) && mIdx(m) <= mIdx(month)) {
-            ytdTax += total('tax', m); ytdIncome += total('income', m);
+            ytdTax += taxAcc(k, m).acc; ytdIncome += total('income', m);
           }
         });
         var burden = ytdIncome ? ytdTax / ytdIncome : 0;

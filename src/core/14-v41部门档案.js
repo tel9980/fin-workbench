@@ -2753,10 +2753,18 @@
     });
     // 工资与税金：按上月实际数，估在下月固定日子
     var py = idx > 0 ? MONTHS[idx - 1] : m;
-    var sal = total('payroll', py), tax = total('tax', py);
+    var sal = total('payroll', py), tax = 0;
+    // v207：估的是「下月要交的税」= 本月计提（till v206 用 total('tax') 把上缴单也加进去 → 计提 + 上缴叠成两倍）
+    monthly('tax', py).forEach(function (r) {
+      if (!live(r) || r.status === '已作废') return;
+      if (String(r.isRemit || '') === '上缴') return;
+      tax += (+r.amount || 0);
+    });
+    if (tax < 0) tax = 0;
+    tax = r2(tax);
     var n1 = monthStr(monthAbs(m) + 1);
     if (sal > 0) { var d1 = toTs(n1 + '-10'); if (d1 && d1 <= endTs) ev.push({ date: n1 + '-10', type: 'out', label: '工资（按上月 ' + mShort(py) + ' 估）', amount: -round2(sal), k: 'payroll', id: null }); }
-    if (tax > 0) { var d2 = toTs(n1 + '-15'); if (d2 && d2 <= endTs) ev.push({ date: n1 + '-15', type: 'out', label: '税金（按上月实缴估）', amount: -round2(tax), k: 'tax', id: null }); }
+    if (tax > 0) { var d2 = toTs(n1 + '-15'); if (d2 && d2 <= endTs) ev.push({ date: n1 + '-15', type: 'out', label: '税金（按上月计提估）', amount: -round2(tax), k: 'tax', id: null }); }
     ev.sort(function (a, b) { return a.date.localeCompare(b.date); });
     // 逐周滚动余额
     var run = begin, minCash = begin, minDate = tsDate(start);

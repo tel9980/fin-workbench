@@ -124,10 +124,21 @@
     var profit = f ? (+f.profitTotal || 0) : 0;
     var tax = r2(Math.max(0, profit) * rate);
     var paid = 0;
-    monthly('tax', m).forEach(function (r) {
-      if (!live(r) || r.status === '已作废') return;
-      if (taxKind(String(r.taxType || r.dim || '')) !== 'cit') return;
-      paid = r2(paid + Math.abs(+r.paid || 0));
+    // v207：① 这张卡叫「本季所得税参考」，但以前只数了本月一个月的税单，跨月缴的就看不见 →
+    // 改成数整个季度三个月；② 上缴税单本身是已缴的所得税，算进已缴；③ 计提单带 paid 的也照旧算。
+    var qa = q.from.slice(0, 7), qb = q.to.slice(0, 7);
+    MONTHS.forEach(function (mm) {
+      if (mm < qa || mm > qb) return;
+      monthly('tax', mm).forEach(function (r) {
+        if (!live(r) || r.status === '已作废') return;
+        if (taxKind(String(r.taxType || r.dim || '')) !== 'cit') return;
+        if (String(r.isRemit || '') === '上缴') {
+          var pa = (r.taxAmt != null && r.taxAmt !== '') ? +r.taxAmt : +r.amount;
+          if (isFinite(pa)) paid = r2(paid + Math.abs(pa));
+          return;
+        }
+        paid = r2(paid + Math.abs(+r.paid || 0));
+      });
     });
     return { month: m, quarter: q.name, from: q.from, to: q.to, profit: r2(profit), rate: rate, tax: tax, paid: paid, unpaid: r2(tax - paid), hasProfit: Math.abs(profit) > 0.005 };
   }

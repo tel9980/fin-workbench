@@ -10193,6 +10193,47 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v206 第 21 项口径：净利润 99,800 - 应收增加 113,000 + 应交税费 13,000 = -200', FB.incomeStatement('2026-01').netProfit - 113000 + 13000, -200);
 })();
 
+/* v207：税单「上缴」不再被当成第二笔计提 —— 利润表附加税不翻倍、应交税费会冲减、KPI 待缴 = 应交余额 */
+(function () {
+  group('v207 · 税单上缴冲欠税、不重复计提交');
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v207 上缴', opening: { cash: 100000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 100000, taxRate: 0.05 });
+  FB.importStatement([{ party: 'v207客户', added: 226000, cleared: 0, rate: '13%' }], { kind: 'receivable', month: '2026-01', report: true });
+  FB.addRecord('tax', { date: '2026-01-31', title: '附加税', taxType: '城建税及教育费附加', amount: 2600, isRemit: '计提', status: '待缴纳' }, { silent: true });
+  eq('v207 1月利润表附加税 2,600', FB.incomeStatement('2026-01').taxSurcharge, 2600);
+  eq('v207 1月应交税费 28,600', FB.balanceSheet('2026-01').taxPayable, 28600);
+  eq('v207 1月KPI应纳税额 28,600', FB.kpi('tax', '2026-01').filter(function (x) { return x.label === '本月应纳税额'; })[0].value, '¥28,600');
+  eq('v207 1月KPI待缴纳 = 应交税费余额 28,600', FB.kpi('tax', '2026-01').filter(function (x) { return x.label === '待缴纳'; })[0].value, '¥28,600');
+
+  FB.addRecord('tax', { date: '2026-02-15', title: '缴增值税', taxType: '增值税', amount: 26000, isRemit: '上缴', status: '已缴纳' }, { silent: true });
+  FB.addRecord('tax', { date: '2026-02-15', title: '缴附加税', taxType: '城建税及教育费附加', amount: 2600, isRemit: '上缴', status: '已缴纳' }, { silent: true });
+  eq('v207 2月上缴后利润表附加税 0（不再翻倍）', FB.incomeStatement('2026-02').taxSurcharge, 0);
+  eq('v207 2月上缴后应交税费 0', FB.balanceSheet('2026-02').taxPayable, 0);
+  var kpiFeb = FB.kpi('tax', '2026-02');
+  eq('v207 2月KPI应纳税额 0（上缴不算计提）', kpiFeb.filter(function (x) { return x.label === '本月应纳税额'; })[0].value, '¥0');
+  eq('v207 2月KPI已缴纳 28,600（上缴算实缴）', kpiFeb.filter(function (x) { return x.label === '已缴纳'; })[0].value, '¥28,600');
+  eq('v207 2月KPI待缴纳 0', kpiFeb.filter(function (x) { return x.label === '待缴纳'; })[0].value, '¥0');
+  var vs2 = FB.vatSummary('2026-02');
+  eq('v207 vatSummary 已缴含上缴 26,000', vs2.paid, 26000);
+  eq('v207 vatSummary 计提 booked 不含上缴（2月 0）', vs2.booked, 0);
+  ok('v207 上缴后勾稽仍通过', FB.reconcile('2026-02').ok);
+
+  // 上月只有上缴、没有计提 → 下月现金预测不该再估一笔税金（否则计提+上缴叠成两倍）
+  var cf = FB.cashForecast('2026-03', 30);
+  eq('v207 现金预测不再把上缴叠成税金支出', cf.events.filter(function (e) { return e.k === 'tax'; }).length, 0);
+
+  // 季度所得税参考：上缴的所得税算已缴（利润 200,000 − 附加 2,600 = 197,400 × 5% = 9,870）
+  FB.addRecord('tax', { date: '2026-03-15', title: '缴所得税', taxType: '企业所得税', amount: 9870, isRemit: '上缴', status: '已缴纳' }, { silent: true });
+  var ch3 = FB.citHint('2026-03');
+  eq('v207 季度所得税参考：已缴含上缴 9,870', ch3.paid, 9870);
+  eq('v207 季度所得税参考：税 9,870 已缴清', ch3.unpaid, 0);
+
+  // 应纳税额带符号：进项（负数）要冲减
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v207 符号', opening: { cash: 0, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
+  FB.addRecord('tax', { date: '2026-01-10', title: '销项', taxType: '增值税', amount: 1000, isRemit: '计提', status: '待缴纳' }, { silent: true });
+  FB.addRecord('tax', { date: '2026-01-20', title: '进项', taxType: '增值税', amount: -300, isRemit: '计提', status: '待抵扣' }, { silent: true });
+  eq('v207 本月应纳税额 = 销项 − 进项 = 700（不是 1,300）', FB.kpi('tax', '2026-01').filter(function (x) { return x.label === '本月应纳税额'; })[0].value, '¥700');
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
