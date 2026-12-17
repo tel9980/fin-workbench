@@ -10236,6 +10236,27 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v207 本月应纳税额 = 销项 − 进项 = 700（不是 1,300）', FB.kpi('tax', '2026-01').filter(function (x) { return x.label === '本月应纳税额'; })[0].value, '¥700');
 })();
 
+/* v209：网盘同步三步引导（syncWizard） */
+(function () {
+  group('v209 · 网盘同步三步引导（syncWizard）');
+  FB.setSyncConfig({ enabled: false, dirName: '', lastAt: '', lastFile: '', verifiedAt: '', lastErr: '' });
+  var w1 = FB.syncWizard();
+  eq('v209 没选文件夹 → 停在第 1 步', w1.step, 1);
+  eq('v209 三步都没完成', w1.steps.filter(function (s) { return s.done; }).length, 0);
+  FB.setSyncConfig({ enabled: true, dirName: '天翼云盘同步盘' });
+  var w2 = FB.syncWizard();
+  ok('v209 选了文件夹 → 第 1 步完成、停在第 2 步', w2.steps[0].done === true && w2.step === 2);
+  FB.setSyncConfig({ lastAt: new Date().toISOString(), lastFile: '财务工作台_主账套_20261218-0600.json' });
+  var w3 = FB.syncWizard();
+  ok('v209 写了第一份 → 停在第 3 步（等用户去网盘确认）', w3.steps[1].done === true && w3.step === 3);
+  eq('v209 lastFile 带出来给界面显示', w3.lastFile, '财务工作台_主账套_20261218-0600.json');
+  FB.setSyncConfig({ verifiedAt: new Date().toISOString() });
+  var w4 = FB.syncWizard();
+  ok('v209 确认后三步全完成', w4.done === true && w4.step === 4);
+  FB.setSyncConfig({ enabled: false, dirName: '', lastAt: '', lastFile: '', verifiedAt: '', lastErr: '' });
+  eq('v209 清空后回到第 1 步', FB.syncWizard().step, 1);
+})();
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');

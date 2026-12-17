@@ -218,6 +218,7 @@
       : '';
     var body =
       '<div class="backup-grid">' +
+      netDiskCardHTML() +
       '<div class="bk-card"><div class="bk-title">完整备份</div>' + multiBar +
       '<p class="modal-text">把全部 15 个模块的录入数据、自定义字段、维度、标题设置导出成一个 JSON 文件，换电脑时用它恢复即可。附件（图片、PDF、Excel）另存，JSON 里带附件上限 24 MB；要连附件一起带走就用下面的 zip 备份包。</p>' +
       '<div class="bk-meta">当前共 ' + FB.MONTHS.length + ' 个月 · ' + totalRec + ' 条记录 · 更新于 ' + new Date(d.updatedAt).toLocaleString('zh-CN') + '</div>' +
@@ -269,7 +270,7 @@
           '<button class="btn ghost sm" id="yrGap">看缺口清单</button>' +
           '<button class="btn ghost sm" id="yrLog">归档台账</button></div></div>';
       })() +
-      '<div class="bk-card"><div class="bk-title">本地同步 · 自动备份到文件夹</div>' +
+      '<div class="bk-card"><div class="bk-title">本地同步（高级）· 手动选文件夹 / 设置 / 恢复</div>' +
       '<p class="modal-text">选一个文件夹（建议放网盘同步目录），之后每次保存都会自动写一份 JSON 备份进去 —— ' +
       '<b>数据在你自己的电脑上，不经服务器</b>，网盘再把副本同步到云端，等于多一份异地备份。</p>' +
       '<div class="bk-meta" id="lsLine">' + esc(FB.syncStatusText()) + '</div>' +
@@ -295,6 +296,7 @@
     });
 
     bindCloudCard(mask);
+    bindNetDiskCard(mask);
 
     (function bindYear() {
       var sel = mask.querySelector('#yrSel');

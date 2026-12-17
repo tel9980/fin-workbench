@@ -5932,6 +5932,56 @@ function loadPlaywright() {
   ok('v96 开启后首次判定为「该备份」', bareBackup.due === true);
   ok('v96 没绑文件夹时状态文案不谎报已同步', !/已同步到/.test(bareBackup.txt), bareBackup.txt);
 
+  console.log('\n— 19y. v209 网盘自动备份三步引导卡');
+
+  const ndCard = await page.evaluate(async () => {
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    const bkBtn = document.querySelector('[data-act="backup"]');
+    if (bkBtn) bkBtn.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const card = document.querySelector('#netDiskCard');
+    const steps = card ? card.querySelectorAll('.nd-step') : [];
+    const pick = card ? card.querySelector('[data-nd="pick"]') : null;
+    return {
+      has: !!card,
+      txt: card ? card.textContent : '',
+      steps: steps.length,
+      hasPick: !!pick,
+      hasStatus: !!(card && card.querySelector('#ndStatus')),
+      hasNow: !!(card && card.querySelector('[data-nd="now"]')),
+      hasMore: !!(card && card.querySelector('[data-nd="more"]'))
+    };
+  });
+  ok('v209 备份弹窗最上面有网盘自动备份卡片', ndCard.has === true);
+  ok('v209 卡片写明三步', ndCard.steps === 3, String(ndCard.steps));
+  ok('v209 卡片提到天翼云盘和 115', /天翼云盘/.test(ndCard.txt) && /115/.test(ndCard.txt));
+  ok('v209 卡片有「选择同步文件夹」按钮', ndCard.hasPick === true);
+  ok('v209 卡片有「现在写一份」按钮', ndCard.hasNow === true);
+  ok('v209 卡片有状态行', ndCard.hasStatus === true);
+  ok('v209 卡片有「更多设置」入口', ndCard.hasMore === true);
+
+  const ndStep2 = await page.evaluate(async () => {
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    FB.setSyncConfig({ enabled: true, dirName: '天翼云盘同步盘' });
+    const bkBtn = document.querySelector('[data-act="backup"]');
+    if (bkBtn) bkBtn.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const card = document.querySelector('#netDiskCard');
+    const done = card ? card.querySelectorAll('.nd-step.done').length : -1;
+    const cur = card ? card.querySelector('.nd-step.cur') : null;
+    const out = {
+      done: done,
+      curTxt: cur ? cur.textContent : '',
+      hasVerify: !!(card && card.querySelector('[data-nd="verify"]'))
+    };
+    FB.setSyncConfig({ enabled: false, dirName: '', lastAt: '', lastFile: '', verifiedAt: '', lastErr: '', intervalMin: 5, keep: 30, total: 0 });
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    return out;
+  });
+  ok('v209 选过文件夹后第 1 步打勾', ndStep2.done === 1, String(ndStep2.done));
+  ok('v209 当前停在第 2 步（写一份）', /②/.test(ndStep2.curTxt), ndStep2.curTxt);
+  ok('v209 卡片上有「我已去网盘确认过」按钮', ndStep2.hasVerify === true);
+
   console.log('\n— 19z. v97 多账套备份：黄条提示 / 恢复几本 / 同步面板标明范围');
 
   // 建第二本账，回到备份弹窗，看黄条有没有列出两本

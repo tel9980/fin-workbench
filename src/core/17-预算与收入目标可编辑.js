@@ -394,7 +394,7 @@
     // v96：本地同步（文件夹自动备份）
     syncConfig: syncConfig, setSyncConfig: setSyncConfig, syncDue: syncDue,
     markSynced: markSynced, backupFileName: backupFileName, backupsToPrune: backupsToPrune,
-    inspectBackup: inspectBackup, syncStatusText: syncStatusText,
+    inspectBackup: inspectBackup, syncStatusText: syncStatusText, syncWizard: syncWizard,
     // v208：云备份（Cloudflare 免费空间 · 端到端加密）
     cloudCfg: cloudCfg, cloudSetCfg: cloudSetCfg, cloudPassOk: cloudPassOk,
     cloudAuth: cloudAuth, cloudEncrypt: cloudEncrypt, cloudDecrypt: cloudDecrypt,

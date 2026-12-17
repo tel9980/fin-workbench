@@ -20,7 +20,8 @@
     lastAt: '',          // 上次成功写入的时间
     lastFile: '',        // 上次写入的文件名
     lastErr: '',         // 上次失败原因（空 = 没失败过）
-    total: 0             // 累计写入次数（了解即可）
+    total: 0,            // 累计写入次数（了解即可）
+    verifiedAt: ''       // v209：用户已去网盘确认能看到备份的时间
   };
 
   function syncConfig() {
@@ -180,6 +181,29 @@
       hasFiles: Array.isArray(obj.files) && obj.files.length > 0,
       files: Array.isArray(obj.files) ? obj.files.length : 0,
       bookName: (d.meta && d.meta.bookName) || ''
+    };
+  }
+
+  /* v209 · 网盘同步「小白三步」的状态机（纯逻辑，unit 可测）
+     第 1 步：选一个网盘同步文件夹（客户端负责把文件传上去，这里只选文件夹）
+     第 2 步：现在写一份（lastAt 有了）
+     第 3 步：去网盘里确认能看到（verifiedAt 有了，用户自己点确认）
+     返回 { step, done, steps:[{n,title,done}], dirName, lastFile, lastAt } */
+  function syncWizard() {
+    var c = syncConfig();
+    var picked = !!(c.enabled && c.dirName);
+    var wrote = !!c.lastAt;
+    var checked = !!c.verifiedAt;
+    var steps = [
+      { n: 1, title: '选一个网盘同步文件夹', done: picked },
+      { n: 2, title: '现在写一份备份', done: wrote },
+      { n: 3, title: '去网盘里确认能看到', done: checked }
+    ];
+    var step = 4;
+    if (!picked) step = 1; else if (!wrote) step = 2; else if (!checked) step = 3;
+    return {
+      step: step, done: step === 4, steps: steps,
+      dirName: c.dirName || '', lastFile: c.lastFile || '', lastAt: c.lastAt || ''
     };
   }
 

@@ -2945,3 +2945,17 @@ tr.dim{opacity:.55}
 .au-act.au-blocked{background:#fdecea;color:#b23b2e;border:1px solid #f5c6c0}
 .audit-row.au-blocked{background:#fff8f7}
 .au-why{grid-column:1/-1;font-size:12px;color:#8a5b55;margin:0 0 2px}
+
+/* v209 网盘同步三步引导 */
+.bk-span2{grid-column:1/-1}
+.nd-steps{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.nd-step{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--surface)}
+.nd-step.done{border-color:#bfe3cd;background:#f5fbf7}
+.nd-step.cur{border-color:#3b82f6;box-shadow:0 0 0 2px rgba(59,130,246,.12)}
+.nd-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.nd-flag{font-size:12px;color:var(--muted,#6b7280);white-space:nowrap}
+.nd-flag.ok{color:#16a34a}
+.nd-d{font-size:12px;color:var(--muted,#6b7280);margin-top:3px;line-height:1.5}
+.nd-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:7px}
+.nd-how{border-top:1px dashed var(--line);padding-top:8px;display:flex;flex-direction:column;gap:3px}
+.nd-how-row{font-size:12px;color:var(--muted,#6b7280);line-height:1.5}
