@@ -1288,7 +1288,7 @@
      本项目职工薪酬单独成模块、没有分摊进成本费用，单列是为了不让人误以为重复计算。 */
   function statementRows(f) {
     var rows = [
-      { label: '一、营业收入', value: f.rev, level: 0, strong: true }
+      { label: '一、营业收入', value: f.rev, level: 0, strong: true, drill: 'rev' }
     ];
     // v72：其他业务收入是营业收入的一部分，但用户常用来记卖废料、零星出租，
     // 不单列一行就看不出「这个月收入里有 30 万不是主营」。有数才显示，没数不占行。
@@ -1296,21 +1296,191 @@
       rows.push({ label: '其中：其他业务收入', value: f.otherBiz, level: 1, aux: true });
     }
     rows.push(
-      { label: '减：营业成本', value: f.cost, level: 1 },
+      { label: '减：营业成本', value: f.cost, level: 1, drill: 'cost' },
       { label: '营业毛利（辅助）', value: f.grossProfit, level: 0, aux: true },
-      { label: '减：税金及附加', value: f.taxSurcharge, level: 1 },
-      { label: '减：销售费用', value: f.sell, level: 1 },
-      { label: '减：管理费用', value: f.admin, level: 1 },
-      { label: '减：研发费用', value: f.rd, level: 1 },
-      { label: '减：财务费用', value: f.fin, level: 1 },
+      { label: '减：税金及附加', value: f.taxSurcharge, level: 1, drill: 'taxSurcharge' },
+      { label: '减：销售费用', value: f.sell, level: 1, drill: 'sell' },
+      { label: '减：管理费用', value: f.admin, level: 1, drill: 'admin' },
+      { label: '减：研发费用', value: f.rd, level: 1, drill: 'rd' },
+      { label: '减：财务费用', value: f.fin, level: 1, drill: 'fin' },
       { label: '加：投资收益', value: f.investIncome, level: 1 },
-      { label: '职工薪酬（辅助，已含于成本费用）', value: f.payroll, level: 1, aux: true },
+      { label: '职工薪酬（辅助，已含于成本费用）', value: f.payroll, level: 1, aux: true, drill: 'payroll' },
       { label: '二、营业利润', value: f.opProfit, level: 0, strong: true },
       { label: '加：营业外收入', value: f.nonOpIn, level: 1 },
       { label: '减：营业外支出', value: f.nonOpOut, level: 1 },
       { label: '三、利润总额', value: f.profitTotal, level: 0, strong: true },
-      { label: '减：所得税费用', value: f.incomeTax, level: 1 },
+      { label: '减：所得税费用', value: f.incomeTax, level: 1, drill: 'incomeTax' },
       { label: '四、净利润', value: f.netProfit, level: 0, strong: true, total: true }
     );
     return rows;
+  }
+
+  /* ===== v199：报表每一行是哪几笔（报表溯源） =====
+     老板问「这个月 125 万收入是哪几笔」，以前只能自己去翻明细表凑。
+     现在点报表任意一行，就把构成它的单据列出来，并当场把「列出来的合计」跟
+     「报表上的数」比一次 —— 对不上就明说，不让它悄悄过去（这本身也是一道勾稽）。
+     from/to 是期间（月 / 季 / 年累计）：利润表与现金流量表按区间累加，
+     资产负债表类科目只认 to（时点数）。 */
+  function reportDrill(from, to, key) {
+    var m0 = monthKey(from), m1 = monthKey(to || from);
+    if (m1 < m0) { var swp = m0; m0 = m1; m1 = swp; }
+    var months = [];
+    for (var i = monthAbs(m0); i <= monthAbs(m1); i++) months.push(monthStr(i));
+    var rows = [], label = '', value = 0, note = '';
+
+    function push(mod, r, amt, why) {
+      rows.push({
+        mod: mod, id: (r && r.id) || '', date: (r && r.date) || '',
+        title: (r && r.title) || '', party: (r && r.party) || '',
+        amount: r2(amt), note: why || ''
+      });
+    }
+    function synth(mod, title, amt, why) {
+      rows.push({ mod: mod, id: '', date: m1, title: title, party: '', amount: r2(amt), note: why || '' });
+    }
+    function eachMonth(fn) { months.forEach(fn); }
+    var rng = incomeStatementRange(m0, m1);
+
+    if (key === 'rev') {
+      label = '一、营业收入';
+      value = r2(rng.rev);
+      note = '营业收入 = 收入单据合计 − 投资收益 − 营业外收入；标了这两类的单独成行，不进营业收入。';
+      eachMonth(function (m) {
+        liveRows('income', m).forEach(function (r) {
+          var d = String(r.dim || '');
+          if (d === '投资收益' || d === '营业外收入') return;
+          push('income', r, +r.amount || 0, d === '其他业务' ? '其他业务收入' : '');
+        });
+      });
+    } else if (key === 'cost') {
+      label = '减：营业成本';
+      value = r2(rng.cost);
+      note = '营业成本 = 成本核算单据 + 按功能计入成本的折旧 + 费用单里标了「营业成本 / 其他业务支出」的。';
+      eachMonth(function (m) {
+        liveRows('cost', m).forEach(function (r) { push('cost', r, +r.amount || 0, ''); });
+        var dbk = depreciationBreak(m);
+        if (Math.abs(dbk.cost) > 0.005) synth('asset', '折旧（计入营业成本）', dbk.cost, '固定资产按月计提');
+        records('expense').forEach(function (r) {
+          if (r.status === '已作废') return;
+          var b = String(r.budgetItem || '');
+          if (b.indexOf('营业成本') < 0 && b.indexOf('其他业务支出') < 0) return;
+          var a = amortShareOf(r, m);
+          if (a > 0.005) push('expense', r, a, '费用归属 = ' + b);
+        });
+      });
+    } else if (key === 'sell' || key === 'admin' || key === 'rd' || key === 'fin') {
+      var names = { sell: '减：销售费用', admin: '减：管理费用', rd: '减：研发费用', fin: '减：财务费用' };
+      label = names[key];
+      value = r2(rng[key]);
+      note = '费用按「预算科目」归到销售 / 管理 / 研发 / 财务；房租保险这类按本月应摊金额计，折旧按功能并入。';
+      eachMonth(function (m) {
+        records('expense').forEach(function (r) {
+          if (r.status === '已作废') return;
+          var a = amortShareOf(r, m);
+          if (a <= 0.005) return;
+          var b = String(r.budgetItem || '');
+          var k2;
+          if (b.indexOf('财务') >= 0) k2 = 'fin';
+          else if (b.indexOf('营业外') >= 0) k2 = '';
+          else if (b.indexOf('营业成本') >= 0 || b.indexOf('其他业务支出') >= 0) k2 = '';
+          else if (b.indexOf('销售') >= 0) k2 = 'sell';
+          else if (b.indexOf('研发') >= 0) k2 = 'rd';
+          else k2 = 'admin';
+          if (k2 !== key) return;
+          push('expense', r, a, b ? (b + ' → ' + names[key].replace('减：', '')) : '未填预算科目 → 管理费用');
+        });
+        var dbk2 = depreciationBreak(m);
+        if (Math.abs(dbk2[key]) > 0.005) {
+          synth('asset', '折旧（计入' + names[key].replace('减：', '') + '）', dbk2[key], '固定资产按月计提');
+        }
+      });
+    } else if (key === 'payroll') {
+      label = '职工薪酬（辅助）';
+      value = r2(rng.payroll);
+      note = '取「工资管理」本月单据。它在利润表上是辅助行 —— 严格准则下已含在成本与费用里，单列是为了不让人误以为重复计算。';
+      eachMonth(function (m) { liveRows('payroll', m).forEach(function (r) { push('payroll', r, +r.amount || 0, ''); }); });
+    } else if (key === 'taxSurcharge') {
+      label = '减：税金及附加';
+      value = r2(rng.taxSurcharge);
+      note = '只含附加税费 / 印花税等；增值税、企业所得税、个人所得税不进这一行。';
+      eachMonth(function (m) {
+        liveRows('tax', m).forEach(function (r) {
+          var t = String(r.taxType || r.dim || '');
+          if (taxKind(t) !== 'sur') return;
+          push('tax', r, Math.abs(+r.amount || 0), t);
+        });
+      });
+    } else if (key === 'incomeTax') {
+      label = '减：所得税费用';
+      value = r2(rng.incomeTax);
+      note = '取税务模块「企业所得税」的计提数，不按税率估算。';
+      eachMonth(function (m) {
+        liveRows('tax', m).forEach(function (r) {
+          var t = String(r.taxType || r.dim || '');
+          if (taxKind(t) !== 'cit') return;
+          push('tax', r, Math.abs(+r.amount || 0), t);
+        });
+      });
+    } else if (key === 'cash') {
+      label = '货币资金';
+      value = r2(balanceOf('fund', m1));
+      note = '货币资金 = 上月结转 + 本月每一笔资金流水。这里把期初和本月流水都列出来，合计应等于报表数。';
+      var ci = mIdx(m1) - 1;
+      var begin = r2(ci >= 0 ? balanceOf('fund', MONTHS[ci]) : ((db.opening || {}).cash || 0));
+      synth('', '期初余额（上月结转）', begin, '');
+      liveRows('fund', m1).forEach(function (r) {
+        var a = Math.abs(+r.amount || 0);
+        var out = flowDirOf(r) === 'out';
+        push('fund', r, out ? -a : a, out ? '流出' : '流入');
+      });
+    } else if (key === 'ar' || key === 'ap') {
+      var kind = key === 'ar' ? 'receivable' : 'payable';
+      label = key === 'ar' ? '应收账款' : '应付账款';
+      value = r2(balanceOf(kind, m1));
+      note = '截至本月的未结清余额，逐张单列出「此刻还挂着多少」；已收（付）的部分不再列出。';
+      var cidx = {};
+      records('collect').forEach(function (c) { cidx[c.id] = String(c.date || '').slice(0, 7); });
+      var skipMemo = cashBasisOf(db);
+      records(kind).forEach(function (r) {
+        if (r.status === '已作废') return;
+        if (skipMemo && r.memo) return;
+        if (String(r.date || '').slice(0, 7) > m1) return;
+        var open = openAtMonth(r, m1, cidx);
+        if (open <= 0.005) return;
+        push(kind, r, open, '未' + (key === 'ar' ? '收' : '付') + '余额');
+      });
+    } else if (key === 'opNet' || key === 'net') {
+      label = key === 'opNet' ? '经营活动产生的现金流量净额' : '四、现金及现金等价物净增加额';
+      value = r2(months.reduce(function (a, m) { return a + cashFlow(m)[key]; }, 0));
+      note = key === 'opNet'
+        ? '经营活动 = 台账里不属于投资 / 筹资的流水（先看「现金流项目」，没填才按摘要归类）。'
+        : '净增加额 = 本月全部资金流水之和（流入为正、流出为负）。';
+      eachMonth(function (m) {
+        liveRows('fund', m).forEach(function (r) {
+          if (key === 'opNet' && cashSection(r) !== 'op') return;
+          var a = Math.abs(+r.amount || 0);
+          var out = flowDirOf(r) === 'out';
+          push('fund', r, out ? -a : a, out ? '流出' : '流入');
+        });
+      });
+    } else {
+      return null;
+    }
+
+    /* 账期外的月份：报表按 balanceOf 的「账期外 = 0」显示，明细也就没什么可列 ——
+       与其列出期初余额让两边对不上，不如照实说「这个月还没建账」。 */
+    if ((key === 'cash' || key === 'ar' || key === 'ap') && mIdx(m1) < 0) {
+      rows = [];
+      value = 0;
+      note = '本月不在账套账期内（' + m1 + '），报表这一行按 0 显示，所以没有可列的明细。';
+    }
+
+    var sum = 0;
+    rows.forEach(function (x) { sum += x.amount; });
+    sum = r2(sum);
+    var ok = Math.abs(r2(sum - value)) <= 0.01;
+    return {
+      key: key, label: label, from: m0, to: m1,
+      value: r2(value), rows: rows, sum: sum, ok: ok, note: note, count: rows.length
+    };
   }

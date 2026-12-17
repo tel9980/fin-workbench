@@ -380,8 +380,8 @@
     return {
       month: month,
       assets: [
-        { label: '货币资金', value: r2(cash) },
-        { label: '应收账款', value: r2(recv) },
+        { label: '货币资金', value: r2(cash), drill: 'cash' },
+        { label: '应收账款', value: r2(recv), drill: 'ar' },
         { label: '固定资产原值', value: assetOrig },
         { label: '减：累计折旧', value: '-' + num(assetDep) },
         { label: '固定资产净值', value: assetNet, strong: true },
@@ -391,7 +391,7 @@
         { label: '资产合计', value: totalAssets, strong: true, total: true }
       ],
       liabs: [
-        { label: '应付账款', value: r2(payable) },
+        { label: '应付账款', value: r2(payable), drill: 'ap' },
         { label: '预收款项', value: ppBook.adv },
         { label: '应交税费', value: taxPayable },
         { label: '其中：已开票未入账', value: taxUnbooked, aux: true },
@@ -607,7 +607,7 @@
         { label: '支付的各项税费', value: '-' + num(taxOut), level: 1 },
         { label: '支付其他与经营活动有关的现金', value: '-' + num(otherOut), level: 1 },
         { label: '经营活动现金流出小计', value: '-' + num(opOut), level: 1, strong: true },
-        { label: '经营活动产生的现金流量净额', value: opNet, level: 0, strong: true },
+        { label: '经营活动产生的现金流量净额', value: opNet, level: 0, strong: true, drill: 'opNet' },
         { label: '二、投资活动产生的现金流量', value: '', level: 0, strong: true },
         { label: '收回投资收到的现金', value: invIn, level: 1 },
         { label: '购建固定资产、无形资产和其他长期资产支付的现金', value: '-' + num(invOut), level: 1 },
@@ -616,7 +616,7 @@
         { label: '吸收投资收到的现金', value: finIn, level: 1 },
         { label: '偿还债务、分配利润支付的现金', value: '-' + num(finOut), level: 1 },
         { label: '筹资活动产生的现金流量净额', value: finNet, level: 0, strong: true },
-        { label: '四、现金及现金等价物净增加额', value: net, level: 0, strong: true, total: true }
+        { label: '四、现金及现金等价物净增加额', value: net, level: 0, strong: true, total: true, drill: 'net' }
       ].concat(Math.abs(unfiled) > 0.005 ? [
         { label: '未分类现金流（核对项）', value: unfiled, level: 0, aux: true }
       ] : []),

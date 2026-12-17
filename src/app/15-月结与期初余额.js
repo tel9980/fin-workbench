@@ -11,12 +11,49 @@
   function reportTable(rows, cols) {
     var h = '<table class="rpt"><tbody>';
     rows.forEach(function (r) {
-      var cls = [r.total ? 'rpt-total' : '', r.aux ? 'rpt-aux' : ''].filter(Boolean).join(' ');
-      h += '<tr' + (cls ? ' class="' + cls + '"' : '') + '>' +
-        '<td class="rpt-label" style="padding-left:' + (8 + (r.level || 0) * 16) + 'px">' + esc(r.label) + '</td>' +
+      var cls = [r.total ? 'rpt-total' : '', r.aux ? 'rpt-aux' : '', r.drill ? 'rpt-drill' : ''].filter(Boolean).join(' ');
+      h += '<tr' + (cls ? ' class="' + cls + '"' : '') +
+        (r.drill ? ' data-drill="' + esc(r.drill) + '"' : '') + '>' +
+        '<td class="rpt-label" style="padding-left:' + (8 + (r.level || 0) * 16) + 'px">' + esc(r.label) +
+        (r.drill ? '<span class="rpt-go" aria-hidden="true">›</span>' : '') + '</td>' +
         '<td class="rpt-num' + (r.strong ? ' strong' : '') + '">' + rptVal(r.value) + '</td></tr>';
     });
     return h + '</tbody></table>';
+  }
+
+  /* v199：报表溯源 —— 点一行，看这个数是哪几笔凑出来的。
+     顺手把「列出来的合计」跟「报表数」比一次：对不上就红字明说，不让它悄悄过去。 */
+  function openReportDrill(from, to, key) {
+    var d = FB.reportDrill(from, to, key);
+    if (!d) { toast('这一行没有可追溯的明细', 'warn'); return; }
+    var h = '<div class="rpt-head"><h3>' + esc(d.label) + '</h3><span>' +
+      esc(U.mLabel(d.from) + (d.from === d.to ? '' : ' — ' + U.mLabel(d.to))) + '</span></div>';
+    h += '<div class="op-top ' + (d.ok ? 'op-ok' : 'op-bad') + '">' +
+      '<div class="op-t-label">报表数 ' + moneyFmt(d.value) + '　·　列出来的合计 ' + moneyFmt(d.sum) +
+      '　·　' + d.count + ' 笔</div>' +
+      '<div class="op-t-verdict">' + (d.ok
+        ? '对得上，构成就是下面这些单据。'
+        : '对不上：差了 ' + moneyFmt(d.sum - d.value) + '。这说明这一行的口径和明细没接上 —— 这是要修的 bug，请把这张截图发我。') +
+      '</div></div>';
+    if (d.note) h += '<div class="hint" style="margin:6px 0 10px">' + esc(d.note) + '</div>';
+    if (!d.rows.length) {
+      h += '<div class="empty">这一行本期没有单据 —— 金额是 0 是因为确实没发生，不是漏算。</div>';
+    } else {
+      h += '<table class="tbl"><thead><tr><th>日期</th><th>事项</th><th>对象</th><th style="text-align:right">金额</th></tr></thead><tbody>';
+      d.rows.forEach(function (x) {
+        h += '<tr><td>' + esc(x.date || '') + '</td><td>' + esc(x.title || '') +
+          (x.note ? '<div class="dim">' + esc(x.note) + '</div>' : '') + '</td>' +
+          '<td>' + esc(x.party || '') + '</td>' +
+          '<td style="text-align:right;font-variant-numeric:tabular-nums">' + moneyFmt(x.amount) + '</td></tr>';
+      });
+      h += '</tbody></table>';
+    }
+    modal({
+      eyebrow: '报表溯源', title: d.label,
+      sub: '这一行的每一笔；合计与报表数已自动核对',
+      size: 'wide', body: h,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
   }
 
   // 打印专用：把内容塞进 body 下的 #printArea，配合 CSS 只印它
@@ -966,6 +1003,7 @@
       eyebrow: '财务报表',
       title: '三大财务报表',
       sub: '由各模块数据自动汇总生成；本月 / 本季 / 本年累计 / 上年同期可切换，具体期间见报表标题' +
+        '；点任意一行，看这个数是哪几笔凑出来的' +
         (FB.basis() === 'cash' ? '　·　当前口径：收付实现制（实收实付），报表仅内部参考，对外报送请切权责发生制' : ''),
       size: 'wide', body: body, footer: '<button class="btn ghost" data-close>关闭</button>'
     });
@@ -1664,6 +1702,12 @@
         /* 期间取当前选中的那段（range 是本函数的变量，prm 只在 pane() 里，拿不到） */
         var rp = rptPeriod(range);
         openBackfill(rp.to, bf.getAttribute('data-backfill'));
+        return;
+      }
+      var dr = e.target.closest('[data-drill]');
+      if (dr) {
+        var rp2 = rptPeriod(range);
+        openReportDrill(rp2.from, rp2.to, dr.getAttribute('data-drill'));
         return;
       }
       var gg = e.target.closest('[data-gap-guide]');

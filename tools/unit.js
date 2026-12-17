@@ -73,6 +73,10 @@ const demoOwnerBudget = FB.ownerBudget('2026-08');
 const demoBridge46 = FB.cashBridge('2026-08');     // v46：演示账套的桥表快照（后面会建账套，必须现在取）
 const demoCostByMat = FB.costByMaterial('2026-08');
 const demoCostGang = demoCostByMat.groups.filter(g => g.name === '镀锌钢板')[0] || {};
+/* v199：报表溯源快照 —— 演示账套 8 月，14 个可点行（后面会切到自建账套，必须先存下来） */
+const DRILL_KEYS = ['rev','cost','sell','admin','rd','fin','payroll','taxSurcharge','incomeTax','cash','ar','ap','opNet','net'];
+const demoDrill = {};
+DRILL_KEYS.forEach(k => { demoDrill[k] = FB.reportDrill('2026-08', '2026-08', k); });
 
 group('初始化与结构');
 eq('版本号', String(FB.version), String(PKG_MAJOR));
@@ -9941,6 +9945,45 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v198 打标记后差额归零', FB.reportTruth('2026-12').equity.adjust, 0);
   eq('v198 打标记后向导清零', FB.unlinkedGuide('2026-12').count, 0);
   eq('v198 打标记后可信度 ok', FB.reportTruth('2026-12').level, 'ok');
+}
+
+{
+  /* v199：报表每一行是哪几笔 —— 明细合计必须逐位等于报表数（这就是它的自检勾稽） */
+  DRILL_KEYS.forEach(function (k) {
+    var d = demoDrill[k];
+    ok('v199 演示账套 8 月「' + k + '」明细合计 = 报表数', !!d && d.ok, d ? ('报表 ' + d.value + ' / 明细 ' + d.sum) : 'null');
+  });
+  eq('v199 演示账套 8 月营业收入 4 笔', demoDrill.rev.count, 4);
+  eq('v199 货币资金第一行是期初结转', demoDrill.cash.rows[0].title, '期初余额（上月结转）');
+  eq('v199 经营活动净额 10 笔', demoDrill.opNet.count, 10);
+  eq('v199 未知行返回 null', FB.reportDrill('2026-08', '2026-08', 'nope'), null);
+}
+{
+  /* 新账套：一笔收入 + 一笔钱，收入与货币资金都要能点开，期初也要算进去 */
+  FB.initBook({ mode: 'blank', start: '2027-01', name: 'v199溯源',
+    opening: { cash: 1000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000 });
+  FB.addRecord('income', { date: '2027-01-10', title: '卖货', party: '甲公司', amount: 50000 });
+  FB.addRecord('fund', { date: '2027-01-11', amount: 50000, direction: 'in', src: 'statement', party: '甲公司' });
+  var d1 = FB.reportDrill('2027-01', '2027-01', 'rev');
+  eq('v199 新账套营业收入 1 笔', d1.count, 1);
+  eq('v199 新账套营业收入 50000', d1.value, 50000);
+  eq('v199 新账套营业收入合计对得上', d1.ok, true);
+  var d2 = FB.reportDrill('2027-01', '2027-01', 'cash');
+  eq('v199 新账套货币资金 期初 + 1 笔 = 2 行', d2.count, 2);
+  eq('v199 新账套货币资金 51000', d2.value, 51000);
+  eq('v199 新账套货币资金合计对得上', d2.ok, true);
+  /* 区间：跨两个月累加 */
+  FB.addRecord('income', { date: '2027-02-10', title: '卖货2', party: '乙公司', amount: 30000 });
+  var d3 = FB.reportDrill('2027-01', '2027-02', 'rev');
+  eq('v199 跨月营业收入 2 笔', d3.count, 2);
+  eq('v199 跨月营业收入 80000', d3.value, 80000);
+  eq('v199 跨月营业收入合计对得上', d3.ok, true);
+  /* 房租按 12 个月摊：本月只该进 1/12，点开看到的就是这个数 */
+  FB.addRecord('expense', { date: '2027-01-05', title: '全年房租', budgetItem: '管理费用', amount: 120000, amortMonths: 12 });
+  var d4 = FB.reportDrill('2027-02', '2027-02', 'admin');
+  eq('v199 摊销月管理费用 = 10000', d4.value, 10000);
+  eq('v199 摊销月管理费用明细也 = 10000', d4.sum, 10000);
+  eq('v199 摊销月管理费用合计对得上', d4.ok, true);
 }
 
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

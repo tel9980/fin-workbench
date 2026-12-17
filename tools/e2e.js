@@ -8557,6 +8557,74 @@ function loadPlaywright() {
     await page.evaluate(() => window.FBApp.closeAllModals());
   }
 
+  console.log('\n— 20V18. v199 报表每一行都能点开（明细合计 = 报表数）');
+  {
+    const r199 = await page.evaluate(async () => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v199');
+      FB.initBook({ name: 'e2e v199', start: '2027-03', mode: 'blank',
+        opening: { cash: 2000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 2000, taxRate: 0.05 });
+      FB.addRecord('income', { date: '2027-03-05', amount: 60000, party: '甲公司', title: '销售A' });
+      FB.addRecord('income', { date: '2027-03-06', amount: 40000, party: '乙公司', title: '销售B' });
+      FB.addRecord('fund', { date: '2027-03-07', amount: 60000, direction: 'in', src: 'statement', party: '甲公司' });
+      window.FBApp.state.month = '2027-03';
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 250));
+
+      /* ① 利润表 → 营业收入那行带 data-drill 和 › 标记 */
+      document.querySelector('[data-act="reports"]').click();
+      await new Promise((r) => setTimeout(r, 700));
+      let mk = [...document.querySelectorAll('.modal')].pop();
+      [...mk.querySelectorAll('#rptTabs .tab')].filter((t) => t.dataset.tab === 'income')[0].click();
+      await new Promise((r) => setTimeout(r, 500));
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const revRow = mk.querySelector('tr[data-drill="rev"]');
+      const hasRev = !!revRow;
+      const goEl = revRow ? revRow.querySelector('.rpt-go') : null;
+      const goMark = goEl ? goEl.textContent.trim() : '';
+      const revTxt = revRow ? revRow.innerText.replace(/\s+/g, ' ') : '';
+      if (revRow) revRow.click();
+      await new Promise((r) => setTimeout(r, 600));
+
+      /* ② 溯源弹窗：两笔、报表数 100,000、写「对得上」 */
+      const dk = [...document.querySelectorAll('.modal')].pop();
+      const dTxt = dk.innerText.replace(/\s+/g, ' ');
+      const dRows = [...dk.querySelectorAll('tbody tr')].map((tr) => tr.innerText.replace(/\s+/g, ' '));
+      const dTitle = (dk.querySelector('.modal-head h3') || { textContent: '' }).textContent.trim();
+      const okTxt = /对得上/.test(dTxt);
+      const headTxt = (dk.querySelector('.op-t-label') || { textContent: '' }).textContent.replace(/\s+/g, ' ');
+
+      /* ③ 关掉溯源弹窗，回到报表弹窗，再点货币资金那一行 */
+      const xb = dk.querySelector('[data-close]');
+      if (xb) xb.click();
+      await new Promise((r) => setTimeout(r, 500));
+      mk = [...document.querySelectorAll('.modal')].pop();
+      [...mk.querySelectorAll('#rptTabs .tab')].filter((t) => t.dataset.tab === 'balance')[0].click();
+      await new Promise((r) => setTimeout(r, 500));
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const cashRow = mk.querySelector('tr[data-drill="cash"]');
+      if (cashRow) cashRow.click();
+      await new Promise((r) => setTimeout(r, 600));
+      const ck = [...document.querySelectorAll('.modal')].pop();
+      const cRows = [...ck.querySelectorAll('tbody tr')].map((tr) => tr.innerText.replace(/\s+/g, ' '));
+      const cOk = /对得上/.test(ck.innerText);
+      const cHead = (ck.querySelector('.op-t-label') || { textContent: '' }).textContent.replace(/\s+/g, ' ');
+      window.FBApp.closeAllModals();
+
+      return { hasRev, goMark, revTxt, dTitle, dRows, okTxt, headTxt, cRows, cOk, cHead };
+    });
+    ok('v199 利润表营业收入那行可点', r199.hasRev === true, r199.revTxt.slice(0, 60));
+    ok('v199 可点的行带 › 标记', r199.goMark === '›', r199.goMark);
+    ok('v199 溯源弹窗标题是营业收入', r199.dTitle === '一、营业收入', r199.dTitle);
+    ok('v199 溯源列出两笔', r199.dRows.length === 2, JSON.stringify(r199.dRows).slice(0, 120));
+    ok('v199 溯源写「对得上」', r199.okTxt === true, r199.headTxt.slice(0, 80));
+    ok('v199 头顶写清报表数与笔数', /100,000/.test(r199.headTxt) && /2 笔/.test(r199.headTxt), r199.headTxt);
+    ok('v199 货币资金那行也可点', r199.cRows.length >= 2, String(r199.cRows.length));
+    ok('v199 货币资金第一行是期初结转', /期初余额/.test(r199.cRows[0] || ''), (r199.cRows[0] || '').slice(0, 60));
+    ok('v199 货币资金合计对得上', r199.cOk === true, r199.cHead.slice(0, 80));
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
