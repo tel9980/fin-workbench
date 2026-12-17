@@ -8460,6 +8460,103 @@ function loadPlaywright() {
     await page.evaluate(() => window.FBApp.closeAllModals());
   }
 
+  console.log('\n— 20V17. v198 差额从哪来：逐笔建议 / 按建议补齐 / 不重复造钱');
+  {
+    const r198 = await page.evaluate(async () => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v198');
+      FB.initBook({ name: 'e2e v198', start: '2027-02', mode: 'blank',
+        opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+      /* 一笔赊销（对账单已生同批次流水 = 钱在现金里）、一笔房租（什么都没落） */
+      FB.addRecord('income', { date: '2027-02-05', amount: 50000, party: '华东商贸', title: '赊销' });
+      FB.addRecord('expense', { date: '2027-02-06', amount: 12000, party: '房东', title: '房租', budgetItem: '管理费用' });
+      FB.addRecord('fund', { date: '2027-02-07', amount: 50000, direction: 'in', src: 'statement', party: '华东商贸', stmtBatch: 'B1' });
+      window.FBApp.state.month = '2027-02';
+      window.FBApp.state.mod = 'overview';
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 250));
+
+      /* ① 三大财务报表 → 经营摘要 → 可信度条下有「看差额是哪几笔」 */
+      document.querySelector('[data-act="reports"]').click();
+      await new Promise((r) => setTimeout(r, 700));
+      let mk = [...document.querySelectorAll('.modal')].pop();
+      const hasTrust = /报表可信度/.test(mk.innerText);
+      const guideBtn = mk.querySelector('[data-gap-guide]');
+      const hasGuideBtn = !!guideBtn;
+      const btnTxt = guideBtn ? guideBtn.innerText.trim() : '';
+      if (guideBtn) guideBtn.click();
+      await new Promise((r) => setTimeout(r, 700));
+
+      /* ② 向导：两行、逐笔建议、重复风险写明 */
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const gHead = mk.innerText.replace(/\s+/g, ' ').slice(0, 120);
+      const gRows = [...mk.querySelectorAll('tbody tr')].map((tr) => tr.innerText.replace(/\s+/g, ' '));
+      const rFund = gRows.find((t) => /赊销/.test(t)) || '';
+      const rArap = gRows.find((t) => /房租/.test(t)) || '';
+      const fundBtn = mk.querySelector('tbody tr[data-i] [data-link="fund"]');
+      const arapBtn = mk.querySelector('tbody tr[data-i] [data-link="arap"]');
+      const hasAllBtn = !!mk.querySelector('#gapGo');
+      const rowsWithBtns = [...mk.querySelectorAll('tbody tr[data-i]')].filter((tr) => tr.querySelector('[data-link="fund"]') && tr.querySelector('[data-link="arap"]')).length;
+
+      /* ③ 逐笔补：赊销按资金补齐（只打标记，不再造钱） */
+      if (fundBtn) fundBtn.click();
+      await new Promise((r) => setTimeout(r, 700));
+      mk = [...document.querySelectorAll('.modal')].pop();
+      const afterOne = [...mk.querySelectorAll('tbody tr')].map((tr) => tr.innerText.replace(/\s+/g, ' '));
+      const fundCount = FB.records('fund').filter((f) => f.date === '2027-02-07').length;
+
+      /* ④ 剩下那笔按建议全部补齐 */
+      const allBtn = mk.querySelector('#gapGo');
+      if (allBtn) allBtn.click();
+      await new Promise((r) => setTimeout(r, 800));
+      const gAfter = FB.unlinkedGuide('2027-02');
+      const tAfter = FB.reportTruth('2027-02');
+      const recv = FB.balanceOf('receivable', '2027-02');
+      const pay = FB.balanceOf('payable', '2027-02');
+      const fundCount2 = FB.records('fund').filter((f) => f.date === '2027-02-07').length;
+      const toastTxt = [...document.querySelectorAll('.toast,.toast-box .toast')].map((t) => t.innerText.replace(/\s+/g, ' ')).join(' / ');
+
+      /* ⑤ 勾稽校验弹窗底部也有同一个入口（先造一笔还没落点的，按钮才会出现） */
+      FB.addRecord('income', { date: '2027-02-09', amount: 8000, party: '苏州精密', title: '维修费' });
+      window.FBApp.closeAllModals();
+      window.FBApp.render();
+      await new Promise((r) => setTimeout(r, 300));
+      document.querySelector('[data-act="reconcile"]').click();
+      await new Promise((r) => setTimeout(r, 700));
+      let rk = [...document.querySelectorAll('.modal')].pop();
+      const recGap = rk.querySelector('#recGap');
+      const hasRecGap = !!recGap;
+      const recGapTxt = recGap ? recGap.innerText.trim() : '';
+      if (recGap) recGap.click();
+      await new Promise((r) => setTimeout(r, 700));
+      const gk = [...document.querySelectorAll('.modal')].pop();
+      const recGapRows = [...gk.querySelectorAll('tbody tr')].map((tr) => tr.innerText.replace(/\s+/g, ' '));
+      window.FBApp.closeAllModals();
+
+      return { hasTrust, hasGuideBtn, btnTxt, gHead, gRows, rFund, rArap, hasAllBtn, rowsWithBtns, afterOne,
+        fundCount, gAfter: gAfter.count, level: tAfter.level, recv, pay, fundCount2, toastTxt,
+        hasRecGap, recGapTxt, recGapRows };
+    });
+    ok('v198 经营摘要里有报表可信度', r198.hasTrust === true, '');
+    ok('v198 可信度条下有「看差额是哪几笔」', r198.hasGuideBtn === true && /看差额是哪几笔/.test(r198.btnTxt), r198.btnTxt);
+    ok('v198 向导标题写清几笔还没落点', /笔还没落点/.test(r198.gHead), r198.gHead.slice(0, 80));
+    ok('v198 向导列出两笔', r198.gRows.length === 2, String(r198.gRows.length));
+    ok('v198 对账单流水那笔建议按资金补齐', /按资金补齐/.test(r198.rFund) && /不重复计钱|只打标记/.test(r198.rFund), r198.rFund.slice(0, 100));
+    ok('v198 什么都没落那笔建议按往来补齐', /按往来补齐/.test(r198.rArap), r198.rArap.slice(0, 100));
+    ok('v198 两行都给了资金/往来两个按钮', r198.rowsWithBtns === 2, String(r198.rowsWithBtns));
+    ok('v198 逐笔补齐后只剩一笔', r198.afterOne.length === 1, JSON.stringify(r198.afterOne));
+    ok('v198 按资金补齐不造第二条流水', r198.fundCount === 1 && r198.fundCount2 === 1, r198.fundCount + ' → ' + r198.fundCount2);
+    ok('v198 全部补齐后向导清零', r198.gAfter === 0, String(r198.gAfter));
+    ok('v198 补齐后报表可信度 ok', r198.level === 'ok', r198.level);
+    ok('v198 钱已在现金里的那笔不挂应收', r198.recv === 0, String(r198.recv));
+    ok('v198 没付的房租只挂应付 12000', r198.pay === 12000, String(r198.pay));
+    ok('v198 勾稽弹窗底部也有同一个入口', r198.hasRecGap === true, '');
+    ok('v198 勾稽入口的按钮说的是同一件事', /看差额是哪几笔/.test(r198.recGapTxt), r198.recGapTxt);
+    ok('v198 从勾稽点进去就是那笔新单', r198.recGapRows.length === 1 && /维修费/.test(r198.recGapRows[0]), JSON.stringify(r198.recGapRows).slice(0, 120));
+    ok('v198 补齐给了提示', /补齐/.test(r198.toastTxt), r198.toastTxt.slice(0, 80));
+    await page.evaluate(() => window.FBApp.closeAllModals());
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

@@ -10,10 +10,23 @@
 | 照着把乱账录进去（六种常见情形） | [小会计操作卡.md](小会计操作卡.md) |
 | 看每一版改了什么、为什么改 | [优化方案.md](优化方案.md) |
 | 查某一轮的详细方案 | [docs/ 索引](docs/README.md) |
-| 改代码 / 跑测试 | `npm test`（25 步体检一次跑完：构建 / 单测 3897 / 数据层覆盖率基线 / 性能闸门 / 切模块体感 / 产物冒烟 / 发布产物压缩 / 股东借钱 / 勾稽 29 项 / 六场景 / 模拟数据随机体检 / 教程数据层回归 / 教程建账演练 / 死代码 / 镜像赋值点只减不增 / CSS 层级 / 对比度 / 版本号 / 文案一致 / SW 版本 / 代码地图 / 按钮级（空账套）/ 按钮级端到端 / 浏览器端到端 1322 项 / 界面层覆盖率（吃 e2e 成品））；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
+| 改代码 / 跑测试 | `npm test`（25 步体检一次跑完：构建 / 单测 3897 / 数据层覆盖率基线 / 性能闸门 / 切模块体感 / 产物冒烟 / 发布产物压缩 / 股东借钱 / 勾稽 29 项 / 六场景 / 模拟数据随机体检 / 教程数据层回归 / 教程建账演练 / 死代码 / 镜像赋值点只减不增 / CSS 层级 / 对比度 / 版本号 / 文案一致 / SW 版本 / 代码地图 / 按钮级（空账套）/ 按钮级端到端 / 浏览器端到端 1339 项 / 界面层覆盖率（吃 e2e 成品））；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
 | 想知道某函数在哪 | 搜 [`docs/代码地图.md`](docs/代码地图.md)（962 个函数 → `文件:行` + 一句话说明），或直接翻 `src/core/` `src/app/` 里按章节切好的文件 |
 | 装到别人电脑上（不装环境） | `npm run pack` → `dist/财务工作台_v96_windows_x64.exe`（免安装）＋ 镜像 `ghcr.io/tel9980/fin-workbench:v96`（或 `docker build -t fin-workbench packaging/docker`），详见 [docs/方案_分发打包.md](docs/方案_分发打包.md) |
 | 看同类开源项目怎么做的 | [开源调研.md](开源调研.md) |
+
+**跑浏览器端到端（e2e）**：`node tools/e2e.js`（1339 项，真开 Chromium 点按钮）。精简镜像里常常只有浏览器没有系统库，会报
+`error while loading shared libraries: libglib-2.0.so.0`，补一遍依赖即可：
+
+```bash
+apt-get update && apt-get install -y libglib2.0-0 libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 \
+  libcups2 libdrm2 libdbus-1-3 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+  libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0
+node tools/e2e.js                    # 指定浏览器：PW_CHROMIUM=/path/to/chrome node tools/e2e.js
+```
+
+`npm test` 里「浏览器端到端」那两步在没装浏览器时是**跳过**而不是失败（`tools/test-all.js` 的 skipOn），
+所以别把「5 项跳过」当成通过 —— 要确认浏览器真的跑起来，看输出里有没有「全部通过（N 项）」。
 
 **直接用**：[cw.1211.cc.cd](https://cw.1211.cc.cd/)（镜像 [fin-workbench-7pj.pages.dev](https://fin-workbench-7pj.pages.dev/)）—— 数据存在本机浏览器，不需要账号。
 
