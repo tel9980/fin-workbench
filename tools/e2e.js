@@ -8900,6 +8900,65 @@ function loadPlaywright() {
     ok('v204 股东版集中度只算营业收入（100%）', /前三大客户占今年收入 100%/.test(r204.extText), r204.extText.slice(0, 200));
   } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
 
+  console.log('\n— 20V22. v205 客户与供应商对账表（导出 / 粘贴导回）');
+  try {
+    const r205 = await page.evaluate(async () => {
+      FB.initBook({ mode: 'blank', start: '2026-01', name: 'v205往来对账' });
+      FB.addRecord('receivable', { date: '2026-01-05', customer: '华东商贸', title: '货款一', amount: 30000, status: '处理中' });
+      FB.addRecord('receivable', { date: '2026-02-10', customer: '华东商贸', title: '货款二', amount: 20000, status: '处理中' });
+      FB.addRecord('payable', { date: '2026-01-12', supplier: '华南原料', title: '采购', amount: 8000, status: '处理中' });
+      window.FBApp.state.month = '2026-02';
+      window.FBApp.go('receivable');
+      await new Promise(r => setTimeout(r, 300));
+      const b = document.querySelector('[data-act="parties"]');
+      if (b) b.click();
+      await new Promise(r => setTimeout(r, 400));
+      const m0 = [...document.querySelectorAll('.modal')].pop();
+      const btn = m0 ? m0.querySelector('#ptRecon') : null;
+      if (btn) btn.click();
+      await new Promise(r => setTimeout(r, 500));
+      const m1 = [...document.querySelectorAll('.modal')].pop();
+      return {
+        ver: FB.version,
+        hadBtn: !!btn,
+        title: m1 ? m1.textContent.replace(/\s+/g, ' ').slice(0, 200) : '',
+        exp: !!(m1 && m1.querySelector('#prExport')), imp: !!(m1 && m1.querySelector('#prImport')),
+        paste: !!(m1 && m1.querySelector('#prPaste')),
+        rows: FB.partyReconRows().length - 1
+      };
+    });
+    ok('v205 版本号 ≥ 205', r205.ver >= 205, String(r205.ver));
+    ok('v205 客户与供应商页有「对账表」按钮', r205.hadBtn === true);
+    ok('v205 对账表弹窗打开（标题 + 导出/导入/粘贴）', /客户与供应商对账表/.test(r205.title) && r205.exp && r205.imp && r205.paste, r205.title);
+    ok('v205 导出的表按户一行', r205.rows === 2, String(r205.rows));
+
+    const r205b = await page.evaluate(async () => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const pb = mk && mk.querySelector('#prPaste');
+      if (pb) pb.click();
+      await new Promise(r => setTimeout(r, 150));
+      const ta = mk && mk.querySelector('#prTa');
+      if (!ta) return { ok: false };
+      ta.value = '往来单位\t对账应收\t对账应付\n华东商贸\t42000\t\n华南原料\t\t6000';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      const msg = (mk.querySelector('#prMsg') || {}).textContent || '';
+      const go = mk.querySelector('#prGo');
+      if (go) go.click();
+      await new Promise(r => setTimeout(r, 700));
+      const top = [...document.querySelectorAll('.modal')].pop();
+      return {
+        ok: true, msg,
+        ar: FB.balanceOf('receivable', '2026-02'), ap: FB.balanceOf('payable', '2026-02'),
+        topTitle: top ? top.textContent.replace(/\s+/g, ' ').slice(0, 60) : '',
+        hasRecon: !!(top && top.querySelector('#ptRecon'))
+      };
+    });
+    ok('v205 粘贴区解析行数', /解析到 2 行/.test(r205b.msg || ''), String(r205b.msg));
+    ok('v205 导回后应收调成 42000', r205b.ar === 42000, String(r205b.ar));
+    ok('v205 导回后应付调成 6000', r205b.ap === 6000, String(r205b.ap));
+    ok('v205 导完回到客户与供应商弹窗（列表已刷新）', r205b.hasRecon === true && !/客户与供应商对账表/.test(r205b.topTitle || ''), r205b.topTitle);
+  } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

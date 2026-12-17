@@ -134,6 +134,7 @@
         '<div class="pt-head">' +
         '<input class="inp" id="ptQ" placeholder="搜客户 / 供应商名称" value="' + esc(q) + '" style="max-width:240px">' +
         '<span class="pt-stat">共 <b>' + book.length + '</b> 户 · 应收余额 <b>' + moneyFmt(arT) + '</b> · 应付余额 <b>' + moneyFmt(apT) + '</b></span>' +
+        '<button class="btn ghost sm" id="ptRecon">对账表</button>' +
         '</div>' +
         (sug.length ? '<div class="pt-dupbox"><div class="pt-duptitle">疑似同一户（' + sug.length + ' 组）</div>' +
           sug.map(function (x, i) {
@@ -189,6 +190,8 @@
         if (f === t) { toast('源和目标是同一户', 'warn'); return; }
         doMerge(f, t);
       });
+      var pr = $('#ptRecon');
+      if (pr) pr.addEventListener('click', function () { openPartyRecon(render); });
     }
     function doMerge(from, to) {
       var dry = FB.partyMerge(from, to, true);
@@ -206,6 +209,114 @@
       body: '', footer: '<button class="btn ghost" data-close>关闭</button>'
     });
     render();
+  }
+
+  /* ---------- v205：客户与供应商对账表（导出 → 填对账金额 → 导回） ---------- */
+  function openPartyRecon(onDone) {
+    var rows = FB.partyReconRows();
+    var arT = 0, apT = 0;
+    rows.slice(1).forEach(function (r) { arT += +r[1] || 0; apT += +r[2] || 0; });
+    var body =
+      '<p class="modal-text">一行一家往来单位。<b>「对账应收 / 对账应付」填的是对方对账单上的余额</b>：' +
+      '这家还欠我们多少 / 我们还欠这家多少。只填跟对方对过账的那几家，没对的留空 —— 留空 = 这家不动；余额是 0 就填 0。' +
+      '导回只调这家的未结余额（差额从当前账期 ' + U.mLabel(ST.month) + ' 起生效）：比账面小，从最老的未结单起逐张往下冲；' +
+      '比账面大，新建一张「对账挂账」单据。不动单据金额、不进收入成本。</p>' +
+      '<div class="adj-bar">' +
+      '<button class="btn ghost sm" id="prExport"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>导出对账表</button>' +
+      '<button class="btn ghost sm" id="prImport"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M8 12V4m0 0L5 7m3-3l3 3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>导入对账金额</button>' +
+      '<span class="adj-hint">先把表导出来，在 Excel 里填好「对账应收 / 对账应付」再导回来</span>' +
+      '<input type="file" id="prFile" accept=".xlsx,.xls" hidden>' +
+      '</div>' +
+      '<div class="adj-bar adj-bar2">' +
+      '<button class="btn ghost sm" id="prPaste"><svg viewBox="0 0 16 16" width="13" height="13"><path d="M6 3.5h4M4.5 3.5h-1v10h9v-10h-1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.5 8h5M5.5 10.5h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>从 Excel 粘贴</button>' +
+      '<span class="adj-hint">复制「往来单位 / 对账应收 / 对账应付」三列（含表头）直接贴进来，不用先存文件</span>' +
+      '</div>' +
+      '<div class="paste-box" id="prBox" hidden>' +
+      '<div class="paste-head">粘贴区<span>从 Excel 选中三列复制，Ctrl+V 贴到这里</span></div>' +
+      '<textarea id="prTa" class="paste-ta" placeholder="往来单位\t对账应收\t对账应付"></textarea>' +
+      '<div class="paste-foot"><button class="btn primary sm" id="prGo">解析并导入</button><span class="paste-msg" id="prMsg"></span></div>' +
+      '</div>' +
+      '<div class="arap-sum">' +
+      '<div><span>往来单位</span><b>' + (rows.length - 1) + '</b></div>' +
+      '<div><span>账面应收合计</span><b>' + moneyFmt(arT) + '</b></div>' +
+      '<div><span>账面应付合计</span><b>' + moneyFmt(apT) + '</b></div></div>' +
+      '<div class="preview-table arap-table"><table><thead><tr>' +
+      ['往来单位', '应收余额', '应付余额', '对账应收', '对账应付'].map(function (x) { return '<th>' + x + '</th>'; }).join('') +
+      '</tr></thead><tbody>' +
+      rows.slice(1).slice(0, 20).map(function (r) {
+        return '<tr><td>' + esc(r[0]) + '</td><td class="num">' + moneyFmt(r[1]) + '</td><td class="num">' + moneyFmt(r[2]) + '</td>' +
+          '<td class="num dim">—</td><td class="num dim">—</td></tr>';
+      }).join('') +
+      '</tbody></table><div class="preview-more">共 ' + (rows.length - 1) + ' 家往来单位，此处预览前 20 家；完整数据请导出 Excel</div></div>';
+
+    var mask = modal({
+      eyebrow: '对账', title: '客户与供应商对账表',
+      sub: '按对账单上的余额批量导入 / 导出（一行一家）', size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+
+    mask.querySelector('#prExport').addEventListener('click', function () {
+      try {
+        var wb = XL().utils.book_new();
+        var ws = XL().utils.aoa_to_sheet(rows);
+        ws['!cols'] = [{ wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 20 }];
+        XL().utils.book_append_sheet(wb, ws, '往来对账');
+        writeXlsx(wb, '客户与供应商对账表_' + ST.month + '.xlsx');
+        toast('已导出 ' + (rows.length - 1) + ' 家往来单位的对账表');
+      } catch (e) { toast('导出失败：' + e.message, 'err'); }
+    });
+
+    mask.querySelector('#prImport').addEventListener('click', function () {
+      mask.querySelector('#prFile').click();
+    });
+
+    function applyRecon(aoa) {
+      if (!aoa || !aoa.length) { toast('没有可导入的内容', 'warn'); return; }
+      var r = FB.importPartyRecon(aoa, { month: ST.month });
+      var msg = '核对 ' + r.matched + ' 家，调整 ' + r.adjusted + ' 家' +
+        (r.created ? '（新建对账挂账 ' + r.created + ' 条）' : '') +
+        (r.unchanged ? '；' + r.unchanged + ' 家对账数和账面一样，没动' : '') +
+        (r.skipped ? '；' + r.skipped + ' 行没填对账金额，已跳过' : '') +
+        '\n应收净变动 ' + moneyFmt(r.arDelta) + '，应付净变动 ' + moneyFmt(r.apDelta);
+      if (r.errors && r.errors.length) msg += '\n\n以下行有问题：\n' + r.errors.slice(0, 20).join('\n');
+      if (r.errors && r.errors.length) alert(msg);
+      if (r.adjusted || r.created) {
+        closeModal(mask);
+        if (onDone) onDone();
+        render();
+        toast('对账已导入：调整 ' + r.adjusted + ' 家' + (r.created ? '，新建挂账 ' + r.created + ' 条' : ''), 'ok');
+      } else {
+        toast(r.errors && r.errors.length ? '没有导入：' + r.errors[0] : '没有需要调整的家', 'warn');
+      }
+    }
+
+    mask.querySelector('#prPaste').addEventListener('click', function () {
+      var box = mask.querySelector('#prBox');
+      box.hidden = !box.hidden;
+      if (!box.hidden) mask.querySelector('#prTa').focus();
+    });
+    mask.querySelector('#prTa').addEventListener('input', function () {
+      var aoa = textToAoa(this.value);
+      mask.querySelector('#prMsg').textContent = aoa ? '解析到 ' + Math.max(0, aoa.length - 1) + ' 行' : '';
+    });
+    mask.querySelector('#prGo').addEventListener('click', function () {
+      applyRecon(textToAoa(mask.querySelector('#prTa').value));
+    });
+    mask.querySelector('#prFile').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        try {
+          var wb = readWorkbook(rd.result, f && f.name);
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          var aoa = XL().utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' });
+          if (!aoa.length) { alert('文件是空的'); return; }
+          applyRecon(aoa);
+        } catch (err) { alert('导入失败：' + err.message); }
+      };
+      rd.readAsArrayBuffer(f);
+    });
   }
 
   /* ---------- v64 股东版月报一页纸 ---------- */
@@ -421,4 +532,3 @@
       setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 300);
     });
   }
-

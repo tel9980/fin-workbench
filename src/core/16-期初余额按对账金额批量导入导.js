@@ -468,6 +468,159 @@
   }
 
 
+  /* ---------- v205：往来单位对账表（一行一家：导出 → 填对账金额 → 导回） ----------
+     跟「应收/应付对账表」（一行一张单）是两条入口、同一个口径：
+     这里一行就是一个客户/供应商，「对账应收 / 对账应付」填的是
+     「对方对账单上写这家还欠多少 / 我们还欠这家多少」的**余额**。
+     导回只调这家的未结余额（差额从 opt.month 起生效）：
+       对账数 < 账面 → 从最老的未结单起逐张冲（跟收款自动冲销同一个顺序）
+       对账数 > 账面 → 差额新建一张「对账挂账」单（init，跟对账表匹配不到时新建挂账一个口径）
+     不动单据金额、不进收入成本；「客户与供应商」页上的应收/应付余额就是调完的结果。 */
+  function partyReconRows() {
+    var rows = [['往来单位', '应收余额', '应付余额', '对账应收', '对账应付', '备注']];
+    partyBook().forEach(function (x) {
+      rows.push([x.name, round2(+x.ar || 0), round2(+x.ap || 0), '', '', '']);
+    });
+    return rows;
+  }
+
+  function importPartyRecon(rows, opt) {
+    dropIndex();
+    opt = opt || {};
+    var res = { matched: 0, adjusted: 0, unchanged: 0, created: 0, skipped: 0, arDelta: 0, apDelta: 0, errors: [] };
+    var head = (rows && rows[0] ? rows[0] : []).map(function (h) { return String(h == null ? '' : h).replace(/\s/g, ''); });
+    var cutMonth = /^\d{4}-\d{2}$/.test(String(opt.month || '')) ? String(opt.month) : (latestMonth() || DATA_END);
+    var book = {};
+    partyBook().forEach(function (x) { book[x.name] = 1; });
+    var stat = { receivable: { adjusted: 0, created: 0, delta: 0 }, payable: { adjusted: 0, created: 0, delta: 0 } };
+
+    function colOf(names) {
+      for (var j = 0; j < names.length; j++) {
+        var idx = head.indexOf(names[j]);
+        if (idx >= 0) return idx;
+      }
+      // 再按前缀模糊匹配一次（导入的表格列名常带括号说明）
+      for (var q = 0; q < names.length; q++) {
+        for (var h = 0; h < head.length; h++) {
+          if (head[h] && head[h].indexOf(names[q]) === 0) return h;
+        }
+      }
+      return -1;
+    }
+    var iName = colOf(['往来单位', '客户/供应商', '单位名称', '名称', '客户', '供应商']);
+    var iAr = colOf(['对账应收', '对账应收余额', '应收对账']);
+    var iAp = colOf(['对账应付', '对账应付余额', '应付对账']);
+    if (iName < 0 || (iAr < 0 && iAp < 0)) {
+      res.errors.push('表头没认出来：要有「往来单位」列，以及「对账应收 / 对账应付」至少一列（导出的表直接改那两列就行）');
+      return res;
+    }
+
+    function openOf(r) { return round2(r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0)); }
+    function partyOpen(kind, name) {
+      var t = 0;
+      (db.records[kind] || []).forEach(function (r) {
+        if (r.status === '已作废') return;
+        if (normParty(partyOf(r)) !== name) return;
+        t = round2(t + openOf(r));
+      });
+      return round2(t);
+    }
+    function applyTarget(kind, name, target) {
+      var arr = db.records[kind] || (db.records[kind] = []);
+      var isPay = kind === 'payable';
+      var cur = partyOpen(kind, name);
+      var diff = round2(target - cur);
+      if (Math.abs(diff) <= 0.005) return false;
+      if (diff < 0) {
+        // 对账数比账面小：从最老的未结单起逐张往下冲，先冲完先老的单
+        var need = round2(-diff);
+        var docs = arr.filter(function (r) {
+          return r.status !== '已作废' && normParty(partyOf(r)) === name;
+        }).sort(function (a, b) {
+          var da = String(a.date || ''), dbb = String(b.date || '');
+          if (da !== dbb) return da < dbb ? -1 : 1;
+          return String(a.id || '') < String(b.id || '') ? -1 : 1;
+        });
+        docs.forEach(function (r) {
+          if (need <= 0.005) return;
+          var o = openOf(r);
+          if (o <= 0.005) return;
+          var cut = round2(Math.min(o, need));
+          var newOpen = round2(o - cut);
+          forceOpenByLinks(r, newOpen, cutMonth, kind);
+          r.settleAt = cutMonth;
+          if (isPay) r.paid = round2(Math.max(0, (+r.amount || 0) - newOpen));
+          if (newOpen <= 0.005) { if (r.status !== '已作废') r.status = '已完成'; }
+          else if (r.status === '已完成') r.status = '处理中';
+          need = round2(need - cut);
+        });
+      } else {
+        // 对账数比账面大：差额新建一张「对账挂账」单（只挂余额，不算收入/成本）
+        var nr = {
+          id: newId(kind), date: cutMonth + '-01', month: cutMonth.slice(0, 7),
+          title: '对账挂账 · ' + name, party: name, dim: (db.dims[kind] || ['其他'])[0],
+          amount: diff, openAmt: diff, status: '处理中', init: true
+        };
+        if (isPay) { nr.supplier = name; nr.paid = 0; } else { nr.customer = name; }
+        arr.push(nr);
+        res.created++;
+        stat[kind].created++;
+      }
+      stat[kind].adjusted++;
+      stat[kind].delta = round2(stat[kind].delta + diff);
+      return true;
+    }
+
+    (rows || []).slice(1).forEach(function (row, i) {
+      if (!row || !row.length) return;
+      var ln = i + 2;
+      var nmRaw = String(row[iName] == null ? '' : row[iName]).trim();
+      var arRaw = iAr >= 0 ? String(row[iAr] == null ? '' : row[iAr]).trim() : '';
+      var apRaw = iAp >= 0 ? String(row[iAp] == null ? '' : row[iAp]).trim() : '';
+      if (!nmRaw) {
+        if (arRaw || apRaw) res.errors.push('第 ' + ln + ' 行：缺往来单位，不知道改哪一家');
+        return;
+      }
+      if (!arRaw && !apRaw) { res.skipped++; return; }
+      var name = normParty(nmRaw);
+      if (!book[name]) {
+        res.errors.push('第 ' + ln + ' 行：往来单位「' + nmRaw + '」不在「客户与供应商」里 —— 名字要和那页一致');
+        return;
+      }
+      res.matched++;
+      var changed = false;
+      if (arRaw) {
+        var ta = numOf(arRaw);
+        if (!isFinite(ta)) res.errors.push('第 ' + ln + ' 行：对账应收「' + arRaw + '」不是数字');
+        else if (ta < 0) res.errors.push('第 ' + ln + ' 行：对账应收不能是负数');
+        else if (applyTarget('receivable', name, round2(ta))) changed = true;
+      }
+      if (apRaw) {
+        var tp = numOf(apRaw);
+        if (!isFinite(tp)) res.errors.push('第 ' + ln + ' 行：对账应付「' + apRaw + '」不是数字');
+        else if (tp < 0) res.errors.push('第 ' + ln + ' 行：对账应付不能是负数');
+        else if (applyTarget('payable', name, round2(tp))) changed = true;
+      }
+      if (changed) res.adjusted++; else res.unchanged++;
+    });
+    res.arDelta = stat.receivable.delta;
+    res.apDelta = stat.payable.delta;
+    if (res.adjusted || res.created) {
+      dropIndex();   // 改完再推一次修订号：让 partyBook / 余额序列这些按 dataRev 缓存的读数看到新数
+      rebuildRecvPaySeries();
+      rebuildMonths();
+      ['receivable', 'payable'].forEach(function (k) {
+        if (!stat[k].adjusted && !stat[k].created) return;
+        logAudit('arap', k, null, {
+          note: '往来单位对账表导入：' + (k === 'payable' ? '应付' : '应收') + '调整 ' + stat[k].adjusted + ' 家（新建挂账 ' + stat[k].created + ' 条，净变动 ' + num(stat[k].delta) + '）'
+        });
+      });
+      save(true);
+    }
+    return res;
+  }
+
+
   /* 月度对账：一行一个客户/供应商，两列金额 ——
      「本期应收/应付」按对账金额建单据，「本期实收/实付」按实际收付金额建收款/付款并自动冲销，
      两者之差自然留在未结余额里（客户少付、暂未付都看得见）。 */

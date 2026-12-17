@@ -311,6 +311,7 @@
     // v8 新增：期初 / 应收应付 按对账金额批量导入导出 + 实际收付联动
     openingRows: openingRows, importOpening: importOpening,
     arApRows: arApRows, stmtSections: stmtSections, importArAp: importArAp,
+    partyReconRows: partyReconRows, importPartyRecon: importPartyRecon,
     partyKey: partyKey, aliasOf: aliasOf, aliases: aliases,
     aliasCountOf: function (name) { var t = normParty(name), n = 0; var al = aliases(); Object.keys(al).forEach(function (k) { if (al[k] === t) n++; }); return n; },
     basis: basis, basisLabel: basisLabel, setBasis: setBasis,

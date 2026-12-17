@@ -10097,6 +10097,82 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   eq('v204 citHint 的应交 = 247000 × 5%', ch204.tax, 12350);
 })();
 
+
+/* v205：客户与供应商对账表（一行一家，只调余额：比账面小逐张冲、比账面大新建对账挂账） */
+(function () {
+  group('v205 · 客户与供应商对账表');
+
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v205 往来对账' });
+  FB.addRecord('receivable', { date: '2026-01-05', customer: '华东商贸', title: '货款一', amount: 30000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('receivable', { date: '2026-02-10', customer: '华东商贸', title: '货款二', amount: 20000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('receivable', { date: '2026-01-08', customer: '南方电子', title: '货款', amount: 10000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('payable', { date: '2026-01-12', supplier: '华南原料', title: '采购', amount: 8000, status: '处理中' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+
+  var rows205 = FB.partyReconRows();
+  eq('v205 表头 6 列', rows205[0].length, 6);
+  var hd205 = rows205.filter(function (r) { return r[0] === '华东商贸'; })[0];
+  ok('v205 按户一行：华东商贸应收 50000', !!hd205 && hd205[1] === 50000 && hd205[2] === 0, JSON.stringify(hd205));
+  ok('v205 对账两列留空（留空 = 这家不动）', hd205[3] === '' && hd205[4] === '');
+  eq('v205 导出前账面应收 60000', FB.balanceOf('receivable', '2026-02'), 60000);
+
+  // 对账数比账面小 8000：从最老的未结单开始冲
+  var r205a = FB.importPartyRecon([['往来单位', '对账应收', '对账应付'], ['华东商贸', 42000, '']], { month: '2026-02' });
+  eq('v205 调整 1 家', r205a.adjusted, 1);
+  eq('v205 应收净变动 -8000', r205a.arDelta, -8000);
+  eq('v205 账面应收 52000', FB.balanceOf('receivable', '2026-02'), 52000);
+  var hdDocs205 = FB.records('receivable').filter(function (r) { return (r.customer || r.party) === '华东商贸'; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  eq('v205 最老的单先被冲：30000 → 22000', hdDocs205[0].openAmt, 22000);
+  eq('v205 第二张不动 20000', hdDocs205[1].openAmt, 20000);
+
+  // 再冲到 25000：第一张清掉（5000 剩），第二张 20000 不动
+  var r205b = FB.importPartyRecon([['往来单位', '对账应收', '对账应付'], ['华东商贸', 25000, '']], { month: '2026-02' });
+  eq('v205 再调整 1 家', r205b.adjusted, 1);
+  eq('v205 账面应收 35000（华东 25000 + 南方 10000）', FB.balanceOf('receivable', '2026-02'), 35000);
+  var hdDocs205b = FB.records('receivable').filter(function (r) { return (r.customer || r.party) === '华东商贸'; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  eq('v205 第一张剩 5000', hdDocs205b[0].openAmt, 5000);
+  eq('v205 第二张仍 20000', hdDocs205b[1].openAmt, 20000);
+  ok('v205 第一张仍处理中（没被完结）', hdDocs205b[0].status !== '已完成');
+
+  // 对账数比账面大 5000：差额新建一张「对账挂账」，不动单据、不算收入
+  var incBefore205 = FB.monthly('income', '2026-02').length;
+  var r205c = FB.importPartyRecon([['往来单位', '对账应收', '对账应付'], ['华东商贸', 30000, '']], { month: '2026-02' });
+  eq('v205 新建对账挂账 1 条', r205c.created, 1);
+  eq('v205 应收净变动 +5000', r205c.arDelta, 5000);
+  eq('v205 账面应收 40000（华东 30000 + 南方 10000）', FB.balanceOf('receivable', '2026-02'), 40000);
+  var hang205 = FB.records('receivable').filter(function (r) { return String(r.title || '').indexOf('对账挂账') === 0; });
+  ok('v205 挂账单是 init、标题带户名、金额 5000', hang205.length === 1 && hang205[0].init === true && hang205[0].title === '对账挂账 · 华东商贸' && hang205[0].amount === 5000, JSON.stringify(hang205[0] || null));
+  eq('v205 挂账不进收入', FB.monthly('income', '2026-02').length, incBefore205);
+
+  // 应付侧同样口径
+  var r205d = FB.importPartyRecon([['往来单位', '对账应收', '对账应付'], ['华南原料', '', 6000]], { month: '2026-02' });
+  eq('v205 应付调整 1 家', r205d.adjusted, 1);
+  eq('v205 应付净变动 -2000', r205d.apDelta, -2000);
+  eq('v205 账面应付 6000', FB.balanceOf('payable', '2026-02'), 6000);
+
+  // 留空 / 同值不动，名字找不到报错，写错数字报错
+  var r205e = FB.importPartyRecon([['往来单位', '对账应收', '对账应付'], ['华东商贸', '', ''], ['南方电子', 10000, '']], { month: '2026-02' });
+  eq('v205 留空那一行跳过、同值那行 unchanged', r205e.skipped, 1);
+  eq('v205 同值不改：adjusted 0', r205e.adjusted, 0);
+  eq('v205 同值 unchanged 1', r205e.unchanged, 1);
+  var r205f = FB.importPartyRecon([['往来单位', '对账应收', '对账应付'], ['查无此户', 5000, ''], ['南方电子', 'abc', '']], { month: '2026-02' });
+  eq('v205 两行都有问题：名字找不到 + 不是数字', r205f.errors.length, 2);
+  eq('v205 报错时不改余额', FB.balanceOf('receivable', '2026-02'), 40000);
+  eq('v205 报错时不建挂账', FB.records('receivable').filter(function (r) { return String(r.title || '').indexOf('对账挂账') === 0; }).length, 1);
+
+  // 写着「有限公司」也能归户（跟客户与供应商页同一套归一）
+  var r205g = FB.importPartyRecon([['往来单位', '对账应收', '对账应付'], ['华东商贸有限公司', 30000, '']], { month: '2026-02' });
+  eq('v205 公司后缀自动归户：同值不动', r205g.unchanged, 1);
+  eq('v205 公司后缀归户不报错', r205g.errors.length, 0);
+
+  // 表头认不出来
+  var r205h = FB.importPartyRecon([['随便', '写点什么'], ['a', 1]], { month: '2026-02' });
+  ok('v205 表头认不出来给提示', r205h.errors.length === 1 && /表头没认出来/.test(r205h.errors[0]), JSON.stringify(r205h.errors));
+
+  // 对账后勾稽仍通过
+  ok('v205 对账后勾稽仍通过', FB.reconcile('2026-02').ok, JSON.stringify(FB.reconcile('2026-02').issues.map(function (i) { return i.name + '|' + i.hint; }).slice(0, 2)));
+})();
+
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 /* v171：把项数写下来给 tools/copy-guard.js 守 README —— 文档数字是手写的，最容易漂。 */
 try {
