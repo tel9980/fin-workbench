@@ -140,3 +140,4 @@
 | v185 | [方案_v185_派生收敛Step2下.md](方案_v185_派生收敛Step2下.md) | 派生收敛 Step 2（下）：删掉所有 claims 手写点，写入只剩 `refreshClaims` / `refreshClaimsOf` 两处派生 |
 | v186 | [方案_v186_派生收敛Step2补.md](方案_v186_派生收敛Step2补.md) | 派生收敛 Step 2（补）：collect.applied / 付款单 applied 归链接派生；sim-data 补 add:pay 操作与 MIRRORSTAT 付款单对拍 |
 | v189 | [方案_v189_模拟数据查漏补缺六轮.md](方案_v189_模拟数据查漏补缺六轮.md) | 模拟数据查漏补缺六轮：撤销认领同步核销主表、撤销付款冲回补挂行、认领不抹预收标记、核销关系对账改多重集只清孤儿行 |
+| 设计稿 | [影子账本设计稿](影子账本设计稿.md) | 在单式口径上套一层复式凭证做核对（旁路原型 `tools/shadow-ledger.js`，不改现有功能） |
