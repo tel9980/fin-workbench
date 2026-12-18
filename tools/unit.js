@@ -3505,7 +3505,8 @@ eq('最后一期吃掉尾差', plan43[2], 3333.34);
 // 押金 + 待摊都在总资产里（不靠「平衡差额」兜）
 var bsCash43 = bsApr.assets[0].value, bsRecv43 = bsApr.assets[1].value;
 var bsTotal43 = bsApr.assets[bsApr.assets.length - 1].value;
-ok('资产合计 = 各分项之和（含押金与待摊）', Math.abs(bsTotal43 - (bsCash43 + bsRecv43 + bsApr.assets[4].value + 20000 + 24000)) < 0.02,
+var bsLoan43 = bsApr.assets.filter(function (x) { return x.label === '其他应收款（借支）'; })[0].value;
+ok('资产合计 = 各分项之和（含押金、借支与待摊）', Math.abs(bsTotal43 - (bsCash43 + bsRecv43 + bsApr.assets[4].value + 20000 + 24000 + bsLoan43)) < 0.02,
   JSON.stringify({ total: bsTotal43, cash: bsCash43, recv: bsRecv43, fixed: bsApr.assets[4].value }));
 // 摊销月数解析
 eq('amortOf 空 = 一次性', FB.amortOf({ amount: 100 }), 1);
@@ -10308,8 +10309,35 @@ ok('v212 凭证借贷全平', vc212.trial.balanced && !vc212.trial.errors, JSON.
 ok('v212 资产 = 负债 + 权益', vc212.identity.ok, JSON.stringify(vc212.identity));
 eq('v212 干净账套与现行报表 0 差异', vc212.diffCount, 0);
 eq('v212 凭证 4 张', vc212.trial.vouchers, 4);
-eq('v212 资产负债表对比 9 行 / 利润表 12 行', vc212.balance.length + '/' + vc212.income.length, '9/12');
+eq('v212 资产负债表对比 13 行 / 利润表 12 行', vc212.balance.length + '/' + vc212.income.length, '13/12');
 ok('v212 voucherList 给出凭证明细', FB.voucherList('2026-01').length === 4, String(FB.voucherList('2026-01').length));
+
+group('v213 · 复式凭证覆盖补齐（借支 / 押金 / 待摊 / 预收预付 / 年结转）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v213 覆盖' });
+FB.addRecord('expense', { date: '2026-01-05', title: '借支', budgetItem: '管理费用', amount: 5000, advance: 5000, actualOut: 5000, isAdvance: true, applicant: '张三' });
+FB.addRecord('expense', { date: '2026-01-20', title: '报销', budgetItem: '管理费用', amount: 3200, offset: 3200, actualOut: 0, applicant: '张三' });
+FB.addRecord('expense', { date: '2026-01-08', title: '押金', budgetItem: '管理费用', amount: 36000, amortMonths: 0, actualOut: 36000 });
+FB.addRecord('expense', { date: '2026-01-09', title: '房租', budgetItem: '管理费用', amount: 12000, amortMonths: 12, actualOut: 12000 });
+FB.addRecord('fund', { date: '2026-01-12', title: '收定金', direction: '流入', amount: 8000 });
+FB.addRecord('fund', { date: '2026-01-13', title: '付定金', direction: '流出', amount: 6000 });
+var advf = FB.db.records.fund.filter(function (f) { return f.title === '收定金'; })[0];
+var pfdf = FB.db.records.fund.filter(function (f) { return f.title === '付定金'; })[0];
+FB.markPrepaid(advf.id, 'adv');
+FB.markPrepaid(pfdf.id, 'pfd');
+var vc213 = FB.voucherCheck('2026-01');
+ok('v213 凭证全平', vc213.trial.balanced && !vc213.trial.errors, JSON.stringify(vc213.trial));
+ok('v213 资产 = 负债 + 权益', vc213.identity.ok, JSON.stringify(vc213.identity));
+eq('v213 干净账套与现行报表 0 差异', vc213.diffCount, 0);
+eq('v213 借支/押金挂其他应收款', vc213.gl.oar, 37800);
+eq('v213 待摊挂长期待摊费用（首月摊 1/12）', vc213.gl.amort, 11000);
+eq('v213 预收挂 2203 / 预付挂 1123', vc213.gl.adv + '/' + vc213.gl.pfd, '8000/6000');
+eq('v213 现金流量表对比 4 行', (vc213.cashflow || []).length, 4);
+eq('v213 现金净增加额与现行表一致', vc213.cashflow[3].diff, 0);
+var bs213 = FB.balanceSheet('2026-01');
+eq('v213 报表其他应收款含借支', bs213.assets.filter(function (x) { return x.label === '其他应收款（借支）'; })[0].value, 1800);
+eq('v213 报表平衡差额为 0', bs213.equityAdjust, 0);
+FB.yearEndClose('2026');
+eq('v213 年结转后平衡差额为 0', FB.balanceSheet('2026-12').equityAdjust, 0);
 
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {

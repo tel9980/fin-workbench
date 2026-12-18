@@ -9084,6 +9084,45 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20V24. v213 复式凭证覆盖补齐（借支 / 押金 / 待摊 / 预收预付）');
+  {
+    try {
+      const r213 = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v213');
+        FB.initBook({ name: 'e2e v213', start: '2027-04', mode: 'blank',
+          opening: { cash: 2000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 2000, taxRate: 0.05 });
+        FB.addRecord('expense', { date: '2027-04-05', title: '借支', budgetItem: '管理费用', amount: 5000, advance: 5000, actualOut: 5000, isAdvance: true, applicant: '张三' });
+        FB.addRecord('expense', { date: '2027-04-20', title: '报销', budgetItem: '管理费用', amount: 3200, offset: 3200, actualOut: 0, applicant: '张三' });
+        FB.addRecord('expense', { date: '2027-04-08', title: '押金', budgetItem: '管理费用', amount: 36000, amortMonths: 0, actualOut: 36000 });
+        FB.addRecord('expense', { date: '2027-04-09', title: '房租', budgetItem: '管理费用', amount: 12000, amortMonths: 12, actualOut: 12000 });
+        FB.addRecord('fund', { date: '2027-04-12', title: '收定金', direction: '流入', amount: 8000 });
+        FB.addRecord('fund', { date: '2027-04-13', title: '付定金', direction: '流出', amount: 6000 });
+        const f1 = FB.db.records.fund.filter((f) => f.title === '收定金')[0];
+        const f2 = FB.db.records.fund.filter((f) => f.title === '付定金')[0];
+        FB.markPrepaid(f1.id, 'adv');
+        FB.markPrepaid(f2.id, 'pfd');
+        window.FBApp.state.month = '2027-04';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        document.querySelector('[data-act="reports"]').click();
+        await new Promise((r) => setTimeout(r, 700));
+        let mk = [...document.querySelectorAll('.modal')].pop();
+        const btn = mk.querySelector('[data-vcheck]');
+        if (btn) btn.click();
+        await new Promise((r) => setTimeout(r, 700));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const txt = mk ? mk.innerText.replace(/\s+/g, ' ') : '';
+        return { txt: txt.slice(0, 2500) };
+      });
+      ok('v213 核对弹窗：凭证全平 + 恒等式', /全部平/.test(r213.txt) && /资产 = 负债 \+ 权益/.test(r213.txt), r213.txt.slice(0, 300));
+      ok('v213 覆盖补齐后 0 项有差', /0 项有差/.test(r213.txt), r213.txt.slice(0, 300));
+      ok('v213 对比表出现其他应收款（押金+借支）与长期待摊费用', /其他应收款（押金\+借支）/.test(r213.txt) && /长期待摊费用/.test(r213.txt), r213.txt.slice(0, 400));
+      await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

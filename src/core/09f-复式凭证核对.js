@@ -6,9 +6,11 @@
   var VL_ACCT = {
     '1001': { name: '货币资金', type: 'asset', normal: 'D' },
     '1122': { name: '应收账款', type: 'asset', normal: 'D' },
+    '1123': { name: '预付账款', type: 'asset', normal: 'D' },
     '1221': { name: '其他应收款', type: 'asset', normal: 'D' },
     '1601': { name: '固定资产', type: 'asset', normal: 'D' },
     '1602': { name: '累计折旧', type: 'asset', normal: 'C' },
+    '1801': { name: '长期待摊费用', type: 'asset', normal: 'D' },
     '2202': { name: '应付账款', type: 'liability', normal: 'C' },
     '2203': { name: '预收账款', type: 'liability', normal: 'C' },
     '2211': { name: '应付职工薪酬', type: 'liability', normal: 'C' },
@@ -172,10 +174,19 @@
       if (pay < 0.005) return;
       var inFlow = vlSideOf(f) === 'in';
       var cp = '';
-      if (src === 'expense') cp = '2241';
+      var fclaims = (f.claims && f.claims.length) ? f.claims : null;
+      var fpre = String(f.prepaid || '');
+      if (assetFlow[f.id]) cp = '1601';
+      else if (fpre === 'adv') cp = '2203';
+      else if (fpre === 'pfd') cp = '1123';
+      else if (fclaims && !f.source && !f.src) {
+        /* v213：认领过的流水按认领对象落往来科目（原来只认标题，认到应收/应付后科目还是 1221/2241） */
+        var k0 = String((fclaims[0] || {}).kind || '');
+        cp = k0 === 'payable' ? '2202' : (k0 === 'income' ? '1122' : '1122');
+      }
+      else if (src === 'expense') cp = '2241';
       else if (src === 'tax') cp = '2221';
       else if (src === 'income') cp = '1122';
-      else if (assetFlow[f.id]) cp = '1601';
       else if (f.src === 'statement' && /实收/.test(t)) cp = '1122';
       else if (f.src === 'statement' && /实付/.test(t)) cp = '2202';
       else if (wageFlows[f.id]) cp = '2211';
@@ -267,11 +278,66 @@
       var d = rDate(r);
       var amt = r2(+r.amount || 0);
       if (!d || amt < 0.005) return;
-      post(d, '费用 · ' + (r.title || ''), 'expense', r.id, [[vlExpAcct(r.budgetItem), amt, 0], ['2241', 0, amt]]);
+      var ea = vlExpAcct(r.budgetItem);
+      var off = r2(+r.offset || 0);          // 报销冲借支
+      var nAm = (r.amortMonths == null || r.amortMonths === '') ? null : (+r.amortMonths || 0);
+      if (r.isAdvance) {
+        /* v213：借支 = 钱在员工手上，不是费用（与 staffAdvance 同口径） */
+        post(d, '借支 · ' + (r.applicant || r.title || ''), 'expense', r.id, [['1221', amt, 0], ['2241', 0, amt]]);
+      } else if (nAm === 0) {
+        /* v213：押金挂其他应收款，不进损益 */
+        post(d, '押金 · ' + (r.title || ''), 'expense', r.id, [['1221', amt, 0], ['2241', 0, amt]]);
+      } else if (nAm != null && nAm >= 2) {
+        /* v213：待摊费用先挂长期待摊费用，再按月摊进费用 */
+        post(d, '待摊 · ' + (r.title || ''), 'expense', r.id, [['1801', amt, 0], ['2241', 0, amt]]);
+        var per = r2(amt / nAm), m0 = String(d).slice(0, 7);
+        for (var k = 0; k < nAm; k++) {
+          var part = (k === nAm - 1) ? r2(amt - per * (nAm - 1)) : per;
+          if (part < 0.005) continue;
+          post(mShift(m0, k) + '-28', '摊销 · ' + (r.title || '') + '（' + (k + 1) + '/' + nAm + '）', 'amort', r.id,
+            [[ea, part, 0], ['1801', 0, part]]);
+        }
+      } else if (off > 0.005) {
+        /* v213：报销冲借支 → 贷其他应收款 */
+        var rest = r2(amt - off);
+        post(d, '费用（冲借支）· ' + (r.title || ''), 'expense', r.id, [[ea, amt, 0], ['2241', 0, rest], ['1221', 0, off]]);
+      } else {
+        post(d, '费用 · ' + (r.title || ''), 'expense', r.id, [[ea, amt, 0], ['2241', 0, amt]]);
+      }
       var paidField = r2(+r.actualOut || 0);
       var linked = funds.filter(function (f) { return f.source === 'expense' && f.sourceId === r.id; }).reduce(function (a, f) { return a + r2(+f.amount || 0); }, 0);
       var gap = r2(paidField - linked);
       if (gap > 0.005) post(d, '费用已付（无流水，按 actualOut 补记）', 'expense', r.id, [['2241', gap, 0], ['1001', 0, gap]]);
+    });
+
+    /* ---- 5b. 应收应付：互抵与核销（v213） ---- */
+    receivableAll.forEach(function (r) {
+      (r.settledBy || []).forEach(function (x) {
+        var ct = r2(+((x && x.contra) || 0) || 0);
+        if (ct > 0.005) {
+          post(String(x.at || r.date || '').slice(0, 7) + '-28', '应收应付互抵 · ' + (r.title || ''), 'contra', r.id,
+            [['2202', ct, 0], ['1122', 0, ct]]);
+        }
+      });
+      var wo = r2(+r.writtenOff || 0);
+      if (wo > 0.005) {
+        post(String(r.writeOffAt || r.date || '').slice(0, 10), '应收核销（坏账）· ' + (r.title || ''), 'writeoff', r.id,
+          [['6711', wo, 0], ['1122', 0, wo]]);
+      }
+    });
+    payableAll.forEach(function (r) {
+      (r.settledBy || []).forEach(function (x) {
+        var ct = r2(+((x && x.contra) || 0) || 0);
+        if (ct > 0.005) {
+          post(String(x.at || r.date || '').slice(0, 7) + '-28', '应付互抵（对方）· ' + (r.title || ''), 'contra', r.id,
+            [['1122', ct, 0], ['2202', 0, ct]]);
+        }
+      });
+      var wo = r2(+r.writtenOff || 0);
+      if (wo > 0.005) {
+        post(String(r.writeOffAt || r.date || '').slice(0, 10), '应付核销（收益）· ' + (r.title || ''), 'writeoff', r.id,
+          [['2202', wo, 0], ['6301', 0, wo]]);
+      }
     });
 
     /* ---- 6. 工资 ---- */
@@ -369,6 +435,26 @@
     return { upTo: upTo, bal: bal, monthPl: monthPl, yearPl: yearPl, totalDr: totalDr, totalCr: totalCr, cnt: cnt, balance: balance, plOf: plOf, plSum: plSum, yearProfit: yearProfit, monthProfit: monthProfit, profitAll: profitAll, revCodes: revCodes, expCodes: expCodes };
   }
 
+  /* v213：现金流量表按凭证重算（与现金流水表的「按标题关键词分类」对账）。
+     每张凭证只看 1001 的净额，再用对侧科目判三段：1601/1602 → 投资，2501/4001/4104 → 筹资，其余 → 经营。 */
+  function vlCashFlow(ledger, month) {
+    var m = String(month || '').slice(0, 7);
+    var op = 0, inv = 0, fin = 0, net = 0;
+    ledger.vouchers.forEach(function (v) {
+      if (v.month !== m) return;
+      var cash = 0, cat = 'op';
+      v.lines.forEach(function (l) {
+        if (l.acct === '1001') cash += (l.dr - l.cr);
+        else if (l.acct === '1601' || l.acct === '1602') cat = 'inv';
+        else if (l.acct === '2501' || l.acct === '4001' || l.acct === '4104') cat = 'fin';
+      });
+      if (Math.abs(cash) < 0.005) return;
+      if (cat === 'inv') inv += cash; else if (cat === 'fin') fin += cash; else op += cash;
+      net += cash;
+    });
+    return { opNet: r2(op), invNet: r2(inv), finNet: r2(fin), net: r2(net) };
+  }
+
   function vlLineVal(lines, label) {
     var x = (lines || []).filter(function (l) { return l.label === label; })[0];
     if (!x) return null;
@@ -387,7 +473,8 @@
     var appIs = incomeStatement(month) || {};
 
     var gl = {
-      cash: r2(s.balance('1001')), ar: r2(s.balance('1122')), oar: r2(s.balance('1221')),
+      cash: r2(s.balance('1001')), ar: r2(s.balance('1122')), pfd: r2(s.balance('1123')),
+      oar: r2(s.balance('1221')), amort: r2(s.balance('1801')),
       faOrig: r2(s.balance('1601')), dep: r2(-s.balance('1602')),
       ap: r2(-s.balance('2202')), adv: r2(-s.balance('2203')), wage: r2(-s.balance('2211')),
       tax: r2(-s.balance('2221')), ol: r2(-s.balance('2241')), loan: r2(-s.balance('2501')),
@@ -395,7 +482,7 @@
       profit: s.profitAll
     };
     gl.faNet = r2(gl.faOrig - gl.dep);
-    gl.totalAssets = r2(gl.cash + gl.ar + gl.oar + gl.faNet);
+    gl.totalAssets = r2(gl.cash + gl.ar + gl.oar + gl.faNet + gl.pfd + gl.amort);
     gl.totalLiab = r2(gl.ap + gl.adv + gl.wage + gl.tax + gl.ol + gl.loan);
     gl.totalEquity = r2(gl.capital + gl.retained + gl.profit);
     gl.eqDiff = r2(gl.totalAssets - gl.totalLiab - gl.totalEquity);
@@ -429,13 +516,20 @@
     }
     var a = appBs.assets || [], l = appBs.liabs || [];
     cmpB('货币资金', gl.cash, vlLineVal(a, '货币资金'));
-    cmpB('应收账款', gl.ar, vlLineVal(a, '应收账款'), '其他应收款 ' + gl.oar.toFixed(2));
+    cmpB('应收账款', gl.ar, vlLineVal(a, '应收账款'));
+    var appAdvLoan = vlLineVal(a, '其他应收款（借支）');
+    if (appAdvLoan == null) appAdvLoan = (typeof staffAdvance === 'function') ? (staffAdvance(month).left || 0) : 0;
+    cmpB('其他应收款（押金+借支）', gl.oar, r2((vlLineVal(a, '其他应收款（押金）') || 0) + appAdvLoan),
+      '影子：押金+借支，现行：押金 ' + (vlLineVal(a, '其他应收款（押金）') || 0) + ' + 借支未还 ' + appAdvLoan);
+    cmpB('预付账款', gl.pfd, vlLineVal(a, '预付账款'));
+    cmpB('长期待摊费用', gl.amort, vlLineVal(a, '长期待摊费用'));
     cmpB('固定资产原值', gl.faOrig, vlLineVal(a, '固定资产原值'));
     var appDep = vlLineVal(a, '减：累计折旧');
     cmpB('减：累计折旧', gl.dep, appDep == null ? null : Math.abs(appDep));
     cmpB('应付账款', gl.ap, vlLineVal(l, '应付账款'));
+    cmpB('预收款项', gl.adv, vlLineVal(l, '预收款项'));
     cmpB('应交税费', gl.tax, vlLineVal(l, '应交税费'));
-    cmpB('负债合计', gl.totalLiab, appBs.totalLiab, '影子其他应付/工资/预收/借款 ' + r2(gl.ol + gl.wage + gl.adv + gl.loan).toFixed(2));
+    cmpB('负债合计', gl.totalLiab, appBs.totalLiab, '影子其他应付/工资/借款 ' + r2(gl.ol + gl.wage + gl.loan).toFixed(2));
     cmpB('资产合计', gl.totalAssets, appBs.totalAssets);
     cmpB('所有者权益合计', gl.totalEquity, appBs.totalEquity,
       '影子未分配利润 ' + gl.retained.toFixed(2) + '，累计利润 ' + gl.profit.toFixed(2) + '，实收资本 ' + gl.capital.toFixed(2));
@@ -457,9 +551,23 @@
     cmpI('所得税费用', mGl.incomeTax, mApp.incomeTax);
     cmpI('净利润', mGl.net, mApp.net);
 
+    /* v213：现金流量表（凭证口径 vs 现行按标题关键词口径） */
+    var cfRows = [];
+    var glCf = vlCashFlow(ledger, month);
+    var appCf = (typeof cashFlow === 'function' ? cashFlow(month) : {}) || {};
+    function cmpC(label, glv, appv) {
+      var diff = r2((glv || 0) - (appv || 0));
+      cfRows.push({ label: label, gl: glv, app: appv || 0, diff: diff, ok: Math.abs(diff) < 0.02 });
+    }
+    cmpC('经营活动现金流量净额', glCf.opNet, appCf.opNet);
+    cmpC('投资活动现金流量净额', glCf.invNet, appCf.invNet);
+    cmpC('筹资活动现金流量净额', glCf.finNet, appCf.finNet);
+    cmpC('现金及现金等价物净增加额', glCf.net, appCf.net);
+
     var trialOk = Math.abs(s.totalDr - s.totalCr) < 0.02;
     var eqOk = Math.abs(gl.eqDiff) < 0.02;
-    var diffCount = bsRows.filter(function (x) { return !x.ok; }).length + isRows.filter(function (x) { return !x.ok; }).length;
+    var diffCount = bsRows.filter(function (x) { return !x.ok; }).length + isRows.filter(function (x) { return !x.ok; }).length +
+      cfRows.filter(function (x) { return !x.ok; }).length;
     var noteCount = ledger.notes.length;
     return {
       month: month, label: mLabel(month),
@@ -467,7 +575,7 @@
       trial: { totalDr: s.totalDr, totalCr: s.totalCr, balanced: trialOk, vouchers: ledger.vouchers.length, through: s.cnt, errors: ledger.errors.length },
       errors: ledger.errors, notes: ledger.notes,
       identity: { assets: gl.totalAssets, liab: gl.totalLiab, equity: gl.totalEquity, diff: gl.eqDiff, ok: eqOk },
-      balance: bsRows, income: isRows,
+      balance: bsRows, income: isRows, cashflow: cfRows,
       diffCount: diffCount, noteCount: noteCount,
       gl: gl, glIs: mGl
     };

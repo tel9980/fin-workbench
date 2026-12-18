@@ -370,7 +370,10 @@
     // v46：预付款项（先付钱、货还没到）也是资产。不加上去，付出去的定金就会
     // 「现金少了、资产没多」，全落进平衡差额那一行。
     var ppBook = prepaidBook(month);
-    var totalAssets = r2(cash + recv + assetNet + prepaid.total + ppBook.pfd);
+    /* v213：员工借支未还也是资产（与复式凭证同口径；以前只挂在凭证外，报表会少一块）。 */
+    var advLoan = 0;
+    try { advLoan = r2((typeof staffAdvance === 'function' ? staffAdvance(month).left : 0) || 0); } catch (e) { advLoan = 0; }
+    var totalAssets = r2(cash + recv + assetNet + prepaid.total + ppBook.pfd + advLoan);
     var payable = balanceOf('payable', month);
     // 应交税费：截至本月「税额 − 已缴」的累计未缴额（增值税、企业所得税、个税都算在内）。
     // 《小企业会计准则》第八十条要求负债类单列「应交税费」，以前只有应付账款一项，
@@ -400,7 +403,11 @@
     var openingEquity = r2((op.cash || 0) + (op.receivable || 0) - (op.payable || 0) +
       ((op.assetOrig || 0) - (op.assetDep || 0)));
     var curProfit = yearProfit(y, month);
-    var priorRetained = r2(openingEquity - paidIn - capReserve - surplusReserve + closedProfitBefore(y));
+    /* v213：已结转的当年净利润要并进「以前年度未分配利润」。
+       结转后 yearProfit 返回 0，若这里不补回 yearClose[y].netProfit，
+       该年报表会整年多出一笔「平衡差额 = 当年利润」（v212 影子账本对账时发现）。 */
+    var priorRetained = r2(openingEquity - paidIn - capReserve - surplusReserve + closedProfitBefore(y) +
+      (yearClosed(y) ? (+((db.yearClose || {})[y] || {}).netProfit || 0) : 0));
     var equityDerived = r2(paidIn + capReserve + surplusReserve + curProfit + priorRetained);
     var equityAdjust = r2(equity - equityDerived);
     var retained = r2(equity - paidIn);
@@ -413,6 +420,7 @@
         { label: '减：累计折旧', value: '-' + num(assetDep) },
         { label: '固定资产净值', value: assetNet, strong: true },
         { label: '其他应收款（押金）', value: prepaid.deposit },
+        { label: '其他应收款（借支）', value: advLoan },
         { label: '预付账款', value: ppBook.pfd },
         { label: '长期待摊费用', value: prepaid.amort },
         { label: '资产合计', value: totalAssets, strong: true, total: true }

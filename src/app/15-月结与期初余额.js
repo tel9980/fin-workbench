@@ -1865,6 +1865,8 @@
     var tr = vc.trial, id = vc.identity;
     var diffB = vc.balance.filter(function (x) { return !x.ok; }).length;
     var diffI = vc.income.filter(function (x) { return !x.ok; }).length;
+    var cfRows = vc.cashflow || [];
+    var diffC = cfRows.filter(function (x) { return !x.ok; }).length;
 
     var body = '<p class="rpt-note-s">把单据翻译成复式凭证，校验「每张凭证借贷相等」和「资产 = 负债 + 权益」，' +
       '再和现行报表逐项对比。只读旁路，不改任何报表取数 —— 差异不是「错账」的同义词，' +
@@ -1890,6 +1892,15 @@
         return '<tr><td>' + esc(r.label) + '</td><td class="num">' + fm(r.gl) + '</td><td class="num">' + fm(r.app) +
           '</td><td class="num' + (r.ok ? '' : ' strong') + '">' + fm(r.diff) + '</td><td>' + (r.ok ? '✓' : '✗') +
           (r.note ? ' <span class="dim">' + esc(r.note) + '</span>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div></div>' +
+      '<div class="ag-sec"><div class="ag-title">现金流量表对比（' + diffC + ' 项有差）</div>' +
+      '<div class="rpt-note-s">凭证口径按对侧科目分三段（1601/1602 → 投资，2501/4001/4104 → 筹资），' +
+      '现行表按资金台账标题关键词分类；两边不一致说明这笔钱的归属口径要人定。</div>' +
+      '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr><th>项目</th><th class="num">凭证推出</th>' +
+      '<th class="num">现行报表</th><th class="num">差</th><th></th></tr></thead><tbody>' +
+      cfRows.map(function (r) {
+        return '<tr><td>' + esc(r.label) + '</td><td class="num">' + fm(r.gl) + '</td><td class="num">' + fm(r.app) +
+          '</td><td class="num' + (r.ok ? '' : ' strong') + '">' + fm(r.diff) + '</td><td>' + (r.ok ? '✓' : '✗') + '</td></tr>';
       }).join('') + '</tbody></table></div></div>';
 
     if (vc.notes.length) {
