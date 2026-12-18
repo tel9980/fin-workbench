@@ -411,6 +411,31 @@
       post(rDate(r), '折旧 · ' + (orig ? (orig.assetName || orig.title || '') : (r.title || '')), 'depreciation', r.id, [[ea, amt, 0], ['1602', 0, amt]], 'dep');
     });
 
+    /* ---- 9. 年结转账凭证（已结转年度）：损益类科目年余额 → 未分配利润 ----
+       v215：以前只在单式口径做年结转，凭证层没有这张分录，所以已结转年度切不到凭证口径。
+       这张凭证不进当月/当年损益（vlSumUp 跳过 kind='closing'），只动科目余额：
+       损益类科目余额清零、4104 增加当年净利润 —— 与「本年利润 → 以前年度」同义。 */
+    Object.keys(db.yearClose || {}).forEach(function (y) {
+      var plCodes = ['6001', '6051', '6111', '6301', '6401', '6402', '6403', '6601', '6602', '6603', '6604', '6711', '6801'];
+      var lines = [];
+      plCodes.forEach(function (a) {
+        var b = 0;
+        vouchers.forEach(function (v) {
+          if (String(v.date || '').slice(0, 4) !== String(y)) return;
+          v.lines.forEach(function (l) { if (l.acct === a) b += (l.dr - l.cr); });
+        });
+        b = r2(b);
+        if (Math.abs(b) < 0.005) return;
+        if (b > 0) lines.push([a, 0, b]); else lines.push([a, -b, 0]);
+      });
+      if (!lines.length) return;
+      var net = r2(lines.reduce(function (acc, l) { return acc + l[1] - l[2]; }, 0));
+      if (Math.abs(net) > 0.005) {
+        if (net > 0) lines.push(['4104', 0, net]); else lines.push(['4104', -net, 0]);
+      }
+      post(String(y) + '-12-31', '年结转 · ' + y + ' 年损益结转未分配利润', 'closing', 'close-' + y, lines);
+    });
+
     vouchers.sort(function (a, b) { return (a.date < b.date ? -1 : a.date > b.date ? 1 : a.no - b.no); });
     return { vouchers: vouchers, errors: errors, notes: notes, stats: stats, bookStart: bookStart };
   }
@@ -423,7 +448,10 @@
     var totalDr = 0, totalCr = 0, cnt = 0;
     Object.keys(VL_ACCT).forEach(function (c) { bal[c] = { dr: 0, cr: 0 }; monthPl[c] = { dr: 0, cr: 0 }; yearPl[c] = { dr: 0, cr: 0 }; });
     ledger.vouchers.forEach(function (v) {
-      if (!v.month || v.month > upTo) return;
+      var isClose = v.kind === 'closing';
+      /* v215：年结转账凭证记在 12-31，但效果从该年 1 月起生效（与单式口径「已结转年度本年利润为 0」一致） */
+      if (isClose) { if (String(v.date || '').slice(0, 4) > year) return; }
+      else if (!v.month || v.month > upTo) return;
       cnt += 1;
       v.lines.forEach(function (l) {
         bal[l.acct] = bal[l.acct] || { dr: 0, cr: 0 };
@@ -431,14 +459,14 @@
         bal[l.acct].cr = r2(bal[l.acct].cr + l.cr);
         totalDr = r2(totalDr + l.dr); totalCr = r2(totalCr + l.cr);
       });
-      if (v.month === upTo) {
+      if (v.month === upTo && !isClose) {
         v.lines.forEach(function (l) {
           monthPl[l.acct] = monthPl[l.acct] || { dr: 0, cr: 0 };
           monthPl[l.acct].dr = r2(monthPl[l.acct].dr + l.dr);
           monthPl[l.acct].cr = r2(monthPl[l.acct].cr + l.cr);
         });
       }
-      if (String(v.date || '').slice(0, 4) === year) {
+      if (String(v.date || '').slice(0, 4) === year && !isClose) {
         v.lines.forEach(function (l) {
           yearPl[l.acct] = yearPl[l.acct] || { dr: 0, cr: 0 };
           yearPl[l.acct].dr = r2(yearPl[l.acct].dr + l.dr);
@@ -555,6 +583,15 @@
     cmpB('应交税费', gl.tax, vlLineVal(l, '应交税费'));
     cmpB('负债合计', gl.totalLiab, appBs.totalLiab, '影子其他应付/工资/借款 ' + r2(gl.ol + gl.wage + gl.loan).toFixed(2));
     cmpB('资产合计', gl.totalAssets, appBs.totalAssets);
+    /* v215：权益明细三行也比 —— 年结后单据再改、或上一年没结转时，两口径的
+       「本年利润 / 未分配利润 / 平衡差额」会不同，这几行是把关的关键，缺了闸门会误开。 */
+    var eqRows = appBs.equity || [];
+    var ycRow = (typeof yearClosed === 'function') && yearClosed(String(month).slice(0, 4));
+    var appCur = ycRow ? (vlLineVal(eqRows, '本年利润（已结转）') || 0) : (vlLineVal(eqRows, '本年利润') || 0);
+    cmpB('本年利润', ycRow ? 0 : r2(s.yearProfit), appCur);
+    cmpB('未分配利润（以前年度）', r2(gl.retained - (appBs.capReserve || 0) - (appBs.surplusReserve || 0)),
+      vlLineVal(eqRows, '未分配利润（以前年度）'));
+    cmpB('平衡差额（未联动损益）', r2(gl.totalEquity - gl.totalAssets + gl.totalLiab), appBs.equityAdjust);
     cmpB('所有者权益合计', gl.totalEquity, appBs.totalEquity,
       '影子未分配利润 ' + gl.retained.toFixed(2) + '，累计利润 ' + gl.profit.toFixed(2) + '，实收资本 ' + gl.capital.toFixed(2));
 
@@ -653,11 +690,10 @@
     _vlGateC.m[month] = res;
     return res;
   }
-  /* 该月报表是否已经可以走凭证口径。已做年末结转的账套暂不切（结转凭证未过账）。 */
+  /* 该月报表是否已经可以走凭证口径（v215：已结转年度也切，年结转账凭证已过账） */
   function vlActive(month) {
     if (vlInCheck) return false;
     month = monthKey(month || DATA_END);
-    if (db.yearClose && Object.keys(db.yearClose).length) return false;
     return vlGate(month).active;
   }
   function vlMonthSum(ledger, month, tag, acct) {
@@ -736,7 +772,9 @@
     var capReserve = r2((db.reports && db.reports.capitalReserve) || 0);
     var surplusReserve = r2((db.reports && db.reports.surplusReserve) || 0);
     var y = String(month).slice(0, 4);
-    var curProfit = r2(s.yearProfit);
+    var yc = (typeof yearClosed === 'function') && yearClosed(y);
+    /* 已结转年度：本年利润按年结记录为 0，净利润已随年结转账凭证进 4104 */
+    var curProfit = yc ? 0 : r2(s.yearProfit);
     var priorRetained = r2(-s.balance('4104') - capReserve - surplusReserve);
     var equityDerived = r2(paidIn + capReserve + surplusReserve + curProfit + priorRetained);
     var equityAdjust = r2(equity - equityDerived);
@@ -771,7 +809,7 @@
         { label: '实收资本', value: r2(paidIn) },
         { label: '资本公积', value: capReserve },
         { label: '盈余公积', value: surplusReserve },
-        { label: '本年利润', value: curProfit },
+        { label: '本年利润' + (yc ? '（已结转）' : ''), value: curProfit },
         { label: '未分配利润（以前年度）', value: priorRetained },
         { label: '平衡差额（未联动损益）', value: equityAdjust, aux: true },
         { label: '所有者权益合计', value: equity, strong: true, total: true }
@@ -781,7 +819,7 @@
       prepaidAdv: adv, prepaidPfd: pfd,
       curProfit: curProfit, priorRetained: priorRetained,
       openingEquity: openingEquity, equityDerived: equityDerived, equityAdjust: equityAdjust,
-      retained: retained, yearClosed: false,
+      retained: retained, yearClosed: !!yc,
       totalAssets: totalAssets, totalLiab: totalLiab, totalEquity: equity,
       balanced: Math.abs(totalAssets - (totalLiab + equity)) < 0.01
     };

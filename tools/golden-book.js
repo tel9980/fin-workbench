@@ -181,5 +181,30 @@ eq('累计净利润 106,600', r2(FB.incomeStatement('2026-01').netProfit + FB.in
 eq('权益 = 期初权益 420,000 + 累计净利润 106,600', bs3.totalEquity, 420000 + 106600);
 eq('现金 = 期初 300,000 + 累计净变动', FB.balanceOf('fund', '2026-03'), 300000 - 34000 - 34200 + 85320);
 
+/* ---- v215：年结转账凭证 —— 已结转年度同样走凭证口径 ---- */
+head('v215 年结');
+FB.yearEndClose('2026');
+eq('v215 年结记录净利 106,600', FB.db.yearClose['2026'].netProfit, 106600);
+const vcC = FB.voucherCheck('2026-03');
+eq('v215 年结后凭证差异 0', vcC.diffCount, 0);
+eq('v215 年结后凭证待定 0', vcC.noteCount, 0);
+ok('v215 年结后试算平衡', vcC.trial.balanced === true && !vcC.trial.errors, '');
+ok('v215 年结后闸门仍开（走凭证口径）', FB.voucherActive('2026-03') === true, '');
+const bsC = FB.balanceSheet('2026-03');
+const eqValC = function (label) { const r = (bsC.equity || []).filter(function (x) { return x.label === label; })[0]; return r ? r.value : null; };
+eq('v215 年结后 本年利润（已结转）= 0', eqValC('本年利润（已结转）'), 0);
+eq('v215 年结后 未分配利润 = 106,600', eqValC('未分配利润（以前年度）'), 106600);
+eq('v215 年结后 平衡差额 0', bsC.equityAdjust, 0);
+eq('v215 年结后 所有者权益 526,600', bsC.totalEquity, 526600);
+eq('v215 年结不影响利润表（3 月净利 53,480）', FB.incomeStatement('2026-03').netProfit, 53480);
+eq('v215 年结不影响利润表（1 月净利 27,800）', FB.incomeStatement('2026-01').netProfit, 27800);
+FB.yearEndReopen('2026');
+ok('v215 撤销年结后闸门仍开', FB.voucherActive('2026-03') === true, '');
+const bsR = FB.balanceSheet('2026-03');
+const eqValR = function (label) { const r = (bsR.equity || []).filter(function (x) { return x.label === label; })[0]; return r ? r.value : null; };
+eq('v215 撤销年结后 本年利润 = 106,600', eqValR('本年利润'), 106600);
+eq('v215 撤销年结后 未分配利润 = 0', eqValR('未分配利润（以前年度）'), 0);
+eq('v215 撤销年结后凭证差异 0', FB.voucherCheck('2026-03').diffCount, 0);
+
 console.log('\n' + (fail ? '✗ 标准账对不上：' + fail + ' 处（通过 ' + pass + ' 项）' : '✓ 手算标准账全部对上（' + pass + ' 项）'));
 process.exit(fail ? 1 : 0);

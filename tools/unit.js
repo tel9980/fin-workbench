@@ -10309,7 +10309,7 @@ ok('v212 凭证借贷全平', vc212.trial.balanced && !vc212.trial.errors, JSON.
 ok('v212 资产 = 负债 + 权益', vc212.identity.ok, JSON.stringify(vc212.identity));
 eq('v212 干净账套与现行报表 0 差异', vc212.diffCount, 0);
 eq('v212 凭证 4 张', vc212.trial.vouchers, 4);
-eq('v212 资产负债表对比 13 行 / 利润表 12 行', vc212.balance.length + '/' + vc212.income.length, '13/12');
+eq('v212 资产负债表对比 16 行 / 利润表 12 行', vc212.balance.length + '/' + vc212.income.length, '16/12');
 ok('v212 voucherList 给出凭证明细', FB.voucherList('2026-01').length === 4, String(FB.voucherList('2026-01').length));
 
 group('v213 · 复式凭证覆盖补齐（借支 / 押金 / 待摊 / 预收预付 / 年结转）');
@@ -10338,6 +10338,12 @@ eq('v213 报表其他应收款含借支', bs213.assets.filter(function (x) { ret
 eq('v213 报表平衡差额为 0', bs213.equityAdjust, 0);
 FB.yearEndClose('2026');
 eq('v213 年结转后平衡差额为 0', FB.balanceSheet('2026-12').equityAdjust, 0);
+/* v215：年结转账凭证过账后，已结转年度也能走凭证口径 */
+ok('v215 年结后闸门仍开（走凭证口径）', FB.voucherActive('2026-12') === true, '');
+eq('v215 年结后凭证差异 0', FB.voucherCheck('2026-12').diffCount, 0);
+ok('v215 年结后本年利润（已结转）为 0', FB.balanceSheet('2026-12').curProfit === 0, String(FB.balanceSheet('2026-12').curProfit));
+FB.yearEndReopen('2026');
+ok('v215 撤销年结后闸门仍开', FB.voucherActive('2026-12') === true, '');
 
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
