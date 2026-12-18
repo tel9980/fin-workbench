@@ -2959,3 +2959,17 @@ tr.dim{opacity:.55}
 .nd-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:7px}
 .nd-how{border-top:1px dashed var(--line);padding-top:8px;display:flex;flex-direction:column;gap:3px}
 .nd-how-row{font-size:12px;color:var(--muted,#6b7280);line-height:1.5}
+
+/* v217 录入即凭证：表单底部实时预览这笔单会生成的分录 */
+.vch-prev{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--surface)}
+.vch-prev-t{font-size:13px;font-weight:600;margin-bottom:6px}
+.vch-prev-s{font-size:12px;color:var(--muted,#6b7280)}
+.vch-prev-v{font-size:12px;margin:6px 0 3px;color:var(--muted,#6b7280)}
+.vch-prev-k{display:inline-block;padding:1px 6px;border-radius:6px;background:#eef2ff;color:#3b5bdb;margin-right:4px}
+.vch-prev-m{color:var(--text,#1f2937)}
+.vch-prev-tb{width:100%;font-size:12px;margin:2px 0 6px}
+.vch-prev-tb th,.vch-prev-tb td{padding:3px 6px;border-bottom:1px solid var(--line)}
+.vch-prev-sum{font-size:12px;margin-top:4px;font-variant-numeric:tabular-nums}
+.vch-prev-ok{color:#16a34a}
+.vch-prev-bad{color:#b23b2e}
+.vch-prev-note{font-size:12px;margin-top:4px;padding:4px 8px;border-radius:6px;background:#fff7e6;color:#8a5b00}

@@ -26,6 +26,8 @@
       targets: { income: { 2025: 12000000, 2026: 14400000 } },
       meta: { dataEnd: DATA_END, seeded: true, minCash: 146200, bookDiff: 1200, bookStart: '', demo: true },
       // —— v3 新增 ——
+      adjust: [],                      // v218 手工调整凭证（不走业务单据的分录）
+      voucherAck: {},                  // v218 已确认的待定笔记 { 'type:id': {at,by} }
       audit: [],                       // 审计日志（最近 500 条）
       templates: [],                   // 常用单据模板 [{id,k,name,fields}]
       materials: [],

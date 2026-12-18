@@ -1945,13 +1945,20 @@
       }).join('') + '</tbody></table></div></div>';
 
     if (vc.notes.length) {
-      var cnt = {};
-      vc.notes.forEach(function (n) { cnt[n.type] = (cnt[n.type] || 0) + 1; });
+      /* v218：待定笔记逐条确认 —— 确认过的不再拦住报表闸门 */
       var label = { unclassified: '资金流水认不出对方科目', unmatched_collect: '收款单没有对应流水', manual_vat_accrual: '手填增值税计提（不过账）', asset_without_flow: '资产购置没有同额流水' };
-      body += '<div class="ag-sec"><div class="ag-title">需要人看一眼的分录（' + vc.notes.length + ' 条）</div>' +
-        '<div class="rpt-note-s">' + Object.keys(cnt).map(function (t) {
-          return esc(label[t] || t) + ' × ' + cnt[t];
-        }).join('　·　') + '</div></div>';
+      var openN = vc.notes.filter(function (n) { return !n.acked; }).length;
+      body += '<div class="ag-sec"><div class="ag-title">需要人看一眼的分录（未确认 ' + openN + ' / 共 ' + vc.notes.length + ' 条）</div>' +
+        '<div class="rpt-note-s">逐条看一眼：认了（比如这笔确实是老板垫付、对方科目就挂「其他应付款」）点「确认」，' +
+        '确认过的不再拦住报表闸门；单据改了，笔记会重新出现。</div>' +
+        '<div class="preview-table cl-scroll" style="max-height:32vh;overflow:auto"><table class="rpt"><tbody>' +
+        vc.notes.map(function (n) {
+          return '<tr' + (n.acked ? ' style="opacity:.55"' : '') + '><td>' + esc(label[n.type] || n.type) + '</td>' +
+            '<td>' + esc(String(n.date || '').slice(0, 10)) + ' ' + esc(n.title || n.party || '') + '</td>' +
+            '<td class="num">' + fm(n.amount || 0) + '</td><td>' +
+            '<button class="btn ghost sm" data-ack="' + esc(n.k || (n.type + ':' + n.id)) + '" data-ackon="' +
+            (n.acked ? '0' : '1') + '">' + (n.acked ? '已确认 · 撤销' : '确认') + '</button></td></tr>';
+        }).join('') + '</tbody></table></div></div>';
     }
 
     var mask = modal({
@@ -1960,10 +1967,26 @@
       sub: '资产 = 负债 + 权益 ' + (id.ok ? '✓' : '✗ 差 ' + fm(id.diff)) +
         ' · 与现行报表差 ' + vc.diffCount + ' 项' + (vc.notes.length ? ' · ' + vc.notes.length + ' 条分录要人看一眼' : ''),
       size: 'wide', body: body,
-      footer: '<button class="btn ghost" data-vlist="' + esc(month) + '">看本月凭证</button>' +
+      footer: '<button class="btn ghost" data-adj="1">＋ 手工调整凭证</button>' +
+        '<button class="btn ghost" data-vlist="' + esc(month) + '">看本月凭证</button>' +
         '<button class="btn ghost" data-close>关闭</button>'
     });
     mask.addEventListener('click', function (e) {
+      var ak = e.target.closest('[data-ack]');
+      if (ak) {
+        e.preventDefault();
+        FB.voucherNoteAck(ak.getAttribute('data-ack'), ak.getAttribute('data-ackon') === '1');
+        closeModal(mask);
+        openVoucherCheck(month);
+        return;
+      }
+      var aj = e.target.closest('[data-adj]');
+      if (aj) {
+        e.preventDefault();
+        closeModal(mask);
+        openAdjustForm(null, function () { openVoucherCheck(month); });
+        return;
+      }
       var vl = e.target.closest('[data-vlist]');
       if (vl) {
         var ac = vl.getAttribute('data-vacct');
@@ -2033,7 +2056,7 @@
       v.lines.forEach(function (l) { amt += l.dr || 0; });
       var src = voucherSourceOf(v);
       var lbl = v.kindLabel || (FB.voucherKindLabel ? FB.voucherKindLabel(v.kind) : v.kind);
-      var head = '<b>#' + v.no + '</b> ' + esc(String(v.date || '').slice(5, 10)) +
+      var head = '<b>' + esc(v.noText || ('#' + v.no)) + '</b> ' + esc(String(v.date || '').slice(5, 10)) +
         ' <span class="dim">' + esc(lbl) + '</span> ' + esc(v.memo || '') +
         ' <span class="num">' + fm(amt) + '</span>' +
         (src ? ' <button class="btn ghost sm" data-vsrc="' + esc(src.mod) + '" data-vsid="' + esc(src.id) +
@@ -2063,10 +2086,24 @@
       title: '看凭证 · ' + month,
       sub: sub,
       size: 'wide', body: body,
-      footer: (accts ? '<button class="btn ghost" data-vlist="' + esc(month) + '">看本月全部凭证</button>' : '') +
+      footer: '<button class="btn ghost" data-adj="1">＋ 手工调整凭证</button>' +
+        '<button class="btn ghost" data-vcsv="' + esc(month) + '">导出 CSV</button>' +
+        '<button class="btn ghost" data-vprint="' + esc(month) + '">打印</button>' +
+        (accts ? '<button class="btn ghost" data-vlist="' + esc(month) + '">看本月全部凭证</button>' : '') +
         '<button class="btn ghost" data-close>关闭</button>'
     });
     mask.addEventListener('click', function (e) {
+      var aj = e.target.closest('[data-adj]');
+      if (aj) {
+        e.preventDefault();
+        closeModal(mask);
+        openAdjustForm(null, function () { openVoucherList(month, opts); });
+        return;
+      }
+      var cv = e.target.closest('[data-vcsv]');
+      if (cv) { e.preventDefault(); voucherExportCSV(cv.getAttribute('data-vcsv')); return; }
+      var pr = e.target.closest('[data-vprint]');
+      if (pr) { e.preventDefault(); voucherPrint(pr.getAttribute('data-vprint')); return; }
       var vl = e.target.closest('[data-vlist]');
       if (vl) {
         e.preventDefault();
@@ -2084,6 +2121,145 @@
     });
     return mask;
   }
+  /* ---------- v218：手工调整凭证（计提 / 补提 / 调账） ----------
+     不走业务单据的人工分录：与业务凭证同本账、同受借贷平衡校验，
+     保存后单式报表（利润表/资产负债表）与凭证口径一起变。 */
+  function openAdjustForm(id, onDone) {
+    var cur = id && FB.adjustOf ? FB.adjustOf(id) : null;
+    var lines = cur && cur.lines && cur.lines.length
+      ? cur.lines.map(function (l) { return { acct: l.acct, dr: l.dr, cr: l.cr }; })
+      : [{ acct: '6602', dr: 0, cr: 0 }, { acct: '2202', dr: 0, cr: 0 }];
+    var accts = (FB.voucherAccounts && FB.voucherAccounts()) || [];
+    function optsHtml(sel) {
+      return accts.map(function (a) {
+        return '<option value="' + esc(a.code) + '"' + (a.code === sel ? ' selected' : '') + '>' +
+          esc(a.code + ' ' + a.name) + '</option>';
+      }).join('');
+    }
+    function rowsHtml() {
+      return lines.map(function (l, i) {
+        return '<tr><td><select class="inp sm adj-acct" data-i="' + i + '">' + optsHtml(l.acct) + '</select></td>' +
+          '<td><input class="inp sm adj-dr" data-i="' + i + '" inputmode="decimal" value="' + (l.dr ? l.dr : '') + '"></td>' +
+          '<td><input class="inp sm adj-cr" data-i="' + i + '" inputmode="decimal" value="' + (l.cr ? l.cr : '') + '"></td>' +
+          '<td><button class="btn ghost sm" data-rmrow="' + i + '" title="删这一行">删</button></td></tr>';
+      }).join('');
+    }
+    var body = '<div class="rpt-note-s">调整凭证不走业务单据：计提折旧、补提税金、科目调账用它。' +
+      '借贷必须相等；货币资金（1001）请通过资金流水录。保存后利润表 / 资产负债表同步变化。</div>' +
+      '<div class="form-grid">' +
+      '<div class="field"><label for="adjDate">日期<em>*</em></label>' +
+      '<input id="adjDate" type="date" value="' + esc(cur ? cur.date : (ST.month ? ST.month + '-01' : '')) + '"></div>' +
+      '<div class="field"><label for="adjMemo">摘要</label>' +
+      '<input id="adjMemo" type="text" value="' + esc(cur ? cur.memo : '') + '" placeholder="例如：补提本月办公费"></div>' +
+      '</div>' +
+      '<div class="preview-table cl-scroll" style="margin-top:10px"><table class="rpt"><thead><tr>' +
+      '<th>科目</th><th class="num">借方</th><th class="num">贷方</th><th></th></tr></thead>' +
+      '<tbody id="adjRows">' + rowsHtml() + '</tbody></table></div>' +
+      '<div style="margin-top:8px"><button class="btn ghost sm" id="adjAddRow">＋ 加一行</button>' +
+      ' <span class="dim" id="adjSum"></span></div>';
+    var mask = modal({
+      eyebrow: '复式凭证 · 手工调整',
+      title: cur ? '改调整凭证' : '新增调整凭证',
+      sub: '保存后立即过账：借贷平衡校验不通过不会落库',
+      size: 'wide', body: body,
+      footer: (cur ? '<button class="btn ghost" id="adjDel">删除</button>' : '') +
+        '<button class="btn ghost" data-close>取消</button>' +
+        '<button class="btn primary" id="adjOk">保存凭证</button>'
+    });
+    var rowsEl = mask.querySelector('#adjRows');
+    var sumEl = mask.querySelector('#adjSum');
+    function syncLines() {
+      var trs = rowsEl.querySelectorAll('tr');
+      lines = Array.prototype.map.call(trs, function (tr) {
+        return {
+          acct: tr.querySelector('.adj-acct').value,
+          dr: numInput(tr.querySelector('.adj-dr').value),
+          cr: numInput(tr.querySelector('.adj-cr').value)
+        };
+      });
+      var dr = 0, cr = 0;
+      lines.forEach(function (l) { dr += l.dr; cr += l.cr; });
+      sumEl.innerHTML = '借 ' + moneyFmt(dr) + ' / 贷 ' + moneyFmt(cr) +
+        (Math.abs(dr - cr) < 0.01 ? ' <span class="up">✓ 平</span>' : ' <span class="cl-out">✗ 差 ' + moneyFmt(dr - cr) + '</span>');
+    }
+    mask.addEventListener('click', function (e) {
+      var rm = e.target.closest('[data-rmrow]');
+      if (rm) {
+        e.preventDefault();
+        if (rowsEl.querySelectorAll('tr').length <= 2) { toast('至少留两行分录', 'warn'); return; }
+        syncLines();
+        lines.splice(+rm.getAttribute('data-rmrow'), 1);
+        rowsEl.innerHTML = rowsHtml();
+        syncLines();
+        return;
+      }
+      var add = e.target.closest('#adjAddRow');
+      if (add) {
+        e.preventDefault();
+        syncLines();
+        lines.push({ acct: '2202', dr: 0, cr: 0 });
+        rowsEl.innerHTML = rowsHtml();
+        syncLines();
+      }
+    });
+    mask.addEventListener('input', function (e) {
+      if (e.target.classList && (e.target.classList.contains('adj-dr') || e.target.classList.contains('adj-cr'))) syncLines();
+    });
+    mask.addEventListener('change', function (e) {
+      if (e.target.classList && e.target.classList.contains('adj-acct')) syncLines();
+    });
+    syncLines();
+    var delBtn = mask.querySelector('#adjDel');
+    if (delBtn) delBtn.addEventListener('click', function () {
+      if (!cur) return;
+      FB.adjustDel(cur.id);
+      closeModal(mask);
+      toast('已删除调整凭证');
+      if (typeof onDone === 'function') onDone();
+    });
+    mask.querySelector('#adjOk').addEventListener('click', function () {
+      syncLines();
+      var res = FB.adjustSave({
+        id: cur ? cur.id : null,
+        date: mask.querySelector('#adjDate').value,
+        memo: mask.querySelector('#adjMemo').value,
+        lines: lines
+      });
+      if (!res || !res.ok) { toast((res && res.msg) || '保存失败', 'err'); return; }
+      closeModal(mask);
+      toast('调整凭证已过账');
+      if (typeof onDone === 'function') onDone();
+    });
+    return mask;
+  }
+
+  /* v219：凭证导出 CSV / 打印 */
+  function voucherExportCSV(month) {
+    var csv = FB.voucherCSV ? FB.voucherCSV(month) : '';
+    if (!csv) { toast('本月没有凭证可导出', 'warn'); return; }
+    var blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '记账凭证_' + month + '.csv';
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    toast('已导出 ' + month + ' 凭证');
+  }
+  function voucherPrint(month) {
+    var html = FB.voucherPrintHTML ? FB.voucherPrintHTML(month) : '';
+    if (!html) { toast('本月没有凭证可打印', 'warn'); return; }
+    var w = window.open('', '_blank');
+    if (!w) { toast('浏览器拦了新窗口，允许弹窗后再试', 'warn'); return; }
+    w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>' + esc(month) + ' 记账凭证</title>' +
+      '<style>body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:18px;color:#111}' +
+      '.vp-item{page-break-inside:avoid;margin:14px 0}.vp-head{font-size:13px;margin-bottom:4px}' +
+      'table{border-collapse:collapse;width:100%;font-size:12px}th,td{border:1px solid #999;padding:4px 6px}' +
+      'th{background:#f3f3f3;text-align:left}.r{text-align:right}.sum{font-weight:600}' +
+      '@media print{@page{size:A4;margin:14mm}}</style></head><body>' + html + '</body></html>');
+    w.document.close();
+    setTimeout(function () { try { w.focus(); w.print(); } catch (e) { } }, 200);
+  }
+
   function openBackfill(month, onlyMod) {
     var pv = FB.backfillPreview(month);
     var rows = (pv.rows || []).filter(function (x) { return !onlyMod || x.mod === onlyMod; });

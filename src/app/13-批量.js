@@ -335,6 +335,65 @@
     if (ym === ST.month) return ym + '-' + String(t.getDate()).padStart(2, '0');
     return ST.month + '-01';
   }
+  /* v217：录入即凭证 —— 表单底部实时显示「这张单会生成的分录」。
+     预览走 FB.voucherPreview（core 整本重算），和保存后的凭证同一套规则，不是另写的估算。 */
+  var VCH_PREVIEW_KINDS = { fund: 1, income: 1, expense: 1, collect: 1, receivable: 1, payable: 1, cost: 1, payroll: 1, tax: 1, asset: 1 };
+  var VCH_NOTE_LABEL = {
+    unclassified: '资金流水认不出对方科目', unmatched_collect: '收款单没有对应流水',
+    manual_vat_accrual: '手填增值税计提（不过账）', asset_without_flow: '资产购置没有同额流水'
+  };
+  function bindVoucherPreview(mask, k, fs, rec, id) {
+    var box = mask.querySelector('#vchPrev');
+    if (!box || !FB.voucherPreview) return;
+    var timer = null;
+    function snap() {
+      var d = {};
+      if (rec) Object.keys(rec).forEach(function (x) { d[x] = rec[x]; });
+      fs.forEach(function (f) {
+        var el = mask.querySelector('[data-k="' + f.k + '"]');
+        if (!el) return;
+        var v = el.value;
+        if (f.type === 'money' || f.type === 'number') { v = v === '' ? '' : numInput(v); if (isNaN(v)) v = ''; }
+        if (f.type === 'percent') { v = v === '' ? '' : +String(v).replace(/%/g, ''); if (isNaN(v)) v = ''; }
+        d[f.k] = v;
+      });
+      if (id) d.id = id;
+      return d;
+    }
+    function paint() {
+      var pv;
+      try { pv = FB.voucherPreview(k, snap()); } catch (e) { box.innerHTML = ''; return; }
+      if (!pv || (!pv.vouchers.length && !pv.notes.length)) {
+        box.innerHTML = '<div class="vch-prev-t">这笔单还不生成凭证</div>' +
+          '<div class="vch-prev-s">填上金额与日期后，这里会显示它会生成的分录。</div>';
+        return;
+      }
+      var h = '<div class="vch-prev-t">这张单会生成的分录' +
+        (pv.ok ? '' : ' <span class="vch-prev-bad">✗ 借贷不平</span>') + '</div>';
+      pv.vouchers.forEach(function (v) {
+        h += '<div class="vch-prev-v"><span class="vch-prev-k">' + esc(v.kindLabel) + '</span> ' +
+          '<span class="vch-prev-m">' + esc(v.memo || '') + '</span></div>' +
+          '<table class="rpt vch-prev-tb"><thead><tr><th>科目</th><th class="num">借方</th><th class="num">贷方</th></tr></thead><tbody>' +
+          v.lines.map(function (l) {
+            return '<tr><td>' + esc(l.acct) + ' ' + esc(l.name) + '</td><td class="num">' +
+              (l.dr ? moneyFmt(l.dr) : '') + '</td><td class="num">' + (l.cr ? moneyFmt(l.cr) : '') + '</td></tr>';
+          }).join('') + '</tbody></table>';
+      });
+      h += '<div class="vch-prev-sum">借 ' + moneyFmt(pv.dr) + ' / 贷 ' + moneyFmt(pv.cr) +
+        (pv.ok ? ' <span class="vch-prev-ok">✓ 平</span>' : ' <span class="vch-prev-bad">✗ 不平</span>') + '</div>';
+      pv.notes.forEach(function (n) {
+        h += '<div class="vch-prev-note">这笔会待定：' + esc(VCH_NOTE_LABEL[n.type] || n.type) + '</div>';
+      });
+      box.innerHTML = h;
+    }
+    function schedule() {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(paint, 200);
+    }
+    mask.addEventListener('input', schedule);
+    mask.addEventListener('change', schedule);
+    paint();
+  }
   function openRecord(id, prefill) {
     var k = ST.mod, M = MOD[k];
     var rec = id ? FB.records(k).filter(function (r) { return r.id === id; })[0] : null;
@@ -402,6 +461,7 @@
         '<div class="fld-more-body">' + extraBody + '</div></div>';
     }
     body += '</div>';
+    if (VCH_PREVIEW_KINDS[k]) body += '<div class="vch-prev" id="vchPrev"></div>';
     var pl = FB.partyOptions(k, 60);
     if (pl.length) body += '<datalist id="dl_party">' + pl.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>';
     var ol = FB.ownerOptions ? FB.ownerOptions() : [];
@@ -490,6 +550,7 @@
     bindCalc(mask, fs);
     bindGuard(mask, k, fs);
     if (k === 'fund') bindTitleHabit(mask, rec);
+    bindVoucherPreview(mask, k, fs, rec, id);
 
     (function bindTpl() {
       var setF = function (key, val) {

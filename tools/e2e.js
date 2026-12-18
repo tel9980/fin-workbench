@@ -9172,6 +9172,154 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20V26. v217 录入即凭证（填单时看到会生成的分录）');
+  {
+    try {
+      const r217 = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v217');
+        FB.initBook({ name: 'e2e v217', start: '2027-06', mode: 'blank',
+          opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+        window.FBApp.state.month = '2027-06';
+        window.FBApp.state.mod = 'income';
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        const add = document.querySelector('#toolbar [data-act="add"]');
+        if (!add) return { has: false, tbl: 0, txt: 'no add btn' };
+        add.click();
+        await new Promise((r) => setTimeout(r, 400));
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        const box0 = mk ? mk.querySelector('#vchPrev') : null;
+        const set = (kk, v) => {
+          const el = mk.querySelector('[data-k="' + kk + '"]');
+          if (!el) return;
+          el.value = v;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        set('date', '2027-06-05');
+        set('title', '销售');
+        set('amount', '5000');
+        set('actualIn', '5000');
+        await new Promise((r) => setTimeout(r, 500));
+        const box = mk.querySelector('#vchPrev');
+        return {
+          has: !!box0,
+          tbl: box ? box.querySelectorAll('.vch-prev-tb').length : 0,
+          txt: box ? box.innerText.replace(/\s+/g, ' ') : ''
+        };
+      });
+      ok('v217 表单底部有分录预览区', r217.has === true, '');
+      ok('v217 填完金额预览出借贷分录', r217.tbl >= 1, String(r217.tbl));
+      ok('v217 预览带「借 / 贷」合计与科目', /借/.test(r217.txt) && /贷/.test(r217.txt) && /收入/.test(r217.txt), r217.txt.slice(0, 90));
+      await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
+  console.log('\n— 20V27. v218 待定笔记确认 + 手工调整凭证');
+  {
+    try {
+      const r218 = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v218');
+        FB.initBook({ name: 'e2e v218', start: '2027-07', mode: 'blank',
+          opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+        FB.addRecord('income', { date: '2027-07-05', amount: 5000, actualIn: 5000, party: '甲', title: '销售' });
+        FB.addRecord('expense', { date: '2027-07-06', amount: 800, actualOut: 800, party: '乙', title: '办公费', budgetItem: '管理费用' });
+        FB.addRecord('fund', { date: '2027-07-08', title: '杂项支出', direction: '流出', amount: 120 });
+        window.FBApp.state.month = '2027-07';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        document.querySelector('[data-act="reports"]').click();
+        await new Promise((r) => setTimeout(r, 700));
+        let mk = [...document.querySelectorAll('.modal')].pop();
+        const vcBtn = mk.querySelector('[data-vcheck]');
+        if (vcBtn) vcBtn.click();
+        await new Promise((r) => setTimeout(r, 700));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const ackBtns = mk ? mk.querySelectorAll('[data-ack]').length : 0;
+        const before = FB.voucherCheck('2027-07').noteCount;
+        const ack = mk ? mk.querySelector('[data-ack]') : null;
+        if (ack) ack.click();
+        await new Promise((r) => setTimeout(r, 700));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const after = FB.voucherCheck('2027-07').noteCount;
+        const adjBtn = mk ? mk.querySelector('[data-adj]') : null;
+        if (adjBtn) adjBtn.click();
+        await new Promise((r) => setTimeout(r, 600));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const hasForm = !!mk && !!mk.querySelector('#adjRows');
+        const set = (sel, v) => {
+          const el = mk.querySelector(sel);
+          if (!el) return;
+          el.value = v;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        set('#adjDate', '2027-07-20');
+        set('#adjMemo', '补提办公费');
+        const drs = mk ? mk.querySelectorAll('.adj-dr') : [];
+        const crs = mk ? mk.querySelectorAll('.adj-cr') : [];
+        if (drs[0]) { drs[0].value = '300'; drs[0].dispatchEvent(new Event('input', { bubbles: true })); drs[0].dispatchEvent(new Event('change', { bubbles: true })); }
+        if (crs[1]) { crs[1].value = '300'; crs[1].dispatchEvent(new Event('input', { bubbles: true })); crs[1].dispatchEvent(new Event('change', { bubbles: true })); }
+        const okBtn = mk ? mk.querySelector('#adjOk') : null;
+        if (okBtn) okBtn.click();
+        await new Promise((r) => setTimeout(r, 500));
+        const nAdj = FB.adjustList().length;
+        const np = FB.incomeStatement('2027-07').netProfit;
+        return { ackBtns, before, after, hasForm, nAdj, np };
+      });
+      ok('v218 核对弹窗列出待定笔记（可逐条确认）', r218.ackBtns >= 1, String(r218.ackBtns));
+      ok('v218 点「确认」后待定数减少', r218.after === r218.before - 1, r218.before + '→' + r218.after);
+      ok('v218 弹窗底部有「手工调整凭证」', r218.hasForm === true, '');
+      ok('v218 调整凭证落库并过账', r218.nAdj === 1, String(r218.nAdj));
+      ok('v218 调整凭证让利润表少 300', Math.abs(r218.np - 3900) < 0.01, String(r218.np));
+      await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
+  console.log('\n— 20V28. v219 凭证号按月连续 + 导出/打印');
+  {
+    try {
+      const r219 = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v219');
+        FB.initBook({ name: 'e2e v219', start: '2027-08', mode: 'blank',
+          opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+        FB.addRecord('income', { date: '2027-08-05', amount: 5000, actualIn: 5000, party: '甲', title: '销售' });
+        FB.addRecord('income', { date: '2027-08-06', amount: 2000, actualIn: 2000, party: '乙', title: '销售2' });
+        window.FBApp.state.month = '2027-08';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        document.querySelector('[data-act="reports"]').click();
+        await new Promise((r) => setTimeout(r, 700));
+        let mk = [...document.querySelectorAll('.modal')].pop();
+        const vcBtn = mk.querySelector('[data-vcheck]');
+        if (vcBtn) vcBtn.click();
+        await new Promise((r) => setTimeout(r, 700));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const listBtn = mk.querySelector('[data-vlist]');
+        if (listBtn) listBtn.click();
+        await new Promise((r) => setTimeout(r, 700));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const txt = mk ? mk.innerText.replace(/\s+/g, ' ') : '';
+        return {
+          hasNoText: /记-00\d/.test(txt),
+          hasCsv: !!(mk && mk.querySelector('[data-vcsv]')),
+          hasPrint: !!(mk && mk.querySelector('[data-vprint]')),
+          csvOk: (FB.voucherCSV('2027-08') || '').indexOf('凭证号') >= 0
+        };
+      });
+      ok('v219 凭证列表显示「记-001」式凭证号', r219.hasNoText === true, '');
+      ok('v219 凭证列表有导出 CSV 按钮', r219.hasCsv === true, '');
+      ok('v219 凭证列表有打印按钮', r219.hasPrint === true, '');
+      ok('v219 CSV 文本带表头', r219.csvOk === true, '');
+      await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

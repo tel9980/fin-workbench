@@ -412,7 +412,7 @@
     var equityDerived = r2(paidIn + capReserve + surplusReserve + curProfit + priorRetained);
     var equityAdjust = r2(equity - equityDerived);
     var retained = r2(equity - paidIn);
-    return {
+    var _bs = {
       month: month,
       assets: [
         { label: '货币资金', value: r2(cash), drill: 'cash' },
@@ -451,6 +451,9 @@
       totalAssets: totalAssets, totalLiab: totalLiab, totalEquity: equity,
       balanced: Math.abs(totalAssets - (totalLiab + equity)) < 0.01
     };
+    /* v218：手工调整凭证要进单式口径报表，否则「调了凭证、报表没动」 */
+    if (typeof vlApplyAdjustBs === 'function') _bs = vlApplyAdjustBs(_bs, month);
+    return _bs;
   }
 
   /* ---------- 年末结转：本年利润 → 以前年度未分配利润 ----------

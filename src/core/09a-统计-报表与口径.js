@@ -1241,7 +1241,7 @@
     // disposalSplit/writeOffSplit 八个函数各扫一遍表；onePager 又调 3 次、区间利润表逐月累加。
     // dataRev 由 dropIndex() 递增；taxRate/app.js:7089 与 modulesOff 直接改设置不推进 dataRev，
     // 所以键里必须带上这两项（照 reconcileCached 的先例），否则改税率后利润表停在旧数。
-    var _mfEnv = dataRev + '|' + ((db.reports && db.reports.taxRate) || 0.25) + '|' + ((db.settings && db.settings.modulesOff || []).length);
+    var _mfEnv = dataRev + '|' + ((db.reports && db.reports.taxRate) || 0.25) + '|' + ((db.settings && db.settings.modulesOff || []).length) + '|' + ((db.adjust || []).length);
     var _mfC = monthFiguresLegacy._cache || (monthFiguresLegacy._cache = { env: '', m: {} });
     if (_mfC.env !== _mfEnv) { _mfC.env = _mfEnv; _mfC.m = {}; }
     if (_mfC.m[month]) return _mfC.m[month];
@@ -1291,6 +1291,8 @@
       grossProfit: grossProfit, opProfit: opProfit, profitTotal: profitTotal,
       incomeTax: r2(incomeTax), netProfit: netProfit
     };
+    /* v218：手工调整凭证 → 单式口径利润表 */
+    if (typeof vlApplyAdjustMf === 'function') vlApplyAdjustMf(_mfOut, month);
     _mfC.m[month] = _mfOut;
     return _mfOut;
   }

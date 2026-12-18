@@ -69,7 +69,7 @@
     opening: '期初', fund: '资金流水', receivable: '应收', payable: '应付', collect: '收款单',
     income: '收入', expense: '费用', cost: '成本', contra: '往来互抵', writeoff: '核销',
     payroll: '工资', tax: '税费', asset: '资产购置', depreciation: '折旧', amort: '待摊摊销',
-    closing: '年结', manual: '手工调整'
+    closing: '年结', manual: '手工调整', adjust: '手工调整'
   };
   function voucherKindLabel(kind) { return VL_KIND_LABEL[kind] || String(kind || '其他'); }
 
@@ -419,6 +419,21 @@
       post(rDate(r), '折旧 · ' + (orig ? (orig.assetName || orig.title || '') : (r.title || '')), 'depreciation', r.id, [[ea, amt, 0], ['1602', 0, amt]], 'dep');
     });
 
+    /* ---- 8.5 v218 手工调整凭证：不走业务单据、人工写分录（计提/补提/调账） ----
+       必须排在年结段之前，否则已结转年度看不到这些分录，年结余额会漏。 */
+    (db.adjust || []).forEach(function (a) {
+      var ad = rDate(a);
+      if (!ad) return;
+      var al = (a.lines || []).map(function (l) {
+        return [l.acct, r2(+l.dr || 0), r2(+l.cr || 0)];
+      }).filter(function (l) { return l[1] > 0.005 || l[2] > 0.005; });
+      if (al.length < 2) {
+        errors.push({ date: ad, memo: a.memo || '手工调整', kind: 'adjust', id: a.id, dr: 0, cr: 0 });
+        return;
+      }
+      post(ad, a.memo || '手工调整', 'adjust', 'adj-' + a.id, al);
+    });
+
     /* ---- 9. 年结转账凭证（已结转年度）：损益类科目年余额 → 未分配利润 ----
        v215：以前只在单式口径做年结转，凭证层没有这张分录，所以已结转年度切不到凭证口径。
        这张凭证不进当月/当年损益（vlSumUp 跳过 kind='closing'），只动科目余额：
@@ -445,6 +460,15 @@
     });
 
     vouchers.sort(function (a, b) { return (a.date < b.date ? -1 : a.date > b.date ? 1 : a.no - b.no); });
+    /* v219：凭证号按月连续（每月 1 号起），并给出可读的「记-001」 */
+    var monSeq = {};
+    vouchers.forEach(function (v) {
+      var m = v.month || '0000-00';
+      monSeq[m] = (monSeq[m] || 0) + 1;
+      v.no = monSeq[m];
+      v.noText = '记-' + (monSeq[m] < 10 ? '00' : monSeq[m] < 100 ? '0' : '') + monSeq[m];
+    });
+    notes.forEach(function (n) { n.k = n.type + ':' + n.id; });
     return { vouchers: vouchers, errors: errors, notes: notes, stats: stats, bookStart: bookStart };
   }
 
@@ -637,7 +661,11 @@
     var eqOk = Math.abs(gl.eqDiff) < 0.02;
     var diffCount = bsRows.filter(function (x) { return !x.ok; }).length + isRows.filter(function (x) { return !x.ok; }).length +
       cfRows.filter(function (x) { return !x.ok; }).length;
-    var noteCount = ledger.notes.length;
+    /* v218：待定笔记可逐条「确认/忽略」，确认过的不再拦住闸门 */
+    var _ack = db.voucherAck || {};
+    ledger.notes.forEach(function (n) { n.acked = !!_ack[n.k || (n.type + ':' + n.id)]; });
+    var noteCount = ledger.notes.filter(function (n) { return !n.acked; }).length;
+    var noteAcked = ledger.notes.length - noteCount;
     return {
       month: month, label: mLabel(month),
       ok: trialOk && !ledger.errors.length && eqOk,
@@ -645,7 +673,7 @@
       errors: ledger.errors, notes: ledger.notes,
       identity: { assets: gl.totalAssets, liab: gl.totalLiab, equity: gl.totalEquity, diff: gl.eqDiff, ok: eqOk },
       balance: bsRows, income: isRows, cashflow: cfRows,
-      diffCount: diffCount, noteCount: noteCount,
+      diffCount: diffCount, noteCount: noteCount, noteAcked: noteAcked,
       gl: gl, glIs: mGl
     };
   }
@@ -656,11 +684,66 @@
     var ledger = vlBuildLedger();
     return ledger.vouchers.filter(function (v) { return v.month && v.month <= month; }).map(function (v) {
       return {
-        id: v.id, no: v.no, date: v.date, month: v.month, memo: v.memo, kind: v.kind,
+        id: v.id, no: v.no, noText: v.noText || ('记-' + v.no), date: v.date, month: v.month, memo: v.memo, kind: v.kind,
         kindLabel: voucherKindLabel(v.kind), tag: v.tag || '',
         lines: v.lines.map(function (l) { return { acct: l.acct, name: (VL_ACCT[l.acct] || {}).name || l.acct, dr: l.dr, cr: l.cr }; })
       };
     });
+  }
+
+  /* v217：录入预览 —— 把「正在填的这张单」临时放进账套过一遍账，返回它会生成的分录。
+     不另写一套规则：整本重算再挑出这张单的凭证，所以预览与保存后逐分一致。
+     只读：临时单据用完立刻弹出，db 不留痕迹。 */
+  function vlPreview(kind, rec) {
+    rec = rec || {};
+    var arr = db.records[kind];
+    if (!arr) arr = (db.records[kind] = []);
+    var id = rec.id || '__preview__';
+    var cand = {};
+    Object.keys(rec).forEach(function (k) { cand[k] = rec[k]; });
+    cand.id = id;
+    var at = -1;
+    for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === id) { at = i; break; }
+    var old = at >= 0 ? arr[at] : null;
+    if (at >= 0) arr[at] = cand; else arr.push(cand);
+    /* 收入/支出填了实收实付 → 保存时会同步生成一条资金流水（syncActualFlow），
+       预览也补上这条临时流水，否则分录少一张、和保存后对不上。 */
+    var fundArr = db.records.fund || [];
+    var tempFund = null;
+    var match = {};
+    match[id] = 1;
+    var fk = kind === 'income' ? 'actualIn' : (kind === 'expense' ? 'actualOut' : '');
+    var want = fk ? r2(+rec[fk] || 0) : 0;
+    var hasFlow = fundArr.some(function (f) { return f && f.source === kind && f.sourceId === id; });
+    if (want > 0.005 && !hasFlow && !rec.actualLocked) {
+      tempFund = {
+        id: '__preview_flow__', month: String(rec.date || '').slice(0, 7), date: rec.date || '',
+        title: (kind === 'income' ? '实收 · ' : '实付 · ') + (rec.title || ''), party: rec.party || '',
+        dim: kind === 'income' ? '流入' : '流出', amount: want, status: '已完成', account: '基本户',
+        source: kind, sourceId: id
+      };
+      db.records.fund = fundArr.concat([tempFund]);
+      match[tempFund.id] = 1;
+    }
+    fundArr.forEach(function (f) { if (f && f.source === kind && f.sourceId === id) match[f.id] = 1; });
+    var out = { ok: true, dr: 0, cr: 0, vouchers: [], notes: [] };
+    try {
+      var led = vlBuildLedger();
+      led.vouchers.forEach(function (v) {
+        if (!match[v.id]) return;
+        out.vouchers.push({
+          kind: v.kind, kindLabel: voucherKindLabel(v.kind), date: v.date, memo: v.memo,
+          lines: v.lines.map(function (l) { return { acct: l.acct, name: (VL_ACCT[l.acct] || {}).name || l.acct, dr: l.dr, cr: l.cr }; })
+        });
+        v.lines.forEach(function (l) { out.dr = r2(out.dr + l.dr); out.cr = r2(out.cr + l.cr); });
+      });
+      out.notes = led.notes.filter(function (n) { return match[n.id]; });
+      out.ok = Math.abs(out.dr - out.cr) < 0.02;
+    } finally {
+      if (tempFund) db.records.fund = fundArr;
+      if (at >= 0) arr[at] = old; else arr.pop();
+    }
+    return out;
   }
 
   /* ---------- v214：C 阶段 —— 报表取数从凭证出 ----------
@@ -673,7 +756,8 @@
   var _vlGateC = { env: '', m: {} };
   function vlEnvKey() {
     return String(dataRev) + '|' + ((db.reports && db.reports.taxRate) || 0.25) + '|' +
-      ((db.settings && db.settings.modulesOff || []).length);
+      ((db.settings && db.settings.modulesOff || []).length) + '|' + (db.adjust || []).length + '|' +
+      Object.keys(db.voucherAck || {}).length;
   }
   function vlLedgerCached() {
     var k = vlEnvKey();
@@ -896,4 +980,241 @@
       purchaseOut: purchaseOut, wageOut: wageOut, taxOut: taxOut, otherOut: otherOut,
       investIn: invIn, investOut: invOut, finIn: finIn, finOut: finOut
     };
+  }
+
+  /* ================= v218：待定笔记确认 + 手工调整凭证 ================= */
+
+  /* 待定笔记逐条确认：确认过的不再拦住报表闸门（vlGate 的 noteCount 只数未确认的）。
+     key = 笔记的 type + ':' + 记录 id，与笔记同源，单据改了笔记自然换 key。 */
+  function voucherNoteAck(key, on) {
+    key = String(key || '');
+    if (!key) return false;
+    db.voucherAck = db.voucherAck || {};
+    if (on === false) delete db.voucherAck[key];
+    else db.voucherAck[key] = { at: new Date().toISOString(), by: (typeof operatorName === 'function' ? operatorName() : '') };
+    if (typeof dropIndex === 'function') dropIndex();
+    return true;
+  }
+  function voucherAckList() { return db.voucherAck || {}; }
+  /* 科目表（调整凭证下拉用） */
+  function voucherAccounts() {
+    return Object.keys(VL_ACCT).map(function (c) {
+      return { code: c, name: VL_ACCT[c].name, type: VL_ACCT[c].type, normal: VL_ACCT[c].normal };
+    });
+  }
+
+  function adjustList() {
+    return (db.adjust || []).slice().sort(function (a, b) {
+      return (String(a.date) < String(b.date) ? -1 : String(a.date) > String(b.date) ? 1 : 0);
+    });
+  }
+  function adjustOf(id) {
+    return (db.adjust || []).filter(function (a) { return a.id === id; })[0] || null;
+  }
+  /* 校验并规整分录；返回 { ok, msg, dr, cr, lines } */
+  function adjustCheck(rec) {
+    var lines = ((rec && rec.lines) || []).map(function (l) {
+      return { acct: String(l.acct || ''), dr: r2(+l.dr || 0), cr: r2(+l.cr || 0) };
+    }).filter(function (l) { return l.dr > 0.005 || l.cr > 0.005; });
+    if (lines.length < 2) return { ok: false, msg: '至少两行分录（一借一贷）' };
+    var bad = lines.filter(function (l) { return !VL_ACCT[l.acct]; })[0];
+    if (bad) return { ok: false, msg: '科目不存在：' + bad.acct };
+    if (lines.filter(function (l) { return l.dr > 0.005 && l.cr > 0.005; }).length) {
+      return { ok: false, msg: '同一行不能既有借方又有贷方' };
+    }
+    if (lines.filter(function (l) { return l.acct === '1001'; }).length) {
+      return { ok: false, msg: '货币资金请通过资金流水录入，调整凭证不动 1001' };
+    }
+    var dr = r2(lines.reduce(function (s, l) { return s + l.dr; }, 0));
+    var cr = r2(lines.reduce(function (s, l) { return s + l.cr; }, 0));
+    if (Math.abs(dr - cr) > 0.01) return { ok: false, msg: '借贷不平：借 ' + dr + ' / 贷 ' + cr };
+    if (dr < 0.005) return { ok: false, msg: '金额为 0' };
+    return { ok: true, dr: dr, cr: cr, lines: lines };
+  }
+  function adjustSave(rec) {
+    rec = rec || {};
+    var date = String(rec.date || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, msg: '日期格式不对（YYYY-MM-DD）' };
+    if (typeof isClosed === 'function' && isClosed(date.slice(0, 7))) {
+      return { ok: false, msg: date.slice(0, 7) + ' 已关账，不能再录调整凭证' };
+    }
+    var c = adjustCheck(rec);
+    if (!c.ok) return c;
+    db.adjust = db.adjust || [];
+    var id = rec.id || newId('adj');
+    var at = -1;
+    for (var i = 0; i < db.adjust.length; i++) if (db.adjust[i].id === id) { at = i; break; }
+    var row = {
+      id: id, date: date, memo: String(rec.memo || '').trim() || '手工调整',
+      lines: c.lines, total: c.dr, at: new Date().toISOString()
+    };
+    if (at >= 0) db.adjust[at] = row; else db.adjust.push(row);
+    if (typeof dropIndex === 'function') dropIndex();
+    if (typeof logAudit === 'function') {
+      logAudit(at >= 0 ? '改调整凭证' : '新增调整凭证', 'adjust', row, { note: '借 ' + c.dr + ' 贷 ' + c.cr });
+    }
+    return { ok: true, id: id, row: row };
+  }
+  function adjustDel(id) {
+    var n = (db.adjust || []).length;
+    db.adjust = (db.adjust || []).filter(function (a) { return a.id !== id; });
+    if ((db.adjust || []).length === n) return false;
+    if (typeof dropIndex === 'function') dropIndex();
+    if (typeof logAudit === 'function') logAudit('删除调整凭证', 'adjust', { id: id }, {});
+    return true;
+  }
+
+  /* 调整凭证 → 单式口径增量：month = 当月发生额，cum = 截至该月累计余额增量 */
+  function vlAdjustDelta(month) {
+    var mm = String(month || '').slice(0, 7);
+    var mD = {}, cD = {}, n = 0;
+    (db.adjust || []).forEach(function (a) {
+      var am = String(a.date || '').slice(0, 7);
+      if (!am || am > mm) return;
+      n += 1;
+      (a.lines || []).forEach(function (l) {
+        if (!l || !VL_ACCT[l.acct]) return;
+        var d = r2((+l.dr || 0) - (+l.cr || 0));
+        if (!d) return;
+        cD[l.acct] = r2((cD[l.acct] || 0) + d);
+        if (am === mm) mD[l.acct] = r2((mD[l.acct] || 0) + d);
+      });
+    });
+    return { month: mD, cum: cD, count: n };
+  }
+
+  /* 把当月调整增量并进单式口径的利润表（字段名与 monthFiguresLegacy 一致） */
+  function vlApplyAdjustMf(f, month) {
+    var d = vlAdjustDelta(month).month, k = Object.keys(d);
+    if (!f || !k.length) return f;
+    var g = function (c) { return r2(d[c] || 0); };
+    f.rev = r2(f.rev - g('6001') - g('6051'));
+    f.otherBiz = r2((f.otherBiz || 0) - g('6051'));
+    f.cost = r2(f.cost + g('6401') + g('6402'));
+    f.taxSurcharge = r2(f.taxSurcharge + g('6403'));
+    f.sell = r2(f.sell + g('6601'));
+    f.admin = r2(f.admin + g('6602'));
+    f.rd = r2(f.rd + g('6604'));
+    f.fin = r2(f.fin + g('6603'));
+    f.investIncome = r2(f.investIncome - g('6111'));
+    f.nonOpIn = r2(f.nonOpIn - g('6301'));
+    f.nonOpOut = r2(f.nonOpOut + g('6711'));
+    f.incomeTax = r2(f.incomeTax + g('6801'));
+    f.expense = r2(f.sell + f.admin + f.rd + f.fin);
+    f.grossProfit = r2(f.rev - f.cost);
+    f.opProfit = r2(f.grossProfit - f.expense - f.payroll - f.taxSurcharge + f.investIncome);
+    f.profitTotal = r2(f.opProfit + f.nonOpIn - f.nonOpOut);
+    f.netProfit = r2(f.profitTotal - f.incomeTax);
+    return f;
+  }
+
+  function vlAdjustRowNum(row) {
+    if (!row) return 0;
+    var v = row.value;
+    if (typeof v === 'string') {
+      var neg = /^\s*-/.test(v);
+      var x = Number(String(v).replace(/[^\d.]/g, '')) || 0;
+      return neg ? -x : x;
+    }
+    return r2(+v || 0);
+  }
+
+  /* 把调整增量并进单式口径的资产负债表（09b.balanceSheet 的返回对象） */
+  function vlApplyAdjustBs(bs, month) {
+    var d = vlAdjustDelta(month).cum, keys = Object.keys(d);
+    if (!bs || !keys.length) return bs;
+    var g = function (c) { return r2(d[c] || 0); };
+    var A = bs.assets || [], L = bs.liabs || [], E = bs.equity || [];
+    function find(arr, label) { for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].label === label) return arr[i]; return null; }
+    function v(arr, label) { return vlAdjustRowNum(find(arr, label)); }
+    function setv(arr, label, x) { var r = find(arr, label); if (r) r.value = r2(x); }
+
+    var cashD = g('1001'), recvD = g('1122'), origD = g('1601'), depD = -g('1602'),
+      oarD = g('1221'), pfdD = g('1123'), amortD = g('1801');
+    setv(A, '货币资金', v(A, '货币资金') + cashD);
+    setv(A, '应收账款', v(A, '应收账款') + recvD);
+    setv(A, '其他应收款（借支）', v(A, '其他应收款（借支）') + oarD);
+    setv(A, '预付账款', v(A, '预付账款') + pfdD);
+    setv(A, '长期待摊费用', v(A, '长期待摊费用') + amortD);
+    var origNew = v(A, '固定资产原值') + origD;
+    var depNew = -v(A, '减：累计折旧') + depD;
+    var rDep = find(A, '减：累计折旧');
+    if (rDep) rDep.value = '-' + num(Math.max(0, depNew));
+    setv(A, '固定资产原值', origNew);
+    setv(A, '固定资产净值', origNew - depNew);
+
+    var apD = -g('2202'), advD = -g('2203'), taxD = -g('2221'),
+      wageD = -g('2211'), olD = -g('2241'), loanD = -g('2501');
+    setv(L, '应付账款', v(L, '应付账款') + apD);
+    setv(L, '预收款项', v(L, '预收款项') + advD);
+    setv(L, '应交税费', v(L, '应交税费') + taxD);
+
+    var assetsD = cashD + recvD + origD - depD + oarD + pfdD + amortD;
+    var liabD = apD + advD + taxD + wageD + olD + loanD;
+    var totalAssets = r2((bs.totalAssets || 0) + assetsD);
+    var totalLiab = r2((bs.totalLiab || 0) + liabD);
+    setv(A, '资产合计', totalAssets);
+    setv(L, '负债合计', totalLiab);
+    var equity = r2(totalAssets - totalLiab);
+    setv(E, '所有者权益合计', equity);
+    var paidIn = r2((bs.paidIn || 0) - g('4001'));
+    var priorRetained = r2((bs.priorRetained || 0) - g('4104'));
+    setv(E, '实收资本', paidIn);
+    setv(E, '未分配利润（以前年度）', priorRetained);
+    var curProfit = r2(bs.curProfit || 0);
+    var equityDerived = r2(paidIn + (bs.capReserve || 0) + (bs.surplusReserve || 0) + curProfit + priorRetained);
+    var equityAdjust = r2(equity - equityDerived);
+    setv(E, '平衡差额（未联动损益）', equityAdjust);
+    bs.paidIn = paidIn; bs.priorRetained = priorRetained; bs.equityDerived = equityDerived;
+    bs.equityAdjust = equityAdjust; bs.totalAssets = totalAssets; bs.totalLiab = totalLiab;
+    bs.totalEquity = equity; bs.retained = r2(equity - paidIn);
+    bs.balanced = Math.abs(totalAssets - (totalLiab + equity)) < 0.01;
+    return bs;
+  }
+
+  /* v219：凭证清单 → CSV（当月，一行一条分录） */
+  function voucherCSV(month) {
+    month = monthKey(month || DATA_END);
+    var rows = [['日期', '凭证号', '摘要', '类型', '科目编码', '科目', '借方', '贷方']];
+    voucherList(month).forEach(function (v) {
+      if (v.month !== month) return;
+      v.lines.forEach(function (l) {
+        rows.push([v.date, v.noText, v.memo, v.kindLabel, l.acct, l.name,
+          l.dr ? l.dr.toFixed(2) : '', l.cr ? l.cr.toFixed(2) : '']);
+      });
+    });
+    return rows.map(function (r) {
+      return r.map(function (c) {
+        var t = String(c == null ? '' : c).replace(/"/g, '""');
+        return /[",\n]/.test(t) ? '"' + t + '"' : t;
+      }).join(',');
+    }).join('\r\n');
+  }
+
+  /* v219：凭证清单 → 可打印的 HTML（A4，一页一张月凭证） */
+  function voucherPrintHTML(month) {
+    month = monthKey(month || DATA_END);
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    var list = voucherList(month).filter(function (v) { return v.month === month; });
+    var h = '<div class="vch-print">';
+    h += '<h1>' + esc(month) + ' 记账凭证</h1>';
+    if (!list.length) h += '<p>本月没有凭证。</p>';
+    list.forEach(function (v) {
+      h += '<div class="vp-item"><div class="vp-head"><b>' + esc(v.noText) + '</b>　' + esc(v.date) +
+        '　<span>' + esc(v.kindLabel) + '</span>　<span>' + esc(v.memo) + '</span></div>';
+      h += '<table><thead><tr><th>科目</th><th>借方</th><th>贷方</th></tr></thead><tbody>';
+      v.lines.forEach(function (l) {
+        h += '<tr><td>' + esc(l.acct + ' ' + l.name) + '</td><td class="r">' + (l.dr ? num(l.dr, 2) : '') +
+          '</td><td class="r">' + (l.cr ? num(l.cr, 2) : '') + '</td></tr>';
+      });
+      var dr = r2(v.lines.reduce(function (s, l) { return s + l.dr; }, 0));
+      var cr = r2(v.lines.reduce(function (s, l) { return s + l.cr; }, 0));
+      h += '<tr class="sum"><td>合计</td><td class="r">' + num(dr, 2) + '</td><td class="r">' + num(cr, 2) + '</td></tr>';
+      h += '</tbody></table></div>';
+    });
+    h += '</div>';
+    return h;
   }

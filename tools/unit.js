@@ -10358,6 +10358,64 @@ ok('v216 收入凭证带来源单据 id', !!v216i && v216i.id === inc216.id, v21
 ok('v216 凭证借贷两行且相等', !!v216i && v216i.lines.length >= 2 &&
   Math.abs(v216i.lines.reduce(function (s, l) { return s + (l.dr || 0) - (l.cr || 0); }, 0)) < 0.005, '');
 
+group('v217 · 录入即凭证（填单时预览会生成的分录）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v217 预览' });
+var pv217 = FB.voucherPreview('income', { date: '2026-01-10', title: '销售', amount: 10000, actualIn: 10000 });
+ok('v217 预览给出借贷两行', pv217.vouchers.length >= 1 && pv217.vouchers[0].lines.length >= 2, String(pv217.vouchers.length));
+eq('v217 预览借贷合计相等', pv217.dr, pv217.cr);
+ok('v217 预览不改动单据', FB.records('income').length === 0, String(FB.records('income').length));
+var inc217 = FB.addRecord('income', { date: '2026-01-10', title: '销售', amount: 10000, actualIn: 10000 });
+var fund217 = FB.records('fund').filter(function (f) { return f.source === 'income' && f.sourceId === inc217.id; })[0];
+var vl217 = FB.voucherList('2026-01').filter(function (v) { return v.id === inc217.id || (fund217 && v.id === fund217.id); });
+eq('v217 预览与保存后凭证张数一致', pv217.vouchers.length, vl217.length);
+eq('v217 预览第一行科目与保存后一致', pv217.vouchers[0].lines[0].acct, vl217[0].lines[0].acct);
+var pv217f = FB.voucherPreview('fund', { date: '2026-01-12', title: '杂项', direction: '流出', amount: 500 });
+ok('v217 资金流水认不出对方科目时提示待定', pv217f.notes.some(function (n) { return n.type === 'unclassified'; }), JSON.stringify(pv217f.notes));
+var pv217e = FB.voucherPreview('income', {});
+eq('v217 空表单不报错且不生成凭证', pv217e.vouchers.length, 0);
+
+group('v218 · 待定笔记确认 + 手工调整凭证');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v218 调整' });
+FB.addRecord('income', { date: '2026-01-10', title: '销售', amount: 10000, actualIn: 10000 });
+FB.addRecord('expense', { date: '2026-01-15', title: '办公费', budgetItem: '管理费用', amount: 2000, actualOut: 2000 });
+var a218 = FB.adjustSave({ date: '2026-01-20', memo: '补提办公费', lines: [{ acct: '6602', dr: 300 }, { acct: '2202', cr: 300 }] });
+ok('v218 调整凭证可保存（借贷平）', a218 && a218.ok, String(a218 && a218.msg));
+var vl218 = FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; });
+eq('v218 调整凭证进凭证本', vl218.length, 1);
+eq('v218 调整凭证带中文类型', vl218[0] && vl218[0].kindLabel, '手工调整');
+near('v218 利润表跟着动', FB.incomeStatement('2026-01').netProfit, 7700);
+near('v218 资产负债表应付跟着动', FB.balanceSheet('2026-01').totalLiab, 300);
+eq('v218 调整后凭证与单式报表仍一致', FB.voucherCheck('2026-01').diffCount, 0);
+eq('v218 借贷不平的调整被拒', FB.adjustCheck({ lines: [{ acct: '6602', dr: 100 }, { acct: '2202', cr: 90 }] }).ok, false);
+eq('v218 动现金科目的调整被拒', FB.adjustCheck({ lines: [{ acct: '1001', dr: 100 }, { acct: '2202', cr: 100 }] }).ok, false);
+FB.addRecord('fund', { date: '2026-01-22', title: '杂项支出', direction: '流出', amount: 120 });
+var c218a = FB.voucherCheck('2026-01');
+ok('v218 认不出对方科目的流水出待定笔记', c218a.notes.some(function (n) { return n.type === 'unclassified'; }));
+var nk218 = c218a.notes[0].k;
+FB.voucherNoteAck(nk218, true);
+eq('v218 确认后待定数减一', FB.voucherCheck('2026-01').noteCount, c218a.noteCount - 1);
+ok('v218 确认记录在账套里', !!FB.voucherAckList()[nk218]);
+FB.voucherNoteAck(nk218, false);
+eq('v218 撤销确认后待定数还原', FB.voucherCheck('2026-01').noteCount, c218a.noteCount);
+ok('v218 删除调整凭证', FB.adjustDel(a218.id) && FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; }).length === 0);
+FB.closeMonth('2026-01');
+eq('v218 已关账月份不能录调整', FB.adjustSave({ date: '2026-01-25', lines: [{ acct: '6602', dr: 10 }, { acct: '2202', cr: 10 }] }).ok, false);
+
+group('v219 · 凭证号按月连续 + 导出/打印');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v219 编号' });
+FB.addRecord('income', { date: '2026-01-10', title: '一月销售', amount: 1000, actualIn: 1000 });
+FB.addRecord('income', { date: '2026-01-11', title: '一月销售2', amount: 2000, actualIn: 2000 });
+FB.addRecord('income', { date: '2026-02-03', title: '二月销售', amount: 3000, actualIn: 3000 });
+var l1_219 = FB.voucherList('2026-01');
+var l2_219 = FB.voucherList('2026-02').filter(function (v) { return v.month === '2026-02'; });
+ok('v219 凭证号按月从 1 起', l1_219[0].no === 1 && l2_219[0].no === 1, l1_219[0].no + '/' + l2_219[0].no);
+eq('v219 凭证号可读格式', l1_219[0].noText, '记-001');
+eq('v219 同月内号码连续', l1_219.map(function (v) { return v.no; }).join(','),
+  l1_219.map(function (v, i) { return i + 1; }).join(','));
+var csv219 = FB.voucherCSV('2026-01');
+ok('v219 CSV 有表头与分录行', csv219.split('\r\n')[0].indexOf('凭证号') >= 0 && csv219.split('\r\n').length > 1);
+ok('v219 打印 HTML 含凭证号', FB.voucherPrintHTML('2026-01').indexOf('记-001') >= 0);
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');
