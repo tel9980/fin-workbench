@@ -811,6 +811,9 @@ ok('进度条读月结向导，不另算口径', /FB\.wizardState\(month\)/.test
 ok('本月收尾条只在基本模式出现', /if \(FB\.mode\(\) !== 'basic'\) return '';/.test(html));
 ok('本月收尾样式已进包', /\.mwrap\{/.test(html) && /\.mw-bar\{/.test(html) && /\.init-who\{/.test(html));
 ok('openInit 暴露给 e2e', /openInit:\s*openInit/.test(html));
+ok('教程建账章节讲清「谁在用」与基本模式', /选「这套账谁在用」/.test(html) && /只留 9 个日常模块/.test(html));
+ok('教程月底收尾章节提到本月收尾进度条', /本月收尾看一条进度（v221）/.test(html));
+ok('建账步骤条第三步标出「谁在用」', /起步方式 · 谁在用/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
