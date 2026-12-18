@@ -243,6 +243,21 @@
         '<div class="gd-warn">在线版（https://cw.1211.cc.cd/）、本地文件、免安装 exe、容器镜像，是<b>四套互相独立的数据</b> —— 浏览器按来源隔离存储。' +
         '要搬家就用 JSON 备份倒一次。</div>' +
         '<div class="gd-foot"><span class="gd-pos">现在就备份一份</span><button class="btn ghost" data-goto="backup">打开备份</button></div>'
+    },
+    {
+      /* v223：把「一个人做全盘」的固定用法压成一章 —— 前面各章讲功能，这一章讲顺序与节奏 */
+      t: '一人财务的固定节奏',
+      b: '<p class="gd-p">一个人做全盘，不靠记性好，靠固定节奏。按这张表走，功能再多也不会乱：</p>' +
+        '<table class="gd-table"><thead><tr><th>频率</th><th>做什么</th><th>时间</th></tr></thead><tbody>' +
+        '<tr><td>每天</td><td>打开首页看「今天该做什么」三格：逾期应收 / 7 天内要付的 / 本月结没结</td><td>2 分钟</td></tr>' +
+        '<tr><td>每周</td><td>应收催收 →「该催名单」；应付 →「该付名单」「付款日历」</td><td>10 分钟</td></tr>' +
+        '<tr><td>每月</td><td>概览「本月收尾」进度条 → 月结向导 8 步 → 关账 → 导一份 JSON 备份</td><td>20 分钟</td></tr>' +
+        '<tr><td>每年</td><td>年末结转 + 按年归档（JSON 能装回账套，Excel 账册只是给人看的）</td><td>半小时</td></tr>' +
+        '</tbody></table>' +
+        '<div class="gd-warn"><b>三条底线，别破：</b>固定一个入口、一个浏览器（在线版 / 本地版是两套数据）；立刻开「本地同步」到网盘目录（清缓存就丢）；每月关账后导一份 JSON 底稿。</div>' +
+        '<div class="gd-tip"><b>快捷键：</b>Alt+N 当前模块新增一条、Alt+Q 记一笔、Alt+Enter 保存并继续、Ctrl+K 命令面板、Ctrl+M 选月份、Ctrl+Z 撤销、Ctrl+S 保存、/ 跳到搜索框。金额直接写算式，如 1200*1.13。</div>' +
+        '<div class="gd-tip"><b>账对不对，看三层：</b>勾稽 29 项（17 真核对 / 3 提示 / 9 恒等）→ 复式凭证核对（差异 ≠ 错账）→ 余额调节表（差额多为未达账项）。</div>' +
+        '<div class="gd-foot"><span class="gd-pos">现在就按这个节奏走一遍</span><button class="btn ghost" data-goto="wizard">打开月结向导</button></div>'
     }
   ];
 

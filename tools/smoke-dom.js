@@ -815,6 +815,12 @@ ok('教程建账章节讲清「谁在用」与基本模式', /选「这套账谁
 ok('教程月底收尾章节提到本月收尾进度条', /本月收尾看一条进度（v221）/.test(html));
 ok('建账步骤条第三步标出「谁在用」', /起步方式 · 谁在用/.test(html));
 
+console.log('\n— v223 · 一人财务上手指南 + 教程第 10 章固定节奏');
+ok('教程有第 10 章「一人财务的固定节奏」', /t: '一人财务的固定节奏'/.test(html));
+ok('第 10 章有每天/每周/每月/每年四行节奏表', /<td>每天<\/td>/.test(html) && /<td>每周<\/td>/.test(html) && /<td>每月<\/td>/.test(html) && /<td>每年<\/td>/.test(html));
+ok('第 10 章讲三条底线', /三条底线，别破/.test(html) && /本地同步/.test(html));
+ok('第 10 章章末按钮直通月结向导（wizard 入口 ≥2 处）', (html.match(/data-goto="wizard"/g) || []).length >= 2 && /现在就按这个节奏走一遍/.test(html));
+
 console.log('\n— v222 · 调整凭证可改可删 + 红字冲销 + 常用模板');
 ok('adjustCheck 按绝对值过滤分录（负数红字不被丢）', /Math\.abs\(l\.dr\) > 0\.005 \|\| Math\.abs\(l\.cr\) > 0\.005/.test(html));
 ok('adjustCheck 同行双边判断用绝对值', /Math\.abs\(l\.dr\) > 0\.005 && Math\.abs\(l\.cr\) > 0\.005/.test(html));
