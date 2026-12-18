@@ -514,7 +514,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v46 · 现金流按摘要判方向（cashClass）', /var out = flowDirOf\(r\) === 'out';/.test(html));
   ok('v46 · 台账余额按摘要判方向', /flows\[mm\] = \(flows\[mm\] \|\| 0\) \+ \(flowDirOf\(r\) === 'out'/.test(html));
   ok('v46 · 勾稽第 3 项按摘要判方向', /return flowDirOf\(r\) === 'out' \? -Math\.abs/.test(html));
-  ok('v46 · 勾稽第 21 项含预收预付', /var indirect = r2\(is\.netProfit \+ depM - dAR \+ dAP \+ dTax \+ dAdv - dPfd\);/.test(html));
+  ok('v211 · 勾稽第 21 项直接取现金桥各项（单一推导）', /var cb21 = cashBridge\(month\);/.test(html) && /indTerms = cb21\.terms\.filter/.test(html));
   ok('v46 · 闭环示例账套函数', /function newLoopBook\(name\)/.test(html) && /闭环示例/.test(html));
   ok('v46 · 账套弹窗有闭环示例按钮', /id="bkLoop"/.test(html) && /新建闭环示例账套/.test(html));
   ok('v46 · 认领弹窗有记预收/预付按钮', /data-ppmark="/.test(html) && /data-ppclear="1"/.test(html));

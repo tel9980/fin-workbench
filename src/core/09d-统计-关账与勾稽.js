@@ -1157,28 +1157,20 @@
       '把税种改成标准名称（增值税 / 企业所得税 / 个人所得税 / 城建税 / 教育费附加 / 印花税 等），或在 core.js 的 taxKind() 里补关键词',
       'fail');
 
-    // 21. 间接法核对：经营活动现金净额 ≈ 净利润 + 折旧 - 应收增加 + 应付增加 + 应交税费增加
+    // 21. 间接法核对：经营活动现金净额 ≈ 净利润 + 折旧 - 应收增加 + 应付增加 + 应交税费增加 + 预收增加 - 预付增加
     //     这是现金流量表「补充资料（间接法）」的标准勾稽，差额能直接看出损益与现金脱钩多少
-    // v16：处置记录的 dep 是「冲回累计折旧」的负数，不是当期折旧费用，不能加回净利润
-    var depM = r2(sum(monthly('asset', month), function (r) { return r.source === 'disposal' ? 0 : (r.dep || 0); }));
-    var dAR = r2(recvBal - prevBalOf('receivable'));
-    var dAP = r2(payBal - prevBalOf('payable'));
-    // v206：应交税费没有余额序列，以前 balanceOf('tax') 恒返回 0 → 这一项等于没算。
-    // 改用与资产负债表「应交税费」同一个函数（taxPayableOf）取本月 / 上月末余额。
-    var taxBal = taxPayableOf(month);
-    var prevTax = mIdx(month) > 0 ? taxPayableOf(MONTHS[mIdx(month) - 1]) : 0;
-    var dTax = r2(taxBal - prevTax);
-    // v46：把预收/预付也并进来 —— 否则收了定金/付了定金，这一项必报差。
-    // 口径与报表「钱在哪 → 净利润到现金的桥表」完全一致（同一个 cashBridge），避免两处算法打架。
-    var ppM = prepaidBook(month), ppMPrev = prevBalOf('prepaid');
-    var dAdv = r2(ppM.adv - ppMPrev.adv), dPfd = r2(ppM.pfd - ppMPrev.pfd);
-    var indirect = r2(is.netProfit + depM - dAR + dAP + dTax + dAdv - dPfd);
+    // v211：不再在这里重算一遍折旧 / 往来变动 —— 直接取「钱在哪 → 现金桥表」的同一组项（单一推导）。
+    //       两边只留一份算法，以后改口径不会只改一边（v210 现金桥补了税/投资/筹资后，这里就已经是第二份公式了）。
+    var cb21 = cashBridge(month);
+    var indTerms = cb21.terms.filter(function (t) { return t.k !== 'inv' && t.k !== 'fin'; });
+    var indirect = 0;
+    indTerms.forEach(function (t) { indirect += t.amount; });
+    indirect = r2(indirect);
+    var bridgeText = indTerms.map(function (t) { return t.name + ' ' + num(t.amount); }).join('，');
     add('21', '间接法核对：经营现金净额 ↔ 净利润 + 折旧 - 应收增加 + 应付增加 + 应交税费增加 + 预收增加 - 预付增加',
       indirect, cf.opNet, 0.01,
-      '现金流量表补充资料的标准勾稽（与报表「钱在哪 → 桥表」同一算法）。差额 = ' + num(r2(cf.opNet - indirect)) +
-      '，说明损益和现金两套账没有完全联动（折旧 ' + num(depM) + '，应收变动 ' + num(dAR) +
-      '，应付变动 ' + num(dAP) + '，应交税费变动 ' + num(dTax) +
-      '，预收变动 ' + num(dAdv) + '，预付变动 ' + num(dPfd) + '）',
+      '现金流量表补充资料的标准勾稽（与报表「钱在哪 → 桥表」同一算法，v211 起直接取桥表各项）。差额 = ' + num(r2(cf.opNet - indirect)) +
+      '，说明损益和现金两套账没有完全联动（' + bridgeText + '）',
       '差额长期存在时，检查是否有收入未开应收单、费用未走应付单、或资金流水手工录入未挂单据',
       'warn');
 

@@ -179,6 +179,16 @@ function checkMonthly(tag) {
     near(m + ' 经营流入=销售+其他', cf.opIn, cf.salesIn + cf.otherIn);
     near(m + ' 经营流出=四项合计', cf.opOut, cf.purchaseOut + cf.wageOut + cf.taxOut + cf.otherOut);
 
+    /* v211：报表可信度必须和三张表说同一件事（不能自己另算一套） */
+    const cb = FB.cashBridge(m);
+    const rt = FB.reportTruth(m);
+    near(m + ' 桥表合计=桥表各项之和', cb.total, cb.terms.reduce((a, t) => a + t.amount, 0));
+    near(m + ' 桥表残差=现金净变动−桥表合计', cb.residual, cf.net - cb.total);
+    near(m + ' 可信度·权益差额=资产负债表平衡差额', rt.equity.adjust, bs.equityAdjust);
+    near(m + ' 可信度·现金差额=桥表残差', rt.cash.residual, cb.residual);
+    ok(m + ' 可信度等级=失败项/权益/桥表决定', rt.level === (rt.checks.failed ? 'bad' : ((Math.abs(bs.equityAdjust) <= 0.01 && cb.balanced) ? 'ok' : 'warn')),
+      rt.level + ' / failed=' + rt.checks.failed + ' / eqAdj=' + bs.equityAdjust + ' / residual=' + cb.residual);
+
     const na = nanCount(s).concat(nanCount(bs), nanCount(cf), nanCount(tx));
     ok(m + ' 无 NaN/Infinity', na.length === 0, na.slice(0, 3).join('，'));
   });

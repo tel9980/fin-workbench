@@ -10283,6 +10283,22 @@ var wc210 = FB.wizardState('2026-01').steps.filter(function (s) { return s.id ==
 ok('v210 营业成本有数 → 成本步不是红', wc210.status !== 'bad', wc210.status + ' / ' + wc210.detail);
 ok('v210 说清来自费用单', /费用单/.test(wc210.detail), wc210.detail);
 
+group('v211 · 手算标准账 / 单一推导（折旧进营业成本、第 21 项取现金桥）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v211 标准账' });
+FB.setOpening({ cash: 100000 });
+FB.addRecord('asset', { date: '2026-01-10', title: '购置机床', assetName: '机床', original: 36000, life: 3, budgetItem: '制造费用', assetState: '在用', status: '在用' });
+FB.addRecord('fund', { date: '2026-01-10', title: '购置机床', dim: '流出', amount: 36000, status: '已完成', cashFlow: '投资' });
+FB.runDepreciation('2026-02');
+var is211 = FB.incomeStatement('2026-02');
+eq('v211 制造费用折旧 1,000 进营业成本', is211.cost, 1000);
+eq('v211 制造费用折旧不进管理费用', is211.admin, 0);
+var i2121 = FB.reconcile('2026-02').items.filter(function (i) { return i.no === '21'; })[0];
+var cb211 = FB.cashBridge('2026-02');
+var want211 = 0;
+cb211.terms.forEach(function (t) { if (t.k !== 'inv' && t.k !== 'fin') want211 += t.amount; });
+eq('v211 第 21 项直接取桥表各项之和（单一推导）', i2121.expect, want211);
+ok('v211 第 21 项说明列的是桥表项目', /净利润/.test(i2121.hint) && /应收账款/.test(i2121.hint), i2121.hint);
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');

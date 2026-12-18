@@ -688,7 +688,9 @@
       var a = (db.records.asset || []).filter(function (x) { return x.id === r.assetId; })[0];
       var b = String((a && a.budgetItem) || '');
       var amt = +r.dep || 0;
-      if (b.indexOf('营业成本') >= 0) cost += amt;
+      /* v211：生产设备的折旧归「制造费用」，要进营业成本 —— 以前没认这个词，落到 else 变成管理费用，
+         毛利凭空变大、毛利率失真（手算标准账里一台机床一年就多出 1,000 管理费用）。 */
+      if (b.indexOf('营业成本') >= 0 || b.indexOf('制造') >= 0) cost += amt;
       else if (b.indexOf('销售') >= 0) sell += amt;
       else if (b.indexOf('研发') >= 0) rd += amt;
       else admin += amt;
