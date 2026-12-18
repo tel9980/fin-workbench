@@ -10345,6 +10345,19 @@ ok('v215 年结后本年利润（已结转）为 0', FB.balanceSheet('2026-12').
 FB.yearEndReopen('2026');
 ok('v215 撤销年结后闸门仍开', FB.voucherActive('2026-12') === true, '');
 
+group('v216 · 看凭证（类型中文名 / 按月 / 来源单据可追）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v216 看凭证' });
+var inc216 = FB.addRecord('income', { date: '2026-01-10', title: '销售', amount: 10000, actualIn: 10000 });
+FB.addRecord('expense', { date: '2026-01-15', title: '办公费', budgetItem: '管理费用', amount: 2000, actualOut: 2000 });
+eq('v216 凭证类型中文名', FB.voucherKindLabel('income') + ' / ' + FB.voucherKindLabel('closing'), '收入 / 年结');
+eq('v216 未知类型原样返回 / 空值兜底', FB.voucherKindLabel('zzz') + ' / ' + FB.voucherKindLabel(''), 'zzz / 其他');
+var vl216 = FB.voucherList('2026-01');
+ok('v216 每张凭证带月份与中文类型', vl216.length > 0 && vl216.every(function (v) { return v.month === '2026-01' && v.kindLabel; }), String(vl216.length));
+var v216i = vl216.filter(function (v) { return v.kind === 'income'; })[0];
+ok('v216 收入凭证带来源单据 id', !!v216i && v216i.id === inc216.id, v216i ? v216i.id : 'none');
+ok('v216 凭证借贷两行且相等', !!v216i && v216i.lines.length >= 2 &&
+  Math.abs(v216i.lines.reduce(function (s, l) { return s + (l.dr || 0) - (l.cr || 0); }, 0)) < 0.005, '');
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');

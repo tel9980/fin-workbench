@@ -64,6 +64,14 @@
     var t = Date.parse(String(s || '').slice(0, 10));
     return isNaN(t) ? null : t;
   }
+  /* v216：凭证类型 → 中文名（界面「看凭证」用） */
+  var VL_KIND_LABEL = {
+    opening: '期初', fund: '资金流水', receivable: '应收', payable: '应付', collect: '收款单',
+    income: '收入', expense: '费用', cost: '成本', contra: '往来互抵', writeoff: '核销',
+    payroll: '工资', tax: '税费', asset: '资产购置', depreciation: '折旧', amort: '待摊摊销',
+    closing: '年结', manual: '手工调整'
+  };
+  function voucherKindLabel(kind) { return VL_KIND_LABEL[kind] || String(kind || '其他'); }
 
   /* 单据 → 凭证。纯函数：每次按当前 db 重算，不落库。 */
   function vlBuildLedger() {
@@ -648,7 +656,8 @@
     var ledger = vlBuildLedger();
     return ledger.vouchers.filter(function (v) { return v.month && v.month <= month; }).map(function (v) {
       return {
-        no: v.no, date: v.date, memo: v.memo, kind: v.kind,
+        id: v.id, no: v.no, date: v.date, month: v.month, memo: v.memo, kind: v.kind,
+        kindLabel: voucherKindLabel(v.kind), tag: v.tag || '',
         lines: v.lines.map(function (l) { return { acct: l.acct, name: (VL_ACCT[l.acct] || {}).name || l.acct, dr: l.dr, cr: l.cr }; })
       };
     });

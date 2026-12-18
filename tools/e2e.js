@@ -9123,6 +9123,55 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20V25. v216 看凭证（凭证列表 → 借贷两行 → 来源单据）');
+  {
+    try {
+      const r216 = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v216');
+        FB.initBook({ name: 'e2e v216', start: '2027-05', mode: 'blank',
+          opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+        const inc = FB.addRecord('income', { date: '2027-05-05', amount: 5000, actualIn: 5000, party: '甲', title: '销售' });
+        FB.addRecord('expense', { date: '2027-05-06', amount: 800, actualOut: 800, party: '乙', title: '办公费', budgetItem: '管理费用' });
+        window.FBApp.state.month = '2027-05';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        document.querySelector('[data-act="reports"]').click();
+        await new Promise((r) => setTimeout(r, 700));
+        let mk = [...document.querySelectorAll('.modal')].pop();
+        const rowBtn = mk.querySelector('[data-vlist]');
+        const btn = mk.querySelector('[data-vcheck]');
+        if (btn) btn.click();
+        await new Promise((r) => setTimeout(r, 700));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const footerBtn = mk.querySelector('[data-vlist]');
+        if (footerBtn) footerBtn.click();
+        await new Promise((r) => setTimeout(r, 700));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const txt = mk ? mk.innerText.replace(/\s+/g, ' ') : '';
+        const items = mk ? mk.querySelectorAll('.vl-item').length : 0;
+        /* 一张收入单会带出「收入」和「挂出的资金流水」两张凭证，按单据 id 找收入那张 */
+        const src = mk ? [...mk.querySelectorAll('[data-vsrc]')].filter((x) => x.getAttribute('data-vsid') === inc.id)[0] : null;
+        const srcMod = src ? src.getAttribute('data-vsrc') : '';
+        const srcId = src ? src.getAttribute('data-vsid') : '';
+        if (src) src.click();
+        await new Promise((r) => setTimeout(r, 500));
+        const top = [...document.querySelectorAll('.modal')].pop();
+        const afterTxt = top ? top.innerText.replace(/\s+/g, ' ').slice(0, 120) : '';
+        return { hasRowBtn: !!rowBtn, hasFooter: !!footerBtn, items, txt: txt.slice(0, 300),
+          srcMod, srcId, incId: inc.id, afterTxt };
+      });
+      ok('v216 报表摘要里有「看凭证」按钮', r216.hasRowBtn === true, '');
+      ok('v216 核对弹窗底部有「看本月凭证」', r216.hasFooter === true, '');
+      ok('v216 凭证列表列出本月凭证', r216.items >= 2, String(r216.items));
+      ok('v216 凭证弹窗标题为「看凭证」', /看凭证/.test(r216.txt), r216.txt);
+      ok('v216 收入凭证的来源单据指向原单', r216.srcMod === 'income' && r216.srcId === r216.incId, r216.srcMod + '/' + r216.srcId);
+      ok('v216 点「来源单据」打开原单', /销售/.test(r216.afterTxt), r216.afterTxt);
+      await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

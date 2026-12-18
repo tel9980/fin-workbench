@@ -1048,7 +1048,8 @@
           html += '<div style="font-size:11.5px;color:#5a5a5f;margin:4px 0 2px">复式凭证：' + vc0.trial.vouchers + ' 张 · 借贷' +
             (vc0.trial.balanced && !vc0.trial.errors ? '全平' : '不平') + ' · 资产=负债+权益' +
             (vc0.identity.ok ? ' ✓' : ' ✗ 差 ' + moneyFmt(vc0.identity.diff)) + ' · 与现行报表差 ' + vc0.diffCount + ' 项' +
-            ' · 本月取数：' + (vOn ? '凭证口径' : '单式口径') + '</div>';
+            ' · 本月取数：' + (vOn ? '凭证口径' : '单式口径') +
+            ' <button class="btn ghost sm" data-vlist="' + esc(sp.to) + '">看凭证</button></div>';
         }
         html += '<div class="op-grid">';
         one.items.forEach(function (it) {
@@ -1733,6 +1734,15 @@
         openVoucherCheck(vck.getAttribute('data-vcheck'));
         return;
       }
+      var vlBtn = e.target.closest('[data-vlist]');
+      if (vlBtn) {
+        closeModal(mask);
+        var vlAc = vlBtn.getAttribute('data-vacct');
+        openVoucherList(vlBtn.getAttribute('data-vlist'), vlAc ? {
+          accts: vlAc.split(','), label: vlBtn.getAttribute('data-vlabel') || ''
+        } : null);
+        return;
+      }
       var g = e.target.closest('[data-goto]');
       if (g) {
         var k = g.getAttribute('data-goto');
@@ -1861,6 +1871,24 @@
   /* ---------- v212：复式凭证核对 ----------
      单据 → 复式凭证（每张借贷必相等）→ 资产负债表 / 利润表 → 与现行报表逐项比。
      只读旁路；差异不是「错账」的同义词 —— 它指出的是现行单式口径没表达出来的那部分。 */
+  /* v216：差异行「定位」—— 这个报表项目对应哪些科目，点开只看涉及这些科目的凭证 */
+  var VL_PNL_ACCT = ['6001', '6051', '6111', '6301', '6401', '6402', '6403', '6601', '6602', '6603', '6604', '6711', '6801'];
+  var VL_ROW_ACCT = {
+    '货币资金': ['1001'], '应收账款': ['1122'], '其他应收款（押金+借支）': ['1221'], '预付账款': ['1123'],
+    '长期待摊费用': ['1801'], '固定资产原值': ['1601'], '减：累计折旧': ['1602'],
+    '应付账款': ['2202'], '预收款项': ['2203'], '应交税费': ['2221'],
+    '负债合计': ['2202', '2203', '2211', '2221', '2241', '2501'],
+    '资产合计': ['1001', '1122', '1123', '1221', '1601', '1602', '1801'],
+    '本年利润': VL_PNL_ACCT, '未分配利润（以前年度）': ['4104'],
+    '所有者权益合计': ['4001', '4104'].concat(VL_PNL_ACCT),
+    '营业收入': ['6001', '6051'], '营业成本': ['6401', '6402'], '税金及附加': ['6403'],
+    '销售费用': ['6601'], '研发费用': ['6604'], '财务费用': ['6603'], '管理费用（影子含工资）': ['6602'],
+    '营业外收入': ['6301'], '营业外支出': ['6711'], '利润总额': VL_PNL_ACCT, '所得税费用': ['6801'],
+    '净利润': VL_PNL_ACCT,
+    '经营活动现金流量净额': ['1001'], '投资活动现金流量净额': ['1001'],
+    '筹资活动现金流量净额': ['1001'], '现金及现金等价物净增加额': ['1001']
+  };
+
   function openVoucherCheck(month) {
     var vc = FB.voucherCheck(month);
     if (!vc) { toast('还没法过账：账套里没有单据', 'warn'); return null; }
@@ -1870,6 +1898,12 @@
     var diffI = vc.income.filter(function (x) { return !x.ok; }).length;
     var cfRows = vc.cashflow || [];
     var diffC = cfRows.filter(function (x) { return !x.ok; }).length;
+    function rowBtn(label) {
+      var ac = VL_ROW_ACCT[label];
+      if (!ac) return '';
+      return ' <button class="btn ghost sm" data-vlist="' + esc(month) + '" data-vacct="' + ac.join(',') +
+        '" data-vlabel="' + esc(label) + '" title="只看涉及这些科目的凭证">定位</button>';
+    }
 
     var body = '<p class="rpt-note-s">把单据翻译成复式凭证，校验「每张凭证借贷相等」和「资产 = 负债 + 权益」，' +
       '再和现行报表逐项对比。该月凭证能完全复现现行报表时（无差异、无待定），' +
@@ -1887,7 +1921,8 @@
       vc.balance.map(function (r) {
         return '<tr><td>' + esc(r.label) + '</td><td class="num">' + fm(r.gl) + '</td><td class="num">' +
           (r.app == null ? '—' : fm(r.app)) + '</td><td class="num' + (r.ok ? '' : ' strong') + '">' + fm(r.diff) +
-          '</td><td>' + (r.ok ? '✓' : '✗') + (r.hint ? ' <span class="dim">' + esc(r.hint) + '</span>' : '') + '</td></tr>';
+          '</td><td>' + (r.ok ? '✓' : '✗') + (r.hint ? ' <span class="dim">' + esc(r.hint) + '</span>' : '') +
+          (r.ok ? '' : rowBtn(r.label)) + '</td></tr>';
       }).join('') + '</tbody></table></div></div>' +
       '<div class="ag-sec"><div class="ag-title">利润表对比（' + diffI + ' 项有差）</div>' +
       '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr><th>项目</th><th class="num">凭证推出</th>' +
@@ -1895,7 +1930,8 @@
       vc.income.map(function (r) {
         return '<tr><td>' + esc(r.label) + '</td><td class="num">' + fm(r.gl) + '</td><td class="num">' + fm(r.app) +
           '</td><td class="num' + (r.ok ? '' : ' strong') + '">' + fm(r.diff) + '</td><td>' + (r.ok ? '✓' : '✗') +
-          (r.note ? ' <span class="dim">' + esc(r.note) + '</span>' : '') + '</td></tr>';
+          (r.note ? ' <span class="dim">' + esc(r.note) + '</span>' : '') +
+          (r.ok ? '' : rowBtn(r.label)) + '</td></tr>';
       }).join('') + '</tbody></table></div></div>' +
       '<div class="ag-sec"><div class="ag-title">现金流量表对比（' + diffC + ' 项有差）</div>' +
       '<div class="rpt-note-s">凭证口径按对侧科目分三段（1601/1602 → 投资，2501/4001/4104 → 筹资），' +
@@ -1904,7 +1940,8 @@
       '<th class="num">现行报表</th><th class="num">差</th><th></th></tr></thead><tbody>' +
       cfRows.map(function (r) {
         return '<tr><td>' + esc(r.label) + '</td><td class="num">' + fm(r.gl) + '</td><td class="num">' + fm(r.app) +
-          '</td><td class="num' + (r.ok ? '' : ' strong') + '">' + fm(r.diff) + '</td><td>' + (r.ok ? '✓' : '✗') + '</td></tr>';
+          '</td><td class="num' + (r.ok ? '' : ' strong') + '">' + fm(r.diff) + '</td><td>' + (r.ok ? '✓' : '✗') +
+          (r.ok ? '' : rowBtn(r.label)) + '</td></tr>';
       }).join('') + '</tbody></table></div></div>';
 
     if (vc.notes.length) {
@@ -1923,7 +1960,127 @@
       sub: '资产 = 负债 + 权益 ' + (id.ok ? '✓' : '✗ 差 ' + fm(id.diff)) +
         ' · 与现行报表差 ' + vc.diffCount + ' 项' + (vc.notes.length ? ' · ' + vc.notes.length + ' 条分录要人看一眼' : ''),
       size: 'wide', body: body,
-      footer: '<button class="btn ghost" data-close>关闭</button>'
+      footer: '<button class="btn ghost" data-vlist="' + esc(month) + '">看本月凭证</button>' +
+        '<button class="btn ghost" data-close>关闭</button>'
+    });
+    mask.addEventListener('click', function (e) {
+      var vl = e.target.closest('[data-vlist]');
+      if (vl) {
+        var ac = vl.getAttribute('data-vacct');
+        closeModal(mask);
+        openVoucherList(vl.getAttribute('data-vlist'), ac ? {
+          accts: ac.split(','), label: vl.getAttribute('data-vlabel') || ''
+        } : null);
+        return;
+      }
+      var vs = e.target.closest('[data-vsrc]');
+      if (vs) {
+        e.preventDefault();
+        var mm = vs.getAttribute('data-vsrc'), sid = vs.getAttribute('data-vsid');
+        closeModal(mask);
+        voucherJumpTo(mm, sid);
+      }
+    });
+    return mask;
+  }
+
+  /* ---------- v216：看凭证（凭证可看可追） ----------
+     凭证是派生层（由单据实时翻译，不落库）。这里按月份列出来，点开看借贷两行，
+     再点「来源单据」跳回原单 —— 核对表里说「差多少」，这里回答「是哪几张」。 */
+  var VL_KIND_MOD = {
+    fund: 'fund', receivable: 'receivable', payable: 'payable', collect: 'collect',
+    income: 'income', expense: 'expense', cost: 'cost', payroll: 'payroll',
+    tax: 'tax', asset: 'asset', depreciation: 'asset', amort: 'expense'
+  };
+  function voucherSourceOf(v) {
+    var id = v.id, k = v.kind;
+    if (!id || id === 'opening' || /^close-/.test(id)) return null;
+    var mod = VL_KIND_MOD[k];
+    if (k === 'contra' || k === 'writeoff') {
+      var has = function (m) {
+        return (FB.records(m) || []).some(function (r) { return r.id === id; });
+      };
+      if (has('receivable')) mod = 'receivable';
+      else if (has('payable')) mod = 'payable';
+      else return null;
+    }
+    return mod ? { mod: mod, id: id } : null;
+  }
+  function voucherJumpTo(mod, id) {
+    var recs = FB.records(mod) || [];
+    var rec = recs.filter(function (r) { return r.id === id; })[0];
+    if (!rec) { toast('来源单据已不在账套里', 'warn'); return false; }
+    ST.mod = mod; ST.page = 1; ST.q = ''; ST.sel = {};
+    var mk = String(rec.date || '').slice(0, 7);
+    if (FB.MONTHS.indexOf(mk) >= 0) ST.month = mk;
+    render();
+    setTimeout(function () { openRecord(id); }, 120);
+    return true;
+  }
+  function openVoucherList(month, opts) {
+    month = month || ST.month;
+    opts = opts || {};
+    var accts = opts.accts && opts.accts.length ? opts.accts : null;
+    var hit = {};
+    if (accts) accts.forEach(function (a) { hit[a] = 1; });
+    var all = (FB.voucherList(month) || []).filter(function (v) { return v.month === month; });
+    var rows = accts ? all.filter(function (v) {
+      return v.lines.some(function (l) { return hit[l.acct]; });
+    }) : all;
+    var fm = function (n) { return moneyFmt(n || 0); };
+    var items = rows.map(function (v) {
+      var amt = 0;
+      v.lines.forEach(function (l) { amt += l.dr || 0; });
+      var src = voucherSourceOf(v);
+      var lbl = v.kindLabel || (FB.voucherKindLabel ? FB.voucherKindLabel(v.kind) : v.kind);
+      var head = '<b>#' + v.no + '</b> ' + esc(String(v.date || '').slice(5, 10)) +
+        ' <span class="dim">' + esc(lbl) + '</span> ' + esc(v.memo || '') +
+        ' <span class="num">' + fm(amt) + '</span>' +
+        (src ? ' <button class="btn ghost sm" data-vsrc="' + esc(src.mod) + '" data-vsid="' + esc(src.id) +
+          '">来源单据</button>' : '');
+      var lines = v.lines.map(function (l) {
+        var on = accts && hit[l.acct];
+        return '<tr' + (on ? ' style="background:#fff6d8;font-weight:600"' : '') + '><td>' + esc(l.acct) + ' ' + esc(l.name) +
+          '</td><td class="num">' + (l.dr ? fm(l.dr) : '') + '</td><td class="num">' + (l.cr ? fm(l.cr) : '') + '</td></tr>';
+      }).join('');
+      return '<details class="vl-item" style="border-bottom:1px solid #eee;padding:4px 0">' +
+        '<summary style="cursor:pointer;font-size:12px;line-height:1.8">' + head + '</summary>' +
+        '<table class="rpt" style="width:auto;margin:2px 0 6px 16px"><thead><tr><th>科目</th>' +
+        '<th class="num">借方</th><th class="num">贷方</th></tr></thead><tbody>' + lines + '</tbody></table></details>';
+    }).join('');
+
+    var sub = '本月共 ' + all.length + ' 张凭证' +
+      (accts ? '，其中 ' + rows.length + ' 张涉及「' + (opts.label || accts.join('、')) + '」' : '') +
+      ' · 凭证由单据自动翻译，随单据改动实时变化。点一行看借贷两行，点「来源单据」跳回原单。';
+    var body = (all.length
+      ? (rows.length ? '<div class="rpt-note-s">点凭证号展开借贷明细；黄色底是本次筛选命中的科目。</div>' +
+          '<div class="preview-table cl-scroll" style="max-height:60vh;overflow:auto">' + items + '</div>'
+        : '<div class="rpt-note-s">本月没有涉及' + esc(opts.label || '这些科目') + '的凭证。</div>')
+      : '<div class="rpt-note-s">' + esc(month) + ' 还没有凭证。凭证由单据日期自动归月，录了单据这里就有。</div>');
+
+    var mask = modal({
+      eyebrow: '复式凭证',
+      title: '看凭证 · ' + month,
+      sub: sub,
+      size: 'wide', body: body,
+      footer: (accts ? '<button class="btn ghost" data-vlist="' + esc(month) + '">看本月全部凭证</button>' : '') +
+        '<button class="btn ghost" data-close>关闭</button>'
+    });
+    mask.addEventListener('click', function (e) {
+      var vl = e.target.closest('[data-vlist]');
+      if (vl) {
+        e.preventDefault();
+        closeModal(mask);
+        openVoucherList(vl.getAttribute('data-vlist'), null);
+        return;
+      }
+      var vs = e.target.closest('[data-vsrc]');
+      if (vs) {
+        e.preventDefault();
+        var mm = vs.getAttribute('data-vsrc'), sid = vs.getAttribute('data-vsid');
+        closeModal(mask);
+        voucherJumpTo(mm, sid);
+      }
     });
     return mask;
   }
