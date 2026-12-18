@@ -166,6 +166,12 @@ Object.keys(WANT).forEach(function (m) {
   eq(m + ' 可信度·未联动笔数', rt.unlinked.count, 0);
   /* 不变量：桥表残差 == 本月平衡差额的增量（两个口径同源） */
   eq(m + ' 不变量·残差=平衡差额增量', cb.residual, r2(bs.equityAdjust - prevEqAdj));
+  /* v214：凭证口径能完全复现标准答案（差异 0 / 待定 0）→ 该月报表已切凭证取数 */
+  const vc = FB.voucherCheck(m);
+  eq(m + ' 凭证·差异项', vc.diffCount, 0);
+  eq(m + ' 凭证·待定笔记', vc.noteCount, 0);
+  ok(m + ' 凭证·试算平衡', vc.trial.balanced === true && !vc.trial.errors, vc.trial.vouchers + ' 张');
+  ok(m + ' 取数已切凭证口径', FB.voucherActive && FB.voucherActive(m) === true, '');
   prevEqAdj = bs.equityAdjust;
 });
 

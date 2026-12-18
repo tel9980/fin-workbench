@@ -1227,7 +1227,13 @@
   }
 
   // 单月各科目金额（不含排版），供单月表与区间累计共用
+  // v214：C 阶段 —— 该月凭证能完全复现现行报表时（见 09f vlActive），单月损益改从凭证取数
   function monthFigures(month) {
+    if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
+    if (typeof vlActive === 'function' && vlActive(month)) return vlMonthFigures(month);
+    return monthFiguresLegacy(month);
+  }
+  function monthFiguresLegacy(month) {
     // v176：入参可能是完整日期 —— 先归到 YYYY-MM，否则 memo 键多一份、内部按月查表也漏月
     if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
     // v77 P0-3：按 (month, dataRev, taxRate, modulesOff) memo。
@@ -1236,7 +1242,7 @@
     // dataRev 由 dropIndex() 递增；taxRate/app.js:7089 与 modulesOff 直接改设置不推进 dataRev，
     // 所以键里必须带上这两项（照 reconcileCached 的先例），否则改税率后利润表停在旧数。
     var _mfEnv = dataRev + '|' + ((db.reports && db.reports.taxRate) || 0.25) + '|' + ((db.settings && db.settings.modulesOff || []).length);
-    var _mfC = monthFigures._cache || (monthFigures._cache = { env: '', m: {} });
+    var _mfC = monthFiguresLegacy._cache || (monthFiguresLegacy._cache = { env: '', m: {} });
     if (_mfC.env !== _mfEnv) { _mfC.env = _mfEnv; _mfC.m = {}; }
     if (_mfC.m[month]) return _mfC.m[month];
     var inc = incomeSplit(month);

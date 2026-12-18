@@ -1040,12 +1040,15 @@
             '">看差额是哪几笔</button> <button class="btn ghost sm" data-vcheck="' + esc(sp.to) +
             '">复式凭证核对</button></div></div>';
         }
-        /* v212：复式凭证层（只读旁路）—— 一句话说清「凭证平不平、报表对不对得上」。 */
+        /* v212：复式凭证层 —— 一句话说清「凭证平不平、报表对不对得上」。
+           v214：该月凭证能完全复现现行报表时，报表取数已切到凭证口径。 */
         if (FB.voucherCheck) {
           var vc0 = FB.voucherCheck(sp.to);
+          var vOn = FB.voucherActive ? FB.voucherActive(sp.to) : false;
           html += '<div style="font-size:11.5px;color:#5a5a5f;margin:4px 0 2px">复式凭证：' + vc0.trial.vouchers + ' 张 · 借贷' +
             (vc0.trial.balanced && !vc0.trial.errors ? '全平' : '不平') + ' · 资产=负债+权益' +
-            (vc0.identity.ok ? ' ✓' : ' ✗ 差 ' + moneyFmt(vc0.identity.diff)) + ' · 与现行报表差 ' + vc0.diffCount + ' 项</div>';
+            (vc0.identity.ok ? ' ✓' : ' ✗ 差 ' + moneyFmt(vc0.identity.diff)) + ' · 与现行报表差 ' + vc0.diffCount + ' 项' +
+            ' · 本月取数：' + (vOn ? '凭证口径' : '单式口径') + '</div>';
         }
         html += '<div class="op-grid">';
         one.items.forEach(function (it) {
@@ -1869,7 +1872,8 @@
     var diffC = cfRows.filter(function (x) { return !x.ok; }).length;
 
     var body = '<p class="rpt-note-s">把单据翻译成复式凭证，校验「每张凭证借贷相等」和「资产 = 负债 + 权益」，' +
-      '再和现行报表逐项对比。只读旁路，不改任何报表取数 —— 差异不是「错账」的同义词，' +
+      '再和现行报表逐项对比。该月凭证能完全复现现行报表时（无差异、无待定），' +
+      '报表取数就切到凭证口径；否则沿用单式口径。差异不是「错账」的同义词，' +
       '它指出的是现行单式口径没表达出来的那部分（比如收入/费用没挂往来或资金）。</p>' +
       '<div class="preview-table cl-scroll"><table class="rpt"><tbody>' +
       '<tr><td>试算平衡</td><td class="num">借 ' + fm(tr.totalDr) + ' / 贷 ' + fm(tr.totalCr) + '</td><td>' + (tr.balanced ? '✓ 平' : '✗ 不平') + '</td></tr>' +

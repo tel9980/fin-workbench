@@ -348,6 +348,7 @@
   }
 
   function balanceSheet(month) {
+    if (typeof vlActive === 'function' && vlActive(month)) return vlBalanceSheet(month);
     var cash = balanceOf('fund', month);
     var recv = balanceOf('receivable', month);
     // 固定资产：期初原值 + 截至本月的全部资产模块记录
@@ -609,6 +610,7 @@
   }
 
   function cashFlow(month) {
+    if (typeof vlActive === 'function' && vlActive(month)) return vlCashFlowStatement(month);
     // 经营收支一律以资金台账为准（台账就是现金日记账），避免与「收款记录」重复计算
     var ff = fundFlowOf(month);
     // 经营活动现金流入 = 销售商品提供劳务收到的现金 + 其他与经营活动有关的现金

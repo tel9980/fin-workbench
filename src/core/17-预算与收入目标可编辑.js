@@ -288,6 +288,7 @@
     isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth, afterCloseState: afterCloseState,
     reconcile: reconcile, reconcileCached: reconcileCached, reportTruth: reportTruth, unlinkedGuide: unlinkedGuide,
     voucherCheck: voucherCheck, voucherList: voucherList,
+    voucherActive: typeof vlActive === 'function' ? vlActive : null,
     reportDrill: reportDrill,
     incomeCollected: incomeCollected,
     collectedOf: collectedOf,
