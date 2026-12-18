@@ -311,6 +311,11 @@
     var costRows = liveRows('cost', month);
     var costAmt = sum(costRows, function (r) { return r.amount; });
     var costAlloc = sum(costRows, function (r) { return r.allocated != null ? r.allocated : r.amount; });
+    /* v210：成本也可以只走费用单 —— 对账单导入时把费用归属标成「营业成本」，钱直接进利润表。
+       这种账根本不用成本分摊模块，以前这一步永远红「本月没有成本归集记录」，
+       可利润表里营业成本明明有数（实测：恒达五金 1 月营业成本 20 万，向导仍报红）。
+       费用单归进来的营业成本也算这一步过了，并写清是从哪来的。 */
+    var costIn210 = r2((expenseBreak(month) || {}).costIn || 0);
     /* v131：原来只说「余 X 待分摊」，不说该摊哪几笔、也不给入口。
        未分摊的单据本身就在 db 里（allocated < amount），列出来做成可点的。 */
     var costGap = costRows.map(function (r) {
@@ -329,10 +334,15 @@
         return { type: 'cost', mod: 'cost', id: x.id, party: x.party, added: x.remain, full: x.amount };
       }) };
     }
-    push('cost', !costRows.length ? 'bad' : (costAmt - costAlloc > 0.005 ? 'warn' : 'ok'),
-      (!costRows.length ? '本月没有成本归集记录'
-        : '归集 ' + money(costAmt, 0) + '，已分摊 ' + money(costAlloc, 0) + (costAmt - costAlloc > 0.005 ? '（余 ' + money(r2(costAmt - costAlloc), 0) + ' 待分摊）' : ''))
-      + costTip131, costChip131);
+    var costStat210 = costRows.length
+      ? (costAmt - costAlloc > 0.005 ? 'warn' : 'ok')
+      : (costIn210 > 0.005 ? 'ok' : 'bad');
+    var costDetail210 = costRows.length
+      ? '归集 ' + money(costAmt, 0) + '，已分摊 ' + money(costAlloc, 0) + (costAmt - costAlloc > 0.005 ? '（余 ' + money(r2(costAmt - costAlloc), 0) + ' 待分摊）' : '')
+      : (costIn210 > 0.005
+        ? '营业成本 ' + money(costIn210, 0) + ' 已从费用单计入利润表（对账单导入），未用成本分摊模块'
+        : '本月没有成本归集记录');
+    push('cost', costStat210, costDetail210 + costTip131, costChip131);
 
     var payRows = liveRows('payroll', month);
     /* v132：原来「没有工资记录」一律判待处理 —— 新账套、个体户、还没开始发工资的，

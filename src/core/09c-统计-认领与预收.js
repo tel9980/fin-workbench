@@ -1030,9 +1030,15 @@
        + 应付账款增加（收到货/服务了没付钱）
        + 预收款项增加（先收钱没开单）
        − 预付账款增加（先付钱没拿货）
+       + 应交税费增加（税计提了还没缴）
+       + 投资活动现金净额（买设备 / 收回投资）
+       + 筹资活动现金净额（借款 / 还款 / 增资 / 分红）
        = 应该增加多少现金
      与现金流量表的净额相减 = 还没解释的差额（residual）。
-     自洽的账（闭环示例账套）这一行必须是 0；演示账套不是 0，界面会如实标出来。 */
+     自洽的账（闭环示例账套）这一行必须是 0；演示账套不是 0，界面会如实标出来。
+     v210：以前只有应收/应付/预收/预付，税与投资/筹资的钱没有落点 ——
+     一份完全自洽的账（税计提未缴、买了设备）桥表也会差出「税 + 投资」那么多，
+     报表可信度跟着一直报「对不上」。现在把这三项补进桥里，合计 = 现金净变动。 */
   function cashBridge(month) {
     var pm = mIdx(month) > 0 ? MONTHS[mIdx(month) - 1] : '';
     /* v201：账套首月没有上月，往来要拿「期初余额」当基数 —— 以前这里返回 0，
@@ -1059,6 +1065,9 @@
     var dAp = r2(bal('payable', month) - bal('payable', pm));
     var dAdv = r2(pp.adv - ppB.adv);
     var dPfd = r2(pp.pfd - ppB.pfd);
+    var dTax = r2(taxPayableOf(month) - (pm ? taxPayableOf(pm) : 0));
+    var invNet = r2(cf.invNet);
+    var finNet = r2(cf.finNet);
     // 项目名跟着方向走：应收减少 / 应付减少时写「加」，免得出现「加：应付账款增加 −¥62,400」这种读起来别扭的行
     function adjName(upWord, downWord, d) { return (d > 0 ? upWord : (d < 0 ? downWord : upWord)); }
     var terms = [
@@ -1067,7 +1076,10 @@
       { k: 'ar', name: adjName('减：应收账款增加', '加：应收账款减少', dAr), amount: r2(-dAr), note: dAr >= 0 ? '开单了还没收到钱' : '这个月收回来的比开单多' },
       { k: 'ap', name: adjName('加：应付账款增加', '减：应付账款减少', dAp), amount: dAp, note: dAp >= 0 ? '收到货/服务了还没付钱' : '这个月付出去的比欠的多' },
       { k: 'adv', name: adjName('加：预收款项增加', '减：预收款项减少', dAdv), amount: dAdv, note: '先收钱、单还没开' },
-      { k: 'pfd', name: adjName('减：预付账款增加', '加：预付账款减少', dPfd), amount: r2(-dPfd), note: '先付钱、货还没到' }
+      { k: 'pfd', name: adjName('减：预付账款增加', '加：预付账款减少', dPfd), amount: r2(-dPfd), note: '先付钱、货还没到' },
+      { k: 'tax', name: adjName('加：应交税费增加', '减：应交税费减少', dTax), amount: dTax, note: dTax >= 0 ? '税计提了还没缴（计提单 − 上缴单）' : '这个月缴的比计提的多' },
+      { k: 'inv', name: '加：投资活动现金净额', amount: invNet, note: '买设备 / 收回投资（现金流量表口径）' },
+      { k: 'fin', name: '加：筹资活动现金净额', amount: finNet, note: '借款 / 还款 / 增资 / 分红（现金流量表口径）' }
     ];
     var total = 0;
     terms.forEach(function (t) { total += t.amount; });
@@ -1080,7 +1092,7 @@
       balanced: Math.abs(residual) < 1,
       note: Math.abs(residual) < 1
         ? '每一分钱都能对上：账面赚的经过这几项调整，正好等于卡里多的。'
-        : '还差 ' + num(Math.abs(residual)) + ' 对不上：说明有损益没在这几项里落地（例如期初余额、税金、固定资产、跨期挂账）。账越自洽，这个数越接近 0。'
+        : '还差 ' + num(Math.abs(residual)) + ' 对不上：说明有损益没在这几项里落地（例如期初余额、跨期挂账、科目归错）。账越自洽，这个数越接近 0。'
     };
   }
 

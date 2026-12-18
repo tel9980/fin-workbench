@@ -1506,7 +1506,7 @@
         value: cfOk ? '能对上' : ('差 ' + money(cb.residual)),
         tone: cfOk ? 'ok' : 'warn',
         note: cfOk
-          ? '净利润经折旧、应收应付、预收预付调整后 = 现金净变动 ' + money(cb.cashNet)
+          ? '净利润经折旧、应收应付、预收预付、应交税费、投资筹资调整后 = 现金净变动 ' + money(cb.cashNet)
           : ('净利润 ' + money(incomeStatement(month).netProfit) + '，桥表合计 ' + money(cb.total) +
              '，现金实际净变动 ' + money(cb.cashNet) + '，差 ' + money(cb.residual)) },
       { k: 'unlinked', label: '损益未挂资金/往来',

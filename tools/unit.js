@@ -3759,7 +3759,7 @@ group('v46 · 预收/预付（钱到了单还没开）+ 净利润到现金的桥
 // ① 演示账套的桥表：如实报差额，不假装配平（用文件顶部取好的快照）
 var bg46demo = demoBridge46;
 eq('演示账套桥表第一项是净利润', bg46demo.terms[0].amount, 155350);
-eq('演示账套桥表有 6 项', bg46demo.terms.length, 6);
+eq('演示账套桥表有 9 项', bg46demo.terms.length, 9);
 eq('演示账套桥表实际现金净增 = 现金流量表净额', bg46demo.cashNet, 466600);
 ok('演示账套桥表差额不为 0（数据不自洽，如实报）', Math.abs(bg46demo.residual) > 1000);
 ok('演示账套桥表 balanced 为 false', bg46demo.balanced === false);
@@ -3861,7 +3861,7 @@ ok('老库 bridge 照常可算', typeof FB.cashBridge('2026-08').residual === 'n
 // 空账套不炸
 FB.initBook({ mode: 'blank', start: '2026-06', name: 'v46 空账套' });
 var bg46e = FB.cashBridge('2026-06');
-eq('空账套桥表 6 项', bg46e.terms.length, 6);
+eq('空账套桥表 9 项', bg46e.terms.length, 9);
 eq('空账套差额 0', bg46e.residual, 0);
 ok('空账套是 balanced', bg46e.balanced === true);
 
@@ -10256,6 +10256,32 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   FB.setSyncConfig({ enabled: false, dirName: '', lastAt: '', lastFile: '', verifiedAt: '', lastErr: '' });
   eq('v209 清空后回到第 1 步', FB.syncWizard().step, 1);
 })();
+
+group('v210 · 现金桥补应交税费 / 投资 / 筹资：自洽的账桥表能配平');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v210 桥表' });
+FB.setOpening({ cash: 100000 });
+FB.addRecord('income', { date: '2026-01-10', title: '货款', amount: 100000, actualIn: 100000, status: '已确认' });
+FB.addRecord('tax', { date: '2026-01-31', title: '城建税及教育费附加', taxType: '城建税及教育费附加', dim: '城建税及教育费附加', taxAmt: 1560, amount: 1560, isRemit: '计提', status: '待缴纳' });
+FB.addRecord('tax', { date: '2026-01-31', title: '企业所得税', taxType: '企业所得税', dim: '企业所得税', taxAmt: 1000, amount: 1000, isRemit: '计提', status: '待缴纳' });
+FB.addRecord('fund', { date: '2026-01-15', title: '购置设备', dim: '流出', amount: 30000, status: '已完成', cashFlow: '投资' });
+FB.addRecord('fund', { date: '2026-01-20', title: '收到借款', dim: '流入', amount: 50000, status: '已完成', cashFlow: '筹资' });
+var bg210 = FB.cashBridge('2026-01');
+eq('v210 桥表 9 项（税 + 投资 + 筹资）', bg210.terms.length, 9);
+eq('v210 桥表差额 0', bg210.residual, 0);
+ok('v210 桥表 balanced', bg210.balanced === true);
+ok('v210 桥表有应交税费项 2560', bg210.terms.some(function (t) { return t.k === 'tax' && Math.abs(t.amount - 2560) < 0.01; }), JSON.stringify(bg210.terms.map(function (t) { return [t.k, t.amount]; })));
+ok('v210 桥表投资活动 -30000', bg210.terms.some(function (t) { return t.k === 'inv' && t.amount === -30000; }));
+ok('v210 桥表筹资活动 +50000', bg210.terms.some(function (t) { return t.k === 'fin' && t.amount === 50000; }));
+eq('v210 桥表合计 = 现金净变动', bg210.total, bg210.cashNet);
+eq('v210 可信度现金行转绿', FB.reportTruth('2026-01').rows.filter(function (x) { return x.k === 'cash'; })[0].tone, 'ok');
+
+group('v210 · 月结向导成本步：营业成本走费用单（对账单导入）不算红');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v210 成本' });
+FB.setOpening({ cash: 100000 });
+FB.addRecord('expense', { date: '2026-01-10', title: '采购货款', budgetItem: '营业成本', amount: 20000, actualOut: 20000, status: '已确认' });
+var wc210 = FB.wizardState('2026-01').steps.filter(function (s) { return s.id === 'cost'; })[0];
+ok('v210 营业成本有数 → 成本步不是红', wc210.status !== 'bad', wc210.status + ' / ' + wc210.detail);
+ok('v210 说清来自费用单', /费用单/.test(wc210.detail), wc210.detail);
 
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {

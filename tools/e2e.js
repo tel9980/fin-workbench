@@ -2456,7 +2456,7 @@ function loadPlaywright() {
     };
   });
   ok('v46 钱在哪页有桥表', v46b.hasTbl && v46b.hasTitle);
-  ok('v46 桥表 9 行（6 项 + 合计 + 实际 + 差额）', v46b.rows === 9, String(v46b.rows));
+  ok('v46 桥表 12 行（9 项 + 合计 + 实际 + 差额）', v46b.rows === 12, String(v46b.rows));
   ok('v46 桥表显示「正好配上」', v46b.balanced === true);
   ok('v46 桥表差额那一行是 0', v46b.zeroRow === true);
 
@@ -5981,6 +5981,48 @@ function loadPlaywright() {
   ok('v209 选过文件夹后第 1 步打勾', ndStep2.done === 1, String(ndStep2.done));
   ok('v209 当前停在第 2 步（写一份）', /②/.test(ndStep2.curTxt), ndStep2.curTxt);
   ok('v209 卡片上有「我已去网盘确认过」按钮', ndStep2.hasVerify === true);
+
+  console.log('\n— 19y2. v210 现金桥 9 项（税 / 投资 / 筹资）+ 向导成本步认费用单');
+
+  const v210 = await page.evaluate(async () => {
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    /* 用 newBook（不动 MONTH_END_BASE）—— 后面 v123 的断言依赖「月份只有 1 个月」 */
+    FB.newBook('e2e v210');
+    FB.setOpening({ cash: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 });
+    const m210 = FB.latestMonth();
+    FB.addRecord('income', { date: m210 + '-10', title: '货款', amount: 100000, actualIn: 100000, status: '已确认' });
+    FB.addRecord('tax', { date: m210 + '-31', title: '企业所得税', taxType: '企业所得税', dim: '企业所得税', taxAmt: 1000, amount: 1000, isRemit: '计提', status: '待缴纳' });
+    FB.addRecord('fund', { date: m210 + '-15', title: '购置设备', dim: '流出', amount: 30000, status: '已完成', cashFlow: '投资' });
+    FB.addRecord('expense', { date: m210 + '-20', title: '采购货款', budgetItem: '营业成本', amount: 20000, actualOut: 20000, status: '已确认' });
+    const cb = FB.cashBridge(m210);
+    const costStep = FB.wizardState(m210).steps.filter((s) => s.id === 'cost')[0];
+    window.FBApp.state.month = m210;
+    window.FBApp.state.mod = 'overview';
+    window.FBApp.render();
+    await new Promise((r) => setTimeout(r, 300));
+    document.querySelector('[data-act="reports"]').click();
+    await new Promise((r) => setTimeout(r, 600));
+    const tab = document.querySelector('#rptTabs [data-tab="money"]');
+    if (tab) tab.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const pane = document.querySelector('#rptPane');
+    const tbl = pane ? pane.querySelector('.bg-tbl') : null;
+    const out = {
+      terms: cb.terms.length, resid: cb.residual, balanced: cb.balanced,
+      rows: tbl ? tbl.querySelectorAll('tbody tr').length : 0,
+      hasTax: !!(pane && /应交税费增加|应交税费减少/.test(pane.textContent)),
+      hasInv: !!(pane && /投资活动现金净额/.test(pane.textContent)),
+      costStatus: costStep ? costStep.status : '', costDetail: costStep ? costStep.detail : ''
+    };
+    window.FBApp.closeAllModals();
+    return out;
+  });
+  ok('v210 现金桥 9 项', v210.terms === 9, String(v210.terms));
+  ok('v210 自洽账桥表差额 0', v210.resid === 0 && v210.balanced === true, String(v210.resid));
+  ok('v210 报表页桥表 12 行（9 项 + 合计 + 实际 + 差额）', v210.rows === 12, String(v210.rows));
+  ok('v210 桥表出现「应交税费」行', v210.hasTax === true);
+  ok('v210 桥表出现「投资活动现金净额」行', v210.hasInv === true);
+  ok('v210 向导成本步认费用单里的营业成本（不报红）', v210.costStatus !== 'bad' && /费用单/.test(v210.costDetail), v210.costStatus + ' / ' + v210.costDetail);
 
   console.log('\n— 19z. v97 多账套备份：黄条提示 / 恢复几本 / 同步面板标明范围');
 
