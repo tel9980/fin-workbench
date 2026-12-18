@@ -10299,6 +10299,18 @@ cb211.terms.forEach(function (t) { if (t.k !== 'inv' && t.k !== 'fin') want211 +
 eq('v211 第 21 项直接取桥表各项之和（单一推导）', i2121.expect, want211);
 ok('v211 第 21 项说明列的是桥表项目', /净利润/.test(i2121.hint) && /应收账款/.test(i2121.hint), i2121.hint);
 
+group('v212 · 复式凭证核对（单据 → 凭证 → 报表对比）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v212 凭证' });
+FB.addRecord('income', { date: '2026-01-10', title: '销售', amount: 10000, actualIn: 10000 });
+FB.addRecord('expense', { date: '2026-01-15', title: '办公费', budgetItem: '管理费用', amount: 2000, actualOut: 2000 });
+var vc212 = FB.voucherCheck('2026-01');
+ok('v212 凭证借贷全平', vc212.trial.balanced && !vc212.trial.errors, JSON.stringify(vc212.trial));
+ok('v212 资产 = 负债 + 权益', vc212.identity.ok, JSON.stringify(vc212.identity));
+eq('v212 干净账套与现行报表 0 差异', vc212.diffCount, 0);
+eq('v212 凭证 4 张', vc212.trial.vouchers, 4);
+eq('v212 资产负债表对比 9 行 / 利润表 12 行', vc212.balance.length + '/' + vc212.income.length, '9/12');
+ok('v212 voucherList 给出凭证明细', FB.voucherList('2026-01').length === 4, String(FB.voucherList('2026-01').length));
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');

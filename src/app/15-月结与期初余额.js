@@ -1037,7 +1037,15 @@
                 '<b>' + esc(r.value) + '</b>　' + esc(r.note) + '</div>';
             }).join('') +
             '<div style="margin-top:6px"><button class="btn ghost sm" data-gap-guide="' + esc(sp.to) +
-            '">看差额是哪几笔</button></div></div>';
+            '">看差额是哪几笔</button> <button class="btn ghost sm" data-vcheck="' + esc(sp.to) +
+            '">复式凭证核对</button></div></div>';
+        }
+        /* v212：复式凭证层（只读旁路）—— 一句话说清「凭证平不平、报表对不对得上」。 */
+        if (FB.voucherCheck) {
+          var vc0 = FB.voucherCheck(sp.to);
+          html += '<div style="font-size:11.5px;color:#5a5a5f;margin:4px 0 2px">复式凭证：' + vc0.trial.vouchers + ' 张 · 借贷' +
+            (vc0.trial.balanced && !vc0.trial.errors ? '全平' : '不平') + ' · 资产=负债+权益' +
+            (vc0.identity.ok ? ' ✓' : ' ✗ 差 ' + moneyFmt(vc0.identity.diff)) + ' · 与现行报表差 ' + vc0.diffCount + ' 项</div>';
         }
         html += '<div class="op-grid">';
         one.items.forEach(function (it) {
@@ -1716,6 +1724,12 @@
         openGapGuide(gg.getAttribute('data-gap-guide'));
         return;
       }
+      var vck = e.target.closest('[data-vcheck]');
+      if (vck) {
+        closeModal(mask);
+        openVoucherCheck(vck.getAttribute('data-vcheck'));
+        return;
+      }
       var g = e.target.closest('[data-goto]');
       if (g) {
         var k = g.getAttribute('data-goto');
@@ -1841,6 +1855,63 @@
     return mask;
   }
 
+  /* ---------- v212：复式凭证核对 ----------
+     单据 → 复式凭证（每张借贷必相等）→ 资产负债表 / 利润表 → 与现行报表逐项比。
+     只读旁路；差异不是「错账」的同义词 —— 它指出的是现行单式口径没表达出来的那部分。 */
+  function openVoucherCheck(month) {
+    var vc = FB.voucherCheck(month);
+    if (!vc) { toast('还没法过账：账套里没有单据', 'warn'); return null; }
+    var fm = function (n) { return moneyFmt(n || 0); };
+    var tr = vc.trial, id = vc.identity;
+    var diffB = vc.balance.filter(function (x) { return !x.ok; }).length;
+    var diffI = vc.income.filter(function (x) { return !x.ok; }).length;
+
+    var body = '<p class="rpt-note-s">把单据翻译成复式凭证，校验「每张凭证借贷相等」和「资产 = 负债 + 权益」，' +
+      '再和现行报表逐项对比。只读旁路，不改任何报表取数 —— 差异不是「错账」的同义词，' +
+      '它指出的是现行单式口径没表达出来的那部分（比如收入/费用没挂往来或资金）。</p>' +
+      '<div class="preview-table cl-scroll"><table class="rpt"><tbody>' +
+      '<tr><td>试算平衡</td><td class="num">借 ' + fm(tr.totalDr) + ' / 贷 ' + fm(tr.totalCr) + '</td><td>' + (tr.balanced ? '✓ 平' : '✗ 不平') + '</td></tr>' +
+      '<tr><td>凭证借贷</td><td class="num">' + tr.vouchers + ' 张（截至本月 ' + tr.through + ' 张）</td><td>' + (tr.errors ? '✗ ' + tr.errors + ' 张不平' : '✓ 全部平') + '</td></tr>' +
+      '<tr><td>资产 = 负债 + 权益</td><td class="num">' + fm(id.assets) + ' = ' + fm(id.liab) + ' + ' + fm(id.equity) + '</td><td>' +
+      (id.ok ? '✓' : '✗ 差 ' + fm(id.diff)) + '</td></tr>' +
+      '</tbody></table></div>' +
+      '<div class="ag-sec"><div class="ag-title">资产负债表对比（' + diffB + ' 项有差）</div>' +
+      '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr><th>项目</th><th class="num">凭证推出</th>' +
+      '<th class="num">现行报表</th><th class="num">差</th><th></th></tr></thead><tbody>' +
+      vc.balance.map(function (r) {
+        return '<tr><td>' + esc(r.label) + '</td><td class="num">' + fm(r.gl) + '</td><td class="num">' +
+          (r.app == null ? '—' : fm(r.app)) + '</td><td class="num' + (r.ok ? '' : ' strong') + '">' + fm(r.diff) +
+          '</td><td>' + (r.ok ? '✓' : '✗') + (r.hint ? ' <span class="dim">' + esc(r.hint) + '</span>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div></div>' +
+      '<div class="ag-sec"><div class="ag-title">利润表对比（' + diffI + ' 项有差）</div>' +
+      '<div class="preview-table cl-scroll"><table class="rpt"><thead><tr><th>项目</th><th class="num">凭证推出</th>' +
+      '<th class="num">现行报表</th><th class="num">差</th><th></th></tr></thead><tbody>' +
+      vc.income.map(function (r) {
+        return '<tr><td>' + esc(r.label) + '</td><td class="num">' + fm(r.gl) + '</td><td class="num">' + fm(r.app) +
+          '</td><td class="num' + (r.ok ? '' : ' strong') + '">' + fm(r.diff) + '</td><td>' + (r.ok ? '✓' : '✗') +
+          (r.note ? ' <span class="dim">' + esc(r.note) + '</span>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div></div>';
+
+    if (vc.notes.length) {
+      var cnt = {};
+      vc.notes.forEach(function (n) { cnt[n.type] = (cnt[n.type] || 0) + 1; });
+      var label = { unclassified: '资金流水认不出对方科目', unmatched_collect: '收款单没有对应流水', manual_vat_accrual: '手填增值税计提（不过账）', asset_without_flow: '资产购置没有同额流水' };
+      body += '<div class="ag-sec"><div class="ag-title">需要人看一眼的分录（' + vc.notes.length + ' 条）</div>' +
+        '<div class="rpt-note-s">' + Object.keys(cnt).map(function (t) {
+          return esc(label[t] || t) + ' × ' + cnt[t];
+        }).join('　·　') + '</div></div>';
+    }
+
+    var mask = modal({
+      eyebrow: '复式凭证核对',
+      title: vc.label + '：凭证 ' + tr.vouchers + ' 张 · 借贷' + (tr.balanced && !tr.errors ? '全平' : '不平'),
+      sub: '资产 = 负债 + 权益 ' + (id.ok ? '✓' : '✗ 差 ' + fm(id.diff)) +
+        ' · 与现行报表差 ' + vc.diffCount + ' 项' + (vc.notes.length ? ' · ' + vc.notes.length + ' 条分录要人看一眼' : ''),
+      size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    return mask;
+  }
   function openBackfill(month, onlyMod) {
     var pv = FB.backfillPreview(month);
     var rows = (pv.rows || []).filter(function (x) { return !onlyMod || x.mod === onlyMod; });

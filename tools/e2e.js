@@ -9051,6 +9051,39 @@ function loadPlaywright() {
     ok('v205 导完回到客户与供应商弹窗（列表已刷新）', r205b.hasRecon === true && !/客户与供应商对账表/.test(r205b.topTitle || ''), r205b.topTitle);
   } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
 
+  console.log('\n— 20V23. v212 复式凭证核对（经营摘要 → 一键过账核对）');
+  {
+    try {
+      const r212 = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v212');
+        FB.initBook({ name: 'e2e v212', start: '2027-03', mode: 'blank',
+          opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+        FB.addRecord('income', { date: '2027-03-05', amount: 5000, actualIn: 5000, party: '甲', title: '销售' });
+        FB.addRecord('expense', { date: '2027-03-06', amount: 800, actualOut: 800, party: '乙', title: '办公费', budgetItem: '管理费用' });
+        window.FBApp.state.month = '2027-03';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        document.querySelector('[data-act="reports"]').click();
+        await new Promise((r) => setTimeout(r, 700));
+        let mk = [...document.querySelectorAll('.modal')].pop();
+        const hasLine = /复式凭证：/.test(mk.innerText);
+        const btn = mk.querySelector('[data-vcheck]');
+        if (btn) btn.click();
+        await new Promise((r) => setTimeout(r, 700));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const txt = mk ? mk.innerText.replace(/\s+/g, ' ') : '';
+        return { hasLine, hasBtn: !!btn, txt: txt.slice(0, 500) };
+      });
+      ok('v212 经营摘要出现复式凭证一句话', r212.hasLine === true, '');
+      ok('v212 有「复式凭证核对」按钮', r212.hasBtn === true, '');
+      ok('v212 核对弹窗：试算平衡 / 凭证全平 / 恒等式', /试算平衡/.test(r212.txt) && /全部平/.test(r212.txt) && /资产 = 负债 \+ 权益/.test(r212.txt), r212.txt);
+      ok('v212 干净账套 0 项有差', /0 项有差/.test(r212.txt), r212.txt);
+      await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
