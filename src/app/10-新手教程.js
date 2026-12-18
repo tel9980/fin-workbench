@@ -178,6 +178,7 @@
         '<div class="gd-tip"><b>待定笔记能确认了（v218）：</b>「需要人看一眼的分录」逐条列出，带「确认」按钮 —— 确认过的笔记不再拦住凭证口径切换，撤销确认会回来，单据改了会重新出现。</div>' +
         '<div class="gd-tip"><b>手工调整凭证（v218）：</b>计提、补提、科目调账这类没有业务单据的，在核对弹窗或凭证列表底部点「＋ 手工调整凭证」：日期、摘要、几行借贷（科目下拉）。借贷必须相等、至少两行、不能动货币资金（1001 请走资金流水），已关账月份不能录。</div>' +
         '<div class="gd-tip"><b>凭证号和导出（v219）：</b>凭证列表的号是「记-001」按月连续（每月从 1 起，删单自动补位不跳号）；底部有「导出 CSV」（一行一条分录，Excel 直接打开）和「打印」（A4 版记账凭证）。</div>' +
+        '<div class="gd-tip"><b>一个人做全盘（v221）：</b>建账时问一句「这套账谁在用」，选「一个人做全盘（基本模式）」就只留 9 个日常模块、月结跳过用不上的步骤；概览顶部有「本月收尾」进度条，告诉你还差哪一步。要成本 / 预算 / 工资，再选完整模式。</div>' +
         '<div class="gd-tip"><b>负债看全了（v220）：</b>资产负债表负债方多了「应付职工薪酬」「其他应付款」「短期借款」三行 —— 计提了没发的工资现在算负债（以前只进费用不进负债，负债看少了）；期初填的税 / 预收 / 预付 / 押金 / 借支 / 其他应付 / 借款也都进年初数了。</div>' +
         '<div class="gd-tip"><b>这个数是哪几笔（v199）：</b>三大财务报表里，能点开的行右边有个小箭头 › —— 点进去列出构成它的每一笔单据，' +
         '并且当场把「列出来的合计」跟「报表数」比一次：对得上就写「对得上」，对不上就红字写差多少（那是个要修的 bug，截图发我）。' +
@@ -363,6 +364,14 @@
         '<i>推荐正式使用。业务记录清空，字段、部门、业务维度、常用模板保留。</i></span></label>' +
         '<label class="pick"><input type="radio" name="ibMode" value="keep"><span><b>先保留演示数据，熟悉一下</b>' +
         '<i>数据留着当样例。以后想清空，再点一次「初始化账套」就行。</i></span></label>' +
+        /* v221：建账顺手把「谁在用」问清楚 —— 一人财务不该先落进 15 个模块的完整模式再自己找开关 */
+        '<div class="init-who">' +
+          '<p class="gd-p">这套账谁在用？<b>选完就是默认视角</b>，以后在侧栏底部的模式药丸里随时能换。</p>' +
+          '<label class="pick"><input type="radio" name="ibWho" value="basic" checked><span><b>一个人做全盘（基本模式）</b>' +
+          '<i>推荐。只留 9 个日常模块：收入、应收、催收、应付、费用、资金、固定资产、税务、发票；月结会跳过用不上的步骤。</i></span></label>' +
+          '<label class="pick"><input type="radio" name="ibWho" value="full"><span><b>多人分工 / 要做成本·预算·工资（完整模式）</b>' +
+          '<i>15 个模块全开。</i></span></label>' +
+        '</div>' +
         '<div class="gd-warn">清空不可撤销。想稳妥，先点下面「先导出一份备份」再清。</div>' +
         '<div class="init-foot-note"><button class="btn ghost sm" data-goto="backup">先导出一份备份</button></div>' +
       '</div>';
@@ -430,6 +439,7 @@
 
       // 完成
       var mode = (mask.querySelector('input[name="ibMode"]:checked') || {}).value || 'blank';
+      var who = (mask.querySelector('input[name="ibWho"]:checked') || {}).value || 'basic';
       if (mode === 'blank' && info.records > 0) {
         if (!window.confirm('将清空 ' + info.records + ' 条演示记录（不可撤销），确定继续？')) return;
       }
@@ -448,13 +458,15 @@
         taxRate: v('ibTax') / 100
       };
       FB.initBook(patch);
+      FB.setMode(who);
       FB.setSettings({ guideSeen: true });
       ST.month = FB.latestMonth();
       ST.page = 1; ST.sel = {};
       closeModal(mask);
       renderNav();
       render();
-      toast('账套「' + patch.name + '」已建好，从 ' + patch.start + ' 开始记账', 'ok');
+      toast('账套「' + patch.name + '」已建好（' + (who === 'basic' ? '基本模式 · 一个人做全盘' : '完整模式') +
+        '），从 ' + patch.start + ' 开始记账', 'ok');
     });
 
     mask.addEventListener('click', function (e) {

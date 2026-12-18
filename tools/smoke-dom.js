@@ -802,6 +802,16 @@ ok('有「只看同一家」开关（默认勾）', /id="ntSame" checked/.test(h
 ok('账台能逐行撤', /id="ntLog"/.test(html) && /data-undo-nt/.test(html));
 ok('对冲样式有', /\.nt-pv\s*\{/.test(html) && /\.nt-tbl tr\.voided\s*\{/.test(html));
 
+
+console.log('\n— v221 · 基本模式适配一人财务');
+ok('建账向导有「谁在用」两个选项（ibWho）', /name="ibWho"/.test(html) && /value="basic"/.test(html) && /value="full"/.test(html));
+ok('建账完成按所选模式落库', /FB\.setMode\(who\)/.test(html));
+ok('概览有「本月收尾」进度条函数', /function monthWrapHTML\(month\)/.test(html) && /本月收尾/.test(html));
+ok('进度条读月结向导，不另算口径', /FB\.wizardState\(month\)/.test(html) && /本模式跳过 /.test(html));
+ok('本月收尾条只在基本模式出现', /if \(FB\.mode\(\) !== 'basic'\) return '';/.test(html));
+ok('本月收尾样式已进包', /\.mwrap\{/.test(html) && /\.mw-bar\{/.test(html) && /\.init-who\{/.test(html));
+ok('openInit 暴露给 e2e', /openInit:\s*openInit/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

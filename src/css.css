@@ -2973,3 +2973,21 @@ tr.dim{opacity:.55}
 .vch-prev-ok{color:#16a34a}
 .vch-prev-bad{color:#b23b2e}
 .vch-prev-note{font-size:12px;margin-top:4px;padding:4px 8px;border-radius:6px;background:#fff7e6;color:#8a5b00}
+
+/* v221 基本模式「本月收尾」进度条：一人做账月底别漏步 */
+.mwrap{margin:0 0 12px;border:1px solid #cfe3f5;background:#f6fafd;border-radius:12px;padding:12px 14px}
+html.night .mwrap{background:#16202b;border-color:#24405a}
+.mwrap-ok{border-color:#cfe8d5;background:#f4fbf6}
+html.night .mwrap-ok{background:#14231b;border-color:#26513a}
+.mw-head{display:flex;align-items:baseline;gap:8px;font-size:13px}
+.mw-head b{font-size:14px}
+.mw-n{color:var(--muted,#6b7280);font-size:12px}
+.mw-pct{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}
+.mw-bar{height:6px;border-radius:4px;background:#e3ecf5;margin:8px 0;overflow:hidden}
+.mw-bar i{display:block;height:100%;border-radius:4px;background:#2f7ed8;transition:width .3s}
+.mwrap-ok .mw-bar i{background:#22a06b}
+.mw-foot{display:flex;align-items:center;gap:10px;font-size:12.5px}
+.mw-next{color:var(--muted,#6b7280)}
+.mw-next.ok{color:#22a06b;font-weight:600}
+.mw-foot .btn{margin-left:auto}
+.init-who{margin:10px 0 4px}

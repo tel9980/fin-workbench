@@ -148,6 +148,30 @@
   /* ---------------- 概览 ---------------- */
   /* v73：「开始用」四步卡片 —— 新账套打开是空的，以前只能靠新手教程自己找下一步。
      只在「自己的账 + 记录还很少」时出现，做完或数据多了自动消失。 */
+  /* ---------- v221：基本模式「本月收尾」进度条 ---------- */
+  // 一个人做账最容易漏的是月底那几步：对账单没导、税单没生成、月结没打勾。
+  // 这里不另算一套口径 —— 直接读月结向导的 wizardState，首页一条进度 + 下一步。
+  function monthWrapHTML(month) {
+    if (FB.mode() !== 'basic') return '';
+    var w;
+    try { w = FB.wizardState(month); } catch (e) { return ''; }
+    if (!w || !w.total) return '';
+    var steps = w.steps || [];
+    var next = steps.filter(function (s) { return !s.ticked && s.status !== 'skip'; })[0];
+    var pct = Math.round((w.done / w.total) * 100);
+    var tone = w.ready ? 'ok' : 'todo';
+    return '<section class="mwrap mwrap-' + tone + '">' +
+      '<div class="mw-head"><b>本月收尾</b><span class="mw-n">' + w.done + ' / ' + w.total + ' 步' +
+      (w.skipped ? '（本模式跳过 ' + w.skipped + ' 步）' : '') + '</span>' +
+      '<span class="mw-pct">' + pct + '%</span></div>' +
+      '<div class="mw-bar"><i style="width:' + pct + '%"></i></div>' +
+      '<div class="mw-foot">' + (next
+        ? '<span class="mw-next">下一步：' + esc(next.name) + '</span>'
+        : '<span class="mw-next ok">本月该做的都做完了，可以关账</span>') +
+      '<button class="btn sm primary" data-act="wizard">' + (next ? '去处理' : '去关账') + '</button></div>' +
+      '</section>';
+  }
+
   function startCardHTML(month) {
     var s = FB.settings();
     if (s.demo !== false) return '';
@@ -203,6 +227,7 @@
     }
     h += startCardHTML(month);
     h += backupBannerHTML();
+    h += monthWrapHTML(month);
     h += threeThingsHTML(month);
     h += todayBarHTML(month);
     h += '<div class="kpis">' + kpis.map(kpiHTML).join('') + '</div>';
@@ -329,4 +354,3 @@
       '<div class="kpi-value num">' + esc(k.value) + '</div>' +
       '<div class="kpi-subs">' + subs + '</div></article>';
   }
-

@@ -9375,6 +9375,81 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20V30. v221 基本模式 · 一人财务（建账选模式 + 本月收尾进度）');
+  {
+    try {
+      const r221a = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.setMode('full');
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.state.month = FB.latestMonth();
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 200));
+        window.FBApp.openInit();
+        await new Promise((r) => setTimeout(r, 300));
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        const opts = mk ? [...mk.querySelectorAll('input[name="ibWho"]')] : [];
+        const def = mk ? mk.querySelector('input[name="ibWho"]:checked') : null;
+        return { n: opts.length, def: def ? def.value : null, txt: mk ? mk.textContent : '' };
+      });
+      ok('v221 建账向导有「谁在用这套账」两个选项', r221a.n === 2, String(r221a.n));
+      ok('v221 默认选「一个人做全盘（基本模式）」', r221a.def === 'basic', String(r221a.def));
+      ok('v221 文案写清基本模式只留 9 个日常模块',
+        r221a.txt.indexOf('一个人做全盘') >= 0 && r221a.txt.indexOf('9 个日常模块') >= 0);
+
+      const r221b = await page.evaluate(async () => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        const setv = (id, v) => { const el = mk.querySelector('#' + id); if (el) el.value = v; };
+        setv('ibName', 'e2e v221');
+        setv('ibStart', '2027-09');
+        mk.querySelector('#ibNext').click();
+        await new Promise((r) => setTimeout(r, 60));
+        mk.querySelector('#ibNext').click();
+        await new Promise((r) => setTimeout(r, 60));
+        mk.querySelector('#ibNext').click();
+        await new Promise((r) => setTimeout(r, 500));
+        return {
+          mode: FB.mode(), name: FB.settings().bookName || '',
+          nav: document.querySelectorAll('#nav [data-mod]').length,
+          pill: (document.getElementById('modePill') || {}).textContent || ''
+        };
+      });
+      ok('v221 建账完成即进入基本模式', r221b.mode === 'basic', String(r221b.mode));
+      ok('v221 建账后账套名生效', r221b.name === 'e2e v221', r221b.name);
+      ok('v221 建账后侧栏 9 个模块 + 总览 = 10', r221b.nav === 10, String(r221b.nav));
+      ok('v221 模式药丸显示基本模式', r221b.pill.indexOf('基本模式') >= 0, r221b.pill);
+
+      const r221c = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.setMode('basic');
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 350));
+        const el = document.querySelector('.mwrap');
+        const txt = el ? el.textContent : '';
+        const w = FB.wizardState(window.FBApp.state.month);
+        const bar = !!(el && el.querySelector('.mw-bar i'));
+        const btn = !!(el && el.querySelector('[data-act="wizard"]'));
+        FB.setMode('full');
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        const fullHas = !!document.querySelector('.mwrap');
+        FB.setMode('basic');
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        return { has: !!el, txt: txt, bar: bar, btn: btn, fullHas: fullHas,
+          done: w.done, total: w.total, skipped: w.skipped };
+      });
+      ok('v221 基本模式概览有「本月收尾」进度条', r221c.has === true);
+      ok('v221 进度条显示已完成 / 总步数', r221c.txt.indexOf(r221c.done + ' / ' + r221c.total + ' 步') >= 0,
+        r221c.txt.slice(0, 60));
+      ok('v221 进度条带进度条与去处理按钮', r221c.bar === true && r221c.btn === true);
+      ok('v221 进度条标出本模式跳过的步数', r221c.skipped > 0 && r221c.txt.indexOf('本模式跳过') >= 0,
+        String(r221c.skipped));
+      ok('v221 完整模式不显示本月收尾条', r221c.fullHas === false);
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
