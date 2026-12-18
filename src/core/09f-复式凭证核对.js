@@ -440,7 +440,7 @@
       if (!ad) return;
       var al = (a.lines || []).map(function (l) {
         return [l.acct, r2(+l.dr || 0), r2(+l.cr || 0)];
-      }).filter(function (l) { return l[1] > 0.005 || l[2] > 0.005; });
+      }).filter(function (l) { return Math.abs(l[1]) > 0.005 || Math.abs(l[2]) > 0.005; });
       if (al.length < 2) {
         errors.push({ date: ad, memo: a.memo || '手工调整', kind: 'adjust', id: a.id, dr: 0, cr: 0 });
         return;
@@ -1032,15 +1032,17 @@
   function adjustOf(id) {
     return (db.adjust || []).filter(function (a) { return a.id === id; })[0] || null;
   }
-  /* 校验并规整分录；返回 { ok, msg, dr, cr, lines } */
+  /* 校验并规整分录；返回 { ok, msg, dr, cr, lines }
+     v222：允许负数 —— 红字冲销就是「原分录整单取负」，借贷仍要相等。
+     过滤/同行双边判断都按绝对值，否则 -300 的分录会被当 0 直接丢掉。 */
   function adjustCheck(rec) {
     var lines = ((rec && rec.lines) || []).map(function (l) {
       return { acct: String(l.acct || ''), dr: r2(+l.dr || 0), cr: r2(+l.cr || 0) };
-    }).filter(function (l) { return l.dr > 0.005 || l.cr > 0.005; });
+    }).filter(function (l) { return Math.abs(l.dr) > 0.005 || Math.abs(l.cr) > 0.005; });
     if (lines.length < 2) return { ok: false, msg: '至少两行分录（一借一贷）' };
     var bad = lines.filter(function (l) { return !VL_ACCT[l.acct]; })[0];
     if (bad) return { ok: false, msg: '科目不存在：' + bad.acct };
-    if (lines.filter(function (l) { return l.dr > 0.005 && l.cr > 0.005; }).length) {
+    if (lines.filter(function (l) { return Math.abs(l.dr) > 0.005 && Math.abs(l.cr) > 0.005; }).length) {
       return { ok: false, msg: '同一行不能既有借方又有贷方' };
     }
     if (lines.filter(function (l) { return l.acct === '1001'; }).length) {
@@ -1049,8 +1051,28 @@
     var dr = r2(lines.reduce(function (s, l) { return s + l.dr; }, 0));
     var cr = r2(lines.reduce(function (s, l) { return s + l.cr; }, 0));
     if (Math.abs(dr - cr) > 0.01) return { ok: false, msg: '借贷不平：借 ' + dr + ' / 贷 ' + cr };
-    if (dr < 0.005) return { ok: false, msg: '金额为 0' };
-    return { ok: true, dr: dr, cr: cr, lines: lines };
+    if (Math.abs(dr) < 0.005) return { ok: false, msg: '金额为 0' };
+    return { ok: true, dr: dr, cr: cr, lines: lines, red: dr < -0.005 };
+  }
+
+  /* v222：常用调整凭证模板（一人财务高频：折旧 / 摊销 / 税费 / 往来重分类 / 工资） */
+  function adjustTemplates() {
+    return [
+      { key: 'dep', name: '计提折旧', memo: '计提本月折旧',
+        lines: [{ acct: '6602', dr: 0, cr: 0 }, { acct: '1602', dr: 0, cr: 0 }] },
+      { key: 'amort', name: '摊销长期待摊费用', memo: '摊销长期待摊费用',
+        lines: [{ acct: '6602', dr: 0, cr: 0 }, { acct: '1801', dr: 0, cr: 0 }] },
+      { key: 'surtax', name: '计提税金及附加', memo: '计提本月税金及附加',
+        lines: [{ acct: '6403', dr: 0, cr: 0 }, { acct: '2221', dr: 0, cr: 0 }] },
+      { key: 'cit', name: '计提企业所得税', memo: '计提本季企业所得税',
+        lines: [{ acct: '6801', dr: 0, cr: 0 }, { acct: '2221', dr: 0, cr: 0 }] },
+      { key: 'wage', name: '计提工资', memo: '计提本月工资',
+        lines: [{ acct: '6602', dr: 0, cr: 0 }, { acct: '2211', dr: 0, cr: 0 }] },
+      { key: 'reclass-ar', name: '往来重分类：应收转预收', memo: '往来重分类：应收账款转预收账款',
+        lines: [{ acct: '1122', dr: 0, cr: 0 }, { acct: '2203', dr: 0, cr: 0 }] },
+      { key: 'reclass-ap', name: '往来重分类：应付转预付', memo: '往来重分类：应付账款转预付账款',
+        lines: [{ acct: '1123', dr: 0, cr: 0 }, { acct: '2202', dr: 0, cr: 0 }] }
+    ];
   }
   function adjustSave(rec) {
     rec = rec || {};

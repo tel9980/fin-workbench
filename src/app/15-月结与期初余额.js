@@ -2056,9 +2056,12 @@
       v.lines.forEach(function (l) { amt += l.dr || 0; });
       var src = voucherSourceOf(v);
       var lbl = v.kindLabel || (FB.voucherKindLabel ? FB.voucherKindLabel(v.kind) : v.kind);
+      var adjId = (v.kind === 'adjust' && String(v.id || '').indexOf('adj-') === 0) ? String(v.id).slice(4) : '';
       var head = '<b>' + esc(v.noText || ('#' + v.no)) + '</b> ' + esc(String(v.date || '').slice(5, 10)) +
         ' <span class="dim">' + esc(lbl) + '</span> ' + esc(v.memo || '') +
         ' <span class="num">' + fm(amt) + '</span>' +
+        (adjId ? ' <button class="btn ghost sm" data-adjedit="' + esc(adjId) + '">编辑</button>' +
+          ' <button class="btn ghost sm" data-adjdel="' + esc(adjId) + '">删除</button>' : '') +
         (src ? ' <button class="btn ghost sm" data-vsrc="' + esc(src.mod) + '" data-vsid="' + esc(src.id) +
           '">来源单据</button>' : '');
       var lines = v.lines.map(function (l) {
@@ -2098,6 +2101,23 @@
         e.preventDefault();
         closeModal(mask);
         openAdjustForm(null, function () { openVoucherList(month, opts); });
+        return;
+      }
+      var ae = e.target.closest('[data-adjedit]');
+      if (ae) {
+        e.preventDefault();
+        closeModal(mask);
+        openAdjustForm(ae.getAttribute('data-adjedit'), function () { openVoucherList(month, opts); });
+        return;
+      }
+      var ad = e.target.closest('[data-adjdel]');
+      if (ad) {
+        e.preventDefault();
+        if (!window.confirm('删除这张调整凭证？删除后报表会跟着回去，确定吗？')) return;
+        FB.adjustDel(ad.getAttribute('data-adjdel'));
+        toast('已删除调整凭证');
+        closeModal(mask);
+        openVoucherList(month, opts);
         return;
       }
       var cv = e.target.closest('[data-vcsv]');
@@ -2144,9 +2164,15 @@
           '<td><button class="btn ghost sm" data-rmrow="' + i + '" title="删这一行">删</button></td></tr>';
       }).join('');
     }
+    var tpls = (FB.adjustTemplates && FB.adjustTemplates()) || [];
     var body = '<div class="rpt-note-s">调整凭证不走业务单据：计提折旧、补提税金、科目调账用它。' +
-      '借贷必须相等；货币资金（1001）请通过资金流水录。保存后利润表 / 资产负债表同步变化。</div>' +
+      '借贷必须相等；货币资金（1001）请通过资金流水录。保存后利润表 / 资产负债表同步变化。' +
+      '红字冲销：金额填负数（如 -300），或点下方「整单取负」。</div>' +
       '<div class="form-grid">' +
+      '<div class="field"><label for="adjTpl">常用模板</label>' +
+      '<select id="adjTpl" class="inp sm"><option value="">— 不用模板，手工录 —</option>' +
+      tpls.map(function (t) { return '<option value="' + esc(t.key) + '">' + esc(t.name) + '</option>'; }).join('') +
+      '</select></div>' +
       '<div class="field"><label for="adjDate">日期<em>*</em></label>' +
       '<input id="adjDate" type="date" value="' + esc(cur ? cur.date : (ST.month ? ST.month + '-01' : '')) + '"></div>' +
       '<div class="field"><label for="adjMemo">摘要</label>' +
@@ -2156,6 +2182,7 @@
       '<th>科目</th><th class="num">借方</th><th class="num">贷方</th><th></th></tr></thead>' +
       '<tbody id="adjRows">' + rowsHtml() + '</tbody></table></div>' +
       '<div style="margin-top:8px"><button class="btn ghost sm" id="adjAddRow">＋ 加一行</button>' +
+      ' <button class="btn ghost sm" id="adjNeg" title="把每行金额取负，做红字冲销">整单取负</button>' +
       ' <span class="dim" id="adjSum"></span></div>';
     var mask = modal({
       eyebrow: '复式凭证 · 手工调整',
@@ -2180,7 +2207,8 @@
       var dr = 0, cr = 0;
       lines.forEach(function (l) { dr += l.dr; cr += l.cr; });
       sumEl.innerHTML = '借 ' + moneyFmt(dr) + ' / 贷 ' + moneyFmt(cr) +
-        (Math.abs(dr - cr) < 0.01 ? ' <span class="up">✓ 平</span>' : ' <span class="cl-out">✗ 差 ' + moneyFmt(dr - cr) + '</span>');
+        (Math.abs(dr - cr) < 0.01 ? ' <span class="up">✓ 平</span>' : ' <span class="cl-out">✗ 差 ' + moneyFmt(dr - cr) + '</span>') +
+        (dr < -0.005 || cr < -0.005 ? ' <span class="cl-out">红字</span>' : '');
     }
     mask.addEventListener('click', function (e) {
       var rm = e.target.closest('[data-rmrow]');
@@ -2200,13 +2228,35 @@
         lines.push({ acct: '2202', dr: 0, cr: 0 });
         rowsEl.innerHTML = rowsHtml();
         syncLines();
+        return;
+      }
+      var neg = e.target.closest('#adjNeg');
+      if (neg) {
+        e.preventDefault();
+        syncLines();
+        lines = lines.map(function (l) {
+          return { acct: l.acct, dr: Math.round(-l.dr * 100) / 100, cr: Math.round(-l.cr * 100) / 100 };
+        });
+        rowsEl.innerHTML = rowsHtml();
+        syncLines();
+        toast('已整单取负（红字）');
       }
     });
     mask.addEventListener('input', function (e) {
       if (e.target.classList && (e.target.classList.contains('adj-dr') || e.target.classList.contains('adj-cr'))) syncLines();
     });
     mask.addEventListener('change', function (e) {
-      if (e.target.classList && e.target.classList.contains('adj-acct')) syncLines();
+      if (e.target.classList && e.target.classList.contains('adj-acct')) { syncLines(); return; }
+      if (e.target.id === 'adjTpl') {
+        var t = tpls.filter(function (x) { return x.key === e.target.value; })[0];
+        if (!t) return;
+        lines = t.lines.map(function (l) { return { acct: l.acct, dr: l.dr || 0, cr: l.cr || 0 }; });
+        rowsEl.innerHTML = rowsHtml();
+        syncLines();
+        var memoEl = mask.querySelector('#adjMemo');
+        if (memoEl && !memoEl.value.trim()) memoEl.value = t.memo || '';
+        toast('已套用模板：' + t.name);
+      }
     });
     syncLines();
     var delBtn = mask.querySelector('#adjDel');

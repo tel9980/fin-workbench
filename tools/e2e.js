@@ -9450,6 +9450,123 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20V31. v222 调整凭证可改可删 + 红字冲销 + 常用模板');
+  {
+    try {
+      const r222 = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v222');
+        FB.initBook({ name: 'e2e v222', start: '2027-10', mode: 'blank',
+          opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000, taxRate: 0.05 });
+        FB.addRecord('income', { date: '2027-10-05', amount: 5000, actualIn: 5000, party: '甲', title: '销售' });
+        FB.addRecord('expense', { date: '2027-10-06', amount: 800, actualOut: 800, party: '乙', title: '办公费', budgetItem: '管理费用' });
+        const a = FB.adjustSave({ date: '2027-10-20', memo: '补提办公费', lines: [{ acct: '6602', dr: 300 }, { acct: '2202', cr: 300 }] });
+        window.FBApp.state.month = '2027-10';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        const openList = async () => {
+          window.FBApp.closeAllModals();
+          document.querySelector('[data-act="reports"]').click();
+          await new Promise((r) => setTimeout(r, 600));
+          let mk = [...document.querySelectorAll('.modal')].pop();
+          const vc = mk && mk.querySelector('[data-vcheck]');
+          if (vc) vc.click();
+          await new Promise((r) => setTimeout(r, 600));
+          mk = [...document.querySelectorAll('.modal')].pop();
+          const lb = mk && mk.querySelector('[data-vlist]');
+          if (lb) lb.click();
+          await new Promise((r) => setTimeout(r, 600));
+          return [...document.querySelectorAll('.modal')].pop();
+        };
+        let mk = await openList();
+        const editBtn = mk ? mk.querySelector('[data-adjedit]') : null;
+        const delBtn = mk ? mk.querySelector('[data-adjdel]') : null;
+        const hasBtns = !!editBtn && !!delBtn;
+        if (editBtn) editBtn.click();
+        await new Promise((r) => setTimeout(r, 500));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const prefilled = mk ? (mk.querySelector('#adjMemo') || {}).value : '';
+        const drEl = mk ? mk.querySelector('.adj-dr') : null;
+        if (drEl) { drEl.value = '500'; drEl.dispatchEvent(new Event('input', { bubbles: true })); }
+        const crEl = mk ? mk.querySelectorAll('.adj-cr')[1] : null;
+        if (crEl) { crEl.value = '500'; crEl.dispatchEvent(new Event('input', { bubbles: true })); }
+        const okBtn = mk ? mk.querySelector('#adjOk') : null;
+        if (okBtn) okBtn.click();
+        await new Promise((r) => setTimeout(r, 500));
+        const afterEdit = { n: FB.adjustList().length, total: FB.adjustOf(a.id).total };
+
+        mk = await openList();
+        const del2 = mk ? mk.querySelector('[data-adjdel]') : null;
+        if (del2) del2.click();
+        await new Promise((r) => setTimeout(r, 500));
+        const afterDel = FB.adjustList().length;
+
+        mk = await openList();
+        const addBtn = mk ? mk.querySelector('[data-adj]') : null;
+        if (addBtn) addBtn.click();
+        await new Promise((r) => setTimeout(r, 500));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const tplSel = mk ? mk.querySelector('#adjTpl') : null;
+        const tplN = tplSel ? tplSel.querySelectorAll('option').length : 0;
+        if (tplSel) { tplSel.value = 'dep'; tplSel.dispatchEvent(new Event('change', { bubbles: true })); }
+        await new Promise((r) => setTimeout(r, 120));
+        const tplAccts = mk ? Array.from(mk.querySelectorAll('.adj-acct')).map((x) => x.value) : [];
+        const tplMemo = mk ? (mk.querySelector('#adjMemo') || {}).value : '';
+        const dr1 = mk ? mk.querySelector('.adj-dr') : null;
+        const cr2 = mk ? mk.querySelectorAll('.adj-cr')[1] : null;
+        if (dr1) { dr1.value = '100'; dr1.dispatchEvent(new Event('input', { bubbles: true })); }
+        if (cr2) { cr2.value = '100'; cr2.dispatchEvent(new Event('input', { bubbles: true })); }
+        const ok1 = mk ? mk.querySelector('#adjOk') : null;
+        if (ok1) ok1.click();
+        await new Promise((r) => setTimeout(r, 500));
+
+        mk = await openList();
+        const add2 = mk ? mk.querySelector('[data-adj]') : null;
+        if (add2) add2.click();
+        await new Promise((r) => setTimeout(r, 500));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const tplSel2 = mk ? mk.querySelector('#adjTpl') : null;
+        if (tplSel2) { tplSel2.value = 'dep'; tplSel2.dispatchEvent(new Event('change', { bubbles: true })); }
+        await new Promise((r) => setTimeout(r, 120));
+        const dr1b = mk ? mk.querySelector('.adj-dr') : null;
+        const cr2b = mk ? mk.querySelectorAll('.adj-cr')[1] : null;
+        if (dr1b) { dr1b.value = '100'; dr1b.dispatchEvent(new Event('input', { bubbles: true })); }
+        if (cr2b) { cr2b.value = '100'; cr2b.dispatchEvent(new Event('input', { bubbles: true })); }
+        const negBtn = mk ? mk.querySelector('#adjNeg') : null;
+        if (negBtn) negBtn.click();
+        await new Promise((r) => setTimeout(r, 150));
+        const negDr = mk ? mk.querySelector('.adj-dr').value : '';
+        const negCr = mk ? mk.querySelectorAll('.adj-cr')[1].value : '';
+        const ok2 = mk ? mk.querySelector('#adjOk') : null;
+        if (ok2) ok2.click();
+        await new Promise((r) => setTimeout(r, 500));
+        const redList = FB.voucherList('2027-10').filter((v) => v.kind === 'adjust');
+        return {
+          hasBtns, prefilled, afterEdit, afterDel, tplN, tplAccts, tplMemo, negDr, negCr,
+          redCount: redList.length,
+          redLines: redList.length ? redList[redList.length - 1].lines.map((l) => l.acct + ':' + l.dr + '/' + l.cr) : [],
+          np: FB.incomeStatement('2027-10').netProfit,
+          diff: FB.voucherCheck('2027-10').diffCount
+        };
+      });
+      ok('v222 凭证列表里调整凭证带「编辑 / 删除」按钮', r222.hasBtns === true, '');
+      ok('v222 点编辑打开原凭证（摘要带出）', r222.prefilled === '补提办公费', r222.prefilled);
+      ok('v222 改完是覆盖原行（仍 1 张，金额 500）', r222.afterEdit.n === 1 && r222.afterEdit.total === 500,
+        JSON.stringify(r222.afterEdit));
+      ok('v222 点删除后调整凭证归零', r222.afterDel === 0, String(r222.afterDel));
+      ok('v222 表单有常用模板下拉（含 7 个模板）', r222.tplN >= 8, String(r222.tplN));
+      ok('v222 选「计提折旧」带出 6602 / 1602 与摘要', r222.tplAccts[0] === '6602' && r222.tplAccts[1] === '1602' &&
+        r222.tplMemo.indexOf('折旧') >= 0, JSON.stringify(r222.tplAccts) + ' ' + r222.tplMemo);
+      ok('v222 「整单取负」把金额变成负数', r222.negDr === '-100' && r222.negCr === '-100',
+        r222.negDr + ' / ' + r222.negCr);
+      ok('v222 红字凭证能保存并带负数分录', r222.redCount === 2 && r222.redLines.indexOf('6602:-100/0') >= 0 &&
+        r222.redLines.indexOf('1602:0/-100') >= 0, JSON.stringify(r222.redLines));
+      ok('v222 红字凭证过账后凭证与单式报表仍一致', r222.diff === 0, String(r222.diff));
+      await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

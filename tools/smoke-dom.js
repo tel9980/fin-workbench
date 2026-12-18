@@ -815,6 +815,24 @@ ok('教程建账章节讲清「谁在用」与基本模式', /选「这套账谁
 ok('教程月底收尾章节提到本月收尾进度条', /本月收尾看一条进度（v221）/.test(html));
 ok('建账步骤条第三步标出「谁在用」', /起步方式 · 谁在用/.test(html));
 
+console.log('\n— v222 · 调整凭证可改可删 + 红字冲销 + 常用模板');
+ok('adjustCheck 按绝对值过滤分录（负数红字不被丢）', /Math\.abs\(l\.dr\) > 0\.005 \|\| Math\.abs\(l\.cr\) > 0\.005/.test(html));
+ok('adjustCheck 同行双边判断用绝对值', /Math\.abs\(l\.dr\) > 0\.005 && Math\.abs\(l\.cr\) > 0\.005/.test(html));
+ok('adjustCheck 金额为 0 用绝对值判断', /Math\.abs\(dr\) < 0\.005\) return \{ ok: false, msg: '金额为 0'/.test(html));
+ok('adjustCheck 返回 red 标记', /red: dr < -0\.005/.test(html));
+ok('过账段红字分录不被过滤（Math.abs）', /Math\.abs\(l\[1\]\) > 0\.005 \|\| Math\.abs\(l\[2\]\) > 0\.005/.test(html));
+ok('常用模板 adjustTemplates 存在（折旧/摊销/税费/工资/往来重分类）', /function adjustTemplates\(\)/.test(html) &&
+  /key: 'dep'/.test(html) && /key: 'amort'/.test(html) && /key: 'surtax'/.test(html) &&
+  /key: 'cit'/.test(html) && /key: 'wage'/.test(html) && /key: 'reclass-ar'/.test(html) && /key: 'reclass-ap'/.test(html));
+ok('模板已导出到 FB', /adjustTemplates: typeof adjustTemplates === 'function'/.test(html));
+ok('凭证列表调整凭证带编辑/删除按钮', /data-adjedit="' \+ esc\(adjId\)/.test(html) && /data-adjdel="' \+ esc\(adjId\)/.test(html));
+ok('列表点击接编辑/删除（确认后删）', /closest\('\[data-adjedit\]'\)/.test(html) && /closest\('\[data-adjdel\]'\)/.test(html) &&
+  /FB\.adjustDel\(ad\.getAttribute\('data-adjdel'\)\)/.test(html));
+ok('调整表单有常用模板下拉', /id="adjTpl"/.test(html) && /FB\.adjustTemplates\(\)/.test(html));
+ok('调整表单有「整单取负」红字按钮', /id="adjNeg"/.test(html) && /已整单取负（红字）/.test(html));
+ok('汇总行标出红字', /dr < -0\.005 \|\| cr < -0\.005 \? ' <span class="cl-out">红字<\/span>'/.test(html));
+ok('说明文案讲清红字冲销填负数', /红字冲销：金额填负数/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

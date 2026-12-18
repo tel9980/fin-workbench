@@ -299,6 +299,7 @@
     adjustCheck: typeof adjustCheck === 'function' ? adjustCheck : null,
     adjustSave: typeof adjustSave === 'function' ? adjustSave : null,
     adjustDel: typeof adjustDel === 'function' ? adjustDel : null,
+    adjustTemplates: typeof adjustTemplates === 'function' ? adjustTemplates : null,
     voucherCSV: typeof voucherCSV === 'function' ? voucherCSV : null,
     voucherPrintHTML: typeof voucherPrintHTML === 'function' ? voucherPrintHTML : null,
     reportDrill: reportDrill,

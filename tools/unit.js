@@ -10464,6 +10464,44 @@ ok('v220 负债表里能看见这一行', bs220b.liabs.some(function (r) { retur
   bs220b.liabs.map(function (r) { return r.label + '=' + r.value; }).join('/'));
 ok('v220 财务分析欠款清单也含工资', FB.cashReality('2026-02').owes.some(function (x) { return x.k === 'wage' && x.amount === 30000; }));
 
+group('v222 · 调整凭证可改可删 + 红字冲销（负数）+ 常用模板');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v222 调整' });
+FB.addRecord('income', { date: '2026-01-10', title: '销售', amount: 10000, actualIn: 10000 });
+FB.addRecord('expense', { date: '2026-01-15', title: '办公费', budgetItem: '管理费用', amount: 2000, actualOut: 2000 });
+var a222 = FB.adjustSave({ date: '2026-01-20', memo: '补提办公费', lines: [{ acct: '6602', dr: 300 }, { acct: '2202', cr: 300 }] });
+ok('v222 正常调整凭证仍可保存', a222 && a222.ok, String(a222 && a222.msg));
+var a222b = FB.adjustSave({ id: a222.id, date: '2026-01-20', memo: '改：补提办公费', lines: [{ acct: '6602', dr: 500 }, { acct: '2202', cr: 500 }] });
+ok('v222 按 id 改调整凭证（覆盖原行，不新增）', a222b && a222b.ok && FB.adjustList().length === 1 && FB.adjustOf(a222.id).total === 500,
+  JSON.stringify({ n: FB.adjustList().length, total: FB.adjustOf(a222.id) && FB.adjustOf(a222.id).total }));
+near('v222 改完利润表跟着变（7500）', FB.incomeStatement('2026-01').netProfit, 7500);
+var ck222 = FB.adjustCheck({ lines: [{ acct: '6602', dr: -300 }, { acct: '2202', cr: -300 }] });
+ok('v222 红字分录（全负数）通过校验', ck222.ok && ck222.red === true, JSON.stringify(ck222));
+var ck222b = FB.adjustCheck({ lines: [{ acct: '6602', dr: -300 }, { acct: '2202', cr: -290 }] });
+eq('v222 红字借贷不平仍被拒', ck222b.ok, false);
+eq('v222 红字金额为 0 被拒', FB.adjustCheck({ lines: [{ acct: '6602', dr: 0 }, { acct: '2202', cr: 0 }] }).ok, false);
+eq('v222 正负抵销为 0 被拒', FB.adjustCheck({ lines: [{ acct: '6602', dr: 300 }, { acct: '6602', dr: -300 }, { acct: '2202', cr: 0 }] }).ok, false);
+var a222c = FB.adjustSave({ date: '2026-01-21', memo: '红字冲销：补提办公费', lines: [{ acct: '6602', dr: -500 }, { acct: '2202', cr: -500 }] });
+ok('v222 红字冲销凭证能保存', a222c && a222c.ok, String(a222c && a222c.msg));
+var red222 = FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; });
+eq('v222 红字凭证进凭证本（共 2 张）', red222.length, 2);
+ok('v222 红字凭证分录带负数', red222.some(function (v) { return v.lines.some(function (l) { return l.dr < 0 || l.cr < 0; }); }),
+  JSON.stringify(red222.map(function (v) { return v.lines.map(function (l) { return l.acct + ':' + l.dr + '/' + l.cr; }); })));
+near('v222 红冲后利润表回到 8000', FB.incomeStatement('2026-01').netProfit, 8000);
+eq('v222 红冲后凭证与单式报表仍一致', FB.voucherCheck('2026-01').diffCount, 0);
+var tpl222 = FB.adjustTemplates();
+ok('v222 常用模板至少 6 个（折旧/摊销/税费/往来重分类/工资）', tpl222.length >= 6, String(tpl222.length));
+var acctSet222 = {};
+FB.voucherAccounts().forEach(function (a) { acctSet222[a.code] = 1; });
+ok('v222 每个模板科目都存在且不含 1001', tpl222.every(function (t) {
+  return t.lines.length >= 2 && t.lines.every(function (l) { return !!acctSet222[l.acct] && l.acct !== '1001'; });
+}), tpl222.map(function (t) { return t.key + ':' + t.lines.map(function (l) { return l.acct; }).join('+'); }).join(' / '));
+ok('v222 模板填数后能过校验', tpl222.every(function (t) {
+  var ls = t.lines.map(function (l, i) { return { acct: l.acct, dr: i === 0 ? 100 : 0, cr: i === 1 ? 100 : 0 }; });
+  return FB.adjustCheck({ lines: ls }).ok;
+}));
+ok('v222 删除红字凭证', FB.adjustDel(a222c.id) && FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; }).length === 1);
+ok('v222 删掉全部调整后利润表回到 8000', FB.adjustDel(a222.id) && Math.abs(FB.incomeStatement('2026-01').netProfit - 8000) < 0.01);
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');
