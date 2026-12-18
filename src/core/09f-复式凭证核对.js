@@ -101,7 +101,17 @@
     var openPay = r2(op.payable || 0);
     var openOrig = r2(op.assetOrig || 0);
     var openDep = r2(op.assetDep || 0);
-    var openRetain = r2(openCash + openRecv + openOrig - openDep - openPay - paidIn);
+    /* v220：期初其他科目 —— 建账日就欠着的税、预收、工资、借款，以及先付出去的预付、押金、借支 */
+    var openTax = r2(op.taxPayable || 0);
+    var openAdv = r2(op.advance || 0);
+    var openPrepaid = r2(op.prepaid || 0);
+    var openDeposit = r2(op.deposit || 0);
+    var openLoan = r2(op.advLoan || 0);
+    var openPayroll = r2(op.payrollPayable || 0);
+    var openOtherPay = r2(op.otherPayable || 0);
+    var openShortLoan = r2(op.shortLoan || 0);
+    var openRetain = r2(openCash + openRecv + openOrig - openDep - openPay + openDeposit + openLoan +
+      openPrepaid - openTax - openAdv - openPayroll - openOtherPay - openShortLoan - paidIn);
     var bookStart = String((db.meta && db.meta.bookStart) || '').slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(bookStart)) {
       var mons = [];
@@ -111,10 +121,14 @@
       mons.sort();
       bookStart = mons[0] || '1970-01';
     }
-    if (openCash || openRecv || openPay || openOrig || openDep || paidIn) {
+    if (openCash || openRecv || openPay || openOrig || openDep || paidIn || openTax || openAdv ||
+      openPrepaid || openDeposit || openLoan || openPayroll || openOtherPay || openShortLoan) {
       post(bookStart + '-01', '建账日余额（期初）', 'opening', 'opening', [
-        ['1001', openCash, 0], ['1122', openRecv, 0], ['1601', openOrig, 0],
-        ['1602', 0, openDep], ['2202', 0, openPay], ['4001', 0, paidIn],
+        ['1001', openCash, 0], ['1122', openRecv, 0], ['1221', openDeposit + openLoan, 0],
+        ['1123', openPrepaid, 0], ['1601', openOrig, 0],
+        ['1602', 0, openDep], ['2202', 0, openPay], ['2203', 0, openAdv],
+        ['2211', 0, openPayroll], ['2221', 0, openTax], ['2241', 0, openOtherPay],
+        ['2501', 0, openShortLoan], ['4001', 0, paidIn],
         openRetain >= 0 ? ['4104', 0, openRetain] : ['4104', -openRetain, 0]
       ]);
     }
@@ -850,7 +864,9 @@
     var pfd = r2(s.balance('1123'));
     var amort = r2(s.balance('1801'));
     var prepaid = prepaidSplit(month);
-    var deposit = r2(prepaid.deposit || 0);
+    /* v220：建账日就押出去的押金也算押金，剩下的 1221 才是借支 */
+    var op0 = db.opening || {};
+    var deposit = r2((prepaid.deposit || 0) + (op0.deposit || 0));
     var advLoan = r2(oar - deposit);
     var payable = r2(-s.balance('2202'));
     var adv = r2(-s.balance('2203'));
@@ -873,7 +889,9 @@
     var equityAdjust = r2(equity - equityDerived);
     var op = db.opening || {};
     var openingEquity = r2((op.cash || 0) + (op.receivable || 0) - (op.payable || 0) +
-      ((op.assetOrig || 0) - (op.assetDep || 0)));
+      ((op.assetOrig || 0) - (op.assetDep || 0)) + (op.deposit || 0) + (op.advLoan || 0) +
+      (op.prepaid || 0) - (op.taxPayable || 0) - (op.advance || 0) - (op.payrollPayable || 0) -
+      (op.otherPayable || 0) - (op.shortLoan || 0));
     var taxUnbooked = 0;
     try { taxUnbooked = r2(vatSummary(month).unbooked || 0); } catch (e) { taxUnbooked = 0; }
     var retained = r2(equity - paidIn);
@@ -894,7 +912,10 @@
       liabs: [
         { label: '应付账款', value: r2(payable), drill: 'ap' },
         { label: '预收款项', value: adv },
+        { label: '应付职工薪酬', value: wage },
         { label: '应交税费', value: taxPayable },
+        { label: '其他应付款', value: ol },
+        { label: '短期借款', value: loan },
         { label: '其中：已开票未入账', value: taxUnbooked, aux: true },
         { label: '负债合计', value: totalLiab, strong: true, total: true }
       ],

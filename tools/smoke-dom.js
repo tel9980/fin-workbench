@@ -504,10 +504,11 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v46 · 预收/预付余额', /function prepaidBook\(month\)/.test(html));
   ok('v46 · 桥表函数', /function cashBridge\(month\)/.test(html) && /减：应收账款增加/.test(html) && /加：预收款项增加/.test(html) && /加：应收账款减少/.test(html));
   ok('v46 · 桥表有残差项', /residual: residual/.test(html) && /还没解释的差额/.test(html));
-  ok('v46 · 资产负债表带预收款项行', /\{ label: '预收款项', value: ppBook\.adv \}/.test(html));
-  ok('v46 · 资产负债表带预付账款行', /\{ label: '预付账款', value: ppBook\.pfd \}/.test(html));
-  ok('v46 · 资产合计含预付', /totalAssets = r2\(cash \+ recv \+ assetNet \+ prepaid\.total \+ ppBook\.pfd \+ advLoan\)/.test(html));
-  ok('v46 · 负债合计含预收', /totalLiab = r2\(payable \+ taxPayable \+ ppBook\.adv\)/.test(html));
+  /* v220：预收/预付/资产合计/负债合计都加进了期初余额，行里不再只有 ppBook 一项 */
+  ok('v46 · 资产负债表带预收款项行', /\{ label: '预收款项', value: [^\n]*ppBook\.adv/.test(html));
+  ok('v46 · 资产负债表带预付账款行', /\{ label: '预付账款', value: [^\n]*ppBook\.pfd/.test(html));
+  ok('v46 · 资产合计含预付', /totalAssets = r2\(cash \+ recv \+ assetNet \+ prepaid\.total \+ ppBook\.pfd \+ advLoan \+/.test(html));
+  ok('v46 · 负债合计含预收', /totalLiab = r2\(payable \+ taxPayable \+ ppBook\.adv/.test(html));
   /* v189：认领时不再抹掉预收/预付标记（标记是事实；计不计入由 prepaidBook 按 flowClaims===0 派生） */
   ok('v46/v189 · 认领不再抹预收标记，预收计入改由认领派生',
     !/if \(prepaidTagOf\(f\)\) \{ f\.prepaid = ''/.test(html) && /if \(flowClaims\(f\)\.sum > 0\.005\) return;/.test(html));

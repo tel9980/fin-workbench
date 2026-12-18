@@ -361,6 +361,17 @@
       addDep += r.dep || 0;
     });
     var op = db.opening || {};
+    /* v220：建账日就有的其他科目。以前期初只能录货币资金 / 应收 / 应付 / 固定资产，
+       会计给的期初表里「应交税费、预收、预付、押金、借支、应付职工薪酬、其他应付款、短期借款」
+       没地方填，只能并进未分配利润 —— 报表就不是真实数了。 */
+    var opTax = r2(op.taxPayable || 0);
+    var opAdv = r2(op.advance || 0);
+    var opPrepaid = r2(op.prepaid || 0);
+    var opDeposit = r2(op.deposit || 0);
+    var opLoan = r2(op.advLoan || 0);
+    var opPayroll = r2(op.payrollPayable || 0);
+    var opOtherPay = r2(op.otherPayable || 0);
+    var opShortLoan = r2(op.shortLoan || 0);
     var assetOrig = r2((op.assetOrig || 0) + addOrig);
     var assetDep = r2((op.assetDep || 0) + addDep);
     var assetNet = r2(assetOrig - assetDep);
@@ -374,14 +385,21 @@
     /* v213：员工借支未还也是资产（与复式凭证同口径；以前只挂在凭证外，报表会少一块）。 */
     var advLoan = 0;
     try { advLoan = r2((typeof staffAdvance === 'function' ? staffAdvance(month).left : 0) || 0); } catch (e) { advLoan = 0; }
-    var totalAssets = r2(cash + recv + assetNet + prepaid.total + ppBook.pfd + advLoan);
+    var totalAssets = r2(cash + recv + assetNet + prepaid.total + ppBook.pfd + advLoan +
+      opDeposit + opLoan + opPrepaid);
     var payable = balanceOf('payable', month);
     // 应交税费：截至本月「税额 − 已缴」的累计未缴额（增值税、企业所得税、个税都算在内）。
     // 《小企业会计准则》第八十条要求负债类单列「应交税费」，以前只有应付账款一项，
     // 导致「税还没交」这件事在资产负债表上完全看不见。
     var taxPayable = taxPayableOf(month);
     // v46：预收款项（先收钱、单还没开）是负债 —— 钱收了，货/服务还欠着客户。
-    var totalLiab = r2(payable + taxPayable + ppBook.adv);
+    /* v220：应付职工薪酬 = 截至本月「已计提、已填已发放、还没发完」的工资。
+       以前只在财务分析里单列一句，资产负债表上没有这一行 —— 计提了工资没发，
+       利润少了、现金没动，差额全落进「平衡差额」那一行，老板看着像算错了。 */
+    var payrollPay = 0;
+    try { payrollPay = r2(payrollPayable(month)); } catch (e) { payrollPay = 0; }
+    var totalLiab = r2(payable + taxPayable + ppBook.adv + payrollPay +
+      opTax + opAdv + opPayroll + opOtherPay + opShortLoan);
     var equity = r2(totalAssets - totalLiab);
     /* v71：已开票但还没入账的增值税。
        不动合计（单边记负债会让权益凭空变负），只作为「应交税费」下面的一行小字露出来 ——
@@ -402,7 +420,8 @@
        差额为 0 说明每笔损益都能在资金/往来上找到落点；不为 0 说明有损益没联动
        （本工作台不是复式记账，这是管理口径的正常现象，所以差额单列一行、明示金额）。 */
     var openingEquity = r2((op.cash || 0) + (op.receivable || 0) - (op.payable || 0) +
-      ((op.assetOrig || 0) - (op.assetDep || 0)));
+      ((op.assetOrig || 0) - (op.assetDep || 0)) + opDeposit + opLoan + opPrepaid -
+      opTax - opAdv - opPayroll - opOtherPay - opShortLoan);
     var curProfit = yearProfit(y, month);
     /* v213：已结转的当年净利润要并进「以前年度未分配利润」。
        结转后 yearProfit 返回 0，若这里不补回 yearClose[y].netProfit，
@@ -420,16 +439,19 @@
         { label: '固定资产原值', value: assetOrig },
         { label: '减：累计折旧', value: '-' + num(assetDep) },
         { label: '固定资产净值', value: assetNet, strong: true },
-        { label: '其他应收款（押金）', value: prepaid.deposit },
-        { label: '其他应收款（借支）', value: advLoan },
-        { label: '预付账款', value: ppBook.pfd },
+        { label: '其他应收款（押金）', value: r2(prepaid.deposit + opDeposit) },
+        { label: '其他应收款（借支）', value: r2(advLoan + opLoan) },
+        { label: '预付账款', value: r2(ppBook.pfd + opPrepaid) },
         { label: '长期待摊费用', value: prepaid.amort },
         { label: '资产合计', value: totalAssets, strong: true, total: true }
       ],
       liabs: [
         { label: '应付账款', value: r2(payable), drill: 'ap' },
-        { label: '预收款项', value: ppBook.adv },
-        { label: '应交税费', value: taxPayable },
+        { label: '预收款项', value: r2(ppBook.adv + opAdv) },
+        { label: '应付职工薪酬', value: r2(payrollPay + opPayroll) },
+        { label: '应交税费', value: r2(taxPayable + opTax) },
+        { label: '其他应付款', value: opOtherPay },
+        { label: '短期借款', value: opShortLoan },
         { label: '其中：已开票未入账', value: taxUnbooked, aux: true },
         { label: '负债合计', value: totalLiab, strong: true, total: true }
       ],
@@ -443,8 +465,10 @@
         { label: '所有者权益合计', value: equity, strong: true, total: true }
       ],
       paidIn: r2(paidIn), capReserve: capReserve, surplusReserve: surplusReserve,
-      taxPayable: taxPayable, taxUnbooked: taxUnbooked,
-      prepaidAdv: ppBook.adv, prepaidPfd: ppBook.pfd,
+      taxPayable: r2(taxPayable + opTax), taxUnbooked: taxUnbooked,
+      payrollPayable: r2(payrollPay + opPayroll),
+      otherPayable: opOtherPay, shortLoan: opShortLoan,
+      prepaidAdv: r2(ppBook.adv + opAdv), prepaidPfd: r2(ppBook.pfd + opPrepaid),
       curProfit: curProfit, priorRetained: priorRetained,
       openingEquity: openingEquity, equityDerived: equityDerived, equityAdjust: equityAdjust,
       retained: retained, yearClosed: yearClosed(y),
@@ -723,8 +747,8 @@
       if (inf.overdue > 0) { arOverdue += open; if (inf.overdue > arMax) arMax = inf.overdue; }
       else if (inf.notDue && inf.leftDays <= 7) arSoon += open;
     });
-    // 只放「资产负债表上真的挂着」的两项：工资是当月费用、发放时才走现金，
-    // 不挂负债（老数据 paidAmt 留空即视为已发），单列在 payrollPending 里说明。
+    // 只放「资产负债表上真的挂着」的项：这几项加起来必须等于负债合计，否则
+    // 「我还欠多少」与报表对不上（v220 起工资计提未发也进负债，见 bs.payrollPayable）。
     var owes = [
       { k: 'ap', name: '欠供应商（应付账款）', amount: r2(balanceOf('payable', month)), note: '这笔钱还没付出去' },
       // v71：把「已开票未入账」的增值税也算进来 —— 它同样是欠税务局的钱，
@@ -734,6 +758,17 @@
           ? ('已计提 ¥' + num(bs.taxPayable) + ' + 已开票未入账 ¥' + num(bs.taxUnbooked))
           : '已计提、还没缴' }
     ];
+    /* v220：工资计提了没发是实打实的负债（应付职工薪酬），进负债合计、也进这张清单 */
+    if ((bs.payrollPayable || 0) > 0.005) {
+      owes.push({ k: 'wage', name: '欠员工（应付职工薪酬）', amount: r2(bs.payrollPayable),
+        note: '已计提、还没发放' });
+    }
+    if ((bs.otherPayable || 0) > 0.005) {
+      owes.push({ k: 'opay', name: '其他应付款', amount: r2(bs.otherPayable), note: '期初挂账' });
+    }
+    if ((bs.shortLoan || 0) > 0.005) {
+      owes.push({ k: 'loan', name: '短期借款', amount: r2(bs.shortLoan), note: '期初挂账' });
+    }
     // v46：预收款项 = 钱收了、货/服务还没给，是实打实欠客户的
     if ((bs.prepaidAdv || 0) > 0.005) {
       owes.push({ k: 'padv', name: '欠客户货（预收款项）', amount: r2(bs.prepaidAdv), note: '钱已经收了，货/服务还没给' });

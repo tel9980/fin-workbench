@@ -9320,6 +9320,61 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20V29. v220 期初余额补全（税/预收/预付/押金/借支/薪酬/其他应付/借款）');
+  {
+    try {
+      const r220 = await page.evaluate(async () => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v220');
+        FB.initBook({ name: 'e2e v220', start: '2027-09', mode: 'blank',
+          opening: { cash: 1000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 },
+          equity: 1000, taxRate: 0.05 });
+        window.FBApp.state.month = '2027-09';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+        await new Promise((r) => setTimeout(r, 250));
+        window.FBApp.openWizard('2027-09');
+        await new Promise((r) => setTimeout(r, 500));
+        const g = Array.from(document.querySelectorAll('[data-go]'))
+          .filter((x) => x.getAttribute('data-go') === 'close')[0];
+        if (g) g.click();
+        await new Promise((r) => setTimeout(r, 600));
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        const hasFields = !!(mk && mk.querySelector('#opTaxPay') && mk.querySelector('#opShortLoan') &&
+          mk.querySelector('#opWage') && mk.querySelector('#opOtherPay'));
+        const set = (id, v) => { const el = mk && mk.querySelector('#' + id); if (el) el.value = String(v); };
+        set('opTaxPay', 8000); set('opAdv', 5000); set('opPre', 3000);
+        set('opDeposit', 2000); set('opLoan', 1000); set('opWage', 4000);
+        set('opOtherPay', 6000); set('opShortLoan', 10000);
+        const saveBtn = mk && mk.querySelector('#saveOpening');
+        if (saveBtn) saveBtn.click();
+        await new Promise((r) => setTimeout(r, 500));
+        const bs = FB.balanceSheet('2027-09');
+        const lab = (arr, n) => ((arr || []).filter((r) => r.label === n)[0] || {}).value;
+        return {
+          hasFields: hasFields,
+          tax: lab(bs.liabs, '应交税费'),
+          adv: lab(bs.liabs, '预收款项'),
+          wage: lab(bs.liabs, '应付职工薪酬'),
+          opay: lab(bs.liabs, '其他应付款'),
+          loan: lab(bs.liabs, '短期借款'),
+          pfd: lab(bs.assets, '预付账款'),
+          dep: lab(bs.assets, '其他应收款（押金）'),
+          advLoan: lab(bs.assets, '其他应收款（借支）'),
+          totalLiab: bs.totalLiab
+        };
+      });
+      ok('v220 期初弹窗有应交税费/预收/预付/押金/借支/薪酬/其他应付/借款 8 个输入框', r220.hasFields === true, '');
+      ok('v220 保存后应交税费进报表', r220.tax === 8000, String(r220.tax));
+      ok('v220 保存后预收 / 应付职工薪酬 / 其他应付 / 短期借款进负债', r220.adv === 5000 && r220.wage === 4000 &&
+        r220.opay === 6000 && r220.loan === 10000, JSON.stringify([r220.adv, r220.wage, r220.opay, r220.loan]));
+      ok('v220 保存后预付 / 押金 / 借支进资产', r220.pfd === 3000 && r220.dep === 2000 && r220.advLoan === 1000,
+        JSON.stringify([r220.pfd, r220.dep, r220.advLoan]));
+      ok('v220 期初各项进负债合计', r220.totalLiab === 33000, String(r220.totalLiab));
+      await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

@@ -997,7 +997,8 @@ FB.setStorageQuota(5 * 1024 * 1024);   // 复原，别影响后面用例
 
 group('期初对账批量导入导出（v8）');
 const opRows = FB.openingRows();
-eq('期初表 9 行（1 表头 + 8 项）', opRows.length, 9);
+/* v220：期初表补了应交税费 / 预收 / 预付 / 押金 / 借支 / 应付职工薪酬 / 其他应付款 / 短期借款 8 项 */
+eq('期初表 17 行（1 表头 + 16 项）', opRows.length, 17);
 eq('表头第一列', opRows[0][0], '项目');
 const opNow = FB.opening();
 eq('导出「期初货币资金」= opening.cash', opRows[1][1], opNow.cash);
@@ -1142,7 +1143,9 @@ group('报表口径（v12 · 小企业会计准则）');
 
   const bs = FB.balanceSheet('2026-08');
   eq('应交税费（累计未缴）', bs.taxPayable, 45400);
-  eq('负债合计 = 应付 + 应交税费', bs.totalLiab, 511200);
+  /* v220：工资计提未发是「应付职工薪酬」，也进负债合计 */
+  eq('负债合计 = 应付 + 应交税费 + 应付职工薪酬', bs.totalLiab, 511200 + bs.payrollPayable);
+  ok('应付职工薪酬单列在负债里', bs.payrollPayable > 0 && bs.liabs.some((r) => r.label === '应付职工薪酬' && r.value === bs.payrollPayable), bs.payrollPayable);
   eq('资产负债表仍平衡', bs.balanced, true);
   const labels = bs.equity.map((r) => r.label);
   ok('权益列示资本公积', labels.some((x) => x.indexOf('资本公积') >= 0), labels.join('/'));
@@ -3579,10 +3582,11 @@ ok('固定资产说明里带原值与已提折旧', /原值/.test((cr44.pockets.
 var bsCash44 = (FB.balanceSheet('2026-03').assets.filter(function (a) { return String(a.label).indexOf('货币资金') >= 0; })[0] || {}).value;
 ok('货币资金这一格等于资产负债表货币资金', Math.abs((cr44.pockets.filter(function (x) { return x.k === 'cash'; })[0] || {}).amount - (+bsCash44 || 0)) < 0.02, bsCash44);
 ok('占资产比例合计约 100%', Math.abs(cr44.pockets.reduce(function (a, x) { return a + x.share; }, 0) - 100) < 0.71);
-// 欠款：只放资产负债表上真挂着的两项，合计必须 = 负债合计
-eq('负债合计 = 应付 + 应交税费', Math.round(cr44.owes.reduce(function (a, x) { return a + x.amount; }, 0) * 100) / 100, cr44.totalLiab);
-eq('欠款项数（不含工资）', cr44.owes.length, 2);
-ok('工资计提未发单列，不进负债合计', cr44.payrollPending > 0, cr44.payrollPending);
+// 欠款：只放资产负债表上真挂着的项，合计必须 = 负债合计
+eq('负债合计 = 欠款各项之和', Math.round(cr44.owes.reduce(function (a, x) { return a + x.amount; }, 0) * 100) / 100, cr44.totalLiab);
+/* v220：工资计提未发现在是「应付职工薪酬」，进负债合计，也进这张欠款清单 */
+eq('欠款项数（应付 + 应交 + 应付职工薪酬）', cr44.owes.length, 3);
+ok('工资计提未发进负债合计', cr44.owes.some(function (x) { return x.k === 'wage'; }) && cr44.totalLiab >= cr44.payrollPending, cr44.payrollPending);
 eq('计提未发 = 50000 − 20000', cr44.payrollPending, 30000);
 ok('资产 − 负债 = 净资产', Math.abs(cr44.totalAssets - cr44.totalLiab - cr44.totalEquity) < 0.02);
 // 两个口径三行
@@ -10415,6 +10419,50 @@ eq('v219 同月内号码连续', l1_219.map(function (v) { return v.no; }).join(
 var csv219 = FB.voucherCSV('2026-01');
 ok('v219 CSV 有表头与分录行', csv219.split('\r\n')[0].indexOf('凭证号') >= 0 && csv219.split('\r\n').length > 1);
 ok('v219 打印 HTML 含凭证号', FB.voucherPrintHTML('2026-01').indexOf('记-001') >= 0);
+
+group('v220 · 期初余额补全（税/预收/预付/押金/借支/应付薪酬/其他应付/借款）+ 应付职工薪酬进负债');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v220 期初' });
+FB.setOpening({
+  cash: 100000, assetOrig: 0, assetDep: 0,
+  taxPayable: 8000, advance: 5000, prepaid: 3000, deposit: 2000, advLoan: 1000,
+  payrollPayable: 4000, otherPayable: 6000, shortLoan: 10000
+});
+FB.db.reports.equity = 50000; FB.save(true);
+var bs220 = FB.balanceSheet('2026-01');
+var liab220 = {};
+bs220.liabs.forEach(function (r) { liab220[r.label] = r.value; });
+var ast220 = {};
+bs220.assets.forEach(function (r) { ast220[r.label] = r.value; });
+eq('v220 期初应交税费进资产负债表', liab220['应交税费'], 8000);
+eq('v220 期初预收进资产负债表', liab220['预收款项'], 5000);
+eq('v220 期初应付职工薪酬进资产负债表', liab220['应付职工薪酬'], 4000);
+eq('v220 期初其他应付款进资产负债表', liab220['其他应付款'], 6000);
+eq('v220 期初短期借款进资产负债表', liab220['短期借款'], 10000);
+eq('v220 期初预付账款进资产', ast220['预付账款'], 3000);
+eq('v220 期初押金进其他应收款', ast220['其他应收款（押金）'], 2000);
+eq('v220 期初借支进其他应收款', ast220['其他应收款（借支）'], 1000);
+eq('v220 期初各项进负债合计', bs220.totalLiab, 33000);
+eq('v220 期初各项进资产合计', bs220.totalAssets, 106000);
+eq('v220 期初补齐后不再有平衡差额', Math.abs(bs220.equityAdjust), 0);
+var opv220 = FB.voucherList('2026-01').filter(function (v) { return v.kind === 'opening'; })[0];
+ok('v220 建账日余额凭证含期初应交税费/预收/预付/押金借支/其他应付/借款',
+  ['2221', '2203', '1123', '1221', '2241', '2501'].every(function (a) {
+    return opv220 && opv220.lines.some(function (l) { return l.acct === a; });
+  }), JSON.stringify(opv220 && opv220.lines.map(function (l) { return l.acct + ':' + l.dr + '/' + l.cr; })));
+var opRows220 = FB.openingRows().map(function (r) { return r[0]; });
+ok('v220 期初对账表列出新项目', ['期初应交税费', '期初预收账款', '期初预付账款', '期初应付职工薪酬', '期初短期借款']
+  .every(function (n) { return opRows220.indexOf(n) >= 0; }), opRows220.join('/'));
+var imp220 = FB.importOpening([['期初应交税费', 12000], ['期初短期借款', 3000]]);
+ok('v220 期初导入能识别新项目', imp220.ok === 2 && FB.opening().taxPayable === 12000 && FB.opening().shortLoan === 3000, JSON.stringify(imp220.applied));
+FB.setOpening({ taxPayable: 0, advance: 0, prepaid: 0, deposit: 0, advLoan: 0, payrollPayable: 0, otherPayable: 0, shortLoan: 0 });
+/* 应付职工薪酬：计提未发就是负债 */
+FB.addRecord('payroll', { date: '2026-02-05', title: '二月工资', amount: 50000, paidAmt: 20000, status: '处理中' });
+var bs220b = FB.balanceSheet('2026-02');
+eq('v220 应付职工薪酬 = 计提未发', bs220b.payrollPayable, 30000);
+ok('v220 应付职工薪酬进负债合计', bs220b.totalLiab >= 30000, bs220b.totalLiab);
+ok('v220 负债表里能看见这一行', bs220b.liabs.some(function (r) { return r.label === '应付职工薪酬' && r.value === 30000; }),
+  bs220b.liabs.map(function (r) { return r.label + '=' + r.value; }).join('/'));
+ok('v220 财务分析欠款清单也含工资', FB.cashReality('2026-02').owes.some(function (x) { return x.k === 'wage' && x.amount === 30000; }));
 
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {

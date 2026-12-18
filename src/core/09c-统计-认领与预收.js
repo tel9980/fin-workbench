@@ -8,6 +8,21 @@
     return round2(t);
   }
 
+  /* v220：截至某月「已计提、还没发」的工资合计 —— 资产负债表的「应付职工薪酬」。
+     按月逐条累计，与 payrollUnpaid 同口径（paidAmt 留空视为已发）。
+     这样「工资计提了没发」不再是报表上的平衡差额，而是一笔真实的负债。 */
+  function payrollPayable(month) {
+    month = String(month || '').slice(0, 7);
+    var t = 0;
+    records('payroll').forEach(function (r) {
+      if (!r || r.status === '已作废') return;
+      if (String(r.date || '').slice(0, 7) > month) return;
+      if (r.paidAmt == null || r.paidAmt === '') return;
+      t += Math.max(0, (+r.amount || 0) - (+r.paidAmt || 0));
+    });
+    return round2(t);
+  }
+
   /* ---------- v45：流水认领单据（把台账和业务单据缝起来） ----------
      以前资金台账（fund）和应收/应付单据是两条平行的线：
        · 钱进来了，不知道是哪张单收的

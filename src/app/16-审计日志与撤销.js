@@ -63,10 +63,20 @@
       roRow('opPay', '期初应付账款', FB.openingValue('payable'), initCount('payable') + ' 个供应商挂了期初；点上面「按供应商导入期初应付」批量录') +
       fieldRow('opOrig', '固定资产原值', op.assetOrig) +
       fieldRow('opDep', '累计折旧', op.assetDep) +
+      /* v220：会计给的期初表里这些科目都有，以前没地方填，只能并进未分配利润 */
+      fieldRow('opTaxPay', '期初应交税费', op.taxPayable) +
+      fieldRow('opAdv', '期初预收账款', op.advance) +
+      fieldRow('opPre', '期初预付账款', op.prepaid) +
+      fieldRow('opDeposit', '期初其他应收款（押金）', op.deposit) +
+      fieldRow('opLoan', '期初其他应收款（借支）', op.advLoan) +
+      fieldRow('opWage', '期初应付职工薪酬', op.payrollPayable) +
+      fieldRow('opOtherPay', '期初其他应付款', op.otherPayable) +
+      fieldRow('opShortLoan', '期初短期借款', op.shortLoan) +
       fieldRow('opEquity', '实收资本', (FB.db.reports && FB.db.reports.equity) || 0) +
       fieldRow('opTax', '所得税率(%)', Math.round(((FB.db.reports && FB.db.reports.taxRate) || 0.25) * 100)) +
       '</div>' +
-      '<div class="rpt-note">期初货币资金 / 银行存款是资金台账的起点：保存后所有月份余额曲线整体平移，三大报表与勾稽校验立即重算。期初应收应付、实收资本与所得税率用于资产负债表与所得税测算。</div>';
+      '<div class="rpt-note">期初货币资金 / 银行存款是资金台账的起点：保存后所有月份余额曲线整体平移，三大报表与勾稽校验立即重算。期初应收应付、实收资本与所得税率用于资产负债表与所得税测算。' +
+      '期初应交税费 / 预收 / 预付 / 押金 / 借支 / 应付职工薪酬 / 其他应付款 / 短期借款同样进资产负债表，并同步进复式凭证的「建账日余额」凭证。</div>';
 
     // 年末结转列表：一年一行，已结转的显示结转时间并可撤销
     function yearCloseHTML() {
@@ -143,7 +153,10 @@
       var g = function (id) { return +mask.querySelector('#' + id).value || 0; };
       FB.setOpening({
         cash: g('opCash'),
-        assetOrig: g('opOrig'), assetDep: g('opDep')
+        assetOrig: g('opOrig'), assetDep: g('opDep'),
+        taxPayable: g('opTaxPay'), advance: g('opAdv'), prepaid: g('opPre'),
+        deposit: g('opDeposit'), advLoan: g('opLoan'), payrollPayable: g('opWage'),
+        otherPayable: g('opOtherPay'), shortLoan: g('opShortLoan')
       });
       FB.db.reports = FB.db.reports || {};
       FB.db.reports.equity = g('opEquity');

@@ -333,7 +333,9 @@
           id: mk + '-' + month + '-' + j, date: month + '-05', title: depts[j] + '薪资',
           party: depts[j], dim: depts[j], amount: amt,
           status: statusFor(mk, month, rng(hash(mk + month + 'p' + j))),
-          headcount: heads[j], paidAmt: 0
+          /* v220：工资默认当月就发掉。以前 paidAmt 全是 0，演示账套里「计提未发工资」
+             一路累到 900 多万 —— 资产负债表一上「应付职工薪酬」就凭空多出这笔负债。 */
+          headcount: heads[j], paidAmt: amt
         });
       }
       // 修正总额
@@ -457,4 +459,3 @@
   function catIndex(c) {
     return ['房屋建筑物', '机器设备', '办公设备', '运输工具', '电子设备'].indexOf(c);
   }
-
