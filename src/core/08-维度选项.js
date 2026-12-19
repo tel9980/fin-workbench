@@ -80,7 +80,7 @@
       name: '基本模式',
       sub: '一个人做账：收、付、票、税、报表，够用就好',
       mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset'],
-      tools: ['todo', 'reports', 'digest', 'reconcile', 'wizard', 'monthEnd', 'closing', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
+      tools: ['todo', 'reports', 'digest', 'reconcile', 'wizard', 'monthEnd', 'closing', 'adjust', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
       btns: ['netpos', 'shareholder']
     },
     full: {
@@ -186,6 +186,9 @@
     { k: 'wizard', label: '月结向导', badge: '导', group: 'rpt' },
     { k: 'monthEnd', label: '月末处理', badge: '末', group: 'rpt' },
     { k: 'closing', label: '月结与期初余额', badge: '结', group: 'rpt' },
+    // v225：调整凭证原来藏在「看凭证」弹窗底部，一人财务找不到入口。
+    // 单独挂一个工具项：按月筛选 + 模板一键新建 + 能改能删。
+    { k: 'adjust', label: '调整凭证', badge: '调', group: 'rpt' },
     // v68：现金预测原来是隐藏模块，基本模式里根本点不进去 —— 而「这个月钱够不够花」
     // 恰恰是一人做账最想知道的一句话。改成工具入口，不占模块位。
     { k: 'cashfc', label: '现金预测', badge: '预', group: 'rpt' },
@@ -439,4 +442,3 @@
     });
     return out;
   }
-

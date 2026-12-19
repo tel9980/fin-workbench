@@ -196,5 +196,7 @@
   openInit: openInit,
   openTemplateCenter: openTemplateCenter, openSearch: openSearch, openBillCompare: openBillCompare, openPayCompare: openPayCompare,
   /* v166：给 e2e / 教程演练一个确定入口（空态里那个「去导入一批」按钮背后就是它） */
-  openStmtBatches: openStmtBatches, openStmtImport: openStmtImport, openUninvoicedList: openUninvoicedList, openBankRecon: openBankRecon };
+  openStmtBatches: openStmtBatches, openStmtImport: openStmtImport, openUninvoicedList: openUninvoicedList, openBankRecon: openBankRecon,
+  /* v225：调整凭证管理入口（侧栏工具项「调整凭证」/ 经营摘要里的按钮都走它） */
+  openAdjustCenter: openAdjustCenter };
 })();

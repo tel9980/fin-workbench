@@ -1765,7 +1765,7 @@ eq('每组带 open 标记', ng.every(function (g) { return typeof g.open === 'bo
 var tg = FB.toolGroups('2026-08');
 eq('工具分成 3 组', tg.length, 3);
 eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
-eq('填报与核对 8 项（v116 加发给老板的一段话）', tg[0].items.length, 8);
+eq('填报与核对 9 项（v225 加调整凭证）', tg[0].items.length, 9);
 eq('查找与往来 4 项', tg[1].items.length, 4);
 eq('账套与设置 9 项', tg[2].items.length, 9);
 var tgKeys = [];
@@ -1773,9 +1773,9 @@ var tgBadges = '';
 tg.forEach(function (g) {
   g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
 });
-eq('21 个工具都在（v116 加发给老板的一段话）', tgKeys.length, 21);
-eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 21);
-eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 21);
+eq('22 个工具都在（v225 加调整凭证）', tgKeys.length, 22);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 22);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 22);
 eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
 
 var nc = FB.navCounts('2026-08', { fresh: true });
@@ -10546,6 +10546,22 @@ var imp224c = FB.importStatement([{ party: '客户甲', open: '', added: 15000, 
 FB.closeMonth('2026-03');
 ok('v224 解锁 → 导入 → 重新关账走通', imp224c.ok && imp224c.created.added > 0 && FB.isClosed('2026-03') === true,
   JSON.stringify(imp224c.created));
+
+group('v225 · 调整凭证管理入口（一人财务）');
+
+(function () {
+  FB.resetAll(); FB.init();
+  FB.setMode('basic');
+  eq('v225 基本模式有「调整凭证」工具入口', FB.toolEnabled('adjust'), true);
+  var keys = [];
+  FB.toolGroups('2026-08').forEach(function (g) { g.items.forEach(function (it) { keys.push(it.k); }); });
+  ok('v225 侧栏工具里有调整凭证', keys.indexOf('adjust') >= 0, keys.join(','));
+  var tg225 = FB.toolGroups('2026-08').filter(function (g) { return g.k === 'rpt'; })[0];
+  ok('v225 调整凭证归在填报与核对组，标签是「调整凭证」', !!tg225.items.filter(function (it) { return it.k === 'adjust' && it.label === '调整凭证'; }).length);
+  eq('v225 基本模式模块数不变（还是 9 个）', FB.navGroups('2026-07').reduce(function (a, g) { return a + g.items.length; }, 0), 9);
+  FB.setMode('full');
+  ok('v225 完整模式也有', FB.toolEnabled('adjust'));
+})();
 
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {

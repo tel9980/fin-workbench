@@ -33,6 +33,7 @@
       h += '<button class="btn ghost" data-act="backup"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.2l5 2.4v6.8L8 13.8 3 11.4V4.6z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 6v3.2M8 11h.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>数据备份</button>';
       h += '<button class="btn ghost" data-act="wizard"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5l3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>月结向导</button>';
       h += '<button class="btn ghost" data-act="monthEnd"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>月末处理</button>';
+      h += '<button class="btn ghost" data-act="adjust"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 2.5h7.5L13 5v8.5H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.2 8h4.4M5.2 10.4h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M11.6 9.2l1.8 1.8-1.8 1.8-1.8-1.8z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>调整凭证</button>';
       h += '<button class="btn ghost" data-act="dayBook"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 3.5h11v9h-11z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M2.5 6.5h11M2.5 9.5h11M5.2 3.5v9" stroke="currentColor" stroke-width="1.2"/></svg>收支一本账</button>';
       h += '<button class="btn ghost" data-act="bossSheet"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 13.5h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M4 11V7.2M7.4 11V4.4M10.8 11V8.6M13.6 11V6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>真实经营</button>';
       h += '<button class="btn ghost" data-act="printFull"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M4.5 6V2.5h7V6M3 6h10a1 1 0 011 1v4.5H12V9H4v2.5H2V7a1 1 0 011-1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 11.5h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>打印本月全套</button>';
@@ -168,6 +169,7 @@
       '<div class="mw-foot">' + (next
         ? '<span class="mw-next">下一步：' + esc(next.name) + '</span>'
         : '<span class="mw-next ok">本月该做的都做完了，可以关账</span>') +
+      '<button class="btn sm ghost" data-act="adjust" title="计提折旧/摊销/工资/税金、往来重分类、红字冲销">调整凭证</button>' +
       '<button class="btn sm primary" data-act="wizard">' + (next ? '去处理' : '去关账') + '</button></div>' +
       '</section>';
   }

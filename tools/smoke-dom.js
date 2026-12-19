@@ -846,7 +846,15 @@ ok('台账有单家确认 / 取消确认 / 整批确认按钮', /data-confirm="/
 ok('台账展开状态在重画后保留', /open224\[x\.month\]/.test(html) && /open224\[m\] = !body\.hidden/.test(html));
 ok('导入弹窗有已关账补录入口', /id="stClosedTip"/.test(html) && /id="stUnlock224"/.test(html) && /解锁这个月并导入/.test(html));
 ok('月结向导 docs 步提示待确认但不卡关', /待对方确认/.test(html));
-ok('版本号 224', /var VERSION = 224;/.test(html));
+console.log('\n— v225 · 调整凭证管理入口（一人财务）');
+ok('调整凭证管理 openAdjustCenter 存在', /function openAdjustCenter\(month\)/.test(html));
+ok('调整凭证管理按月筛选 + 模板一键新建', /id="adjCenterMonth"/.test(html) && /data-adjtpl="/.test(html));
+ok('调整凭证管理能新建/编辑/删除', /data-adjnew="/.test(html) && /data-adjedit="/.test(html) && /data-adjdel="/.test(html));
+ok('调整凭证管理讲清五入口分工', /收付款走<b>资金流水<\/b>/.test(html) && /费用走<b>费用单<\/b>/.test(html));
+ok('侧栏工具项「调整凭证」存在（基本模式白名单含 adjust）', /k: 'adjust', label: '调整凭证'/.test(html) && /'closing', 'adjust', 'cashfc'/.test(html));
+ok('概览工具栏 / 本月收尾有调整凭证入口', /data-act="adjust"/.test(html));
+ok('管理入口已导出到 FBApp', /openAdjustCenter: openAdjustCenter/.test(html));
+ok('版本号 ' + PKG_MAJOR, +builtVer === PKG_MAJOR, builtVer);
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

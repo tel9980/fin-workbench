@@ -1049,7 +1049,8 @@
             (vc0.trial.balanced && !vc0.trial.errors ? '全平' : '不平') + ' · 资产=负债+权益' +
             (vc0.identity.ok ? ' ✓' : ' ✗ 差 ' + moneyFmt(vc0.identity.diff)) + ' · 与现行报表差 ' + vc0.diffCount + ' 项' +
             ' · 本月取数：' + (vOn ? '凭证口径' : '单式口径') +
-            ' <button class="btn ghost sm" data-vlist="' + esc(sp.to) + '">看凭证</button></div>';
+            ' <button class="btn ghost sm" data-vlist="' + esc(sp.to) + '">看凭证</button>' +
+            ' <button class="btn ghost sm" data-adjcenter="' + esc(sp.to) + '">调整凭证</button></div>';
         }
         html += '<div class="op-grid">';
         one.items.forEach(function (it) {
@@ -1743,6 +1744,12 @@
         } : null);
         return;
       }
+      var adjc = e.target.closest('[data-adjcenter]');
+      if (adjc) {
+        closeModal(mask);
+        openAdjustCenter(adjc.getAttribute('data-adjcenter'));
+        return;
+      }
       var g = e.target.closest('[data-goto]');
       if (g) {
         var k = g.getAttribute('data-goto');
@@ -2090,6 +2097,7 @@
       sub: sub,
       size: 'wide', body: body,
       footer: '<button class="btn ghost" data-adj="1">＋ 手工调整凭证</button>' +
+        '<button class="btn ghost" data-adjcenter="' + esc(month) + '">调整凭证管理</button>' +
         '<button class="btn ghost" data-vcsv="' + esc(month) + '">导出 CSV</button>' +
         '<button class="btn ghost" data-vprint="' + esc(month) + '">打印</button>' +
         (accts ? '<button class="btn ghost" data-vlist="' + esc(month) + '">看本月全部凭证</button>' : '') +
@@ -2101,6 +2109,13 @@
         e.preventDefault();
         closeModal(mask);
         openAdjustForm(null, function () { openVoucherList(month, opts); });
+        return;
+      }
+      var ajc = e.target.closest('[data-adjcenter]');
+      if (ajc) {
+        e.preventDefault();
+        closeModal(mask);
+        openAdjustCenter(ajc.getAttribute('data-adjcenter') || month);
         return;
       }
       var ae = e.target.closest('[data-adjedit]');
@@ -2144,7 +2159,126 @@
   /* ---------- v218：手工调整凭证（计提 / 补提 / 调账） ----------
      不走业务单据的人工分录：与业务凭证同本账、同受借贷平衡校验，
      保存后单式报表（利润表/资产负债表）与凭证口径一起变。 */
-  function openAdjustForm(id, onDone) {
+  /* ---------- v225：调整凭证管理（一人财务的月底入口） ----------
+     调整凭证以前只在「看凭证」弹窗底部露一个「＋ 手工调整凭证」，
+     要先点报表 → 复式凭证核对 → 看凭证才找得到。这里集中管理：
+     按月筛选、常用模板一键新建、能改能删、能看红字。 */
+  function openAdjustCenter(month) {
+    month = month || ST.month || FB.DATA_END;
+    var fm = function (n) { return moneyFmt(n || 0); };
+    var tpls = (FB.adjustTemplates && FB.adjustTemplates()) || [];
+    var accts = (FB.voucherAccounts && FB.voucherAccounts()) || [];
+    var acctName = {};
+    accts.forEach(function (a) { acctName[a.code] = a.name; });
+
+    var mask = modal({
+      eyebrow: '复式凭证 · 调整凭证',
+      title: '调整凭证管理',
+      sub: '计提 / 补提 / 往来重分类 / 红字冲销 —— 不走业务单据的分录都在这里。平时不用碰，月底才用。',
+      size: 'wide',
+      body: '<div id="adjCenterBody"></div>',
+      footer: '<button class="btn ghost" data-adjnew="1">＋ 新建调整凭证</button>' +
+        '<button class="btn ghost" data-close>关闭</button>'
+    });
+    var bodyEl = mask.querySelector('#adjCenterBody');
+
+    function draw() {
+      var all = (FB.adjustList && FB.adjustList()) || [];
+      var months = [];
+      all.forEach(function (a) {
+        var m = String(a.date || '').slice(0, 7);
+        if (m && months.indexOf(m) < 0) months.push(m);
+      });
+      months.sort().reverse();
+      if (months.indexOf(month) < 0) months.push(month);
+      months.sort().reverse();
+      var rows = all.filter(function (a) { return String(a.date || '').slice(0, 7) === month; });
+      var redN = 0, total = 0;
+      rows.forEach(function (a) {
+        var amt = 0;
+        (a.lines || []).forEach(function (l) { amt += (+l.dr || 0); });
+        if (amt < -0.005) redN++;
+        total += Math.abs(amt);
+      });
+      var list = rows.length ? rows.map(function (a) {
+        var id = String(a.id || '');
+        var amt = 0;
+        (a.lines || []).forEach(function (l) { amt += (+l.dr || 0); });
+        var ls = (a.lines || []).map(function (l) {
+          return '<tr><td>' + esc(l.acct + ' ' + (acctName[l.acct] || '')) + '</td>' +
+            '<td class="num">' + (l.dr ? fm(l.dr) : '') + '</td>' +
+            '<td class="num">' + (l.cr ? fm(l.cr) : '') + '</td></tr>';
+        }).join('');
+        return '<details class="vl-item" style="border-bottom:1px solid #eee;padding:4px 0">' +
+          '<summary style="cursor:pointer;font-size:12px;line-height:1.8">' +
+          '<b>' + esc(String(a.date || '').slice(5, 10)) + '</b> ' + esc(a.memo || '手工调整') +
+          ' <span class="num">' + fm(amt) + '</span>' +
+          (amt < -0.005 ? ' <span class="tag warn">红字</span>' : '') +
+          ' <button class="btn ghost sm" data-adjedit="' + esc(id) + '">编辑</button>' +
+          ' <button class="btn ghost sm" data-adjdel="' + esc(id) + '">删除</button>' +
+          '</summary>' +
+          '<table class="rpt" style="width:auto;margin:2px 0 6px 16px"><thead><tr><th>科目</th>' +
+          '<th class="num">借方</th><th class="num">贷方</th></tr></thead><tbody>' + ls + '</tbody></table></details>';
+      }).join('') : '<div class="rpt-note-s">' + esc(month) + ' 还没有调整凭证。' +
+        (all.length ? '' : '平时用不上——月底要计提折旧/摊销/工资/税金、往来重分类、或者改错冲红，才在这里做。') +
+        '</div>';
+
+      bodyEl.innerHTML =
+        '<div class="rpt-note-s">共 <b>' + all.length + '</b> 张（全部月份）· 本月 <b>' + rows.length + '</b> 张' +
+        (redN ? ' · 红字 <b>' + redN + '</b> 张' : '') +
+        (rows.length ? ' · 本月借贷合计 <b>' + fm(total) + '</b>' : '') + '</div>' +
+        '<div class="form-grid"><div class="field"><label for="adjCenterMonth">看哪个月</label>' +
+        '<select id="adjCenterMonth" class="inp sm">' +
+        months.map(function (m) {
+          return '<option value="' + esc(m) + '"' + (m === month ? ' selected' : '') + '>' + esc(m) + '</option>';
+        }).join('') + '</select></div></div>' +
+        '<div class="rpt-note-s" style="margin-top:6px">常用模板一键新建：' +
+        tpls.map(function (t) {
+          return '<button class="chip" data-adjtpl="' + esc(t.key) + '" style="margin:2px">' + esc(t.name) + '</button>';
+        }).join('') + '</div>' +
+        '<div class="preview-table cl-scroll" style="max-height:46vh;overflow:auto">' + list + '</div>' +
+        '<div class="rpt-note-s" style="margin-top:8px">不在调整凭证里做的事：收付款走<b>资金流水</b>；费用走<b>费用单</b>；' +
+        '工资走<b>工资</b>；开票收票走<b>税单</b>。只有「没有业务单据、要自己写分录」的才用这里，货币资金（1001）不能动。</div>';
+      var sel = bodyEl.querySelector('#adjCenterMonth');
+      if (sel) sel.addEventListener('change', function () { month = sel.value; draw(); });
+    }
+
+    mask.addEventListener('click', function (e) {
+      var nw = e.target.closest('[data-adjnew]');
+      if (nw) {
+        e.preventDefault();
+        closeModal(mask);
+        openAdjustForm(null, function () { openAdjustCenter(month); });
+        return;
+      }
+      var tp = e.target.closest('[data-adjtpl]');
+      if (tp) {
+        e.preventDefault();
+        closeModal(mask);
+        openAdjustForm(null, function () { openAdjustCenter(month); }, tp.getAttribute('data-adjtpl'));
+        return;
+      }
+      var ed = e.target.closest('[data-adjedit]');
+      if (ed) {
+        e.preventDefault();
+        closeModal(mask);
+        openAdjustForm(ed.getAttribute('data-adjedit'), function () { openAdjustCenter(month); });
+        return;
+      }
+      var dl = e.target.closest('[data-adjdel]');
+      if (dl) {
+        e.preventDefault();
+        if (!window.confirm('删除这张调整凭证？删除后报表会跟着回去，确定吗？')) return;
+        FB.adjustDel(dl.getAttribute('data-adjdel'));
+        toast('已删除调整凭证');
+        draw();
+      }
+    });
+    draw();
+    return mask;
+  }
+
+  function openAdjustForm(id, onDone, presetKey) {
     var cur = id && FB.adjustOf ? FB.adjustOf(id) : null;
     var lines = cur && cur.lines && cur.lines.length
       ? cur.lines.map(function (l) { return { acct: l.acct, dr: l.dr, cr: l.cr }; })
@@ -2259,6 +2393,19 @@
       }
     });
     syncLines();
+    /* v225：从管理入口点模板芯片进来时，直接把模板套上 */
+    if (!cur && presetKey) {
+      var pt = tpls.filter(function (x) { return x.key === presetKey; })[0];
+      if (pt) {
+        lines = pt.lines.map(function (l) { return { acct: l.acct, dr: l.dr || 0, cr: l.cr || 0 }; });
+        rowsEl.innerHTML = rowsHtml();
+        syncLines();
+        var psel = mask.querySelector('#adjTpl');
+        if (psel) psel.value = pt.key;
+        var pmemo = mask.querySelector('#adjMemo');
+        if (pmemo && !pmemo.value.trim()) pmemo.value = pt.memo || '';
+      }
+    }
     var delBtn = mask.querySelector('#adjDel');
     if (delBtn) delBtn.addEventListener('click', function () {
       if (!cur) return;

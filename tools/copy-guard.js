@@ -53,7 +53,7 @@ const groups = [...navSrc.matchAll(/\{ k: '(\w+)', name: '([^']+)', mods:/g)].ma
 ok(groups.length >= 5, 'NAV_GROUPS 至少 5 组', String(groups.length));
 ok(new Set(groups).size === groups.length, '分组重名：' + groups.join('/'));
 
-const ch3 = ch('日常只做四件事', '客户付款对不上单子怎么办');
+const ch3 = ch('日常只用五个入口', '客户付款对不上单子怎么办');
 ok(ch3.length > 200, '找得到第 3 章');
 ok(groups.filter((g) => ch3.includes(g)).length >= 4, '第 3 章至少提到 4 个当前分组名');
 [/\d+\s*个模块听着多/, /签了合同 \/ 开了发票，钱还没到/].forEach((re) => ok(!re.test(ch3), '第 3 章还有过期说法：' + re));

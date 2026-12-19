@@ -9656,6 +9656,117 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
+  console.log('\n— 20V32. v225 调整凭证管理入口（一人财务）');
+  {
+    try {
+      await page.evaluate(() => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v225');
+        FB.initBook({ name: 'e2e v225', start: '2027-12', mode: 'blank' });
+        FB.setMode('basic');
+        FB.adjustSave({ date: '2027-12-05', memo: '补提折旧', lines: [{ acct: '6602', dr: 100 }, { acct: '1602', cr: 100 }] });
+        FB.adjustSave({ date: '2027-11-20', memo: '上月补提', lines: [{ acct: '6602', dr: 50 }, { acct: '1602', cr: 50 }] });
+        window.FBApp.state.month = '2027-12';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+      });
+      await settle(page, 300);
+      const a = await page.evaluate(() => {
+        const nav = document.querySelector('#nav');
+        return {
+          tool: !!document.querySelector('#nav [data-act="adjust"]'),
+          navTxt: nav ? nav.textContent.indexOf('调整凭证') >= 0 : false,
+          tb: !!document.querySelector('#toolbar [data-act="adjust"]'),
+          mwrap: !!document.querySelector('.mwrap [data-act="adjust"]')
+        };
+      });
+      ok('v225 基本模式侧栏有「调整凭证」工具项', a.tool && a.navTxt, JSON.stringify(a));
+      ok('v225 概览工具栏有「调整凭证」按钮', a.tb === true, JSON.stringify(a));
+      ok('v225 本月收尾卡片上有「调整凭证」按钮', a.mwrap === true, JSON.stringify(a));
+
+      await page.evaluate(() => { const b = document.querySelector('#toolbar [data-act="adjust"]'); if (b) b.click(); });
+      await settle(page, 500);
+      const b = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return mk ? {
+          title: (mk.querySelector('h3') || {}).textContent || '',
+          months: Array.from(mk.querySelectorAll('#adjCenterMonth option')).map((o) => o.value),
+          tpls: mk.querySelectorAll('[data-adjtpl]').length,
+          rows: mk.querySelectorAll('[data-adjedit]').length,
+          del: mk.querySelectorAll('[data-adjdel]').length,
+          txt: mk.innerText.replace(/\s+/g, ' ')
+        } : null;
+      });
+      ok('v225 点开是「调整凭证管理」弹窗', !!b && b.title.indexOf('调整凭证管理') >= 0, b ? b.title : '');
+      ok('v225 月份筛选有本月与上月', !!b && b.months.indexOf('2027-12') >= 0 && b.months.indexOf('2027-11') >= 0, b ? b.months.join(',') : '');
+      ok('v225 本月列表只有本月 1 张，带编辑/删除', !!b && b.rows === 1 && b.del === 1, b ? JSON.stringify(b) : '');
+      ok('v225 7 个常用模板芯片', !!b && b.tpls === 7, b ? String(b.tpls) : '');
+      ok('v225 讲清五入口分工', !!b && /收付款走资金流水/.test(b.txt) && /费用走费用单/.test(b.txt), b ? b.txt.slice(0, 80) : '');
+
+      await page.evaluate(() => { const c = document.querySelector('.modal [data-adjtpl="dep"]'); if (c) c.click(); });
+      await settle(page, 500);
+      const c = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return mk ? {
+          tpl: (mk.querySelector('#adjTpl') || {}).value || '',
+          accts: Array.from(mk.querySelectorAll('.adj-acct')).map((x) => x.value),
+          memo: (mk.querySelector('#adjMemo') || {}).value || ''
+        } : null;
+      });
+      ok('v225 点模板芯片直接带出模板', !!c && c.tpl === 'dep' && c.accts[0] === '6602' && c.accts[1] === '1602' && c.memo.indexOf('折旧') >= 0, JSON.stringify(c));
+
+      await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        const d = mk.querySelector('.adj-dr'); if (d) { d.value = '200'; d.dispatchEvent(new Event('input', { bubbles: true })); }
+        const cr = mk.querySelectorAll('.adj-cr')[1]; if (cr) { cr.value = '200'; cr.dispatchEvent(new Event('input', { bubbles: true })); }
+        const okb = mk.querySelector('#adjOk'); if (okb) okb.click();
+      });
+      await settle(page, 600);
+      const d = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return { n: FB.adjustList().length, title: mk ? (mk.querySelector('h3') || {}).textContent : '', rows: mk ? mk.querySelectorAll('[data-adjedit]').length : -1 };
+      });
+      ok('v225 保存后回到管理弹窗，本月变 2 张', d.n === 3 && d.title.indexOf('调整凭证管理') >= 0 && d.rows === 2, JSON.stringify(d));
+
+      await page.evaluate(() => { const e = document.querySelector('.modal [data-adjedit]'); if (e) e.click(); });
+      await settle(page, 500);
+      const e1 = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return mk ? { memo: (mk.querySelector('#adjMemo') || {}).value || '', title: (mk.querySelector('h3') || {}).textContent || '' } : null;
+      });
+      ok('v225 点编辑打开原凭证（带出摘要）', !!e1 && e1.title.indexOf('改调整凭证') >= 0 && e1.memo.length > 0, JSON.stringify(e1));
+      await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        const m = mk.querySelector('#adjMemo'); if (m) m.value = '改过的摘要';
+        const okb = mk.querySelector('#adjOk'); if (okb) okb.click();
+      });
+      await settle(page, 600);
+      const e2 = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return { has: /改过的摘要/.test(mk ? mk.innerText : ''), title: mk ? (mk.querySelector('h3') || {}).textContent : '' };
+      });
+      ok('v225 编辑保存后回到管理弹窗，列表显示新摘要', e2.has === true && e2.title.indexOf('调整凭证管理') >= 0, JSON.stringify(e2));
+
+      await page.evaluate(() => { const x = document.querySelector('.modal [data-adjdel]'); if (x) x.click(); });
+      await settle(page, 500);
+      const f = await page.evaluate(() => ({ n: FB.adjustList().length }));
+      ok('v225 删除后少一张', f.n === 2, JSON.stringify(f));
+
+      await page.evaluate(() => {
+        const sel = document.querySelector('.modal #adjCenterMonth');
+        if (sel) { sel.value = '2027-11'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+      });
+      await settle(page, 300);
+      const g = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return { rows: mk ? mk.querySelectorAll('[data-adjedit]').length : -1, txt: mk ? mk.innerText.replace(/\s+/g, ' ') : '' };
+      });
+      ok('v225 切到上月只显示上月 1 张', g.rows === 1 && /上月补提/.test(g.txt), JSON.stringify(g).slice(0, 120));
+
+      await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
