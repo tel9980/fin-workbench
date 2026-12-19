@@ -159,6 +159,9 @@
     if (!w || !w.total) return '';
     var steps = w.steps || [];
     var next = steps.filter(function (s) { return !s.ticked && s.status !== 'skip'; })[0];
+    /* v228：「补齐本月单据」这一步不是去月结向导里看，而是直接去下面五个入口补 ——
+       下一步行写明，主按钮改成「去补单据」，点了滚到五入口大按钮并闪一下。 */
+    var docsNext = !!(next && next.id === 'docs');
     var pct = Math.round((w.done / w.total) * 100);
     var tone = w.ready ? 'ok' : 'todo';
     return '<section class="mwrap mwrap-' + tone + '">' +
@@ -167,11 +170,13 @@
       '<span class="mw-pct">' + pct + '%</span></div>' +
       '<div class="mw-bar"><i style="width:' + pct + '%"></i></div>' +
       '<div class="mw-foot">' + (next
-        ? '<span class="mw-next">下一步：' + esc(next.name) + '</span>'
+        ? '<span class="mw-next">下一步：' + esc(next.name) + (docsNext ? ' —— 从下面五个入口里补' : '') + '</span>'
         : '<span class="mw-next ok">本月该做的都做完了，可以关账</span>') +
       '<button class="btn sm ghost" data-act="adjust" title="计提折旧/摊销/工资/税金、往来重分类、红字冲销">调整凭证</button>' +
-      '<button class="btn sm primary" data-act="wizard">' + (next ? '去处理' : '去关账') + '</button></div>' +
-      '</section>';
+      (docsNext
+        ? '<button class="btn sm primary" data-act="d5go">去补单据</button>'
+        : '<button class="btn sm primary" data-act="wizard">' + (next ? '去处理' : '去关账') + '</button>') +
+      '</div></section>';
   }
 
   function startCardHTML(month) {

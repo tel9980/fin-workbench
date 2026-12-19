@@ -9429,7 +9429,7 @@ function loadPlaywright() {
         const txt = el ? el.textContent : '';
         const w = FB.wizardState(window.FBApp.state.month);
         const bar = !!(el && el.querySelector('.mw-bar i'));
-        const btn = !!(el && el.querySelector('[data-act="wizard"]'));
+        const btn = !!(el && (el.querySelector('[data-act="wizard"]') || el.querySelector('[data-act="d5go"]')));
         FB.setMode('full');
         window.FBApp.render();
         await new Promise((r) => setTimeout(r, 250));
@@ -9879,6 +9879,51 @@ function loadPlaywright() {
       const f = await page.evaluate(() => ({ d5: !!document.querySelector('#content .d5') }));
       ok('v227 完整模式首页没有五个大按钮', f.d5 === false, JSON.stringify(f));
 
+      await page.evaluate(() => { FB.setMode('basic'); window.FBApp.go('overview'); window.FBApp.render(); });
+      await settle(page, 200);
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
+  console.log('\n— 20V35. v228 本月收尾「补齐本月单据」→ 五入口引导');
+  {
+    try {
+      await page.evaluate(() => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v228');
+        FB.initBook({ name: 'e2e v228', start: '2027-12', mode: 'blank' });
+        FB.setMode('basic');
+        window.FBApp.state.month = '2027-12';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+      });
+      await settle(page, 400);
+      const a = await page.evaluate(() => {
+        const box = document.querySelector('#content .mwrap');
+        const go = box ? box.querySelector('[data-act="d5go"]') : null;
+        return {
+          has: !!box,
+          txt: box ? box.innerText.replace(/\s+/g, ' ') : '',
+          goLabel: go ? go.textContent : '',
+          hasWizardBtn: !!(box && box.querySelector('[data-act="wizard"]')),
+          d5: !!document.querySelector('#content .d5')
+        };
+      });
+      ok('v228 收尾条把「补齐本月单据」写成五入口引导', a.has && /下一步：补齐本月单据 —— 从下面五个入口里补/.test(a.txt), a.txt.slice(0, 120));
+      ok('v228 主按钮变成「去补单据」', a.goLabel.indexOf('去补单据') >= 0 && a.hasWizardBtn === false, JSON.stringify(a).slice(0, 160));
+      ok('v228 首页五入口大按钮就在收尾条下面', a.d5 === true, JSON.stringify(a).slice(0, 160));
+
+      await page.evaluate(() => { const b = document.querySelector('#content .mwrap [data-act="d5go"]'); if (b) b.click(); });
+      await settle(page, 300);
+      const b = await page.evaluate(() => {
+        const box = document.querySelector('#content .d5');
+        return { flash: !!box && box.classList.contains('d5-flash') };
+      });
+      ok('v228 点「去补单据」五入口块闪一下（引导到五个大按钮）', b.flash === true, JSON.stringify(b));
+
+      await page.evaluate(() => { FB.setMode('full'); window.FBApp.go('overview'); window.FBApp.render(); });
+      await settle(page, 300);
+      const f = await page.evaluate(() => ({ mwrap: !!document.querySelector('#content .mwrap') }));
+      ok('v228 完整模式没有收尾条（引导只在基本模式）', f.mwrap === false, JSON.stringify(f));
       await page.evaluate(() => { FB.setMode('basic'); window.FBApp.go('overview'); window.FBApp.render(); });
       await settle(page, 200);
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }

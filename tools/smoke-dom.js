@@ -868,6 +868,11 @@ ok('五个大按钮只在基本模式出现', /if \(FB\.mode\(\) !== 'basic'\) r
 ok('五个大按钮是 stmtIn + 四个 n: 跳转', /act: 'stmtIn'/.test(html) && /act: 'n:expense'/.test(html) && /act: 'n:payroll'/.test(html) && /act: 'n:tax'/.test(html) && /act: 'n:fund'/.test(html));
 ok('五个大按钮有标题与说明', /class="d5"/.test(html) && /日常五个入口<\/b>/.test(html) && /每天要录的就这五件事/.test(html));
 ok('大按钮样式已进包（含手机两列）', /\.d5\{/.test(html) && /\.d5-grid\{/.test(html) && /\.d5-btn\{/.test(html) && /@media \(max-width:720px\)\{\.d5-grid\{grid-template-columns:1fr 1fr\}\}/.test(html));
+console.log('\n— v228 · 本月收尾「补齐本月单据」→ 五入口引导');
+ok('收尾条把 docs 步改成五入口引导', /var docsNext = !!\(next && next\.id === 'docs'\)/.test(html) && /从下面五个入口里补/.test(html));
+ok('docs 步主按钮是「去补单据」', /data-act="d5go">去补单据</.test(html));
+ok('d5go 会滚到五入口并闪一下', /case 'd5go':/.test(html) && /scrollIntoView\(\{ behavior: 'smooth', block: 'center' \}\)/.test(html) && /d5box\.classList\.add\('d5-flash'\)/.test(html));
+ok('闪烁样式已进包', /\.d5-flash\{/.test(html) && /@keyframes d5flash/.test(html));
 ok('版本号 ' + PKG_MAJOR, +builtVer === PKG_MAJOR, builtVer);
 
 console.log('\n' + '='.repeat(46));

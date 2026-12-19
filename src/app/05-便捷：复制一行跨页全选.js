@@ -295,6 +295,18 @@
       case 'budgetSet': openBudgetSet(); break;
       case 'batchImport': openBatchImport(); break;
       case 'stmtIn': openStmtImport(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
+      /* v228：本月收尾「下一步：补齐本月单据」→ 滚到首页五个入口大按钮并闪一下 */
+      case 'd5go': {
+        var d5box = document.querySelector('#content .d5');
+        if (d5box) {
+          if (d5box.scrollIntoView) d5box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          d5box.classList.add('d5-flash');
+          setTimeout(function () { d5box.classList.remove('d5-flash'); }, 1900);
+        } else {
+          go('overview');
+        }
+        break;
+      }
       case 'stmtledger': openStmtLedger(ST.mod === 'payable' ? 'payable' : 'receivable'); break;
       case 'redinv': openRedInvoice(id); break;
       case 'transit': openTransit(id); break;

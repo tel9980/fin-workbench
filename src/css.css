@@ -3006,5 +3006,7 @@ html.night .d5-badge{background:#1b2c40;color:#8fc1f2}
 .d5-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
 .d5-txt b{font-size:13.5px}
 .d5-txt i{font-style:normal;font-size:11.5px;color:var(--muted,#6b7280);line-height:1.35}
+.d5-flash{animation:d5flash 1.8s ease}
+@keyframes d5flash{0%{box-shadow:0 0 0 0 rgba(47,126,216,.55);border-color:#2f7ed8}35%{box-shadow:0 0 0 7px rgba(47,126,216,0);border-color:#2f7ed8}100%{box-shadow:0 0 0 0 rgba(47,126,216,0)}}
 @media (max-width:1100px){.d5-grid{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:720px){.d5-grid{grid-template-columns:1fr 1fr}}
