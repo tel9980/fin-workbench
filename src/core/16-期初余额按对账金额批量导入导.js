@@ -155,6 +155,100 @@
     return false;
   }
 
+  /* ---------- v230：工资单「已发放」联动资金流水 ----------
+     为什么要有它：一人财务只做一笔「发工资」，工资单上填「已发放 8000」就以为钱付了。
+     但以前这个字段只写进工资单，不生成资金流水 —— 现金不减、「平衡差额」凭空多出这一笔
+     （走查里 12 月工资 8000：货币资金停在 155000、权益调整多 8000）。
+     税单（上缴）走 syncTaxFlow，这里照抄同一套：工资单填了「已发放」金额，就替用户记一笔
+     工资发放的流出；金额改小/清零/作废则摘掉。
+
+     为什么不给「留空」也生成：老口径里 paidAmt 留空＝视为已发（payrollUnpaid / payrollPayable
+     都这么判），标准账套（golden-book）和很多老数据就是「留空 + 手录一条发放流水」。
+     若给留空也自动生成，会和那些手录流水重复扣一遍现金。所以边界很明确：
+     **只有显式填了「已发放」金额才自动生成；留空一律不动。**
+
+     防双计：如果当月已经有一条「手录」的工资类流出（无 source、标题像工资/薪酬/奖金），
+     说明用户自己记过这笔钱，就不再自动生成（与复式凭证层 09f 的 hasFlow 口径一致）。
+     月级守卫只看手录流水，多部门同月多条工资单各自生成自己的流水，不会互相压制。 */
+  function payrollFlowOf(id) {
+    return (db.records.fund || []).filter(function (r) { return r.source === 'payroll' && r.sourceId === id; });
+  }
+  function manualWageFlowInMonth(month) {
+    return (db.records.fund || []).some(function (r) {
+      if (!r || r.source) return false;
+      if (String(r.status || '') === '已作废') return false;
+      if (String(r.date || '').slice(0, 7) !== month) return false;
+      var dir = r.direction || r.dim || '';
+      if (dir !== '流出' && dir !== 'out') return false;
+      return /工资|薪酬|奖金/.test(String(r.title || ''));
+    });
+  }
+  function syncPayrollFlow(rec, opt) {
+    if (!rec) return null;
+    var batch = !!(opt && opt.batch);
+    var month = String(rec.date || '').slice(0, 7);
+    var paidRaw = rec.paidAmt;
+    var filled = paidRaw != null && paidRaw !== '';
+    var want = filled ? round2(+paidRaw || 0) : 0;
+    if (String(rec.status || '') === '已作废') want = 0;
+    var existing = payrollFlowOf(rec.id);
+    if (want <= 0.005) {
+      /* 已发放改 0 / 清空 / 作废 → 摘掉自动流水 */
+      if (existing.length) {
+        existing.forEach(function (r) {
+          if (typeof releaseFundRefs === 'function') {
+            try { releaseFundRefs(r); } catch (e) { softFail('摘除工资流水时退回认领', e); }
+          }
+        });
+        var cutWage230 = {};
+        existing.forEach(function (r) { cutWage230[r.id] = 1; });
+        db.records.fund = (db.records.fund || []).filter(function (r) { return !cutWage230[r.id]; });
+        if (!batch) { try { rebaseCashSeries(); } catch (e) { } }
+      }
+      return null;
+    }
+    var tgt = existing[0];
+    if (!tgt && manualWageFlowInMonth(month)) {
+      /* 当月已经有手录的「工资发放」流水 → 用户自己记了这笔钱，不重复生成 */
+      return null;
+    }
+    if (tgt) {
+      tgt.date = rec.date || tgt.date;
+      tgt.month = String(tgt.date || '').slice(0, 7);
+      tgt.title = '工资发放 · ' + (rec.title || '');
+      tgt.party = rec.party || tgt.party || '';
+      tgt.amount = want;
+      if (!batch) { try { rebaseCashSeries(); } catch (e) { } }
+      return tgt;
+    }
+    var flow = {
+      id: newId('fund'), date: rec.date || '', month: month,
+      title: '工资发放 · ' + (rec.title || ''), party: rec.party || '',
+      dim: '流出', direction: '流出', amount: want, status: '已完成',
+      account: rec.account || '基本户', source: 'payroll', sourceId: rec.id
+    };
+    db.records.fund = db.records.fund || [];
+    db.records.fund.push(flow);
+    if (!batch) { try { rebaseCashSeries(); } catch (e) { } }
+    return flow;
+  }
+  function removePayrollFlow(id) {
+    var before = (db.records.fund || []).length;
+    var hitsWage230 = payrollFlowOf(id);
+    hitsWage230.forEach(function (r) {
+      if (typeof releaseFundRefs === 'function') {
+        try { releaseFundRefs(r); } catch (e) { softFail('删除工资流水时退回认领', e); }
+      }
+    });
+    if (hitsWage230.length) {
+      var cutWage230b = {};
+      hitsWage230.forEach(function (r) { cutWage230b[r.id] = 1; });
+      db.records.fund = (db.records.fund || []).filter(function (r) { return !cutWage230b[r.id]; });
+    }
+    if ((db.records.fund || []).length !== before) { rebaseCashSeries(); return true; }
+    return false;
+  }
+
   /* ---------- v8：期初余额按对账金额批量导入 / 导出 ---------- */
   var OPEN_ITEMS = [
     ['cash', '期初货币资金', '建账日库存现金 + 银行卡合计'],

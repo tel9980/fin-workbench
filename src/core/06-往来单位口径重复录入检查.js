@@ -315,6 +315,8 @@
           if (_sd181) {
             /* v187：actualIn/actualOut 由流水派生，流水退了金额，实收自己就跟回去，不用再抄快照 */
             if (e.srcPrev.taxAmt !== undefined) _sd181.taxAmt = e.srcPrev.taxAmt;
+            /* v230：工资自动流水改金额时回写了工资单「已发放」，撤销要把旧值退回 */
+            if (e.srcPrev.paidAmt !== undefined) _sd181.paidAmt = e.srcPrev.paidAmt;
             if (e.srcPrev.actualLocked !== undefined) _sd181.actualLocked = e.srcPrev.actualLocked;
             else delete _sd181.actualLocked;
           }

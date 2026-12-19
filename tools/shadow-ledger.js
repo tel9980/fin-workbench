@@ -220,6 +220,8 @@ function buildLedger(FB) {
   /* ---- 工资发放流水（无 source、标题像工资）：对应 应付职工薪酬 ---- */
   const wageFlows = new Set();
   funds.forEach((f) => {
+    /* v230：工资单自动生成的发放流水（source:'payroll'）也算工资发放流水 */
+    if (f.source === 'payroll') { wageFlows.add(f.id); return; }
     if (!f.source && sideOf(f) === 'out' && /工资|薪酬|奖金/.test(String(f.title || '')) && !takenFlow.has(f.id)) wageFlows.add(f.id);
   });
 
@@ -341,7 +343,8 @@ function buildLedger(FB) {
     post(d, '工资 · ' + (r.title || ''), 'payroll', r.id, [['6602', amt, 0], ['2211', 0, amt]]);
     const paidField = R2(+r.paidAmt || 0);
     const m = String(d).slice(0, 7);
-    const hasFlow = funds.some((f) => wageFlows.has(f.id) && String(f.date || '').slice(0, 7) === m);
+    const hasFlow = funds.some((f) => wageFlows.has(f.id) && String(f.date || '').slice(0, 7) === m &&
+      (f.source === 'payroll' ? f.sourceId === r.id : true));
     if (paidField > 0.005 && !hasFlow) post(d, '工资发放（无流水，按 paidAmt 补记）', 'payroll', r.id, [['2211', paidField, 0], ['1001', 0, paidField]]);
   });
 

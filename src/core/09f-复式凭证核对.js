@@ -185,9 +185,10 @@
       if (cand) collectMatched[cand.id] = 1;
     });
 
-    /* ---- 工资发放流水（无 source、标题像工资） ---- */
+    /* ---- 工资发放流水（无 source、标题像工资；v230 起含工资单自动生成的 source:'payroll'） ---- */
     var wageFlows = {};
     funds.forEach(function (f) {
+      if (f.source === 'payroll') { wageFlows[f.id] = 1; return; }
       if (!f.source && vlSideOf(f) === 'out' && /工资|薪酬|奖金/.test(String(f.title || '')) && !takenFlow[f.id]) wageFlows[f.id] = 1;
     });
 
@@ -392,7 +393,13 @@
       post(d, '工资 · ' + (r.title || ''), 'payroll', r.id, [['6602', amt, 0], ['2211', 0, amt]], 'payroll');
       var paidField = r2(+r.paidAmt || 0);
       var m = String(d).slice(0, 7);
-      var hasFlow = funds.some(function (f) { return wageFlows[f.id] && String(f.date || '').slice(0, 7) === m; });
+      /* v230：本条工资单自己生成的发放流水也算「有流水」，否则会再补记一笔现金流出 */
+      var hasFlow = funds.some(function (f) {
+        if (!wageFlows[f.id]) return false;
+        if (String(f.date || '').slice(0, 7) !== m) return false;
+        if (f.source === 'payroll') return f.sourceId === r.id;
+        return true;
+      });
       if (paidField > 0.005 && !hasFlow) post(d, '工资发放（无流水，按 paidAmt 补记）', 'payroll', r.id, [['2211', paidField, 0], ['1001', 0, paidField]]);
     });
 
@@ -930,6 +937,10 @@
       ],
       paidIn: r2(paidIn), capReserve: capReserve, surplusReserve: surplusReserve,
       taxPayable: taxPayable, taxUnbooked: taxUnbooked,
+      /* v230：单式口径的 balanceSheet 有 payrollPayable / otherPayable / shortLoan 三个平铺字段，
+         凭证口径以前漏了 —— 一旦某月凭证核对通过、报表切到凭证口径，读 bs.payrollPayable 的地方
+         （财务分析「欠员工多少」、勾稽）会突然拿到 undefined。补齐，两个口径字段对齐。 */
+      payrollPayable: wage, otherPayable: ol, shortLoan: loan,
       prepaidAdv: adv, prepaidPfd: pfd,
       curProfit: curProfit, priorRetained: priorRetained,
       openingEquity: openingEquity, equityDerived: equityDerived, equityAdjust: equityAdjust,

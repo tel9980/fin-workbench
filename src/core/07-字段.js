@@ -552,6 +552,8 @@
     }
     // v88：税单标「上缴」时生成一条资金流出（只动现金、不动利润）
     if (k === 'tax') { try { syncTaxFlow(rec, opt); } catch (e) { softFail('税单同步资金流出', e); } }
+    // v230：工资单填了「已发放」金额时生成一条工资发放流水（只动现金、不动利润）
+    if (k === 'payroll') { try { syncPayrollFlow(rec, opt); } catch (e) { softFail('工资单同步资金流出', e); } }
     // 收款单是回款口径的唯一数据源：新增/删除后立刻把收入单的「回款金额」重算一遍
     // v78：批量写入时逐条重算是 O(N²)（每条都全表 filter 当月收入+收款单），
     // 交给调用方收尾调一次 syncCollectedAll()；单条写入仍走原路径。
@@ -676,9 +678,12 @@
                    只退流水不退实收，勾稽 28 报「实收 220,710／流水 60,000」（模拟体检 seed 20300810）。 */
                 /* v187：actualIn/actualOut 由流水派生 —— 流水金额改了，单据实收/实付自动跟着改，
                    不用再手写、也不用再存 srcPrev 里的旧实收值（税额仍要走快照，税款字段不是派生） */
-                _srcPrev179 = { kind: arr[i].source, id: _sd179.id, taxAmt: _sd179.taxAmt, actualLocked: _sd179.actualLocked };
+                _srcPrev179 = { kind: arr[i].source, id: _sd179.id, taxAmt: _sd179.taxAmt, actualLocked: _sd179.actualLocked, paidAmt: _sd179.paidAmt };
                 if (arr[i].source === 'income' || arr[i].source === 'expense') _sd179.actualLocked = 1;
                 else if (arr[i].source === 'tax') _sd179.taxAmt = round2(+arr[i].amount || 0);
+                /* v230：工资自动流水改金额 → 回写工资单的「已发放」，上限到应发工资，
+                   否则「流水 9000、工资单应发 8000」会来回打架。 */
+                else if (arr[i].source === 'payroll') _sd179.paidAmt = round2(Math.min(+_sd179.amount || 0, +arr[i].amount || 0));
                 if (typeof refreshActualOf === 'function') refreshActualOf(arr[i].source, _sd179);
               }
             }
@@ -731,6 +736,8 @@
         }
         // v88：税单改成「上缴」会生成/更新那条缴税流出，改回「计提」就摘掉
         if (k === 'tax') { try { syncTaxFlow(arr[i]); } catch (e) { softFail('改税单后同步资金流出', e); } }
+        // v230：工资单改「已发放」生成/更新/摘掉那条工资发放流水
+        if (k === 'payroll') { try { syncPayrollFlow(arr[i]); } catch (e) { softFail('改工资单后同步资金流出', e); } }
         var _updEntry179 = { type: 'update', mod: k, rec: before, label: '编辑「' + (arr[i].title || id) + '」' };
         if (_ap188u) _updEntry179.appliedFact = _ap188u;
         if (_actPrev188 !== undefined) _updEntry179.actualPrev = _actPrev188;
@@ -761,6 +768,7 @@
     if (rec && k === 'payable' && _apFact188) { try { revertAppliedPay(rec.id, _apFact188); } catch (e) { softFail('删付款单时退回冲销', e); } }
     if (rec && (k === 'income' || k === 'expense')) removeActualFlow(k, rec.id);
     if (rec && k === 'tax') { try { removeTaxFlow(rec.id); } catch (e) { softFail('删税单后摘除资金流出', e); } }
+    if (rec && k === 'payroll') { try { removePayrollFlow(rec.id); } catch (e) { softFail('删工资单后摘除资金流出', e); } }
     /* v179：删掉一笔资金流水，它挂的认领（claims / settledBy / 核销主表 / 单据实收）一并退回。
        不退回的话，单子还记着「这笔钱冲过我」而钱没了 —— 勾稽 15/27/28/29 一起报差。 */
     var _delBackup179 = null;
@@ -813,6 +821,7 @@
     });
     if (k === 'income' || k === 'expense') removed.forEach(function (r) { removeActualFlow(k, r.id); });
     if (k === 'tax') removed.forEach(function (r) { try { removeTaxFlow(r.id); } catch (e) { softFail('批量删税单后摘除资金流出', e); } });
+    if (k === 'payroll') removed.forEach(function (r) { try { removePayrollFlow(r.id); } catch (e) { softFail('批量删工资单后摘除资金流出', e); } });
     var _batchBackups179 = {};
     if (k === 'fund') removed.forEach(function (r) {
       try { _batchBackups179[r.id] = releaseFundRefs(r); } catch (e) { softFail('批量删流水时退回认领', e); }

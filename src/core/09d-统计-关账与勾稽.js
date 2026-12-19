@@ -1193,6 +1193,12 @@
       /* v187：实收/实付已由「挂单流水」派生（第 28 项口径）—— 单条流水与单据实收合计天然一致，
          这里只保留「来源单还在不在」（orphan），金额比对只对税单这类非派生字段做 */
       if (r.source === 'income' || r.source === 'expense') return;
+      /* v230：工资单自动生成的发放流水，金额比对的是工资单的「已发放」额 */
+      if (r.source === 'payroll') {
+        var wantWage = r2(+(hit.paidAmt != null && hit.paidAmt !== '' ? hit.paidAmt : 0) || 0);
+        if (Math.abs(r2(r.amount) - wantWage) > 0.01) mismatch.push(r.id);
+        return;
+      }
       var want = r2(r.source === 'tax'
         ? +(hit.taxAmt != null && hit.taxAmt !== '' ? hit.taxAmt : hit.amount) || 0
         : 0);

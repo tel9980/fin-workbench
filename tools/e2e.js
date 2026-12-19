@@ -9929,6 +9929,47 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20V36. v230 工资单填「已发放」自动生成资金流水');
+  const near = (a, b, tol) => Math.abs((+a || 0) - (+b || 0)) <= (tol || 0.02);
+  try {
+    await page.evaluate(() => { document.querySelectorAll('.mask').forEach(x => x.remove()); });
+    const v230 = await page.evaluate(() => {
+      FB.newBook('e2e v230');
+      FB.initBook({ name: 'e2e v230', start: '2027-11', mode: 'blank', opening: { cash: 100000 } });
+      const r = FB.addRecord('payroll', { date: '2027-11-15', title: '11月工资', amount: 8000, headcount: 2, paidAmt: 8000 });
+      const flows = (FB.records('fund') || []).filter((f) => f.source === 'payroll');
+      const bs = FB.balanceSheet('2027-11');
+      const cash = (bs.assets || []).filter((x) => x.label === '货币资金')[0];
+      return {
+        flows: flows.map((f) => ({ title: f.title, amount: f.amount, dir: f.direction || f.dim, sid: f.sourceId })),
+        recId: r.id, cash: cash && cash.value, payable: bs.payrollPayable, eqAdj: bs.equityAdjust
+      };
+    });
+    ok('v230 工资单填已发放 → 自动生成 1 条资金流水', v230.flows.length === 1, JSON.stringify(v230.flows));
+    ok('v230 自动流水金额 8000、方向流出、挂回工资单', v230.flows[0] && v230.flows[0].amount === 8000 &&
+      /流出/.test(String(v230.flows[0].dir)) && v230.flows[0].sid === v230.recId, JSON.stringify(v230.flows[0]));
+    ok('v230 现金 100000−8000＝92000', near(v230.cash, 92000), String(v230.cash));
+    ok('v230 应付职工薪酬＝0、平衡差额＝0', near(v230.payable, 0) && near(v230.eqAdj, 0),
+      JSON.stringify({ payable: v230.payable, eqAdj: v230.eqAdj }));
+
+    // 界面上能在资金流水里看到这条，删工资单后消失
+    await page.evaluate(() => { window.FBApp.state.month = '2027-11'; window.FBApp.go('fund'); window.FBApp.render(); });
+    await settle(page, 400);
+    const seen = await page.evaluate(() => {
+      const t = (document.querySelector('#content') || {}).textContent || '';
+      return /工资发放/.test(t);
+    });
+    ok('v230 资金流水页能看到「工资发放 · 11月工资」', seen === true, String(seen));
+    const after = await page.evaluate((id) => {
+      FB.deleteRecord('payroll', id);
+      const flows = (FB.records('fund') || []).filter((f) => f.source === 'payroll');
+      const bs = FB.balanceSheet('2027-11');
+      const cash = (bs.assets || []).filter((x) => x.label === '货币资金')[0];
+      return { n: flows.length, cash: cash && cash.value };
+    }, v230.recId);
+    ok('v230 删工资单 → 自动流水一并删除、现金回到 100000', after.n === 0 && near(after.cash, 100000), JSON.stringify(after));
+  } catch (e) { fail++; fails.push('v230 异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

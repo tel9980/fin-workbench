@@ -10563,6 +10563,104 @@ group('v225 · 调整凭证管理入口（一人财务）');
   ok('v225 完整模式也有', FB.toolEnabled('adjust'));
 })();
 
+group('v230 · 工资单「已发放」自动生成资金流水');
+
+(function () {
+  /* 缺陷背景：工资单填「已发放 8000」以前只写字段、不生成流水 → 现金不减、平衡差额多 8000。
+     v230 起，只有「显式填了已发放金额」才自动生成；留空（老口径＝已发）一律不动。 */
+  function fundOfWage() {
+    return (FB.db.records.fund || []).filter(function (f) { return f.source === 'payroll'; });
+  }
+  function pick(kind, id) { return (FB.db.records[kind] || []).filter(function (r) { return r.id === id; })[0]; }
+
+  /* 1) 填已发放 → 自动生成一条流出，金额＝已发放，现金跟着减 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v230自动流水', opening: { cash: 100000 } });
+  var r1 = FB.addRecord('payroll', { date: '2026-03-15', title: '三月工资', amount: 8000, headcount: 2, paidAmt: 8000 });
+  var f1 = fundOfWage();
+  eq('v230 填已发放 8000 → 自动生成 1 条流水', f1.length, 1);
+  eq('v230 自动流水金额＝已发放 8000', f1[0] && f1[0].amount, 8000);
+  ok('v230 自动流水方向是流出', f1[0] && (f1[0].direction === '流出' || f1[0].dim === '流出'));
+  ok('v230 自动流水标题带「工资发放」', f1[0] && /工资发放/.test(String(f1[0].title || '')), f1[0] && f1[0].title);
+  eq('v230 自动流水 sourceId 指向工资单', f1[0] && f1[0].sourceId, r1.id);
+  var bs1 = FB.balanceSheet('2026-03');
+  eq('v230 现金 100000−8000＝92000（钱真的付了）', bs1.assets.filter(function (x) { return x.label === '货币资金'; })[0].value, 92000);
+  eq('v230 应付职工薪酬＝0（全部已发）', bs1.payrollPayable, 0);
+  eq('v230 平衡差额＝0（不再凭空多 8000）', bs1.equityAdjust, 0);
+
+  /* 2) 部分已发 → 流水＝已发放，剩下的是负债 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v230部分', opening: { cash: 100000 } });
+  FB.addRecord('payroll', { date: '2026-03-15', title: '三月工资', amount: 50000, paidAmt: 20000, status: '处理中' });
+  var f2 = fundOfWage();
+  eq('v230 部分已发 → 流水＝20000', f2.length === 1 && f2[0].amount, 20000);
+  eq('v230 未发 30000 仍是应付职工薪酬', FB.balanceSheet('2026-03').payrollPayable, 30000);
+  eq('v230 现金 100000−20000＝80000', FB.balanceSheet('2026-03').assets.filter(function (x) { return x.label === '货币资金'; })[0].value, 80000);
+
+  /* 3) 留空 → 不生成（老口径：留空＝已发，但钱由用户自己记，可能已手录流水） */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v230留空', opening: { cash: 100000 } });
+  FB.addRecord('payroll', { date: '2026-03-15', title: '三月工资', amount: 8000, headcount: 2 });
+  eq('v230 未填已发放 → 不自动生成流水', fundOfWage().length, 0);
+
+  /* 4) 留空 + 已手录发放流水 → 保持不双计 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v230手录', opening: { cash: 100000 } });
+  FB.addRecord('fund', { date: '2026-03-15', title: '发放工资', amount: 8000, direction: '流出' });
+  FB.addRecord('payroll', { date: '2026-03-15', title: '三月工资', amount: 8000, paidAmt: 8000 });
+  eq('v230 当月已有手录工资流水 → 不再自动生成，避免双计', fundOfWage().length, 0);
+  eq('v230 手录那条仍在（现金只减一次 8000）', FB.balanceSheet('2026-03').assets.filter(function (x) { return x.label === '货币资金'; })[0].value, 92000);
+
+  /* 5) 改已发放金额 → 流水跟着改 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v230改', opening: { cash: 100000 } });
+  var r5 = FB.addRecord('payroll', { date: '2026-03-15', title: '三月工资', amount: 8000, paidAmt: 8000 });
+  FB.updateRecord('payroll', r5.id, { paidAmt: 5000 });
+  eq('v230 已发放改 5000 → 流水金额同步 5000', fundOfWage().length === 1 && fundOfWage()[0].amount, 5000);
+  eq('v230 改后应付职工薪酬＝3000', FB.balanceSheet('2026-03').payrollPayable, 3000);
+
+  /* 6) 已发放清零 → 摘掉流水 */
+  FB.updateRecord('payroll', r5.id, { paidAmt: 0 });
+  eq('v230 已发放清零 → 自动流水摘除', fundOfWage().length, 0);
+  eq('v230 清零后应付职工薪酬＝8000', FB.balanceSheet('2026-03').payrollPayable, 8000);
+
+  /* 7) 作废工资单 → 摘掉流水；恢复 → 重新生成 */
+  FB.updateRecord('payroll', r5.id, { paidAmt: 8000 });
+  eq('v230 恢复已发放 → 流水回来', fundOfWage().length, 1);
+  FB.updateRecord('payroll', r5.id, { status: '已作废' });
+  eq('v230 工资单作废 → 自动流水摘除', fundOfWage().length, 0);
+
+  /* 8) 删工资单 → 流水一并删掉 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v230删', opening: { cash: 100000 } });
+  var r8 = FB.addRecord('payroll', { date: '2026-03-15', title: '三月工资', amount: 8000, paidAmt: 8000 });
+  eq('v230 删前有 1 条流水', fundOfWage().length, 1);
+  FB.deleteRecord('payroll', r8.id);
+  eq('v230 删工资单 → 自动流水一并删除', fundOfWage().length, 0);
+  eq('v230 删后现金回到 100000', FB.balanceSheet('2026-03').assets.filter(function (x) { return x.label === '货币资金'; })[0].value, 100000);
+
+  /* 9) 批量删工资单 → 流水一并删掉 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v230批删', opening: { cash: 100000 } });
+  var rA = FB.addRecord('payroll', { date: '2026-03-05', title: '三月工资A', amount: 4000, paidAmt: 4000 });
+  var rB = FB.addRecord('payroll', { date: '2026-03-20', title: '三月工资B', amount: 6000, paidAmt: 6000 });
+  eq('v230 两条工资单 → 两条流水', fundOfWage().length, 2);
+  FB.deleteMany('payroll', [rA.id, rB.id]);
+  eq('v230 批量删工资单 → 流水全删', fundOfWage().length, 0);
+
+  /* 10) 勾稽第 22 项：工资自动流水不算「孤儿/金额不一致」 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v230勾稽', opening: { cash: 100000 } });
+  FB.addRecord('payroll', { date: '2026-03-15', title: '三月工资', amount: 8000, paidAmt: 8000 });
+  var rc230 = FB.reconcile('2026-03');
+  var it22 = (rc230.items || []).filter(function (x) { return x.no === '22'; })[0];
+  ok('v230 勾稽 22 项：工资自动流水不报差', it22 && it22.ok === true, it22 && JSON.stringify(it22));
+
+  /* 11) 复式凭证口径与单式口径一致：工资全发 → 2211 余额 0、利润没被多砍 */
+  var vc = FB.voucherCheck('2026-03');
+  ok('v230 工资自动流水让复式凭证核对通过（不重复补记现金流出）', vc && vc.ok, vc && JSON.stringify({ ok: vc.ok, diff: vc.diffCount, note: vc.noteCount }));
+})();
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');
