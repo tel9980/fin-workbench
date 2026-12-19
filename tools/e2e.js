@@ -9567,6 +9567,95 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20V9. v224 对账确认台账 + 已关账月补录');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.newBook('e2e v224');
+      FB.initBook({ name: 'e2e v224', start: '2027-11', mode: 'blank' });
+      FB.db.stmt = { receivable: {}, payable: {} };
+      FB.importStatement([
+        { party: '确认甲', open: '', added: 10000, cleared: 0, close: 10000 },
+        { party: '确认乙', open: '', added: 5000, cleared: 0, close: 5000 }
+      ], { kind: 'receivable', month: '2027-11', fund: false, report: false });
+      FB.save(true);
+      window.FBApp.state.month = '2027-11';
+      window.FBApp.state.mod = 'receivable';
+      window.FBApp.render();
+    });
+    await settle(page, 300);
+    await page.evaluate(() => document.querySelector('[data-act="stmtledger"]').click());
+    await settle(page, 500);
+    await page.evaluate(() => { const t = document.querySelector('.sl-toggle'); if (t) t.click(); });
+    await settle(page, 400);
+    const s1 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? {
+        txt: mk.innerText.replace(/\s+/g, ' '),
+        cfm: mk.querySelectorAll('[data-confirm]').length,
+        only: !!mk.querySelector('#slOnlyPending224'),
+        all: !!mk.querySelector('[data-cfmall]')
+      } : null;
+    });
+    ok('v224 台账汇总显示待确认 2 家', !!s1 && /待确认 2 家/.test(s1.txt), s1 ? s1.txt.slice(0, 120) : '');
+    ok('v224 展开后每家一个「标记已确认」', !!s1 && s1.cfm === 2, s1 ? String(s1.cfm) : '');
+    ok('v224 有「只看待确认」与「整批确认」', !!s1 && s1.only && s1.all, '');
+    await page.evaluate(() => { const b = document.querySelector('[data-confirm]'); if (b) b.click(); });
+    await settle(page, 400);
+    const s2 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return mk ? {
+        txt: mk.innerText.replace(/\s+/g, ' '),
+        un: mk.querySelectorAll('[data-unconfirm]').length,
+        pending: FB.stmtConfirmStats('receivable').pending
+      } : null;
+    });
+    ok('v224 点一下变「已确认 + 日期」', !!s2 && s2.un === 1 && /已确认 \d{4}-\d{2}-\d{2}/.test(s2.txt), s2 ? s2.txt.slice(0, 120) : '');
+    ok('v224 待确认家数跟着降到 1', !!s2 && s2.pending === 1, s2 ? String(s2.pending) : '');
+    await page.evaluate(() => { const b = document.querySelector('#slOnlyPending224'); if (b) b.click(); });
+    await settle(page, 400);
+    const s3 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const rows = mk ? mk.querySelectorAll('.sl-body:not([hidden]) tbody tr') : [];
+      return { n: rows.length, txt: mk ? mk.innerText.replace(/\s+/g, ' ') : '' };
+    });
+    ok('v224 「只看待确认」只剩没确认的那家', !!s3 && s3.n === 1 && /确认乙/.test(s3.txt) && !/确认甲/.test(s3.txt), s3 ? String(s3.n) : '');
+    await page.evaluate(() => { const b = document.querySelector('[data-cfmall]'); if (b) b.click(); });
+    await settle(page, 400);
+    const s4 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return { pending: FB.stmtConfirmStats('receivable').pending, txt: mk ? mk.innerText.replace(/\s+/g, ' ') : '' };
+    });
+    ok('v224 「整批确认」后待确认清零', !!s4 && s4.pending === 0 && /待确认 0 家/.test(s4.txt), s4 ? s4.txt.slice(0, 120) : '');
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      FB.closeMonth('2027-11');
+      window.FBApp.openStmtImport('receivable', { month: '2027-11' });
+    });
+    await settle(page, 500);
+    const s5 = await page.evaluate(() => {
+      const tip = document.querySelector('#stClosedTip');
+      return tip ? { hidden: tip.hidden, txt: tip.innerText.replace(/\s+/g, ' '), btn: !!tip.querySelector('#stUnlock224') } : null;
+    });
+    ok('v224 已关账月打开导入，出现「解锁这个月并导入」', !!s5 && s5.hidden === false && s5.btn === true && /已关账/.test(s5.txt), s5 ? s5.txt : '');
+    await page.evaluate(() => {
+      const ta = document.querySelector('#stText');
+      ta.value = '客户丙\t\t3000\t\t';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await settle(page, 300);
+    await page.evaluate(() => { const b = document.querySelector('#stUnlock224'); if (b) b.click(); });
+    await settle(page, 800);
+    const s6 = await page.evaluate(() => {
+      const led = FB.stmtLedger('receivable').filter((x) => x.month === '2027-11')[0];
+      return { closed: FB.isClosed('2027-11'), has: led ? led.list.some((p) => p.party === '客户丙') : false };
+    });
+    ok('v224 点「解锁并导入」后当月重新关账', !!s6 && s6.closed === true, s6 ? String(s6.closed) : '');
+    ok('v224 关账月补录的对账单进台账了', !!s6 && s6.has === true, '');
+    await page.evaluate(() => window.FBApp.closeAllModals());
+    await settle(page, 200);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

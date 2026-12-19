@@ -839,6 +839,15 @@ ok('调整表单有「整单取负」红字按钮', /id="adjNeg"/.test(html) && 
 ok('汇总行标出红字', /dr < -0\.005 \|\| cr < -0\.005 \? ' <span class="cl-out">红字<\/span>'/.test(html));
 ok('说明文案讲清红字冲销填负数', /红字冲销：金额填负数/.test(html));
 
+console.log('\n— v224 · 对账确认台账 + 已关账月补录');
+ok('stmtConfirm / stmtConfirmStats 已导出', /stmtConfirm: stmtConfirm/.test(html) && /stmtConfirmStats: stmtConfirmStats/.test(html));
+ok('台账汇总条显示对方确认状态', /对方确认：已确认/.test(html) && /只看待确认/.test(html));
+ok('台账有单家确认 / 取消确认 / 整批确认按钮', /data-confirm="/.test(html) && /data-unconfirm="/.test(html) && /data-cfmall="/.test(html));
+ok('台账展开状态在重画后保留', /open224\[x\.month\]/.test(html) && /open224\[m\] = !body\.hidden/.test(html));
+ok('导入弹窗有已关账补录入口', /id="stClosedTip"/.test(html) && /id="stUnlock224"/.test(html) && /解锁这个月并导入/.test(html));
+ok('月结向导 docs 步提示待确认但不卡关', /待对方确认/.test(html));
+ok('版本号 224', /var VERSION = 224;/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

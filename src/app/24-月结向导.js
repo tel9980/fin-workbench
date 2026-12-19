@@ -68,6 +68,8 @@
         '<label class="btn sm ghost" for="stFile">选择文件…</label>' +
         '<input id="stFile" type="file" accept=".xlsx,.xls,.csv" hidden>' +
         '</div>' +
+        /* v224：客户/供应商几个月后才确认对账单是常事，那个月多半已经关账 —— 这里给一个直接补录的入口 */
+        '<div id="stClosedTip" class="rpt-note-s" hidden></div>' +
         '<textarea id="stText" class="bc2-text" spellcheck="false" placeholder="' +
         '从 Excel 直接复制粘贴，第一行可以是表头，也可以直接贴数据：\n' +
         '客户/供应商\t期初\t新增\t已收(已付)\t期末\t账期\t税率\t不开票\t归属\t业务日期\t摘要\n' +
@@ -137,6 +139,19 @@
         acceptOpen: mask.querySelector('#stAccept').checked
       };
     }
+    /* v224：已关账的月份也能补录 —— 几个月后才确认的对账单，自动「解锁 → 导入 → 重新关账」 */
+    function closedTip224() {
+      var tip = mask.querySelector('#stClosedTip');
+      if (!tip) return;
+      var mo = String(mask.querySelector('#stMonth').value || '');
+      var closed = false;
+      try { closed = typeof FB.isClosed === 'function' && FB.isClosed(mo); } catch (e) { closed = false; }
+      if (!closed) { tip.hidden = true; tip.innerHTML = ''; return; }
+      tip.hidden = false;
+      tip.innerHTML = '<b>' + esc(mo) + ' 已关账</b>。客户/供应商几个月后才确认对账单是常事 —— 可以直接补录：' +
+        '<button class="btn sm primary" id="stUnlock224" style="margin-left:8px">解锁这个月并导入</button>' +
+        '<span class="dim">（自动解锁 → 导入 → 重新关账）</span>';
+    }
     function preview() {
       var rows = parse();
       var box = mask.querySelector('#stPreview');
@@ -180,7 +195,7 @@
         '<table class="bc2-table"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
     }
     mask.querySelector('#stText').addEventListener('input', preview);
-    mask.querySelector('#stMonth').addEventListener('change', preview);
+    mask.querySelector('#stMonth').addEventListener('change', function () { closedTip224(); preview(); });
     mask.querySelector('#stAccept').addEventListener('change', preview);
     mask.querySelector('#stCarry').addEventListener('click', function () {
       var mv = mask.querySelector('#stMonth').value || ST.month;
@@ -234,17 +249,27 @@
       rd.readAsArrayBuffer(f);
       e.target.value = '';
     });
-    mask.querySelector('#stRun').addEventListener('click', function () {
+    function runImport224(unlock) {
       var rows = parse();
       if (!rows.length) { toast('还没有数据'); return; }
+      var mo = String(mask.querySelector('#stMonth').value || '');
+      var wasClosed = false;
+      if (unlock) {
+        try {
+          if (typeof FB.isClosed === 'function' && FB.isClosed(mo)) { FB.reopenMonth(mo); wasClosed = true; }
+        } catch (e) { toast('解锁失败：' + (e && e.message || e), 'err'); return; }
+      }
       var r;
       try { r = FB.importStatement(rows, opts(false)); } catch (e) { toast('导入失败：' + e.message); return; }
       if (!r.ok) { toast(r.errors[0] && r.errors[0].msg || '导入失败'); return; }
+      if (wasClosed) {
+        try { FB.closeMonth(mo); } catch (e) { toast('重新关账失败：' + (e && e.message || e), 'warn'); }
+      }
       // v71：关账拦截是硬拦，不能藏在成功消息尾巴里用绿条糊过去
       var allBlocked = !!r.created.skipClosed && !r.created.added && !r.created.cleared;
       var msg = allBlocked
-        ? (String(mask.querySelector('#stMonth').value) + ' 已关账，' + r.created.skipClosed +
-           ' 行全部被拦。先到「账套与设置 · 月结与期初余额」解锁本月，再导一次。')
+        ? (mo + ' 已关账，' + r.created.skipClosed +
+           ' 行全部被拦。点上面「解锁这个月并导入」，自动解锁 → 导入 → 重新关账。')
         : ('导入完成：新增 ' + moneyFmt(r.created.added) + '，已' + (isPay ? '付' : '收') + ' ' + moneyFmt(r.created.cleared));
       if (!allBlocked) {
         if (r.created.openAdj) msg += '，期初调整 ' + moneyFmt(r.created.openAdj);
@@ -259,6 +284,11 @@
       // v73：导入完给一张「这次动了哪些数」的清单 —— 以前只弹一句 toast，用户不知道
       // 到底生成了几张单、有没有顺带记收入/支出/税，事后要一个个模块去翻。
       if (!allBlocked) showImportImpact(r, isPay);
+    }
+    mask.querySelector('#stRun').addEventListener('click', function () { runImport224(false); });
+    mask.addEventListener('click', function (e) {
+      var ub = e.target.closest ? e.target.closest('#stUnlock224') : null;
+      if (ub) runImport224(true);
     });
     /* v73：切换应收/应付时把已粘贴的内容原样带过去，不清空 */
     $$('.seg-stmt .seg-btn', mask).forEach(function (b) {
@@ -285,6 +315,7 @@
       toast('已取回 ' + pre.rows.length + ' 行，改完直接重导；同额行会被当成重复跳过');
     }
     preview();
+    closedTip224();
   }
   /* v71：对账单台账 —— 「上个月那张对账单导了什么、能不能翻出来重导」。
      导入是一次性的动作，原来导完就只剩单据；现在把每次导入的批次、行数、合计与原始行都留在这里。 */
@@ -474,6 +505,10 @@
         '<button class="btn" id="slNew">导入新的</button>'
     });
     var onlyDiff143 = false;
+    /* v224：只看还没确认的 —— 客户/供应商拖几个月才回话，待确认的得能一眼挑出来 */
+    var onlyPending224 = false;
+    /* v224：确认完 draw() 会重画，展开的那月得记住还开着，不然点一下确认就收起来了 */
+    var open224 = {};
     /* v149：会计要的是表，不是一段话 —— 导成 xlsx 才能贴进自己的底稿 */
     var xb = mask.querySelector('#slXls');
     if (xb) xb.addEventListener('click', function () {
@@ -596,6 +631,18 @@
           + moneyFmt(badSum143) + '</b>）'
           + '<button class="btn sm ghost" id="slOnlyDiff" style="margin-left:8px">' + (onlyDiff143 ? '看全部' : '只看对不上的') + '</button></div>'
         : '<div class="sl-sum sl-ok143">每家都对得上（对账单期末 = 账上余额）</div>';
+      /* v224：确认状态 —— 导入只是我们这边记了账，不等于对方认了；谁还没确认、拖了多久，这里看得见 */
+      var cst224 = null;
+      try { cst224 = FB.stmtConfirmStats(kind); } catch (e) { cst224 = null; }
+      var cfm224 = '';
+      if (cst224 && (cst224.pending || cst224.confirmed)) {
+        cfm224 = '<div class="sl-sum sl-cfm224">对方确认：已确认 <b>' + cst224.confirmed + '</b> 家，待确认 <b class="'
+          + (cst224.pending ? 'c-amber' : 'c-green') + '">' + cst224.pending + '</b> 家'
+          + (cst224.pending && cst224.oldest ? '（最久 ' + esc(cst224.oldest.month) + ' · ' + esc(cst224.oldest.party)
+            + '，已拖 ' + cst224.oldestDays + ' 天）' : '')
+          + '<button class="btn sm ghost" id="slOnlyPending224" style="margin-left:8px">'
+          + (onlyPending224 ? '看全部' : '只看待确认') + '</button></div>';
+      }
       /* v152：对账单说收了钱，那笔钱在流水里是哪一笔 —— 只给候选，不自动认领 */
       var fm152 = null, fmMon152 = (list.some(function (x) { return x.month === ST.month; }) ? ST.month : list[0].month);
       try { fm152 = FB.stmtFlowMatch(kind, fmMon152); } catch (e) { fm152 = null; }
@@ -696,7 +743,7 @@
       }
       box.innerHTML = '<div class="sl-sum">共 <b>' + list.length + '</b> 个批次（按月，每月保留最近一次）｜' +
         '新增合计 <b>' + moneyFmt(totA) + '</b>｜已' + (isPay ? '付' : '收') + '合计 <b>' + moneyFmt(totC) + '</b></div>'
-        + badLine143 + trend155 + chSec158 + flowSec152 +
+        + badLine143 + cfm224 + trend155 + chSec158 + flowSec152 +
         list.map(function (x) {
           var when = x.at ? String(x.at).slice(0, 10) : '';
           return '<div class="sl-item" data-month="' + esc(x.month) + '">' +
@@ -709,16 +756,23 @@
             '</button>' +
             '<span class="sl-when">' + esc(when) + '</span>' +
             (x.hasRaw ? '<button class="btn sm ghost" data-reimport="' + esc(x.month) + '">取回重导</button>' : '') +
+            (x.unconfirmed ? '<span class="tag warn">待确认 ' + x.unconfirmed + ' 家</span>' : '') +
+            (x.unconfirmed ? '<button class="btn sm ghost" data-cfmall="' + esc(x.month) + '">整批确认</button>' : '') +
             '</div>' +
-            '<div class="sl-body" id="slb-' + esc(x.month) + '" hidden>' +
+            '<div class="sl-body" id="slb-' + esc(x.month) + '"' + (open224[x.month] ? '' : ' hidden') + '>' +
             '<table class="data sl-tbl"><thead><tr><th>' + who + '</th><th class="ta-r">期初</th><th class="ta-r">新增</th>' +
             '<th class="ta-r">已' + (isPay ? '付' : '收') + '</th><th class="ta-r">期末</th><th class="ta-r">账期</th>' +
             '<th class="ta-r">不含税</th><th class="ta-r">税额</th><th>不开票</th>' +
             /* v139：余额比得了，逐笔付款比不了 —— 这里只比余额 */
             '<th class="ta-r">账上</th><th class="ta-r">差</th>' +
             /* v138：应付这边「已付」有数时给一个入口 —— 由人自己决定这一笔是不是这家付的 */
+            '<th>确认</th>' +
             (isPay ? '<th>操作</th>' : '') + '</tr></thead><tbody>' +
-            x.list.filter(function (p) { return !onlyDiff143 || Math.abs(+p.diff || 0) > 0.005; })
+            x.list.filter(function (p) {
+              if (onlyDiff143 && Math.abs(+p.diff || 0) <= 0.005) return false;
+              if (onlyPending224 && p.confirmAt) return false;
+              return true;
+            })
               .map(function (p) {
               return '<tr><td>' + esc(p.party) + '</td>' +
                 '<td class="ta-r">' + moneyFmt(p.open) + '</td>' +
@@ -733,6 +787,11 @@
                 '<td class="ta-r">' + (Math.abs(p.diff) <= 0.005 ? '—'
                   : '<button class="btn sm ghost" data-diff="' + esc(x.month) + '|' + x.list.indexOf(p) + '">'
                     + '<b class="' + (p.diff > 0 ? 'c-red' : 'c-green') + '">' + moneyFmt(p.diff) + '</b></button>') + '</td>' +
+                '<td>' + (p.confirmAt
+                  ? '<button class="btn sm ghost" data-unconfirm="' + esc(x.month) + '|' + x.list.indexOf(p) + '" title="点一下取消确认">已确认 '
+                    + esc(p.confirmAt) + '（滞后 ' + p.lagDays + ' 天）</button>'
+                  : '<button class="btn sm ghost" data-confirm="' + esc(x.month) + '|' + x.list.indexOf(p) + '" title="对方确认后点一下">标记已确认</button>'
+                    + '<span class="dim" style="margin-left:6px">已拖 ' + p.lagDays + ' 天</span>') + '</td>' +
                 (isPay ? '<td>' + (p.cleared > 0.005
                   ? '<button class="btn sm ghost" data-pay="' + esc(x.month) + '|' + x.list.indexOf(p) + '">按这条记付款</button>'
                   : '') + '</td>' : '') + '</tr>';
@@ -751,6 +810,31 @@
     mask.addEventListener('click', function (e) {
       var ob = e.target.closest ? e.target.closest('#slOnlyDiff') : null;
       if (ob) { onlyDiff143 = !onlyDiff143; draw(); return; }
+      /* v224：确认 / 取消确认 / 整批确认 —— 对方回话后点一下，台账里就留了「哪天确认的」 */
+      var pb224 = e.target.closest ? e.target.closest('#slOnlyPending224') : null;
+      if (pb224) { onlyPending224 = !onlyPending224; draw(); return; }
+      var cf224 = e.target.closest ? e.target.closest('[data-confirm],[data-unconfirm]') : null;
+      if (cf224) {
+        var un224 = !!cf224.getAttribute('data-unconfirm');
+        var raw224 = String(cf224.getAttribute(un224 ? 'data-unconfirm' : 'data-confirm') || '');
+        var pr224 = raw224.split('|');
+        var led224 = FB.stmtLedger(kind).filter(function (x) { return x.month === pr224[0]; })[0];
+        var it224 = led224 && led224.list[+pr224[1]];
+        if (!it224) { toast('这条已经不在了，刷新一下', 'info'); return; }
+        var r224 = FB.stmtConfirm(kind, pr224[0], it224.party, un224 ? '' : undefined);
+        toast(r224.ok ? (un224 ? '已取消确认：' + it224.party : '已标记确认：' + it224.party) : (r224.msg || '没改成'),
+          r224.ok ? 'ok' : 'warn');
+        draw();
+        return;
+      }
+      var ca224 = e.target.closest ? e.target.closest('[data-cfmall]') : null;
+      if (ca224) {
+        var m224 = ca224.getAttribute('data-cfmall');
+        var r224b = FB.stmtConfirm(kind, m224, '*', undefined);
+        toast(r224b.ok ? '整批已确认：' + m224 + '（' + r224b.hit + ' 家）' : (r224b.msg || '没改成'), r224b.ok ? 'ok' : 'warn');
+        draw();
+        return;
+      }
       /* v152：流水勾对里的「去认领」—— 走的是老的认领弹窗，不新造一套 */
       var fb152 = e.target.closest ? e.target.closest('#slFlow152') : null;
       if (fb152) { closeModal(mask); openClaims(isPay ? 'out' : 'in'); return; }
@@ -824,7 +908,7 @@
       }
       var m = tg.getAttribute('data-sl');
       var body = mask.querySelector('#slb-' + m);
-      if (body) body.hidden = !body.hidden;
+      if (body) { body.hidden = !body.hidden; open224[m] = !body.hidden; }
     });
     var nb = mask.querySelector('#slNew');
     if (nb) nb.addEventListener('click', function () { closeModal(mask); openStmtImport(kind); });
@@ -1153,4 +1237,3 @@
       return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
     }
   }
-

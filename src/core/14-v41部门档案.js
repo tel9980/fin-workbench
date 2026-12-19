@@ -233,6 +233,12 @@
       covTip += ' · 对账单说本月付了 ' + money(paid137.total, 0) + '（' + paid137.cnt + ' 家；'
         + '付款不一一对应，不强制核对）';
     }
+    /* v224：对方确认慢是常态（几个月才回话）—— 不卡关账，只报一句「还有几家没确认」 */
+    var un224 = 0;
+    [stIn, stAp].forEach(function (e) {
+      if (e) (e.parties || []).forEach(function (p) { if (!p.confirmAt) un224++; });
+    });
+    if (un224) covTip += ' · 待对方确认 ' + un224 + ' 家（不影响关账；确认了到台账里点一下）';
     var docsOk = cIn && (cAp || cEx) && (!cov.anyStmt || cov.ok) && gap128.ok;
     push('docs', docsOk ? 'ok' : ((cIn || cov.anyStmt) ? 'warn' : 'bad'),
       '收入 ' + cIn + ' 笔 · 应付 ' + cAp + ' 笔 · 报销 ' + cEx + ' 笔' + covTip,
@@ -1052,12 +1058,64 @@
       batch: batchId, at: new Date().toISOString(), rows: rows.length, detail: detailMode,
       raw: rawLines, hist: hist,
       parties: res.rows.filter(function (r) { return r.status !== 'conflict'; }).map(function (r) {
+        /* v224：同一个月重新导一次，不能把「对方已经确认」这件事冲掉 —— 数字重导，确认记录留着 */
+        var pv = (prevEntry && (prevEntry.parties || []).filter(function (x) { return x.party === r.party; })[0]) || null;
         return { party: r.party, open: r.stmtOpen, added: r.added, cleared: r.cleared, close: r.close, term: r.term,
-          net: r.net, tax: r.tax, noBill: r.noBill };
+          net: r.net, tax: r.tax, noBill: r.noBill, confirmAt: (pv && pv.confirmAt) || '' };
       })
     };
     save(true);
     return res;
+  }
+
+  /* v224：对账「确认」单独记 —— 客户/供应商几个月后才回话是常态。
+     导入只是我们这边把数记了，不等于对方认了；confirmAt 挂在每家上（'' = 待确认）。
+     确认状态不卡月结（确认本来就慢，不能因为对方拖着就关不了账），
+     但台账里要看得见：谁还没确认、这个月已经拖了多少天。 */
+  function dayStr224() { return new Date().toISOString().slice(0, 10); }
+  function daysSince224(from, to) {
+    var a = Date.parse(String(from || '').slice(0, 10) + 'T00:00:00Z');
+    var b = Date.parse(String(to || dayStr224()).slice(0, 10) + 'T00:00:00Z');
+    if (isNaN(a) || isNaN(b)) return 0;
+    return Math.max(0, Math.round((b - a) / 864e5));
+  }
+  /* party 传 '*' 表示整批确认；at 传 '' 表示取消确认 */
+  function stmtConfirm(kind, month, party, at) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var ent = ((db.stmt || {})[k] || {})[month];
+    if (!ent) return { ok: false, msg: '这个月没有对账单' };
+    var day = at === undefined || at === null ? dayStr224() : String(at).slice(0, 10);
+    var hit = 0;
+    (ent.parties || []).forEach(function (p) {
+      if (party && party !== '*' && p.party !== party) return;
+      p.confirmAt = day || '';
+      hit++;
+    });
+    if (!hit) return { ok: false, msg: '没找到这家' };
+    logAudit('confirm', k, null, { month: month, note: (party === '*' ? '整批' : party) + ' 对账确认 ' + (day || '已取消') });
+    save(true);
+    return { ok: true, hit: hit, at: day };
+  }
+  function stmtConfirmStats(kind) {
+    var k = kind === 'payable' ? 'payable' : 'receivable';
+    var book = (db.stmt || {})[k] || {};
+    var today = dayStr224();
+    var out = { kind: k, pending: 0, confirmed: 0, oldestDays: 0, oldest: null, byMonth: [] };
+    Object.keys(book).forEach(function (m) {
+      var e = book[m]; if (!e || !e.batch) return;
+      var pend = 0, conf = 0, maxDays = 0, who = '';
+      (e.parties || []).forEach(function (p) {
+        if (p.confirmAt) { conf++; return; }
+        pend++;
+        var d = daysSince224(stmtMonthEnd(m), today);
+        if (d > maxDays) { maxDays = d; who = p.party || ''; }
+      });
+      out.pending += pend; out.confirmed += conf;
+      if (maxDays > out.oldestDays) { out.oldestDays = maxDays; out.oldest = { month: m, party: who, days: maxDays }; }
+      out.byMonth.push({ month: m, pending: pend, confirmed: conf });
+    });
+    out.byMonth.sort(function (a, b) { return a.month < b.month ? 1 : (a.month > b.month ? -1 : 0); });
+    return out;
   }
 
   /* v71：对账单台账 —— 「导过的对账单翻不出来」这件事的解法。
@@ -1094,11 +1152,14 @@
       out.push({
         month: m, batch: e.batch, at: e.at || '', rows: e.rows || (e.parties || []).length,
         parties: (e.parties || []).length, added: round2(added), cleared: round2(cleared),
+        confirmed: (e.parties || []).filter(function (p) { return !!p.confirmAt; }).length,
+        unconfirmed: (e.parties || []).filter(function (p) { return !p.confirmAt; }).length,
         detail: !!e.detail, hasRaw: !!(e.raw && e.raw.length), hist: e.hist || [],
         list: (e.parties || []).map(function (p) {
           var bk = bookOf(p.party);
           return { party: p.party, open: +p.open || 0, added: +p.added || 0, cleared: +p.cleared || 0,
             close: +p.close || 0, term: p.term, net: +p.net || 0, tax: +p.tax || 0, noBill: !!p.noBill,
+            confirmAt: p.confirmAt || '', lagDays: daysSince224(stmtMonthEnd(m), p.confirmAt || undefined),
             book: bk, diff: round2((+p.close || 0) - bk) };
         })
       });
@@ -1121,7 +1182,8 @@
         month: m, batch: e.batch, at: e.at || '',
         parties: (e.parties || []).map(function (p) {
           return { party: p.party, open: +p.open || 0, added: +p.added || 0, cleared: +p.cleared || 0,
-            close: +p.close || 0, term: p.term, net: +p.net || 0, tax: +p.tax || 0, noBill: !!p.noBill };
+            close: +p.close || 0, term: p.term, net: +p.net || 0, tax: +p.tax || 0, noBill: !!p.noBill,
+            confirmAt: p.confirmAt || '' };
         })
       });
     });
@@ -1149,6 +1211,7 @@
         if (p.net) x.net = +p.net || 0;
         if (p.tax) x.tax = +p.tax || 0;
         if (p.noBill) x.noBill = true;
+        if (p.confirmAt) x.confirmAt = String(p.confirmAt).slice(0, 10);
         return x;
       });
       if (!parties.length) { res.bad.push('批次 ' + b.batch + ' 明细是空的，跳过'); return; }

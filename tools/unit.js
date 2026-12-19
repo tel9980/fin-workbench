@@ -10502,6 +10502,51 @@ ok('v222 模板填数后能过校验', tpl222.every(function (t) {
 ok('v222 删除红字凭证', FB.adjustDel(a222c.id) && FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; }).length === 1);
 ok('v222 删掉全部调整后利润表回到 8000', FB.adjustDel(a222.id) && Math.abs(FB.incomeStatement('2026-01').netProfit - 8000) < 0.01);
 
+group('v224 · 对账确认台账（跨月确认 / 待确认清单 / 重导不丢确认）');
+FB.initBook({ mode: 'blank', start: '2026-01', name: 'v224 确认' });
+FB.db.stmt = { receivable: {}, payable: {} };
+FB.save(true);
+var imp224 = FB.importStatement([
+  { party: '客户甲', open: '', added: 10000, cleared: 0, close: 10000 },
+  { party: '客户乙', open: '', added: 5000, cleared: 0, close: 5000 }
+], { kind: 'receivable', month: '2026-03', fund: false, report: false });
+ok('v224 对账单导入成功', imp224.ok, JSON.stringify(imp224.errors));
+var st224 = FB.stmtConfirmStats('receivable');
+ok('v224 刚导完两家都是待确认', st224.pending === 2 && st224.confirmed === 0, JSON.stringify(st224));
+ok('v224 最久天数从月末算起', st224.oldestDays > 0 && st224.oldest && st224.oldest.party, JSON.stringify(st224.oldest));
+var c224 = FB.stmtConfirm('receivable', '2026-03', '客户甲', '2026-06-20');
+ok('v224 标记一家已确认（几个月后确认也照记）', c224.ok && c224.hit === 1, JSON.stringify(c224));
+var led224 = FB.stmtLedger('receivable').filter(function (x) { return x.month === '2026-03'; })[0];
+var it224 = led224.list.filter(function (p) { return p.party === '客户甲'; })[0];
+ok('v224 台账带上确认日期', it224.confirmAt === '2026-06-20', it224.confirmAt);
+ok('v224 确认滞后天数从月末算（3/31 → 6/20 = 81 天）', it224.lagDays === 81, String(it224.lagDays));
+ok('v224 统计跟着变：待确认 1、已确认 1', FB.stmtConfirmStats('receivable').pending === 1 && FB.stmtConfirmStats('receivable').confirmed === 1,
+  JSON.stringify(FB.stmtConfirmStats('receivable')));
+var imp224b = FB.importStatement([
+  { party: '客户甲', open: '', added: 12000, cleared: 0, close: 12000 },
+  { party: '客户乙', open: '', added: 5000, cleared: 0, close: 5000 }
+], { kind: 'receivable', month: '2026-03', fund: false, report: false });
+var it224b = FB.stmtLedger('receivable').filter(function (x) { return x.month === '2026-03'; })[0].list.filter(function (p) { return p.party === '客户甲'; })[0];
+ok('v224 同月重导，已确认的记录不丢', imp224b.ok && it224b.confirmAt === '2026-06-20', JSON.stringify(it224b));
+var c224b = FB.stmtConfirm('receivable', '2026-03', '*');
+ok('v224 整批确认', c224b.ok && c224b.hit === 2 && FB.stmtConfirmStats('receivable').pending === 0, JSON.stringify(c224b));
+var c224c = FB.stmtConfirm('receivable', '2026-03', '客户乙', '');
+ok('v224 取消确认（传空串）', c224c.ok && FB.stmtConfirmStats('receivable').pending === 1, JSON.stringify(c224c));
+var pkg224 = FB.stmtLedgerPkg('receivable', '2026-03');
+ok('v224 对账单包带确认日期', pkg224.batches[0].parties.some(function (p) { return p.party === '客户甲' && /^\d{4}-\d{2}-\d{2}$/.test(p.confirmAt); }),
+  JSON.stringify(pkg224.batches[0].parties));
+var wz224 = FB.wizardState('2026-03').steps.filter(function (s) { return s.id === 'docs'; })[0];
+ok('v224 月结向导 docs 步提示待确认但不判 bad', /待对方确认/.test(wz224.detail), wz224.detail);
+FB.closeMonth('2026-03');
+ok('v224 关账后 isClosed 为真', FB.isClosed('2026-03') === true);
+FB.reopenMonth('2026-03');
+var imp224c = FB.importStatement([{ party: '客户甲', open: '', added: 15000, cleared: 0, close: 15000 },
+  { party: '客户乙', open: '', added: 5000, cleared: 0, close: 5000 }],
+  { kind: 'receivable', month: '2026-03', fund: false, report: false });
+FB.closeMonth('2026-03');
+ok('v224 解锁 → 导入 → 重新关账走通', imp224c.ok && imp224c.created.added > 0 && FB.isClosed('2026-03') === true,
+  JSON.stringify(imp224c.created));
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');
