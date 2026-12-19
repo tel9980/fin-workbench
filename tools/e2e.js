@@ -9827,6 +9827,63 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20V34. v227 基本模式首页「日常五个入口」大按钮');
+  {
+    try {
+      await page.evaluate(() => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v227');
+        FB.initBook({ name: 'e2e v227', start: '2027-12', mode: 'blank' });
+        FB.setMode('basic');
+        window.FBApp.state.month = '2027-12';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+      });
+      await settle(page, 400);
+      const a = await page.evaluate(() => {
+        const box = document.querySelector('#content .d5');
+        return {
+          has: !!box,
+          title: box ? ((box.querySelector('.d5-head b') || {}).textContent || '') : '',
+          btns: box ? Array.from(box.querySelectorAll('.d5-btn')).map((b) => b.getAttribute('data-act') + '|' + ((b.querySelector('b') || {}).textContent || '')) : []
+        };
+      });
+      ok('v227 基本模式首页有「日常五个入口」大按钮区', a.has && a.title === '日常五个入口', JSON.stringify(a).slice(0, 160));
+      ok('v227 正好 5 个大按钮', a.btns.length === 5, a.btns.join(' / '));
+      ok('v227 五个大按钮就是对账单导入/费用单/工资/税单/资金流水',
+        ['对账单导入', '费用单', '工资', '税单', '资金流水'].every((t, i) => (a.btns[i] || '').indexOf(t) >= 0), a.btns.join(' / '));
+
+      await page.evaluate(() => { const b = document.querySelector('#content .d5 [data-act="stmtIn"]'); if (b) b.click(); });
+      await settle(page, 500);
+      const b = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return mk ? ((mk.querySelector('h3') || {}).textContent || '') : '';
+      });
+      ok('v227 点首页「对账单导入」直接开导入弹窗', b.indexOf('对账单') >= 0, b);
+      await page.evaluate(() => window.FBApp.closeAllModals());
+
+      const goCases = [['n:expense', 'expense'], ['n:payroll', 'payroll'], ['n:tax', 'tax'], ['n:fund', 'fund']];
+      for (const [act, mod] of goCases) {
+        await page.evaluate((act) => {
+          window.FBApp.go('overview');
+          const b = document.querySelector('#content .d5 [data-act="' + act + '"]');
+          if (b) b.click();
+        }, act);
+        await settle(page, 400);
+        const cur = await page.evaluate(() => window.FBApp.state.mod);
+        ok('v227 首页点「' + act.slice(2) + '」进 ' + mod + ' 模块', cur === mod, String(cur));
+      }
+
+      await page.evaluate(() => { FB.setMode('full'); window.FBApp.go('overview'); window.FBApp.render(); });
+      await settle(page, 300);
+      const f = await page.evaluate(() => ({ d5: !!document.querySelector('#content .d5') }));
+      ok('v227 完整模式首页没有五个大按钮', f.d5 === false, JSON.stringify(f));
+
+      await page.evaluate(() => { FB.setMode('basic'); window.FBApp.go('overview'); window.FBApp.render(); });
+      await settle(page, 200);
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

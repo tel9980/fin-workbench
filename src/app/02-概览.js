@@ -211,6 +211,27 @@
       }).join('') + '</div></section>';
   }
 
+  /* ---------- v227：基本模式首页「日常五个入口」大按钮 ---------- */
+  // 侧栏顶部已有同一组（v226）；首页再摆一排大按钮，打开就知道今天点哪个，不用在侧栏里找。
+  // 只在基本模式出现：完整模式这些入口本来就在各模块里。
+  var DAILY5 = [
+    { act: 'stmtIn', badge: '单', name: '对账单导入', sub: '客户 / 供应商对账单来了' },
+    { act: 'n:expense', badge: '费', name: '费用单', sub: '报销、房租、日常开销' },
+    { act: 'n:payroll', badge: '薪', name: '工资', sub: '一个月一张工资单' },
+    { act: 'n:tax', badge: '税', name: '税单', sub: '开票、收票、算税' },
+    { act: 'n:fund', badge: '资', name: '资金流水', sub: '银行流水、收付款、认领' }
+  ];
+  function dailyFiveHTML() {
+    if (FB.mode() !== 'basic') return '';
+    return '<section class="d5">' +
+      '<div class="d5-head"><b>日常五个入口</b><span class="d5-sub">每天要录的就这五件事，点哪个进哪个</span></div>' +
+      '<div class="d5-grid">' + DAILY5.map(function (d) {
+        return '<button class="d5-btn" data-act="' + d.act + '">' +
+          '<span class="d5-badge">' + d.badge + '</span>' +
+          '<span class="d5-txt"><b>' + d.name + '</b><i>' + d.sub + '</i></span></button>';
+      }).join('') + '</div></section>';
+  }
+
   function overviewHTML() {
     var month = ST.month;
     var kpis = FB.kpi('overview', month);
@@ -230,6 +251,7 @@
     h += startCardHTML(month);
     h += backupBannerHTML();
     h += monthWrapHTML(month);
+    h += dailyFiveHTML();
     h += threeThingsHTML(month);
     h += todayBarHTML(month);
     h += '<div class="kpis">' + kpis.map(kpiHTML).join('') + '</div>';

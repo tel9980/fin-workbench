@@ -862,6 +862,12 @@ ok('TOOL_GROUPS 有「日常五个入口」组', /k: 'daily', name: '日常五�
 ok('侧栏把 daily 组排到模块前面', /html \+= daily\.map/.test(html) && /restTools\.map/.test(html));
 ok('daily 组默认展开', /NAV_DEFAULT_OPEN = \{ daily: 1/.test(html));
 ok('教程/概览/模式卡文案改成五个入口 + 10 个模块', /日常只用哪五个入口/.test(html) && /只留 10 个日常模块/.test(html) && /五个日常入口 \+ 票税报表/.test(html));
+console.log('\n— v227 · 基本模式首页「日常五个入口」大按钮');
+ok('首页有 dailyFiveHTML 且在概览里调用', /function dailyFiveHTML\(\)/.test(html) && /h \+= dailyFiveHTML\(\);/.test(html));
+ok('五个大按钮只在基本模式出现', /if \(FB\.mode\(\) !== 'basic'\) return '';/.test(html));
+ok('五个大按钮是 stmtIn + 四个 n: 跳转', /act: 'stmtIn'/.test(html) && /act: 'n:expense'/.test(html) && /act: 'n:payroll'/.test(html) && /act: 'n:tax'/.test(html) && /act: 'n:fund'/.test(html));
+ok('五个大按钮有标题与说明', /class="d5"/.test(html) && /日常五个入口<\/b>/.test(html) && /每天要录的就这五件事/.test(html));
+ok('大按钮样式已进包（含手机两列）', /\.d5\{/.test(html) && /\.d5-grid\{/.test(html) && /\.d5-btn\{/.test(html) && /@media \(max-width:720px\)\{\.d5-grid\{grid-template-columns:1fr 1fr\}\}/.test(html));
 ok('版本号 ' + PKG_MAJOR, +builtVer === PKG_MAJOR, builtVer);
 
 console.log('\n' + '='.repeat(46));

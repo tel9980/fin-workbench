@@ -2991,3 +2991,20 @@ html.night .mwrap-ok{background:#14231b;border-color:#26513a}
 .mw-next.ok{color:#22a06b;font-weight:600}
 .mw-foot .btn{margin-left:auto}
 .init-who{margin:10px 0 4px}
+
+/* v227 基本模式首页「日常五个入口」大按钮：打开就知道今天点哪个 */
+.d5{margin:0 0 12px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--card)}
+.d5-head{display:flex;align-items:baseline;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.d5-head b{font-size:14px}
+.d5-sub{color:var(--muted,#6b7280);font-size:12px}
+.d5-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.d5-btn{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:12px 10px;background:var(--card);cursor:pointer;text-align:left;min-height:64px;font:inherit;color:inherit}
+.d5-btn:hover{border-color:#2f7ed8;background:#f6fafd}
+html.night .d5-btn:hover{background:#16202b}
+.d5-badge{flex:0 0 32px;width:32px;height:32px;border-radius:8px;background:#eaf3fd;color:#1f5fa8;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700}
+html.night .d5-badge{background:#1b2c40;color:#8fc1f2}
+.d5-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.d5-txt b{font-size:13.5px}
+.d5-txt i{font-style:normal;font-size:11.5px;color:var(--muted,#6b7280);line-height:1.35}
+@media (max-width:1100px){.d5-grid{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:720px){.d5-grid{grid-template-columns:1fr 1fr}}
