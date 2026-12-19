@@ -72,15 +72,17 @@
     return off.filter(function (k) { return !!MODMAP[k] && k !== 'overview'; });
   }
   /* ---------- v57：两种模式 ----------
-     基本模式 = 一个人做全盘：日常收付、发票、税、固定资产、报表，九个模块 + 常用工具。
+     基本模式 = 一个人做全盘：日常收付、工资、发票、税、固定资产、报表，十个模块 + 常用工具。
      完整模式 = 现在的样子（15 个模块 + 全部工具）。
-     模式只挡「入口」，不删数据、不改报表口径：切回完整模式，原来的模块开关原样还在。 */
+     模式只挡「入口」，不删数据、不改报表口径：切回完整模式，原来的模块开关原样还在。
+     v226：基本模式侧栏顶部多一组「日常五个入口」（对账单导入 / 费用单 / 工资 / 税单 / 资金流水），
+     工资模块（payroll）进基本模式白名单 —— 一人财务发工资不再要切完整模式。 */
   var MODE_SPEC = {
     basic: {
       name: '基本模式',
-      sub: '一个人做账：收、付、票、税、报表，够用就好',
-      mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset'],
-      tools: ['todo', 'reports', 'digest', 'reconcile', 'wizard', 'monthEnd', 'closing', 'adjust', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
+      sub: '一个人做账：五个日常入口 + 票税报表，够用就好',
+      mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset', 'payroll'],
+      tools: ['stmtIn', 'n:expense', 'n:payroll', 'n:tax', 'n:fund', 'todo', 'reports', 'digest', 'reconcile', 'wizard', 'monthEnd', 'closing', 'adjust', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
       btns: ['netpos', 'shareholder']
     },
     full: {
@@ -180,6 +182,14 @@
   ];
   // 工具项：标签与徽标集中在这里，侧栏与命令面板共用同一份数据
   var NAV_TOOLS = [
+    /* v226：一人财务的五个日常入口 —— 只在基本模式出现，放在侧栏最上面。
+       k 本身就是 data-act：stmtIn 直接开对账单导入弹窗（弹窗里能切应收/应付），
+       n:xxx 是「跳到某个模块」的通用写法（n:expense / n:payroll / n:tax / n:fund）。 */
+    { k: 'stmtIn', label: '对账单导入', badge: '单', group: 'daily', only: 'basic' },
+    { k: 'n:expense', label: '费用单', badge: '费', group: 'daily', only: 'basic' },
+    { k: 'n:payroll', label: '工资', badge: '薪', group: 'daily', only: 'basic' },
+    { k: 'n:tax', label: '税单', badge: '税', group: 'daily', only: 'basic' },
+    { k: 'n:fund', label: '资金流水', badge: '资', group: 'daily', only: 'basic' },
     { k: 'todo', label: '今日待办', badge: '办', group: 'rpt' },
     { k: 'reports', label: '三大财务报表', badge: '表', group: 'rpt' },
     { k: 'reconcile', label: '数据勾稽校验', badge: '稽', group: 'rpt' },
@@ -209,12 +219,13 @@
     { k: 'shareholder', label: '经营总结 PPT', badge: '讲', group: 'set' }
   ];
   var TOOL_GROUPS = [
+    { k: 'daily', name: '日常五个入口' },
     { k: 'rpt', name: '填报与核对' },
     { k: 'find', name: '查找与往来' },
     { k: 'set', name: '账套与设置' }
   ];
   // 默认展开：最常用的两组，其余收起——1366×768 下默认零滚动
-  var NAV_DEFAULT_OPEN = { in: 1, cash: 1, rpt: 1 };
+  var NAV_DEFAULT_OPEN = { daily: 1, in: 1, cash: 1, rpt: 1 };
 
   function navOpenMap() {
     if (!db || !db.settings) return {};
@@ -435,7 +446,10 @@
     var counts = navCounts(month);
     var out = [];
     TOOL_GROUPS.forEach(function (g) {
-      var items = NAV_TOOLS.filter(function (t) { return t.group === g.k && toolEnabled(t.k); }).map(function (t) {
+      var items = NAV_TOOLS.filter(function (t) {
+        if (t.only && t.only !== mode()) return false;
+        return t.group === g.k && toolEnabled(t.k);
+      }).map(function (t) {
         return { k: t.k, label: t.label, badge: t.badge, count: counts[t.k] || 0 };
       });
       if (items.length) out.push({ k: g.k, name: g.name, items: items, open: isNavOpen(g.k), count: items.length });

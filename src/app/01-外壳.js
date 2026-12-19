@@ -337,14 +337,19 @@
     var s = FB.settings();
     var m = ST.month || FB.DATA_END;
     var mods = FB.navGroups(m), tools = FB.toolGroups(m);
+    /* v226：基本模式的「日常五个入口」放最上面（一人财务先看到每天要点的五个），
+       其余工具组仍在模块下面。完整模式没有 daily 组，顺序不变。 */
+    var daily = tools.filter(function (g) { return g.k === 'daily'; });
+    var restTools = tools.filter(function (g) { return g.k !== 'daily'; });
     var html = '';
     html += navItem('overview', '总', '财务总览');
+    html += daily.map(function (g) { return navGroupHtml(g, 'tool'); }).join('');
     html += mods.map(function (g) { return navGroupHtml(g, 'mod'); }).join('');
     html += '<div class="nav-sep"></div>';
     // v42 D2：手机上侧栏 34 项、可视只有 11 项 —— 工具组默认收起，先看模块。
     // 用会话级标记 ST._navToolOpen 而不是存库，免得把桌面端的展开状态也改掉。
     var narrow = (window.innerWidth || 0) <= 920;
-    html += tools.map(function (g) {
+    html += restTools.map(function (g) {
       var gg = g;
       if (narrow && !ST._navToolOpen && !(FB.settings().navOpen || {})[g.k]) {
         gg = { k: g.k, name: g.name, items: g.items, open: false, count: g.count };
@@ -494,4 +499,3 @@
        等的是「这一屏画完了」，不是「时间过去了」。只在浏览器里多一个自增数字。 */
     window.__rev = (window.__rev || 0) + 1;
   }
-

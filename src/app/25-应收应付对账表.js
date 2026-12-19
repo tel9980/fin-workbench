@@ -24,8 +24,8 @@
     var mi = FB.modeInfo();
     var cards = ['basic', 'full'].map(function (k) {
       var sp = k === 'basic'
-        ? { name: '基本模式', sub: '一个人做账：收、付、票、税、报表', desc: '9 个日常模块 + 常用工具。侧栏更短、工具栏更干净，一人做全盘不迷路。' }
-        : { name: '完整模式', sub: '全部模块与高级工具', desc: '15 个模块全开：成本、预算、工资、资金预测、银行对账、发票查验，加净头寸、经营总结 PPT。' };
+        ? { name: '基本模式', sub: '一个人做账：五个日常入口 + 票税报表', desc: '侧栏最上面是五个日常入口（对账单导入 / 费用单 / 工资 / 税单 / 资金流水），10 个日常模块 + 常用工具。侧栏更短、工具栏更干净，一人做全盘不迷路。' }
+        : { name: '完整模式', sub: '全部模块与高级工具', desc: '15 个模块全开：成本、预算、资金预测、银行对账、发票查验，加净头寸、经营总结 PPT。' };
       var on = mi.mode === k;
       return '<button class="mode-card' + (on ? ' on' : '') + '" data-mode-pick="' + k + '">' +
         '<div class="mode-card-head"><b>' + sp.name + '</b>' + (on ? '<span class="mode-on">当前</span>' : '') + '</div>' +
@@ -657,4 +657,3 @@
       FB.reload(); render();
     });
   }
-

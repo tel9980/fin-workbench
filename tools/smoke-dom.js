@@ -811,7 +811,7 @@ ok('进度条读月结向导，不另算口径', /FB\.wizardState\(month\)/.test
 ok('本月收尾条只在基本模式出现', /if \(FB\.mode\(\) !== 'basic'\) return '';/.test(html));
 ok('本月收尾样式已进包', /\.mwrap\{/.test(html) && /\.mw-bar\{/.test(html) && /\.init-who\{/.test(html));
 ok('openInit 暴露给 e2e', /openInit:\s*openInit/.test(html));
-ok('教程建账章节讲清「谁在用」与基本模式', /选「这套账谁在用」/.test(html) && /只留 9 个日常模块/.test(html));
+ok('教程建账章节讲清「谁在用」与基本模式', /选「这套账谁在用」/.test(html) && /只留 10 个日常模块/.test(html));
 ok('教程月底收尾章节提到本月收尾进度条', /本月收尾看一条进度（v221）/.test(html));
 ok('建账步骤条第三步标出「谁在用」', /起步方式 · 谁在用/.test(html));
 
@@ -854,6 +854,14 @@ ok('调整凭证管理讲清五入口分工', /收付款走<b>资金流水<\/b>/
 ok('侧栏工具项「调整凭证」存在（基本模式白名单含 adjust）', /k: 'adjust', label: '调整凭证'/.test(html) && /'closing', 'adjust', 'cashfc'/.test(html));
 ok('概览工具栏 / 本月收尾有调整凭证入口', /data-act="adjust"/.test(html));
 ok('管理入口已导出到 FBApp', /openAdjustCenter: openAdjustCenter/.test(html));
+console.log('\n— v226 · 基本模式侧栏「日常五个入口」（一人财务）');
+ok('基本模式白名单含工资模块', /mods: \['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset', 'payroll'\]/.test(html));
+ok('基本模式工具白名单含五个日常入口', /'stmtIn', 'n:expense', 'n:payroll', 'n:tax', 'n:fund'/.test(html));
+ok('NAV_TOOLS 有 5 个 daily 入口', (html.match(/group: 'daily', only: 'basic'/g) || []).length === 5);
+ok('TOOL_GROUPS 有「日常五个入口」组', /k: 'daily', name: '日常五个入口'/.test(html));
+ok('侧栏把 daily 组排到模块前面', /html \+= daily\.map/.test(html) && /restTools\.map/.test(html));
+ok('daily 组默认展开', /NAV_DEFAULT_OPEN = \{ daily: 1/.test(html));
+ok('教程/概览/模式卡文案改成五个入口 + 10 个模块', /日常只用哪五个入口/.test(html) && /只留 10 个日常模块/.test(html) && /五个日常入口 \+ 票税报表/.test(html));
 ok('版本号 ' + PKG_MAJOR, +builtVer === PKG_MAJOR, builtVer);
 
 console.log('\n' + '='.repeat(46));

@@ -288,7 +288,7 @@ const settle = (p, ms) => p.waitForTimeout(ms || 300);
   ok('点完时间戳还在、金额不动', !!again.after && again.txt.indexOf('确认过（全部为 0）') >= 0, again.txt.slice(0, 80));
 
   console.log('\n— 第七步：其余入口在新账套里都能打开（不能是死按钮）');
-  /* v221 起建账向导默认落基本模式（9 个日常模块），银行对账等入口只在完整模式出现；
+  /* v221 起建账向导默认落基本模式（v226 起 10 个日常模块），银行对账等入口只在完整模式出现；
      这一步要验的是「入口不是死按钮」，所以先切完整模式再点。 */
   await page.evaluate(() => { if (FB.setMode) FB.setMode('full'); window.FBApp.render(); });
   await settle(page, 400);

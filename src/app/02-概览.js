@@ -220,7 +220,7 @@
       h += '<div class="guide-banner">' +
         '<div class="gb-ico">教</div>' +
         '<div class="gb-txt"><b>第一次用？先花 3 分钟看一遍新手教程</b>' +
-        '<span>不用懂会计也能用：它替你做哪三件事、日常只录哪四个模块、月底怎么收尾。看完还能顺手把演示数据换成自己的账。</span></div>' +
+        '<span>不用懂会计也能用：它替你做哪三件事、日常只用哪五个入口、月底怎么收尾。看完还能顺手把演示数据换成自己的账。</span></div>' +
         '<div class="gb-act">' +
         '<button class="btn primary sm" data-act="guide">看教程</button>' +
         '<button class="btn ghost sm" data-act="initBook">直接建账</button>' +

@@ -4679,7 +4679,7 @@ group('v57 · 基本模式 / 完整模式');
   var before = FB.records('cost').length;
   ok('v57 切到基本模式', FB.setMode('basic') === true);
   eq('v57 模式记住了', FB.mode(), 'basic');
-  eq('v57 基本模式 9 个模块', FB.navGroups('2026-07').reduce(function (a, g) { return a + g.items.length; }, 0), 9);
+  eq('v57 基本模式 10 个模块（v226 含工资）', FB.navGroups('2026-07').reduce(function (a, g) { return a + g.items.length; }, 0), 10);
   ok('v57 基本模式没有成本模块', FB.moduleEnabled('cost') === false);
   ok('v57 基本模式没有预算模块', FB.moduleEnabled('budget') === false);
   ok('v57 基本模式保留收入', FB.moduleEnabled('income') === true);
@@ -4694,8 +4694,8 @@ group('v57 · 基本模式 / 完整模式');
   ok('v57 基本模式保留付款计划按钮', FB.btnEnabled('payplan') === true);
   var mi = FB.modeInfo();
   eq('v57 modeInfo 名字', mi.name, '基本模式');
-  eq('v57 modeInfo 隐藏 6 个', mi.hiddenMods.length, 6);
-  ok('v57 隐藏清单里有工资', mi.hiddenMods.indexOf('payroll') >= 0, mi.hiddenMods.join(','));
+  eq('v57 modeInfo 隐藏 5 个（v226 工资进基本模式）', mi.hiddenMods.length, 5);
+  ok('v57 隐藏清单里不再有工资', mi.hiddenMods.indexOf('payroll') < 0, mi.hiddenMods.join(','));
 
   // 切回完整模式：全部回来
   ok('v57 切回完整模式', FB.setMode('full') === true);
@@ -5241,7 +5241,7 @@ group('v66 · 基本模式优化（空账套 / 对账反推 / 向导跳过 / 进
   FB.addRecord('income', { date: '2026-03-05', title: '收入', amount: 100000, actualIn: 100000 });
   var w = FB.wizardState('2026-03');
   var skipped = w.steps.filter(function (s) { return s.status === 'skip'; });
-  ok('基本模式有跳过的步', skipped.length >= 3, skipped.map(function (s) { return s.id; }).join(','));
+  ok('基本模式有跳过的步（v226 工资不再跳过，剩银行对账/成本）', skipped.length >= 2, skipped.map(function (s) { return s.id; }).join(','));
   ok('跳过的步不参与判定', w.total === w.steps.length - skipped.length, 'total=' + w.total + ' steps=' + w.steps.length);
   ok('跳过的步写明原因', skipped.every(function (s) { return /模式/.test(s.detail || ''); }), JSON.stringify(skipped.map(function (s) { return s.detail; })));
 
@@ -10558,7 +10558,7 @@ group('v225 · 调整凭证管理入口（一人财务）');
   ok('v225 侧栏工具里有调整凭证', keys.indexOf('adjust') >= 0, keys.join(','));
   var tg225 = FB.toolGroups('2026-08').filter(function (g) { return g.k === 'rpt'; })[0];
   ok('v225 调整凭证归在填报与核对组，标签是「调整凭证」', !!tg225.items.filter(function (it) { return it.k === 'adjust' && it.label === '调整凭证'; }).length);
-  eq('v225 基本模式模块数不变（还是 9 个）', FB.navGroups('2026-07').reduce(function (a, g) { return a + g.items.length; }, 0), 9);
+  eq('v225 基本模式模块数 10 个（v226 工资进基本模式）', FB.navGroups('2026-07').reduce(function (a, g) { return a + g.items.length; }, 0), 10);
   FB.setMode('full');
   ok('v225 完整模式也有', FB.toolEnabled('adjust'));
 })();

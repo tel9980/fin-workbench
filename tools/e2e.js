@@ -3267,7 +3267,7 @@ function loadPlaywright() {
     shareholder: !!document.querySelector('#nav [data-act="shareholder"]')
   }));
   ok('v57 已切到基本模式', v57c.mode === 'basic', v57c.mode);
-  ok('v57 侧栏只剩 9 个模块 + 总览 = 10', v57c.nav === 10, String(v57c.nav));
+  ok('v57 侧栏 10 个模块 + 总览 = 11（v226 工资进基本模式）', v57c.nav === 11, String(v57c.nav));
   ok('v57 药丸跟着变', v57c.pill === '基本模式', String(v57c.pill));
   ok('v57 成本模块入口没了', v57c.hasCost === false);
   ok('v57 收入模块还在', v57c.hasIncome === true);
@@ -9394,8 +9394,8 @@ function loadPlaywright() {
       });
       ok('v221 建账向导有「谁在用这套账」两个选项', r221a.n === 2, String(r221a.n));
       ok('v221 默认选「一个人做全盘（基本模式）」', r221a.def === 'basic', String(r221a.def));
-      ok('v221 文案写清基本模式只留 9 个日常模块',
-        r221a.txt.indexOf('一个人做全盘') >= 0 && r221a.txt.indexOf('9 个日常模块') >= 0);
+      ok('v221 文案写清基本模式只留 10 个日常模块',
+        r221a.txt.indexOf('一个人做全盘') >= 0 && r221a.txt.indexOf('10 个日常模块') >= 0);
 
       const r221b = await page.evaluate(async () => {
         const mk = [...document.querySelectorAll('.modal')].pop();
@@ -9416,7 +9416,7 @@ function loadPlaywright() {
       });
       ok('v221 建账完成即进入基本模式', r221b.mode === 'basic', String(r221b.mode));
       ok('v221 建账后账套名生效', r221b.name === 'e2e v221', r221b.name);
-      ok('v221 建账后侧栏 9 个模块 + 总览 = 10', r221b.nav === 10, String(r221b.nav));
+      ok('v221 建账后侧栏 10 个模块 + 总览 = 11', r221b.nav === 11, String(r221b.nav));
       ok('v221 模式药丸显示基本模式', r221b.pill.indexOf('基本模式') >= 0, r221b.pill);
 
       const r221c = await page.evaluate(async () => {
@@ -9764,6 +9764,66 @@ function loadPlaywright() {
       ok('v225 切到上月只显示上月 1 张', g.rows === 1 && /上月补提/.test(g.txt), JSON.stringify(g).slice(0, 120));
 
       await page.evaluate(() => window.FBApp.closeAllModals());
+    } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
+  console.log('\n— 20V33. v226 基本模式侧栏「日常五个入口」（一人财务）');
+  {
+    try {
+      await page.evaluate(() => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v226');
+        FB.initBook({ name: 'e2e v226', start: '2027-12', mode: 'blank' });
+        FB.setMode('basic');
+        window.FBApp.state.month = '2027-12';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.render();
+      });
+      await settle(page, 300);
+      const a = await page.evaluate(() => {
+        const g = document.querySelector('#nav .nav-group[data-gk="daily"]');
+        const first = document.querySelector('#nav .nav-group');
+        return {
+          has: !!g,
+          title: g ? (g.querySelector('.nav-head-name') || {}).textContent : '',
+          items: g ? Array.from(g.querySelectorAll('.nav-item')).map((b) => b.getAttribute('data-act') + '|' + ((b.querySelector('.nav-label') || {}).textContent || '')) : [],
+          firstGroup: first ? first.getAttribute('data-gk') : ''
+        };
+      });
+      ok('v226 基本模式侧栏有「日常五个入口」组', a.has && a.title === '日常五个入口', JSON.stringify(a).slice(0, 160));
+      ok('v226 组内正好 5 项', a.items.length === 5, a.items.join(' / '));
+      ok('v226 五项就是对账单导入/费用单/工资/税单/资金流水',
+        ['对账单导入', '费用单', '工资', '税单', '资金流水'].every((t, i) => (a.items[i] || '').indexOf(t) >= 0), a.items.join(' / '));
+      ok('v226 五入口排在侧栏最上面', a.firstGroup === 'daily', a.firstGroup);
+
+      await page.evaluate(() => { const b = document.querySelector('#nav [data-act="stmtIn"]'); if (b) b.click(); });
+      await settle(page, 500);
+      const b = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return mk ? { title: (mk.querySelector('h3') || {}).textContent || '', txt: mk.innerText.replace(/\s+/g, ' ') } : null;
+      });
+      ok('v226 点对账单导入直接开导入弹窗', !!b && b.title.indexOf('对账单') >= 0, b ? b.title : '');
+      await page.evaluate(() => window.FBApp.closeAllModals());
+
+      const goCases = [['n:expense', 'expense'], ['n:payroll', 'payroll'], ['n:tax', 'tax'], ['n:fund', 'fund']];
+      for (const [act, mod] of goCases) {
+        await page.evaluate((act) => { const b = document.querySelector('#nav [data-act="' + act + '"]'); if (b) b.click(); }, act);
+        await settle(page, 400);
+        const cur = await page.evaluate(() => window.FBApp.state.mod);
+        ok('v226 点「' + act.slice(2) + '」入口进 ' + mod + ' 模块', cur === mod, String(cur));
+      }
+
+      await page.evaluate(() => { FB.setMode('full'); window.FBApp.render(); });
+      await settle(page, 300);
+      const f = await page.evaluate(() => ({
+        daily: !!document.querySelector('#nav .nav-group[data-gk="daily"]'),
+        hasPayroll: !!document.querySelector('#nav [data-mod="payroll"]')
+      }));
+      ok('v226 完整模式没有「日常五个入口」组', f.daily === false, JSON.stringify(f));
+      ok('v226 完整模式工资模块还在', f.hasPayroll === true, JSON.stringify(f));
+
+      await page.evaluate(() => { FB.setMode('basic'); window.FBApp.render(); });
+      await settle(page, 200);
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
