@@ -875,6 +875,10 @@ ok('d5go 会滚到五入口并闪一下', /case 'd5go':/.test(html) && /scrollIn
 ok('闪烁样式已进包', /\.d5-flash\{/.test(html) && /@keyframes d5flash/.test(html));
 ok('版本号 ' + PKG_MAJOR, +builtVer === PKG_MAJOR, builtVer);
 
+console.log('\n— v229 · 模式切换文案「九模块」→「十模块」');
+ok('切到基本模式的提示写十模块', /已切到基本模式：只留日常十模块/.test(html));
+ok('模式卡小字写十模块且源码不再出现九模块', /一人做账，只显示日常十模块/.test(html) && !/日常九模块/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

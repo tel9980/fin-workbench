@@ -50,7 +50,7 @@
         if (!FB.setMode(k)) { toast('切换失败', 'err'); return; }
         closeModal(mk);
         renderNav();
-        toast(k === 'basic' ? '已切到基本模式：只留日常九模块' : '已切到完整模式：模块全开', 'ok');
+        toast(k === 'basic' ? '已切到基本模式：只留日常十模块' : '已切到完整模式：模块全开', 'ok');
         if (!FB.moduleEnabled(ST.mod)) go('overview'); else render();
       });
     });
@@ -78,7 +78,7 @@
     }).join('');
     var mi = FB.modeInfo();
     var modeRow = '<div class="mode-row"><span>当前模式</span><b>' + mi.name + '</b>' +
-      '<i>' + (mi.mode === 'basic' ? '一人做账，只显示日常九模块' : '全部模块都可用') + '</i>' +
+      '<i>' + (mi.mode === 'basic' ? '一人做账，只显示日常十模块' : '全部模块都可用') + '</i>' +
       '<button class="btn ghost sm" data-act="mode">切换模式</button></div>';
     var body = modeRow +
       '<p class="modal-text">关掉暂时不用的模块，侧栏和总览流程卡就不再显示它。<b>数据不会删除</b>，报表照常按已有数据计算；要用的时候勾回来即可。</p>' +
