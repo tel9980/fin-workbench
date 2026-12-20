@@ -71,6 +71,10 @@
       // 上面那条排除条件正好落空 —— 每导一次对账单就凭空多几条「收付没挂单」，而认领会把
       // 已经冲销过的余额再冲一次。这里把两种字段名都排除掉。
       if (f.src === 'statement' || f.source === 'statement') return;
+      /* v231：标了「预收/预付」的流水，钱已经挂在预收款项/预付账款上（认领剩下的那截仍是预收）——
+         一人财务教程教「没有单的收款先挂预收」，照做之后待办、侧栏数字、关账体检还在一直催
+         「没挂单」，等于教人无视提示。这类流水不再进待认领清单。 */
+      if (prepaidTagOf(f)) return;
       var d = flowDirOf(f);
       if (dir && d !== dir) return;
       var c = flowClaims(f);
@@ -860,7 +864,8 @@
   }
 
   // 当月台账与单据的挂接情况（给「钱在哪」用）
-  function claimSummary(month) {
+  function claimSummary(month, opt) {
+    opt = opt || {};
     // v68：对账单导入生成的实收/实付已经冲过往来，不能算进「没挂单」
     var flows = monthly('fund', month).filter(function (f) {
       if (String(f.status || '') === '已作废') return false;
@@ -881,6 +886,18 @@
         if (d === 'out') { outAll += amt; outClaimed += amt; } else { inAll += amt; inClaimed += amt; }
         return;
       }
+      /* v231：预收/预付的流水 —— 认领掉的那截算已挂，剩下的那截挂在「预收款项/预付账款」上，
+         同样算已挂，不再催认领。认领面板要 opt.withPrepaid 才把它们列出来（开单后还得认到单上），
+         但列出来也不算「没挂」。 */
+      var fpre = prepaidTagOf(f);
+      if (fpre) {
+        if (d === 'out') { outAll += amt; outClaimed += amt; } else { inAll += amt; inClaimed += amt; }
+        if (opt.withPrepaid && c.left > 0.005) {
+          list.push({ id: f.id, date: f.date, title: f.title, dir: d, amount: round2(amt), claimed: c.sum,
+            left: c.left, count: c.list.length, prepaid: fpre });
+        }
+        return;
+      }
       if (d === 'out') { outAll += amt; outClaimed += c.sum; } else { inAll += amt; inClaimed += c.sum; }
       if (c.left > 0.005) {
         if (d === 'out') nOut++; else nIn++;
@@ -893,7 +910,9 @@
       inAll: round2(inAll), outAll: round2(outAll),
       inClaimed: round2(inClaimed), outClaimed: round2(outClaimed),
       inLeft: round2(inAll - inClaimed), outLeft: round2(outAll - outClaimed),
-      nIn: nIn, nOut: nOut, count: list.length, list: list,
+      nIn: nIn, nOut: nOut, count: list.length,
+      pendingCount: list.filter(function (x) { return !x.prepaid; }).length,
+      list: list,
       rate: (inAll + outAll) > 0.005 ? Math.round((inClaimed + outClaimed) / (inAll + outAll) * 1000) / 10 : null
     };
   }
@@ -1011,7 +1030,7 @@
     return { ok: true };
   }
 
-  // 截至某月还挂着预收/预付的流水（已认领的不再计入）
+  // 截至某月还挂着预收/预付的流水（认领掉的那截不再计入，剩下那截仍是预收/预付）
   function prepaidBook(month) {
     var adv = 0, pfd = 0, advList = [], pfdList = [];
     (db.records.fund || []).forEach(function (f) {
@@ -1019,8 +1038,10 @@
       var k = prepaidTagOf(f);
       if (!k) return;
       if (String(f.date || '').slice(0, 7) > month) return;
-      if (flowClaims(f).sum > 0.005) return;
-      var amt = +f.amount || 0;
+      /* v231：以前只要有认领链接就整笔不算预收 —— 3000 预收里认了 1000，剩下 2000
+         既不算预收也不算已认领，全掉进「平衡差额（未联动损益）」。现在按认领剩下的那截算。 */
+      var amt = r2((+f.amount || 0) - flowClaims(f).sum);
+      if (amt <= 0.005) return;
       if (k === 'adv') {
         adv += amt;
         advList.push({ id: f.id, date: f.date, title: f.title, party: f.party, amount: amt, note: f.prepaidNote || '' });

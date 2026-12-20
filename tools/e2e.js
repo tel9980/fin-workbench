@@ -9970,6 +9970,52 @@ function loadPlaywright() {
     ok('v230 删工资单 → 自动流水一并删除、现金回到 100000', after.n === 0 && near(after.cash, 100000), JSON.stringify(after));
   } catch (e) { fail++; fails.push('v230 异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
 
+  console.log('\n— 20V37. v231 预收/预付流水不再被催认领');
+  try {
+    await page.evaluate(() => { document.querySelectorAll('.mask').forEach(x => x.remove()); });
+    const v231 = await page.evaluate(() => {
+      FB.newBook('e2e v231');
+      FB.initBook({ name: 'e2e v231', start: '2027-12', mode: 'blank', opening: { cash: 120000 } });
+      const f = FB.addRecord('fund', { date: '2027-12-25', title: '客户丙定金', party: '客户丙', amount: 3000, direction: '流入', account: '基本户', cashFlow: '经营' });
+      const before = { un: FB.unclaimedFlows('2027-12', '').length, cs: FB.claimSummary('2027-12').count };
+      FB.markPrepaid(f.id, 'adv', '客户定金');
+      const todo = FB.todoSummary('2027-12').filter((x) => x.k === 'claims').length;
+      const cc = FB.closeCheck('2027-12').items.filter((x) => x.key === 'claims')[0];
+      const inc = FB.addRecord('income', { date: '2027-12-26', title: '服务费', party: '客户丙', amount: 1000, actualIn: 0 });
+      const c = FB.claimIncome(f.id, inc.id, 1000);
+      const bs = FB.balanceSheet('2027-12');
+      const vc = FB.voucherCheck('2027-12');
+      return {
+        fid: f.id, before: before,
+        after: { un: FB.unclaimedFlows('2027-12', '').length, count: FB.claimSummary('2027-12').count, inLeft: FB.claimSummary('2027-12').inLeft },
+        todo: todo, sev: cc && cc.sev,
+        claimOk: c.ok, adv: FB.prepaidBook('2027-12').adv, bsAdv: bs.prepaidAdv, eqAdj: bs.equityAdjust,
+        glAdv: vc.gl.adv, diffCount: vc.diffCount
+      };
+    });
+    ok('v231 挂预收前：待认领 1 笔', v231.before.un === 1 && v231.before.cs === 1, JSON.stringify(v231.before));
+    ok('v231 挂预收后：待认领 0 笔、待办无 claims 项、关账体检 claims=ok',
+      v231.after.un === 0 && v231.after.count === 0 && v231.after.inLeft === 0 && v231.todo === 0 && v231.sev === 'ok',
+      JSON.stringify(v231.after) + '' + v231.todo + '' + v231.sev);
+    ok('v231 部分认领 1000 后：预收剩 2000、平衡差额 0、凭证 2203=2000、凭证核对无差',
+      v231.claimOk && near(v231.adv, 2000) && near(v231.bsAdv, 2000) && near(v231.eqAdj, 0) && near(v231.glAdv, 2000) && v231.diffCount === 0,
+      JSON.stringify(v231));
+
+    // 界面上：认领弹窗说「还有 0 笔」，并提示有 1 笔已标预收
+    await page.evaluate(() => { window.FBApp.state.month = '2027-12'; window.FBApp.go('fund'); window.FBApp.render(); });
+    await settle(page, 400);
+    await page.click('[data-act="claims"]');
+    await settle(page, 500);
+    const txt = await page.evaluate(() => {
+      const m = document.querySelector('.mask');
+      return m ? (m.textContent || '') : '';
+    });
+    ok('v231 认领弹窗：还有 0 笔流水没认到单据上', /还有\s*0\s*笔流水没认到单据上/.test(txt), txt.slice(0, 200));
+    ok('v231 认领弹窗：提示另有 1 笔已标预收', /另有\s*1\s*笔已标预收\/预付/.test(txt) && /（已标预收）/.test(txt), txt.slice(0, 400));
+    await page.keyboard.press('Escape').catch(() => { });
+    await settle(page, 300);
+  } catch (e) { fail++; fails.push('v231 异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

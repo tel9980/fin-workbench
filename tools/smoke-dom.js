@@ -479,7 +479,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   /* ---------- v45：流水认领单据 ---------- */
   ok('v45 · 认领函数', /function claimFlow\(fundId, docKind, docId, amount\)/.test(html) && /function unclaimFlow\(fundId, docKind, docId\)/.test(html));
   ok('v45 · 候选与未认清单', /function claimTargets\(fundId\)/.test(html) && /function unclaimedFlows\(month, dir\)/.test(html));
-  ok('v45 · 挂接汇总', /function claimSummary\(month\)/.test(html) && /inClaimed/.test(html));
+  ok('v45 · 挂接汇总', /function claimSummary\(month, opt\)/.test(html) && /inClaimed/.test(html));
   ok('v45 · 方向判定', /function flowDirOf\(r\)/.test(html) && /流入\|收入\|收款/.test(html));
   ok('v45 · 认领写 settledBy 带 fund 字段', /\{ fund: f\.id, at:/.test(html));
   // v110：只断言「存在这个行为分支」，不再断言公式字面 —— 公式归 unit 组管（v45 组）
@@ -511,7 +511,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
   ok('v46 · 负债合计含预收', /totalLiab = r2\(payable \+ taxPayable \+ ppBook\.adv/.test(html));
   /* v189：认领时不再抹掉预收/预付标记（标记是事实；计不计入由 prepaidBook 按 flowClaims===0 派生） */
   ok('v46/v189 · 认领不再抹预收标记，预收计入改由认领派生',
-    !/if \(prepaidTagOf\(f\)\) \{ f\.prepaid = ''/.test(html) && /if \(flowClaims\(f\)\.sum > 0\.005\) return;/.test(html));
+    !/if \(prepaidTagOf\(f\)\) \{ f\.prepaid = ''/.test(html) && /var amt = r2\(\(\+f\.amount \|\| 0\) - flowClaims\(f\)\.sum\)/.test(html));
   ok('v46 · 现金流按摘要判方向（cashClass）', /var out = flowDirOf\(r\) === 'out';/.test(html));
   ok('v46 · 台账余额按摘要判方向', /flows\[mm\] = \(flows\[mm\] \|\| 0\) \+ \(flowDirOf\(r\) === 'out'/.test(html));
   ok('v46 · 勾稽第 3 项按摘要判方向', /return flowDirOf\(r\) === 'out' \? -Math\.abs/.test(html));

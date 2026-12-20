@@ -3,19 +3,23 @@
   // 认领就是告诉系统「这笔进来的钱，是哪张单收的」。不新建记录、不动现金，
   // 只把单据的未结余额扣掉 —— 和收款单冲销是同一件事，入口从「单据」换成「真实的钱」。
   function openClaims(dir) {
-    var s = FB.claimSummary(ST.month);
+    /* v231：预收/预付的流水不算「没挂」，但要列出来（开了单还得认到单上），所以传 withPrepaid */
+    var s = FB.claimSummary(ST.month, { withPrepaid: true });
     var plan = null;
     try { plan = FB.claimPlan(ST.month, { dir: dir || '' }); } catch (e) { plan = null; }
     var habits = [];
     try { habits = FB.claimHabits(); } catch (e) { habits = []; }
     var list = (s.list || []).filter(function (x) { return !dir || x.dir === dir; });
+    var pend = list.filter(function (x) { return !x.prepaid; });
+    var preN = list.length - pend.length;
     var one = dir === 'out' ? { all: s.outAll, claimed: s.outClaimed, left: s.outLeft, n: s.nOut, word: '付款' }
       : dir === 'in' ? { all: s.inAll, claimed: s.inClaimed, left: s.inLeft, n: s.nIn, word: '收款' }
       : { all: round2s(s.inAll + s.outAll), claimed: round2s(s.inClaimed + s.outClaimed), left: round2s(s.inLeft + s.outLeft), n: s.count, word: '收付' };
     var rows = list.map(function (x) {
       return '<tr>' +
         '<td>' + esc(x.date || '') + '</td>' +
-        '<td>' + esc(x.title || '') + '</td>' +
+        '<td>' + esc(x.title || '') +
+          (x.prepaid ? ' <span class="dim">（已标' + (x.prepaid === 'adv' ? '预收' : '预付') + '）</span>' : '') + '</td>' +
         '<td class="' + (x.dir === 'out' ? 'cl-out' : 'cl-in') + '">' + (x.dir === 'out' ? '付出' : '收到') + '</td>' +
         '<td class="num">' + moneyFmt(x.amount) + '</td>' +
         '<td class="num dim">' + (x.claimed ? moneyFmt(x.claimed) : '—') + '</td>' +
@@ -30,8 +34,9 @@
       '<div class="rc-cell"><span>还没挂</span><b class="neg">' + moneyFmt(one.left) + '</b></div>' +
       '</div>' +
       '<p class="adv-notefirst">挂接率 <b>' + (s.rate == null ? '—' : U.num(s.rate, 1) + '%') + '</b>' +
-      '　·　还有 <b>' + list.length + '</b> 笔流水没认到单据上' +
-      (one.left > 0 ? '，合计 ' + moneyFmt(one.left) : '') + '。</p>' +
+      '　·　还有 <b>' + pend.length + '</b> 笔流水没认到单据上' +
+      (one.left > 0 ? '，合计 ' + moneyFmt(one.left) : '') + '。' +
+      (preN ? '另有 <b>' + preN + '</b> 笔已标预收/预付（钱挂在预收款项/预付账款上，开了单再认领）。' : '') + '</p>' +
       (plan && (plan.count || plan.skipCount)
         ? '<p class="cl-auto-line">' +
           (plan.count
@@ -408,4 +413,3 @@
     return mask;
   }
   function partyOfRec(r) { return FB.partyOf(r) || ''; }
-

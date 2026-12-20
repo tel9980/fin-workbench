@@ -203,8 +203,31 @@
       var fclaims = (f.claims && f.claims.length) ? f.claims : null;
       var fpre = String(f.prepaid || '');
       if (assetFlow[f.id]) cp = '1601';
-      else if (fpre === 'adv') cp = '2203';
-      else if (fpre === 'pfd') cp = '1123';
+      else if (fpre) {
+        /* v231：预收/预付的流水被认领了一部分 —— 认掉的那截按认领对象走往来（应收/应付/收入），
+           剩下的那截仍挂 2203/1123，与单式口径 prepaidBook「认领后剩余」一致。
+           原来整笔记 2203/1123，一认领就跟单式对不上（预收 3000 认了 1000，凭证层差 2000）。 */
+        var preLines = [];
+        var preRest = pay;
+        if (fclaims) {
+          var byA = {};
+          fclaims.forEach(function (c) {
+            var a0 = String(c.kind || '') === 'payable' ? '2202' : '1122';
+            byA[a0] = r2((byA[a0] || 0) + r2(+c.amount || 0));
+          });
+          Object.keys(byA).forEach(function (a) {
+            var v0 = byA[a];
+            if (v0 < 0.005) return;
+            preRest = r2(preRest - v0);
+            preLines.push([a, inFlow ? 0 : v0, inFlow ? v0 : 0]);
+          });
+        }
+        var preAcct = fpre === 'adv' ? '2203' : '1123';
+        if (preRest > 0.005) preLines.push([preAcct, inFlow ? 0 : preRest, inFlow ? preRest : 0]);
+        preLines.push(inFlow ? ['1001', pay, 0] : ['1001', 0, pay]);
+        post(rDate(f), (inFlow ? '资金流入 · ' : '资金流出 · ') + t, 'fund', f.id, preLines);
+        return;
+      }
       else if (fclaims && !f.source && !f.src) {
         /* v213：认领过的流水按认领对象落往来科目（原来只认标题，认到应收/应付后科目还是 1221/2241） */
         var k0 = String((fclaims[0] || {}).kind || '');

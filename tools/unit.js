@@ -10661,6 +10661,74 @@ group('v230 · 工资单「已发放」自动生成资金流水');
   ok('v230 工资自动流水让复式凭证核对通过（不重复补记现金流出）', vc && vc.ok, vc && JSON.stringify({ ok: vc.ok, diff: vc.diffCount, note: vc.noteCount }));
 })();
 
+group('v231 · 预收/预付流水不再被催认领 + 部分认领后剩余仍算预收 + 凭证拆账');
+(function () {
+  /* 缺陷：
+     ① 教程教「没有单的收款先挂预收」，markPrepaid 之后待办 / 认领面板 / 关账体检还在一直催「没挂单」。
+     ② 预收流水被认领了一部分（3000 认了 1000）→ prepaidBook 整笔不算预收，剩下 2000 掉进平衡差额。
+     ③ 凭证层把部分认领的预收整笔记 2203，跟单式口径对不上。 */
+  function F(id) { return (FB.db.records.fund || []).filter(function (x) { return x.id === id; })[0]; }
+  function claimsItem(m) { return FB.closeCheck(m).items.filter(function (x) { return x.key === 'claims'; })[0]; }
+
+  /* ① 挂上预收之后：没人再催认领 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-12', name: 'v231预收', opening: { cash: 120000 } });
+  var f1 = FB.addRecord('fund', { date: '2026-12-25', title: '客户丙定金', party: '客户丙', amount: 3000, direction: '流入', account: '基本户', cashFlow: '经营' });
+  eq('v231 挂预收前：待认领 1 笔', FB.unclaimedFlows('2026-12', '').length, 1);
+  eq('v231 挂预收前：claimSummary 未认 3000', FB.claimSummary('2026-12').inLeft, 3000);
+  FB.markPrepaid(f1.id, 'adv', '客户定金');
+  eq('v231 挂预收后：unclaimedFlows 清空', FB.unclaimedFlows('2026-12', '').length, 0);
+  var cs1 = FB.claimSummary('2026-12');
+  eq('v231 挂预收后：claimSummary count=0、inLeft=0、rate=100', cs1.count + '|' + cs1.inLeft + '|' + cs1.rate, '0|0|100');
+  eq('v231 挂预收后：待办没有 claims 项', FB.todoSummary('2026-12').filter(function (x) { return x.k === 'claims'; }).length, 0);
+  eq('v231 挂预收后：关账体检 claims = ok', claimsItem('2026-12').sev, 'ok');
+  var cs1w = FB.claimSummary('2026-12', { withPrepaid: true });
+  eq('v231 withPrepaid：面板仍列出这 1 笔（带 prepaid=adv）', cs1w.list.length + '|' + (cs1w.list[0] && cs1w.list[0].prepaid), '1|adv');
+  eq('v231 withPrepaid：pendingCount 仍是 0（不算没挂）', cs1w.pendingCount, 0);
+  eq('v231 挂预收后：预收款项 = 3000', FB.prepaidBook('2026-12').adv, 3000);
+
+  /* ② 部分认领：认掉 1000，剩 2000 仍算预收，不落平衡差额 */
+  var inc1 = FB.addRecord('income', { date: '2026-12-26', title: '服务费', party: '客户丙', amount: 1000, actualIn: 0 });
+  var c1 = FB.claimIncome(f1.id, inc1.id, 1000);
+  eq('v231 部分认领 1000 成功、剩 2000', c1.ok + '|' + c1.left, 'true|2000');
+  eq('v231 部分认领后：prepaidBook.adv 剩 2000', FB.prepaidBook('2026-12').adv, 2000);
+  var bs1 = FB.balanceSheet('2026-12');
+  eq('v231 部分认领后：资产负债表预收款项 = 2000', bs1.prepaidAdv, 2000);
+  eq('v231 部分认领后：平衡差额 = 0', bs1.equityAdjust, 0);
+  var cs2 = FB.claimSummary('2026-12');
+  eq('v231 部分认领后：claimSummary 不再催 inLeft 0', cs2.inLeft, 0);
+  eq('v231 部分认领后：待办没有 claims 项', FB.todoSummary('2026-12').filter(function (x) { return x.k === 'claims'; }).length, 0);
+  var vc1 = FB.voucherCheck('2026-12');
+  eq('v231 部分认领后：复式凭证核对 diff=0', vc1.diffCount, 0);
+  eq('v231 部分认领后：凭证层预收 2203 = 2000（拆成 1000 收入 + 2000 预收）', vc1.gl.adv, 2000);
+
+  /* ③ 全额认领：预收归零 */
+  var inc2 = FB.addRecord('income', { date: '2026-12-27', title: '服务费2', party: '客户丙', amount: 2000, actualIn: 0 });
+  var c2 = FB.claimIncome(f1.id, inc2.id, 2000);
+  eq('v231 全额认领成功', c2.ok, true);
+  eq('v231 全额认领后：prepaidBook.adv 归 0', FB.prepaidBook('2026-12').adv, 0);
+  eq('v231 全额认领后：凭证层 2203 也归 0', FB.voucherCheck('2026-12').gl.adv, 0);
+  eq('v231 全额认领后：平衡差额仍 = 0', FB.balanceSheet('2026-12').equityAdjust, 0);
+
+  /* ④ 已全额认领的流水，取消预收标记也不会再被当成「没挂单」（认领链接还在） */
+  FB.unmarkPrepaid(f1.id);
+  eq('v231 已全额认领的流水取消预收 → 仍不算没挂单', FB.unclaimedFlows('2026-12', '').length, 0);
+
+  /* ⑤ 预付对称（付款方向） */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-12', name: 'v231预付', opening: { cash: 120000 } });
+  var f2 = FB.addRecord('fund', { date: '2026-12-18', title: '付供应商定金', party: '恒盛材料', amount: 6000, direction: '流出', account: '基本户', cashFlow: '经营' });
+  FB.markPrepaid(f2.id, 'pfd', '定金');
+  eq('v231 预付：unclaimedFlows 清空', FB.unclaimedFlows('2026-12', '').length, 0);
+  eq('v231 预付：claimSummary outLeft=0、count=0', FB.claimSummary('2026-12').outLeft + '|' + FB.claimSummary('2026-12').count, '0|0');
+  eq('v231 预付：prepaidBook.pfd = 6000', FB.prepaidBook('2026-12').pfd, 6000);
+  eq('v231 预付：关账体检 claims = ok', claimsItem('2026-12').sev, 'ok');
+  FB.unmarkPrepaid(f2.id);
+  eq('v231 预付取消标记后：又算没挂单（outLeft 6000）', FB.unclaimedFlows('2026-12', '').length + '|' + FB.claimSummary('2026-12').outLeft, '1|6000');
+  eq('v231 预付取消标记后：prepaidBook.pfd = 0', FB.prepaidBook('2026-12').pfd, 0);
+})();
+
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');
