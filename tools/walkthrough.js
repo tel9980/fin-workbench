@@ -221,6 +221,23 @@ function loadPlaywright() {
     ok('现金流分类无残差（标预收后）', near(s.cf.unfiled, 0), s.cf.unfiled);
     ok('利润仍是 81000（预收不是收入）', near(s.is.netProfit, 81000), s.is.netProfit);
 
+    /* v231：挂了预收的流水不再被催认领（待办 / 认领面板），但认领弹窗仍列出来 */
+    const cs = await page.evaluate((m) => {
+      const c1 = FB.claimSummary(m), c2 = FB.claimSummary(m, { withPrepaid: true });
+      let td = [];
+      try { td = FB.todoSummary(m); } catch (e) { }
+      const it = (td || []).find((x) => x.k === 'claims');
+      let navFund = -1;
+      try { navFund = FB.navCounts ? FB.navCounts(m).fund : -1; } catch (e) { }
+      return { count1: c1.count, count2: c2.count, pending: c2.pendingCount,
+        hasPrep: (c2.list || []).some((x) => x.prepaid === 'adv' && Math.abs((+x.amount || 0) - 3000) <= 0.005),
+        hasClaimsItem: !!it, navFund: navFund };
+    }, M);
+    ok('挂上预收后不算「没挂单」（待认领 0 笔、待办不进 claims 项）',
+      cs.count1 === 0 && cs.hasClaimsItem === false && cs.navFund === 0, JSON.stringify(cs));
+    ok('认领弹窗仍列出已标预收的流水（withPrepaid 列 1 笔、pendingCount 0）',
+      cs.count2 === 1 && cs.pending === 0 && cs.hasPrep, JSON.stringify(cs));
+
     /* ---------- 八、收口：三表 + 勾稽 ---------- */
     console.log('\n== 八、收口核对 ==');
     s = await snap();
