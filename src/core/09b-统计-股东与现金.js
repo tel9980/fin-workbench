@@ -425,8 +425,11 @@
     var curProfit = yearProfit(y, month);
     /* v213：已结转的当年净利润要并进「以前年度未分配利润」。
        结转后 yearProfit 返回 0，若这里不补回 yearClose[y].netProfit，
-       该年报表会整年多出一笔「平衡差额 = 当年利润」（v212 影子账本对账时发现）。 */
-    var priorRetained = r2(openingEquity - paidIn - capReserve - surplusReserve + closedProfitBefore(y) +
+       该年报表会整年多出一笔「平衡差额 = 当年利润」（v212 影子账本对账时发现）。
+       v237：以前年度按**实际利润表数**累加，不再按「年结记录」累加。
+       只认年结记录时，上一年忘了点结转（或先结后撤）会让上年利润整个掉进
+       「平衡差额（未联动损益）」—— 明明损益全联动了，跨年标准账里却显示 ¥39,000 未联动。 */
+    var priorRetained = r2(openingEquity - paidIn - capReserve - surplusReserve + priorYearsNetProfit(y) +
       (yearClosed(y) ? (+((db.yearClose || {})[y] || {}).netProfit || 0) : 0));
     var equityDerived = r2(paidIn + capReserve + surplusReserve + curProfit + priorRetained);
     var equityAdjust = r2(equity - equityDerived);
@@ -508,13 +511,22 @@
     });
     return r2(s);
   }
-  // 早于 year 的已结转年度净利润合计 —— 进「以前年度未分配利润」
-  function closedProfitBefore(year) {
-    var y = String(year), s = 0, yc = db.yearClose || {};
-    Object.keys(yc).forEach(function (k) {
-      if (String(k) < y) s += (+(yc[k] && yc[k].netProfit) || 0);
+  // 早于 year 各年净利润合计（按利润表实际数，不看有没有年结）—— 进「以前年度未分配利润」
+  // 与 monthFiguresLegacy / vlEnvKey 同口径的缓存环境：每次渲染 balanceSheet 都会问一遍，
+  // 不复用会跨年逐月重算（切模块体感 p95 从 120ms 掉到 178ms）。
+  var _priorNetC = { env: '', y: {} };
+  function priorYearsNetProfit(year) {
+    var y = String(year);
+    var env = String(dataRev) + '|' + ((db.reports && db.reports.taxRate) || 0.25) + '|' +
+      ((db.settings && db.settings.modulesOff || []).length) + '|' + ((db.adjust || []).length) + '|' +
+      Object.keys(db.voucherAck || {}).length + '|' + MONTHS.length + '@' + (MONTHS[0] || '');
+    if (_priorNetC.env !== env) { _priorNetC.env = env; _priorNetC.y = {}; }
+    if (_priorNetC.y[y] != null) return _priorNetC.y[y];
+    var s = 0;
+    MONTHS.forEach(function (m) {
+      if (m.slice(0, 4) < y) s += monthFigures(m).netProfit;
     });
-    return r2(s);
+    return (_priorNetC.y[y] = r2(s));
   }
   function yearEndClose(year) {
     var y = String(year);

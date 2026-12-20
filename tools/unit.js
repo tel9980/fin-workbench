@@ -10872,6 +10872,84 @@ group('v236 · 期初改小时退回多认 + 删收入单不连认过的银行�
   function round2m(v) { return Math.round((+v || 0) * 100) / 100; }
 })();
 
+group('v237 · 上年没结转 / 先结后撤：以前年度利润不能掉进「平衡差额」');
+(function () {
+  /* 跨年账：2025-11 建账，做到 2026-01。每月收入都 linkPnl、成本都挂应付、费用都付了现金，
+     没有任何未联动损益 —— 所以无论年结按什么顺序点，权益差额都必须恒为 0。
+     v237 前：以前年度未分配利润只按「年结记录」累加，于是 2025 没点年结（或结了 2026 又撤 2025）
+     时，2025 的 55,000 利润被算成「平衡差额（未联动损益）」—— 勾稽 19 只出 warn，全过却报错数。 */
+  function build237() {
+    FB.resetAll(); FB.init();
+    FB.initBook({ mode: 'blank', start: '2025-11', name: 'v237跨年', opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+    FB.db.meta.dataEnd = '2026-01';
+    var a = FB.addRecord('income', { date: '2025-11-10', title: '销售', party: '华东商贸', amount: 50000, actualIn: 30000 });
+    FB.linkPnl('income', a.id, 'arap');
+    FB.addRecord('cost', { date: '2025-11-12', title: '原料', pool: '直接材料', party: '恒盛材料', amount: 20000 });
+    var p1 = FB.addRecord('payable', { date: '2025-11-12', title: '原料款', party: '恒盛材料', amount: 20000, openAmt: 20000 });
+    FB.addRecord('expense', { date: '2025-11-15', title: '房租', budgetItem: '管理费用', amount: 5000, actualOut: 5000 });
+    var b = FB.addRecord('income', { date: '2025-12-10', title: '销售', party: '华东商贸', amount: 60000, actualIn: 40000 });
+    FB.linkPnl('income', b.id, 'arap');
+    FB.addRecord('cost', { date: '2025-12-12', title: '原料', pool: '直接材料', party: '恒盛材料', amount: 25000 });
+    FB.addRecord('payable', { date: '2025-12-12', title: '原料款', party: '恒盛材料', amount: 25000, openAmt: 25000 });
+    FB.addRecord('expense', { date: '2025-12-15', title: '房租', budgetItem: '管理费用', amount: 5000, actualOut: 5000 });
+    var c = FB.addRecord('income', { date: '2026-01-10', title: '销售', party: '华东商贸', amount: 70000, actualIn: 50000 });
+    FB.linkPnl('income', c.id, 'arap');
+    FB.addRecord('cost', { date: '2026-01-12', title: '原料', pool: '直接材料', party: '恒盛材料', amount: 30000 });
+    FB.addRecord('payable', { date: '2026-01-12', title: '原料款', party: '恒盛材料', amount: 30000, openAmt: 30000 });
+    FB.addRecord('expense', { date: '2026-01-15', title: '房租', budgetItem: '管理费用', amount: 5000, actualOut: 5000 });
+    return p1;
+  }
+  build237();
+  eq('v237 2025 全年净利 55,000（25,000 + 30,000）', FB.yearNetProfit('2025'), 55000);
+  eq('v237 2026-01 净利 35,000', FB.incomeStatement('2026-01').netProfit, 35000);
+
+  /* ① 2025 还没点年结：2026 年报表的以前年度利润也要是 55,000，不能算成平衡差额 */
+  var bs0 = FB.balanceSheet('2026-01');
+  eq('v237 未年结：2026-01 以前年度未分配利润 = 55,000', bs0.priorRetained, 55000);
+  eq('v237 未年结：2026-01 本年利润 = 35,000', bs0.curProfit, 35000);
+  eq('v237 未年结：2026-01 平衡差额 = 0', bs0.equityAdjust, 0);
+  eq('v237 未年结：2026-01 权益 = 实收 100,000 + 利润 90,000', bs0.totalEquity, 190000);
+  eq('v237 未年结：2026-01 勾稽失败 0', FB.reconcile('2026-01').failed, 0);
+  eq('v237 未年结：2026-01 现金桥残差 0', FB.cashBridge('2026-01').residual, 0);
+
+  /* ② 结转 2025 后，2026-01 的报表数字一分不变 */
+  var yc1 = FB.yearEndClose('2025');
+  eq('v237 结 2025：结转净利 55,000', yc1.netProfit, 55000);
+  eq('v237 结 2025：结转前未分配 0', yc1.retainedBefore, 0);
+  eq('v237 结 2025：结转后未分配 55,000', yc1.retainedAfter, 55000);
+  var bs1 = FB.balanceSheet('2026-01');
+  eq('v237 结 2025：2026-01 以前年度未分配 55,000', bs1.priorRetained, 55000);
+  eq('v237 结 2025：2026-01 平衡差额 0', bs1.equityAdjust, 0);
+  eq('v237 结 2025：2026-01 权益不变 190,000', bs1.totalEquity, 190000);
+  var bs25 = FB.balanceSheet('2025-12');
+  eq('v237 结 2025：2025-12 本年利润显示 0', bs25.curProfit, 0);
+  eq('v237 结 2025：2025-12 以前年度未分配 55,000', bs25.priorRetained, 55000);
+  eq('v237 结 2025：2025-12 平衡差额 0', bs25.equityAdjust, 0);
+
+  /* ③ 再结转 2026，再「撤掉 2025」：2026 的以前年度未分配仍是 90,000，不能掉回 35,000 */
+  FB.yearEndClose('2026');
+  var bs2 = FB.balanceSheet('2026-01');
+  eq('v237 结 2026：2026-01 本年利润显示 0', bs2.curProfit, 0);
+  eq('v237 结 2026：2026-01 以前年度未分配 90,000', bs2.priorRetained, 90000);
+  eq('v237 结 2026：2026-01 平衡差额 0', bs2.equityAdjust, 0);
+  eq('v237 结 2026：结转记录 2026 累计净利 35,000', FB.db.yearClose['2026'].netProfit, 35000);
+  FB.yearEndReopen('2025');
+  var bs3 = FB.balanceSheet('2026-01');
+  eq('v237 撤 2025（2026 已结）：以前年度未分配仍 90,000', bs3.priorRetained, 90000);
+  eq('v237 撤 2025（2026 已结）：平衡差额 0', bs3.equityAdjust, 0);
+  eq('v237 撤 2025（2026 已结）：勾稽失败 0', FB.reconcile('2026-01').failed, 0);
+
+  /* ④ 再撤销 2026：2026-01 回到「本年利润 35,000 + 以前年度 55,000」，也仍然平 */
+  FB.yearEndReopen('2026');
+  var bs4 = FB.balanceSheet('2026-01');
+  eq('v237 全撤：2026-01 本年利润 35,000', bs4.curProfit, 35000);
+  eq('v237 全撤：2026-01 以前年度未分配 55,000', bs4.priorRetained, 55000);
+  eq('v237 全撤：2026-01 平衡差额 0', bs4.equityAdjust, 0);
+  eq('v237 全撤：2026-01 勾稽失败 0', FB.reconcile('2026-01').failed, 0);
+  eq('v237 全撤：2026-01 凭证试算平', FB.voucherCheck('2026-01').trial.balanced, true);
+  eq('v237 全撤：派生镜像一致', FB.derivedDiffs().length, 0);
+})();
+
 
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
