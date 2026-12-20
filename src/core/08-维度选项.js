@@ -128,6 +128,15 @@
     if (sp.mods && sp.mods.indexOf(k) < 0) return false;
     return disabledModules().indexOf(k) < 0;
   }
+  /* v232：模块进不去到底为什么 —— 'mode'＝当前模式本来就没有（要完整模式才有）；
+     'switch'＝当前模式本来有，但用户在「模块管理」里自己关掉了。 */
+  function moduleOffReason(k) {
+    if (k === 'overview' || moduleEnabled(k)) return '';
+    var sp = modeSpec();
+    if (sp.mods && sp.mods.indexOf(k) < 0) return 'mode';
+    if (disabledModules().indexOf(k) >= 0) return 'switch';
+    return 'mode';
+  }
   function setModuleEnabled(k, on) {
     if (!MODMAP[k] || k === 'overview') return false;
     var off = disabledModules().slice();

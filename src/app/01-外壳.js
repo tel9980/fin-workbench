@@ -380,10 +380,18 @@
 
   /* ---------------- 跳转 ---------------- */
   function go(k) {
+    /* v232：日常五个入口 / 待办 / 三件事这类跳转，若目标模块只是被用户在「模块管理」里关了
+       （当前模式本来有它），就顺手重新打开再进 —— 入口还在、点一下却弹回总览，看着像坏了。 */
+    var _reopened = false;
+    if (k !== 'overview' && FB.moduleOffReason && FB.moduleOffReason(k) === 'switch') {
+      _reopened = FB.setModuleEnabled(k, true);
+      if (_reopened && typeof toast === 'function') toast('「' + FB.moduleName(k) + '」之前在模块管理里关掉了，已重新打开', 'ok');
+    }
     ST.mod = k; ST.page = 1; ST.q = ''; ST.sel = {}; ST.hl = null;
     // 跳进收起分组里的模块时，先把这一组展开（否则高亮项在 display:none 里，用户会以为没跳过去）
     var gk = FB.navGroupOf(k);
     if (gk && !FB.isNavOpen(gk)) { FB.setNavOpen(gk, true); renderNav(); }
+    else if (_reopened) renderNav();
     render();
   }
 
@@ -441,8 +449,11 @@
     // 一律回总览。以前只有侧栏判了 moduleEnabled，弹窗/待办/向导都能把用户送进「打不开的页面」。
     if (ST.mod !== 'overview' && !FB.moduleEnabled(ST.mod)) {
       var _blockedName = FB.moduleName(ST.mod);
+      var _offWhy = FB.moduleOffReason ? FB.moduleOffReason(ST.mod) : '';
       ST.mod = 'overview';
-      if (typeof toast === 'function') toast('「' + _blockedName + '」不在当前模式，已回到总览', 'info');
+      if (typeof toast === 'function') toast(_offWhy === 'mode'
+        ? '「' + _blockedName + '」只有完整模式才有，已回到总览（左下角可切模式）'
+        : '「' + _blockedName + '」在模块管理里被关掉了，已回到总览', 'info');
     }
     var M = MOD[ST.mod];
     var isOverview = M.kind === 'overview';

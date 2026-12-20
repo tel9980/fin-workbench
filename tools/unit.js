@@ -10728,6 +10728,29 @@ group('v231 · 预收/预付流水不再被催认领 + 部分认领后剩余仍�
   eq('v231 预付取消标记后：prepaidBook.pfd = 0', FB.prepaidBook('2026-12').pfd, 0);
 })();
 
+group('v232 · 模块进不去要分清：当前模式没有 vs 模块管理里被关掉');
+(function () {
+  /* 截图实况：基本模式下点「税单」入口，弹出「税务管理」不在当前模式，已回到总览 ——
+     它其实是基本模式有的模块，只是之前在模块管理里被关掉了（或被预设关掉）。
+     moduleOffReason 把两种原因分开，界面层才好说人话 / 决定要不要顺手重新打开。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-12', name: 'v232模块', opening: { cash: 1000 } });
+  FB.setMode('full');
+  eq('v232 完整模式税务默认可用 → 原因空', FB.moduleEnabled('tax') + '|' + FB.moduleOffReason('tax'), 'true|');
+  FB.setModuleEnabled('tax', false);
+  eq('v232 完整模式在模块管理里关掉税务 → switch', FB.moduleEnabled('tax') + '|' + FB.moduleOffReason('tax'), 'false|switch');
+  FB.setModuleEnabled('tax', true);
+  eq('v232 重新勾上税务 → 原因回到空', FB.moduleEnabled('tax') + '|' + FB.moduleOffReason('tax'), 'true|');
+  eq('v232 总览永远可进 → 原因空', FB.moduleOffReason('overview'), '');
+  FB.setMode('basic');
+  eq('v232 基本模式没有「现金预测」→ mode', FB.moduleEnabled('forecast') + '|' + FB.moduleOffReason('forecast'), 'false|mode');
+  FB.setModuleEnabled('tax', false);
+  eq('v232 基本模式关掉税务 → switch（不是 mode）', FB.moduleOffReason('tax'), 'switch');
+  FB.setModuleEnabled('tax', true);
+  eq('v232 基本模式税务恢复可用', FB.moduleEnabled('tax'), true);
+  FB.setMode('full');
+})();
+
 
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {

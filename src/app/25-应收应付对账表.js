@@ -40,7 +40,7 @@
       '</div>';
     var mk = modal({
       eyebrow: '模式', title: '用哪种模式',
-      sub: '一人做账选基本模式；要成本、预算、工资、预测再切完整模式', size: 'wide',
+      sub: '一人做账选基本模式；要成本、预算、资金预测、银行对账再切完整模式', size: 'wide',
       body: body, footer: '<button class="btn ghost" data-close>关闭</button>'
     });
     $$('[data-mode-pick]', mk).forEach(function (b) {

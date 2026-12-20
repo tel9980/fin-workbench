@@ -885,6 +885,15 @@ ok('教程五入口表明写没有单的先挂预收（挂了就不催认领）'
 ok('教程有 v230 工资提示', /发工资填「已发放」就够了（v230）/.test(html));
 ok('教程有 v231 预收提示', /没有单的收款先挂预收（v231）/.test(html));
 
+console.log('\n— v232 · 被模块管理关掉的入口点一下自动打开 + 进不去提示说清原因');
+ok('moduleOffReason 分清 mode 与 switch', /function moduleOffReason\(k\)/.test(html) && /return 'mode';/.test(html) && /return 'switch';/.test(html));
+ok('go() 遇到 switch 会顺手重新打开', /FB\.moduleOffReason\(k\) === 'switch'/.test(html) && /FB\.setModuleEnabled\(k, true\)/.test(html));
+ok('重新打开时提示「之前在模块管理里关掉了，已重新打开」', /之前在模块管理里关掉了，已重新打开/.test(html));
+ok('模式隐藏的模块提示「只有完整模式才有，已回到总览」', /只有完整模式才有，已回到总览（左下角可切模式）/.test(html));
+ok('直接绕道进不去的模块提示「在模块管理里被关掉了」', /在模块管理里被关掉了，已回到总览/.test(html));
+ok('模式文案不再把工资说成完整模式才有', !/成本·预算·工资/.test(html) && !/要成本、预算、工资、预测/.test(html));
+ok('建账「完整模式」选项列出成本分摊/预算/资金预测/银行对账/发票查验', /15 个模块全开：成本分摊、预算、资金预测、银行对账、发票查验/.test(html));
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }

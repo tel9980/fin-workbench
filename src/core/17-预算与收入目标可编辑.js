@@ -217,7 +217,7 @@
     removeField: removeField, moveField: moveField, fieldOptions: fieldOptions,
     dims: dims, addDim: addDim, removeDim: removeDim,
     settings: function () { return db.settings; }, setSettings: setSettings, setNavName: setNavName,
-    moduleEnabled: moduleEnabled, setModuleEnabled: setModuleEnabled, enabledModules: enabledModules, disabledModules: disabledModules,
+    moduleEnabled: moduleEnabled, setModuleEnabled: setModuleEnabled, moduleOffReason: moduleOffReason, enabledModules: enabledModules, disabledModules: disabledModules,
     depreciationSchedule: depreciationSchedule, disposeAsset: disposeAsset, undispose: undispose, disposalOf: disposalOf, assetAccum: assetAccum, disposalSplit: disposalSplit, assetLabel: assetLabel,
     mode: mode, setMode: setMode, modeInfo: modeInfo, toolEnabled: toolEnabled, btnEnabled: btnEnabled, modulePresets: function () { return MODULE_PRESETS.map(function (p) { return { k: p.k, name: p.name, sub: p.sub }; }); }, applyModulePreset: applyModulePreset,
     exportData: exportData, importData: importData, resetAll: resetAll, resetModule: resetModule,

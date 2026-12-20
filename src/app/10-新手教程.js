@@ -392,8 +392,8 @@
           '<p class="gd-p">这套账谁在用？<b>选完就是默认视角</b>，以后在侧栏底部的模式药丸里随时能换。</p>' +
           '<label class="pick"><input type="radio" name="ibWho" value="basic" checked><span><b>一个人做全盘（基本模式）</b>' +
           '<i>推荐。侧栏最上面是五个日常入口：对账单导入、费用单、工资、税单、资金流水；只留 10 个日常模块，月结会跳过用不上的步骤。</i></span></label>' +
-          '<label class="pick"><input type="radio" name="ibWho" value="full"><span><b>多人分工 / 要做成本·预算·工资（完整模式）</b>' +
-          '<i>15 个模块全开。</i></span></label>' +
+          '<label class="pick"><input type="radio" name="ibWho" value="full"><span><b>多人分工 / 要做成本·预算（完整模式）</b>' +
+          '<i>15 个模块全开：成本分摊、预算、资金预测、银行对账、发票查验。</i></span></label>' +
         '</div>' +
         '<div class="gd-warn">清空不可撤销。想稳妥，先点下面「先导出一份备份」再清。</div>' +
         '<div class="init-foot-note"><button class="btn ghost sm" data-goto="backup">先导出一份备份</button></div>' +

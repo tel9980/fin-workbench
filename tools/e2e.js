@@ -10016,6 +10016,60 @@ function loadPlaywright() {
     await settle(page, 300);
   } catch (e) { fail++; fails.push('v231 异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
 
+  console.log('\n— 20V36. v232 点被关掉的入口自动重新打开；模式没有的模块说清「只有完整模式」');
+  {
+    try {
+      await page.evaluate(() => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v232');
+        FB.initBook({ name: 'e2e v232', start: '2027-12', mode: 'blank' });
+        FB.setMode('basic');
+        FB.setModuleEnabled('tax', false);
+        window.FBApp.state.month = '2027-12';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.renderNav();
+        window.FBApp.render();
+      });
+      await settle(page, 400);
+      const before = await page.evaluate(() => ({
+        taxOn: FB.moduleEnabled('tax'), reason: FB.moduleOffReason('tax'),
+        navTax: !!document.querySelector('#nav [data-act="n:tax"]'),
+        d5Tax: !!document.querySelector('#content .d5-btn[data-act="n:tax"]')
+      }));
+      ok('v232 基本模式关掉税务：原因 switch、两个入口仍在', before.taxOn === false && before.reason === 'switch' && before.navTax && before.d5Tax, JSON.stringify(before));
+
+      await page.locator('#content .d5-btn[data-act="n:tax"]').click();
+      await settle(page, 500);
+      const after = await page.evaluate(() => ({
+        mod: window.FBApp.state.mod, taxOn: FB.moduleEnabled('tax'),
+        title: document.querySelector('#pageTitle').textContent,
+        toast: Array.from(document.querySelectorAll('.toast')).map((x) => x.textContent).join('|')
+      }));
+      ok('v232 点首页「税单」大按钮 → 自动打开并进税务管理', after.mod === 'tax' && after.taxOn === true && after.title === '税务管理', JSON.stringify(after));
+      ok('v232 提示「之前在模块管理里关掉了，已重新打开」', /之前在模块管理里关掉了，已重新打开/.test(after.toast), after.toast);
+
+      await page.evaluate(() => { window.FBApp.go('forecast'); });
+      await settle(page, 400);
+      const hidden = await page.evaluate(() => ({
+        mod: window.FBApp.state.mod,
+        toast: Array.from(document.querySelectorAll('.toast')).map((x) => x.textContent).join('|')
+      }));
+      ok('v232 基本模式点「现金预测」→ 回总览', hidden.mod === 'overview', JSON.stringify(hidden));
+      ok('v232 提示改说「只有完整模式才有，已回到总览」', /「现金预测」只有完整模式才有，已回到总览/.test(hidden.toast), hidden.toast);
+
+      await page.evaluate(() => { FB.setModuleEnabled('tax', false); window.FBApp.state.mod = 'tax'; window.FBApp.render(); });
+      await settle(page, 400);
+      const forced = await page.evaluate(() => ({
+        mod: window.FBApp.state.mod,
+        toast: Array.from(document.querySelectorAll('.toast')).map((x) => x.textContent).join('|')
+      }));
+      ok('v232 绕道置状态在关掉的模块 → 回总览并说「在模块管理里被关掉了」', forced.mod === 'overview' && /「税务管理」在模块管理里被关掉了/.test(forced.toast), JSON.stringify(forced));
+
+      await page.evaluate(() => { FB.setModuleEnabled('tax', true); FB.setMode('full'); window.FBApp.renderNav(); window.FBApp.go('overview'); });
+      await settle(page, 200);
+    } catch (e) { fail++; fails.push('v232 异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
