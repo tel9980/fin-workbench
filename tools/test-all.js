@@ -55,6 +55,9 @@ const STEPS = [
      下面的「教程建账演练」要 chromium；本机缺系统库时会跳过，那一跳过就等于教程没人测了。
      这一步专守教程里的关键数字与口径：对账单导入、现金流分类、一键补挂不重复造钱、29 项勾稽。 */
   { name: '教程数据层回归', cmd: 'node', args: ['tools/tutorial-vm.js'] },
+  /* 第三轮复核：全新账套一整月逐张报表手算对死 + 税费台账（v88）+ 发票自动算税 + 月结锁账。
+     和 golden-book / tutorial-vm 互补，专守这三块别处没手算过的路径。 */
+  { name: '第三轮复核（手算）', cmd: 'node', args: ['tools/audit-round3.js'] },
   /* v163：按《小会计操作卡》从界面上建一本新账（建账向导 → 期初 → 模拟数据 → 卡①④⑤ → 其余入口），
      专抓「新账套里按钮是死的 / 文案与界面不一致」这类只在空账套才出现的问题。 */
   { name: '教程建账演练', cmd: 'node', args: ['tools/scene-tutorial.js'], needsBuild: true, skipIf: 'noE2e',
