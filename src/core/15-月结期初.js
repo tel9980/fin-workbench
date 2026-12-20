@@ -277,6 +277,12 @@
       // 一打开「可用头寸」就是 −146,200（低于最低留存），银行对账凭空差 1,200。
       db.meta.minCash = 0;
       db.meta.bookDiff = 0;
+      // v235：核销主表 / 客商对冲 / 核销序号也是演示账套的——以前没清，新账套一建完
+      // `db.settles` 里还躺着 196 条指向不存在的演示单据的「幽灵核销」，
+      // 「核销台账」看着还算数、勾稽 27 数着 196 条说「三方一致」，全是别人的账。
+      db.settles = []; db.settleSeq = 0; db.settlesReady = true; db.nettings = [];
+      // 月末核对缓存也是演示月份的，留着会让新账套显示旧的核对时间
+      db.reconcileStamp = null;
     }
 
     var op = Object.assign({}, db.opening || {}, opt.opening || {});
@@ -341,14 +347,20 @@
       db.records[k] = db.records[k] || [];
       var cur = db.records[k].filter(function (r) { return r.id === id; })[0];
       if (want <= 0.005) {
+        /* v235：要清成 0 时，把这张期初单上挂过的收款认领/核销先按正常「删单」路径退掉，
+           否则单据没了、流水那头还记着「冲过它」，核销主表也悬着 —— 27 项立刻报差。 */
+        if (cur) { try { if (typeof unlinkSettlements === 'function') unlinkSettlements(k, cur); } catch (e) { } }
         db.records[k] = db.records[k].filter(function (r) { return r.id !== id; });
         return;
       }
       if (cur) {
-        /* v183 Step1：期初挂账只有一个事实（金额 = 未结），挂过的核销/冲减链接一并清掉，
-           否则 openAmt 由链接派生时会被旧链接扣掉。 */
-        cur.amount = want; cur.openAmt = want; cur.settleAt = bm;
-        delete cur.settledBy; delete cur.writeOffLog; delete cur.diffLog; delete cur.writtenOff;
+        /* v235：期初挂账金额是「建账日别人欠你多少」这一个事实；建账之后发生的收款认领、
+           核销、抹零已经是既成事实，改期初不能把它们抹掉。以前这里把 settledBy/writeOffLog/
+           diffLog 全删掉，却没退流水 claims 和核销主表 —— 建账后收了一笔期初应收、再回来改
+           期初数字，那笔钱立刻变成「没挂单」（综合差额 10000），权益可推导性、现金桥表、
+           凭证拆账一起报差。现在只改 amount，openAmt 仍按链接派生（已收的照样扣掉）。 */
+        cur.amount = want; cur.settleAt = bm;
+        cur.openAmt = (typeof openAmtOf === 'function') ? openAmtOf(cur) : want;
         return;
       }
       var nr = {

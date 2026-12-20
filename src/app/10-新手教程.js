@@ -384,7 +384,7 @@
           numRow('ibTax', '所得税率 (%)', Math.round(((FB.db.reports && FB.db.reports.taxRate) || 0.25) * 100), '小微企业常用 5 或 25') +
         '</div>' +
         '<div class="gd-tip" id="ibCheck"></div>' +
-        '<div class="gd-tip">填「应收 / 应付」会自动生成两张期初挂账单据，资产负债表上看得见，以后收款也能自动冲掉。</div>' +
+        '<div class="gd-tip">填「应收 / 应付」会自动生成两张期初挂账单据，资产负债表上看得见，以后收款也能自动冲掉。以后回「月结与期初余额」改这个数：只改「当初欠多少」，建账后已经收过的钱、核销过的部分照样扣着，不会被抹掉（v235）。</div>' +
         '<div class="init-foot-note"><button class="btn ghost sm" id="ibOpTpl">期初用模板导入（货币资金 / 应收 / 应付 / 固定资产一次导完）</button></div>' +
       '</div>' +
 

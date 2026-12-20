@@ -10785,6 +10785,44 @@ group('v232 · 模块进不去要分清：当前模式没有 vs 模块管理里�
   FB.setMode('full');
 })();
 
+group('v235 · 新建账套不留演示核销 + 改期初不把已收款/已核销抹掉');
+(function () {
+  /* 干净新账套：以前 mode:'blank' 不清 db.settles，演示账套的 196 条核销记录会跟过来，
+     「核销主表」和勾稽 27 在新账套里数着别人的账还说「三方一致」。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-04', name: 'v235新账', opening: { cash: 100000, receivable: 30000, payable: 20000 }, equity: 110000 });
+  eq('v235 新账套核销主表是空的', (FB.db.settles || []).length, 0);
+  eq('v235 新账套核销序号归零', +FB.db.settleSeq || 0, 0);
+
+  /* 建账后收了一笔期初应收，再回来改期初数字：已收认领是既成事实，不能被抹掉。
+     以前 syncOpeningRecords 删 settledBy 不退 claims，钱立刻变「没挂单」：
+     权益可推导性差 10000、桥表残差 10000、凭证拆账 3 处报差。 */
+  var f235 = FB.addRecord('fund', { date: '2026-04-12', direction: '流入', title: '收期初欠款', party: '华东商贸', amount: 10000 });
+  var c235 = FB.claimFlow(f235.id, 'receivable', 'init-recv', 10000);
+  ok('v235 先认领 10000', c235.ok === true && c235.take === 10000, JSON.stringify(c235));
+  var rec235 = FB.records('receivable').filter(function (x) { return x.id === 'init-recv'; })[0];
+  eq('v235 认领后应收未结 20000', rec235.openAmt, 20000);
+  /* 顺手核销 2000：核销也是既成事实，改期初也不该一起没了 */
+  FB.writeOff('receivable', 'init-recv', 2000, '客户失联', '2026-04-20');
+  eq('v235 核销后应收未结 18000', FB.records('receivable').filter(function (x) { return x.id === 'init-recv'; })[0].openAmt, 18000);
+  FB.setOpening({ receivable: 35000 });
+  var rec235b = FB.records('receivable').filter(function (x) { return x.id === 'init-recv'; })[0];
+  eq('v235 改期初 35000：金额跟着变', rec235b.amount, 35000);
+  eq('v235 改期初后：已收 10000 + 已核销 2000 仍扣着 → 未结 23000', rec235b.openAmt, 23000);
+  var f235b = FB.records('fund').filter(function (x) { return x.id === f235.id; })[0];
+  ok('v235 改期初后：流水认领还在（不是没挂单）', FB.flowClaims(f235b).sum === 10000 && f235b.claims.length === 1);
+  eq('v235 改期初后：权益可推导性差额 0', FB.balanceSheet('2026-04').equityAdjust, 0);
+  eq('v235 改期初后：现金桥表残差 0', FB.cashBridge('2026-04').residual, 0);
+  eq('v235 改期初后：勾稽失败 0 项', FB.reconcile('2026-04').failed, 0);
+  eq('v235 改期初后：凭证拆账差额 0 处', FB.voucherCheck('2026-04').diffCount, 0);
+
+  /* 期初清成 0：期初挂账单删除前先按正常删单路径把认领退掉，核销主表不能留孤儿 */
+  FB.setOpening({ receivable: 0 });
+  ok('v235 期初清 0：期初挂账单没了', !FB.records('receivable').some(function (x) { return x.id === 'init-recv'; }));
+  eq('v235 期初清 0：流水认领退回', FB.flowClaims(FB.records('fund').filter(function (x) { return x.id === f235.id; })[0]).sum, 0);
+  eq('v235 期初清 0：勾稽失败仍为 0', FB.reconcile('2026-04').failed, 0);
+})();
+
 
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
