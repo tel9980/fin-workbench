@@ -548,7 +548,7 @@
     });
     $('#meUndoBtn', mask).addEventListener('click', function () {
       var e = FB.undo();
-      toast(e ? '已撤销：' + (e.label || e.type) : '没有可撤销的操作', e ? 'ok' : 'warn');
+      toast(e ? (e.skipped ? e.label : '已撤销：' + (e.label || e.type)) : '没有可撤销的操作', e && !e.skipped ? 'ok' : 'warn');
       if (e) refresh();
     });
   }

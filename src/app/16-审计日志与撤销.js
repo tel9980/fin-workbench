@@ -573,7 +573,7 @@
     var ub = mask.querySelector('#doUndo');
     if (canUndo) ub.addEventListener('click', function () {
       var lbl = FB.undoLabel();
-      FB.undo(); ST.sel = {};
-      closeModal(mask); render(); toast('已撤销：' + lbl);
+      var r = FB.undo(); ST.sel = {};
+      closeModal(mask); render(); if (r && r.skipped) toast(r.label, 'warn'); else toast('已撤销：' + lbl);
     });
   }

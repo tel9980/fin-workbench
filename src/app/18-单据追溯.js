@@ -182,7 +182,7 @@
       var r = FB.undo();
       if (!r) { toast('没有可撤销的操作', 'warn'); return; }
       closeModal(mask);
-      toast('已撤销：' + (r.label || r.type));
+      if (r.skipped) toast(r.label, 'warn'); else toast('已撤销：' + (r.label || r.type));
       render();
     });
   }

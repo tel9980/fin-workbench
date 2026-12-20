@@ -10951,6 +10951,38 @@ group('v237 · 上年没结转 / 先结后撤：以前年度利润不能掉进�
 })();
 
 
+group('v238 · 删掉期初挂账后又重建，再「撤销删除」：不能塞回两张同 id（随机体检 seed=399）');
+(function () {
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-04', name: 'v238撤销重建', opening: { cash: 0 }, equity: 0, taxRate: 0 });
+  FB.setOpening({ receivable: 6383.81, payable: 3413.23 });
+  eq('v238 期初挂账已建（应收）', FB.records('receivable').filter(function (r) { return r.id === 'init-recv'; }).length, 1);
+  eq('v238 期初挂账已建（应付）', FB.records('payable').filter(function (r) { return r.id === 'init-pay'; }).length, 1);
+  eq('v238 删期初应收', FB.deleteRecord('receivable', 'init-recv'), true);
+  FB.setOpening({ receivable: 6360.13 });
+  eq('v238 改期初后又建了一张（金额 6360.13）', FB.records('receivable').filter(function (r) { return r.id === 'init-recv'; })[0].amount, 6360.13);
+  var r1 = FB.undo();
+  ok('v238 撤销删除被跳过（不塞回第二张）', !!(r1 && r1.skipped), JSON.stringify(r1 && { skipped: r1.skipped, label: r1.label }));
+  eq('v238 同 id 的应收单只有一张', FB.records('receivable').filter(function (r) { return r.id === 'init-recv'; }).length, 1);
+  eq('v238 留下的仍是重建后的金额 6360.13', FB.records('receivable').filter(function (r) { return r.id === 'init-recv'; })[0].amount, 6360.13);
+  eq('v238 派生镜像一致（不再 init-recv.openAmt 对不上）', FB.derivedDiffs().length, 0);
+  eq('v238 勾稽失败 0', FB.reconcile('2026-04').failed, 0);
+  // 正常删除（没有重建）仍然可以撤销 —— 别把撤销功能一起关掉
+  var add = FB.addRecord('receivable', { date: '2026-04-05', title: 'v238 货款', party: '甲', amount: 1000, status: '处理中' });
+  FB.deleteRecord('receivable', add.id);
+  var r2 = FB.undo();
+  ok('v238 正常删除仍能撤销', !!(r2 && !r2.skipped), JSON.stringify(r2 && { skipped: r2.skipped, label: r2.label }));
+  eq('v238 正常撤销后记录回来了', FB.records('receivable').filter(function (r) { return r.id === add.id; }).length, 1);
+  eq('v238 正常撤销后镜像一致', FB.derivedDiffs().length, 0);
+  // 应付侧同样跳过
+  FB.deleteRecord('payable', 'init-pay');
+  FB.setOpening({ payable: 2960.23 });
+  var r3 = FB.undo();
+  ok('v238 应付重建后撤销跳过', !!(r3 && r3.skipped), JSON.stringify(r3 && { skipped: r3.skipped }));
+  eq('v238 应付同 id 只有一张 2960.23', FB.records('payable').filter(function (r) { return r.id === 'init-pay'; }).map(function (r) { return r.amount; }).join(','), '2960.23');
+  eq('v238 派生镜像一致（应付侧）', FB.derivedDiffs().length, 0);
+})();
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');

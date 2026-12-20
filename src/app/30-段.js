@@ -148,7 +148,7 @@
       e.preventDefault();
       var lbl = FB.undoLabel();
       var r = FB.undo();
-      if (r) { ST.sel = {}; render(); toast('已撤销：' + lbl); }
+      if (r) { ST.sel = {}; render(); if (r.skipped) toast(r.label, 'warn'); else toast('已撤销：' + lbl); }
       return;
     }
     if (key === 'k') {

@@ -255,6 +255,16 @@
     }
     if (e.type === 'delete') {
       db.records[e.mod] = db.records[e.mod] || [];
+      /* v238：这张单删掉后又被同一个 id 重新生成了（最典型：删掉期初挂账 init-recv/init-pay，
+         再改期初数字，setOpening 会把同一张单重建出来）。这时再撤销删除 = 塞回一张同 id 的旧单，
+         两张同 id 的应收单并排躺着，改/认领只命中前一张，派生镜像当场对不上
+         （随机操作序列体检 seed=399：undo 后 derivedDiffs 报 init-recv.openAmt 6360.13≠6383.81）。
+         以现存这张为准，跳过恢复并在返回值里说明原因，UI 的 toast 才能说人话。 */
+      if (e.rec && e.rec.id != null && db.records[e.mod].some(function (r) {
+        return r && String(r.id) === String(e.rec.id);
+      })) {
+        return { type: 'delete', mod: e.mod, label: e.label + '（这单已被重新创建，跳过恢复）', skipped: true };
+      }
       db.records[e.mod].push(e.rec);
       /* v188：删单时被撤掉的冲销/认领按事实重放回单据侧；负核销行（delDocId）摘掉、原核销行复活 */
       if (e.mod === 'collect') {
