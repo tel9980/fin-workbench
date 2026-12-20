@@ -77,14 +77,25 @@
     /* 先挑出要删的流水再退回认领：releaseFundRefs 会把 source/sourceId 清掉，
        若退回后再按 source 过滤就匹配不上、流水删不掉（v179 单测「撤销后资金回落」抓到的）。 */
     var hits179 = (db.records.fund || []).filter(function (r) { return r.source === k && r.sourceId === id; });
-    hits179.forEach(function (r) {
+    /* v236：身上挂着认领的流水（claimIncome / claimFlow 认过单的）不是「实收登记自动生成」的，
+       不能跟着收入/支出单一起删 —— 那是银行里真实的一笔钱，删单只该把认领退回（流水重新变
+       未认领），连钱一起删掉就是凭空少钱（随机操作序列体检 seed 74：删收入单后 1887.11 的
+       流水消失，再撤销删除把单据放回来，settledBy 指向不存在的流水）。 */
+    var claimed179 = hits179.filter(function (r) { return Array.isArray(r.claims) && r.claims.length; });
+    var auto179 = hits179.filter(function (r) { return !(Array.isArray(r.claims) && r.claims.length); });
+    claimed179.forEach(function (r) {
+      /* 只摘掉「这张单自动生成」的标记；claims/claimedAmt 是派生镜像，交给 save/dropIndex 里的
+         refreshClaims 按剩下的 settledBy 重算（单删掉后自然归 0，不再手写镜像）。 */
+      r.source = ''; delete r.sourceId;
+    });
+    auto179.forEach(function (r) {
       if (typeof releaseFundRefs === 'function') {
         try { releaseFundRefs(r); } catch (e) { softFail('删除自动流水时退回认领', e); }
       }
     });
-    if (hits179.length) {
+    if (auto179.length) {
       var cut179 = {};
-      hits179.forEach(function (r) { cut179[r.id] = 1; });
+      auto179.forEach(function (r) { cut179[r.id] = 1; });
       db.records.fund = (db.records.fund || []).filter(function (r) { return !cut179[r.id]; });
     }
     if ((db.records.fund || []).length !== before) { rebaseCashSeries(); return true; }

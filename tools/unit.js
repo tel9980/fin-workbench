@@ -10823,6 +10823,55 @@ group('v235 · 新建账套不留演示核销 + 改期初不把已收款/已核�
   eq('v235 期初清 0：勾稽失败仍为 0', FB.reconcile('2026-04').failed, 0);
 })();
 
+group('v236 · 期初改小时退回多认 + 删收入单不连认过的银行流水一起删');
+(function () {
+  /* 期初应付被认掉一截、又核销了一点，然后把期初数字改小到「已认领 + 已核销」以下：
+     多出来的认领要按正常路径退回流水，不能留着 settledBy 合计 > amount —— 那样勾稽 27
+     报「这张单核销得比清掉的还多」（随机操作序列体检 seed 25 第 60 步）。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-04', name: 'v236期初改小', opening: { cash: 50000, payable: 5000 }, equity: 45000 });
+  var f236 = FB.addRecord('fund', { date: '2026-04-10', direction: '流出', title: '付期初供应商款', party: '期初往来', amount: 4324.87 });
+  var c236 = FB.claimFlow(f236.id, 'payable', 'init-pay', 4324.87);
+  ok('v236 先认领期初应付 4324.87', c236.ok === true && c236.take === 4324.87, JSON.stringify(c236));
+  FB.writeOff('payable', 'init-pay', 461.36, '协商抹零', '2026-04-20');
+  var p236 = FB.records('payable').filter(function (x) { return x.id === 'init-pay'; })[0];
+  eq('v236 认领 + 核销后未结 213.77', p236.openAmt, 213.77);
+  FB.setOpening({ payable: 3000 });
+  var p236b = FB.records('payable').filter(function (x) { return x.id === 'init-pay'; })[0];
+  var sb236 = 0; (p236b.settledBy || []).forEach(function (x) { sb236 += +x.amt || 0; });
+  eq('v236 期初改小到 3000：未结归 0（不能再是负数）', p236b.openAmt, 0);
+  eq('v236 期初改小：核销 461.36 保留，认领退到 2538.64', round2m(sb236), 2538.64);
+  eq('v236 期初改小：核销记录还在', (p236b.writeOffLog || []).length, 1);
+  var f236b = FB.records('fund').filter(function (x) { return x.id === f236.id; })[0];
+  ok('v236 期初改小：银行流水还在、金额没变', !!f236b && f236b.amount === 4324.87);
+  eq('v236 期初改小：流水认领退到 2538.64，多出的 1786.23 变未认领', FB.flowClaims(f236b).sum, 2538.64);
+  eq('v236 期初改小：勾稽失败 0 项', FB.reconcile('2026-04').failed, 0);
+  eq('v236 期初改小：派生镜像一致', FB.derivedDiffs().length, 0);
+
+  /* 删一张「被银行流水认过实收」的收入单：那笔钱是真实进账，不能跟着单一起删。
+     以前 removeActualFlow 把 source=income 的流水全当自动生成删掉，钱凭空消失；
+     再撤销删除把单放回来，settledBy 指向不存在的流水（随机操作序列体检 seed 74）。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-04', name: 'v236删收入单', opening: { cash: 10000 }, equity: 10000 });
+  var bank236 = FB.addRecord('fund', { date: '2026-04-09', direction: '流入', title: '银行到账', party: '宏远五金', amount: 1887.11 });
+  var inc236 = FB.addRecord('income', { date: '2026-04-22', title: '服务费收入', party: '宏远五金', amount: 1887.11 });
+  var ci236 = FB.claimIncome(bank236.id, inc236.id);
+  ok('v236 先认领成收入单实收 1887.11', ci236.ok === true && ci236.take === 1887.11, JSON.stringify(ci236));
+  FB.deleteRecord('income', inc236.id);
+  var bank236b = FB.records('fund').filter(function (x) { return x.id === bank236.id; })[0];
+  ok('v236 删收入单：银行流水还在、金额 1887.11 没少', !!bank236b && bank236b.amount === 1887.11);
+  eq('v236 删收入单：认领已退回（流水变未认领）', FB.flowClaims(bank236b).sum, 0);
+  eq('v236 删收入单：勾稽失败 0 项', FB.reconcile('2026-04').failed, 0);
+  FB.undo();
+  var inc236b = FB.records('income').filter(function (x) { return x.id === inc236.id; })[0];
+  ok('v236 撤销删除：收入单回来了', !!inc236b && inc236b.settledBy && inc236b.settledBy.length === 1 && inc236b.settledBy[0].fund === bank236.id);
+  eq('v236 撤销删除：实收 1887.11 恢复', +inc236b.actualIn || 0, 1887.11);
+  eq('v236 撤销删除：流水认领恢复', FB.flowClaims(FB.records('fund').filter(function (x) { return x.id === bank236.id; })[0]).sum, 1887.11);
+  eq('v236 撤销删除：勾稽失败 0 项', FB.reconcile('2026-04').failed, 0);
+  eq('v236 撤销删除：派生镜像一致', FB.derivedDiffs().length, 0);
+  function round2m(v) { return Math.round((+v || 0) * 100) / 100; }
+})();
+
 
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {

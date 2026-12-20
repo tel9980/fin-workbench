@@ -360,6 +360,23 @@
            期初数字，那笔钱立刻变成「没挂单」（综合差额 10000），权益可推导性、现金桥表、
            凭证拆账一起报差。现在只改 amount，openAmt 仍按链接派生（已收的照样扣掉）。 */
         cur.amount = want; cur.settleAt = bm;
+        /* v236：期初改小到「已认领/已核销」以下时，多出来的链接按正常路径退回（流水重新变
+           未认领），不能留着 settledBy 合计 > amount —— 那样 27 项报「这张单核销得比清掉的
+           还多」（随机操作序列体检查到：期初应付 4786.23 被认掉后改成 3075.13，链接还挂着
+           4324.87）。核销/抹零记录先算进去占额度，剩下的额度才让流水认领占。 */
+        if (typeof trimDocClaims === 'function') {
+          var keepForLinks = round2(Math.max(0, want - ((function () {
+            var used = 0;
+            (cur.writeOffLog || []).forEach(function (x) { used += +x.amount || 0; });
+            (cur.diffLog || []).forEach(function (x) { if (x && x.dir === 'out') used += +x.amount || 0; });
+            return used;
+          })())));
+          var linkedSb = 0;
+          (cur.settledBy || []).forEach(function (x) { linkedSb += +x.amt || 0; });
+          if (round2(linkedSb) > keepForLinks + 0.005) {
+            try { trimDocClaims(k, cur, keepForLinks); } catch (e) { }
+          }
+        }
         cur.openAmt = (typeof openAmtOf === 'function') ? openAmtOf(cur) : want;
         return;
       }
