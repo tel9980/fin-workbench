@@ -2456,7 +2456,7 @@ function loadPlaywright() {
     };
   });
   ok('v46 钱在哪页有桥表', v46b.hasTbl && v46b.hasTitle);
-  ok('v46 桥表 12 行（9 项 + 合计 + 实际 + 差额）', v46b.rows === 12, String(v46b.rows));
+  ok('v46 桥表 15 行（12 项 + 合计 + 实际 + 差额）', v46b.rows === 15, String(v46b.rows));
   ok('v46 桥表显示「正好配上」', v46b.balanced === true);
   ok('v46 桥表差额那一行是 0', v46b.zeroRow === true);
 
@@ -6017,9 +6017,9 @@ function loadPlaywright() {
     window.FBApp.closeAllModals();
     return out;
   });
-  ok('v210 现金桥 9 项', v210.terms === 9, String(v210.terms));
+  ok('v210/v234 现金桥 12 项', v210.terms === 12, String(v210.terms));
   ok('v210 自洽账桥表差额 0', v210.resid === 0 && v210.balanced === true, String(v210.resid));
-  ok('v210 报表页桥表 12 行（9 项 + 合计 + 实际 + 差额）', v210.rows === 12, String(v210.rows));
+  ok('v210/v234 报表页桥表 15 行（12 项 + 合计 + 实际 + 差额）', v210.rows === 15, String(v210.rows));
   ok('v210 桥表出现「应交税费」行', v210.hasTax === true);
   ok('v210 桥表出现「投资活动现金净额」行', v210.hasInv === true);
   ok('v210 向导成本步认费用单里的营业成本（不报红）', v210.costStatus !== 'bad' && /费用单/.test(v210.costDetail), v210.costStatus + ' / ' + v210.costDetail);

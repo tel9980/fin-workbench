@@ -1061,11 +1061,14 @@
   /* ---------- v46：净利润 → 现金 的桥表 ----------
      一行一行把「账面赚的」调成「卡里多的」：
        净利润
-       + 折旧与摊销（不动现金的费用）
+       + 折旧（不动现金的费用；摊销见「押金及待摊」）
        − 应收账款增加（开单了没收到钱）
        + 应付账款增加（收到货/服务了没付钱）
        + 预收款项增加（先收钱没开单）
        − 预付账款增加（先付钱没拿货）
+       − 押金及待摊增加（付了押金 / 待摊还没摊完）
+       − 员工借支增加（钱借出去了还在员工手上）
+       + 应付职工薪酬增加（工资计提了还没发）
        + 应交税费增加（税计提了还没缴）
        + 投资活动现金净额（买设备 / 收回投资）
        + 筹资活动现金净额（借款 / 还款 / 增资 / 分红）
@@ -1074,7 +1077,9 @@
      自洽的账（闭环示例账套）这一行必须是 0；演示账套不是 0，界面会如实标出来。
      v210：以前只有应收/应付/预收/预付，税与投资/筹资的钱没有落点 ——
      一份完全自洽的账（税计提未缴、买了设备）桥表也会差出「税 + 投资」那么多，
-     报表可信度跟着一直报「对不上」。现在把这三项补进桥里，合计 = 现金净变动。 */
+     报表可信度跟着一直报「对不上」。现在把这三项补进桥里，合计 = 现金净变动。
+     v234：押金待摊 / 员工借支 / 应付职工薪酬同样补进来（这三笔也是「钱动了、损益没动」）；
+     同时「折旧与摊销」那行只加折旧，摊销统一由「押金及待摊」承担，避免一笔待摊算两遍。 */
   function cashBridge(month) {
     var pm = mIdx(month) > 0 ? MONTHS[mIdx(month) - 1] : '';
     /* v201：账套首月没有上月，往来要拿「期初余额」当基数 —— 以前这里返回 0，
@@ -1087,14 +1092,6 @@
     var cf = cashFlow(month);
     var dbk = depreciationBreak(month);
     var dep = r2((+dbk.admin || 0) + (+dbk.cost || 0) + (+dbk.sell || 0) + (+dbk.rd || 0));
-    var amort = 0;
-    records('expense').forEach(function (r) {
-      if (!live(r)) return;
-      if (String(r.date || '').slice(0, 7) > month) return;
-      if (amortOf(r) < 2) return;   // 一次性费用已经全额进了损益，不用再加回
-      amort += amortShareOf(r, month);
-    });
-    amort = r2(amort);
     var pp = prepaidBook(month);
     var ppB = pm ? prepaidBook(pm) : { adv: 0, pfd: 0 };
     var dAr = r2(bal('receivable', month) - bal('receivable', pm));
@@ -1102,17 +1099,36 @@
     var dAdv = r2(pp.adv - ppB.adv);
     var dPfd = r2(pp.pfd - ppB.pfd);
     var dTax = r2(taxPayableOf(month) - (pm ? taxPayableOf(pm) : 0));
+    /* v234：押金 / 长期待摊 / 员工借支 / 应付职工薪酬 —— 这四项以前只进了资产负债表，
+       没进桥表，于是一份完全正确的账（付押金、借支、待摊、计提工资没发）桥表也会差出
+       这几笔的金额，报表可信度跟着一直报「对不上」。现在补进桥里。
+       注意：这几个量都只从「本期单据」算（不读期初），所以首月基线就是 0 —— 别拿 opening 当基线，
+       期初是资产负债表里静态加的一笔，减一次就减重了（实测纯期初场景桥表会凭空差出负的一截）。 */
+    var ps = prepaidSplit(month);
+    var psB = pm ? prepaidSplit(pm) : { deposit: 0, amort: 0 };
+    var dPre = r2((ps.deposit + ps.amort) - (psB.deposit + psB.amort));
+    var advNow = r2((typeof staffAdvance === 'function' ? staffAdvance(month).left : 0) || 0);
+    var dStf = r2(advNow - (pm ? r2((staffAdvance(pm).left || 0)) : 0));
+    var payNow = r2((typeof payrollPayable === 'function' ? payrollPayable(month) : 0) || 0);
+    var dPay = r2(payNow - (pm ? r2((payrollPayable(pm) || 0)) : 0));
     var invNet = r2(cf.invNet);
     var finNet = r2(cf.finNet);
     // 项目名跟着方向走：应收减少 / 应付减少时写「加」，免得出现「加：应付账款增加 −¥62,400」这种读起来别扭的行
     function adjName(upWord, downWord, d) { return (d > 0 ? upWord : (d < 0 ? downWord : upWord)); }
     var terms = [
       { k: 'net', name: '净利润', amount: r2(is.netProfit), note: '利润表' },
-      { k: 'dep', name: '加：折旧与摊销', amount: r2(dep + amort), note: '不动现金的费用（折旧 ' + num(dep) + ' / 摊销 ' + num(amort) + '）' },
+      /* v234：摊销不再在这里加回 —— 待摊/押金的现金进出已经整段落进下面的「押金及待摊」项
+         （用资产净变动算，天然包含了「本期付了多少、摊了多深」）。以前既在折旧摊销里加回摊销、
+         又（v234 起）按资产净变动扣一次，一笔待摊会被算两遍：付 36000 摊 6 期，
+         5 月桥表差 −6000。折旧照旧加回（固定资产没有对应的资产变动项兜底）。 */
+      { k: 'dep', name: '加：折旧与摊销', amount: r2(dep), note: '不动现金的费用（折旧 ' + num(dep) + '；摊销见「押金及待摊」项）' },
       { k: 'ar', name: adjName('减：应收账款增加', '加：应收账款减少', dAr), amount: r2(-dAr), note: dAr >= 0 ? '开单了还没收到钱' : '这个月收回来的比开单多' },
       { k: 'ap', name: adjName('加：应付账款增加', '减：应付账款减少', dAp), amount: dAp, note: dAp >= 0 ? '收到货/服务了还没付钱' : '这个月付出去的比欠的多' },
       { k: 'adv', name: adjName('加：预收款项增加', '减：预收款项减少', dAdv), amount: dAdv, note: '先收钱、单还没开' },
       { k: 'pfd', name: adjName('减：预付账款增加', '加：预付账款减少', dPfd), amount: r2(-dPfd), note: '先付钱、货还没到' },
+      { k: 'pre', name: adjName('减：押金及待摊增加', '加：押金及待摊减少', dPre), amount: r2(-dPre), note: dPre >= 0 ? '付了押金 / 待摊还没摊完（挂在资产上，不进损益）' : '押金收回或待摊摊销完了' },
+      { k: 'stf', name: adjName('减：员工借支增加', '加：员工借支归还', dStf), amount: r2(-dStf), note: dStf >= 0 ? '钱借给员工了，还在他手上' : '员工报销/还钱冲掉了借支' },
+      { k: 'pay', name: adjName('加：应付职工薪酬增加', '减：应付职工薪酬减少', dPay), amount: dPay, note: dPay >= 0 ? '工资计提了还没发' : '这个月发的比计提的多' },
       { k: 'tax', name: adjName('加：应交税费增加', '减：应交税费减少', dTax), amount: dTax, note: dTax >= 0 ? '税计提了还没缴（计提单 − 上缴单）' : '这个月缴的比计提的多' },
       { k: 'inv', name: '加：投资活动现金净额', amount: invNet, note: '买设备 / 收回投资（现金流量表口径）' },
       { k: 'fin', name: '加：筹资活动现金净额', amount: finNet, note: '借款 / 还款 / 增资 / 分红（现金流量表口径）' }

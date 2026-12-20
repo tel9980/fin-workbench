@@ -3764,7 +3764,7 @@ group('v46 · 预收/预付（钱到了单还没开）+ 净利润到现金的桥
 // ① 演示账套的桥表：如实报差额，不假装配平（用文件顶部取好的快照）
 var bg46demo = demoBridge46;
 eq('演示账套桥表第一项是净利润', bg46demo.terms[0].amount, 155350);
-eq('演示账套桥表有 9 项', bg46demo.terms.length, 9);
+eq('演示账套桥表有 12 项（v234 补押金待摊/借支/工资）', bg46demo.terms.length, 12);
 eq('演示账套桥表实际现金净增 = 现金流量表净额', bg46demo.cashNet, 466600);
 ok('演示账套桥表差额不为 0（数据不自洽，如实报）', Math.abs(bg46demo.residual) > 1000);
 ok('演示账套桥表 balanced 为 false', bg46demo.balanced === false);
@@ -3866,7 +3866,7 @@ ok('老库 bridge 照常可算', typeof FB.cashBridge('2026-08').residual === 'n
 // 空账套不炸
 FB.initBook({ mode: 'blank', start: '2026-06', name: 'v46 空账套' });
 var bg46e = FB.cashBridge('2026-06');
-eq('空账套桥表 9 项', bg46e.terms.length, 9);
+eq('空账套桥表 12 项', bg46e.terms.length, 12);
 eq('空账套差额 0', bg46e.residual, 0);
 ok('空账套是 balanced', bg46e.balanced === true);
 
@@ -10271,7 +10271,7 @@ FB.addRecord('tax', { date: '2026-01-31', title: '企业所得税', taxType: '�
 FB.addRecord('fund', { date: '2026-01-15', title: '购置设备', dim: '流出', amount: 30000, status: '已完成', cashFlow: '投资' });
 FB.addRecord('fund', { date: '2026-01-20', title: '收到借款', dim: '流入', amount: 50000, status: '已完成', cashFlow: '筹资' });
 var bg210 = FB.cashBridge('2026-01');
-eq('v210 桥表 9 项（税 + 投资 + 筹资）', bg210.terms.length, 9);
+eq('v210/v234 桥表 12 项（税 + 投资 + 筹资 + 押金待摊/借支/工资）', bg210.terms.length, 12);
 eq('v210 桥表差额 0', bg210.residual, 0);
 ok('v210 桥表 balanced', bg210.balanced === true);
 ok('v210 桥表有应交税费项 2560', bg210.terms.some(function (t) { return t.k === 'tax' && Math.abs(t.amount - 2560) < 0.01; }), JSON.stringify(bg210.terms.map(function (t) { return [t.k, t.amount]; })));
@@ -10279,6 +10279,40 @@ ok('v210 桥表投资活动 -30000', bg210.terms.some(function (t) { return t.k 
 ok('v210 桥表筹资活动 +50000', bg210.terms.some(function (t) { return t.k === 'fin' && t.amount === 50000; }));
 eq('v210 桥表合计 = 现金净变动', bg210.total, bg210.cashNet);
 eq('v210 可信度现金行转绿', FB.reportTruth('2026-01').rows.filter(function (x) { return x.k === 'cash'; })[0].tone, 'ok');
+
+group('v234 · 桥表补押金待摊 / 员工借支 / 应付职工薪酬：这四笔也不该让桥表报对不上');
+FB.init();
+FB.initBook({ mode: 'blank', start: '2026-03', name: 'v234 桥' });
+FB.setOpening({ cash: 100000 });
+FB.addRecord('expense', { date: '2026-03-05', title: '付房租押金', budgetItem: '管理费用', amount: 3000, amortMonths: 0, actualOut: 3000, status: '已确认' });
+FB.addRecord('expense', { date: '2026-03-05', title: '全年房租', budgetItem: '管理费用', amount: 36000, amortMonths: 6, actualOut: 36000, status: '已确认' });
+FB.addRecord('expense', { date: '2026-03-10', title: '员工借支', budgetItem: '管理费用', amount: 5000, isAdvance: true, advance: 5000, applicant: '张三', actualOut: 5000, status: '已确认' });
+FB.addRecord('payroll', { date: '2026-03-31', title: '3月工资', amount: 30000, paidAmt: 0, status: '已确认' });
+var b234a = FB.cashBridge('2026-03');
+var t234a = {};
+b234a.terms.forEach(function (t) { t234a[t.k] = t.amount; });
+eq('v234 3 月桥表 12 项', b234a.terms.length, 12);
+eq('v234 3 月押金 3000 + 待摊 36000 整笔付出去 → pre −33000', t234a.pre, -33000);
+eq('v234 3 月借支 5000 出去 → stf −5000', t234a.stf, -5000);
+eq('v234 3 月工资 30000 计提没发 → pay +30000', t234a.pay, 30000);
+eq('v234 3 月折旧行只算折旧（摊销不在这里重复加）', t234a.dep, 0);
+eq('v234 3 月桥表残差 0', b234a.residual, 0);
+ok('v234 3 月桥表 balanced', b234a.balanced === true);
+var b234b = FB.cashBridge('2026-04');
+var t234b = {};
+b234b.terms.forEach(function (t) { t234b[t.k] = t.amount; });
+eq('v234 4 月待摊摊掉一期 6000 → pre +6000', t234b.pre, 6000);
+eq('v234 4 月借支没动 → stf 0', t234b.stf, 0);
+eq('v234 4 月工资没动 → pay 0', t234b.pay, 0);
+eq('v234 4 月桥表残差 0', b234b.residual, 0);
+
+group('v234 · 纯期初不重复扣：期初就有的押金 / 借支 / 应付工资，首月桥表不能被减两次');
+FB.init();
+FB.initBook({ mode: 'blank', start: '2026-03', name: 'v234 期初' });
+FB.setOpening({ cash: 100000, deposit: 4000, advLoan: 2500, payrollPayable: 9000, prepaid: 12000 });
+var b234c = FB.cashBridge('2026-03');
+eq('v234 纯期初场景桥表残差 0', b234c.residual, 0);
+ok('v234 纯期初场景 balanced', b234c.balanced === true);
 
 group('v210 · 月结向导成本步：营业成本走费用单（对账单导入）不算红');
 FB.initBook({ mode: 'blank', start: '2026-01', name: 'v210 成本' });
