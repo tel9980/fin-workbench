@@ -15,13 +15,24 @@
  *
  * 跑法：node tools/cloud-selftest.mjs
  */
-import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { handle } from '../cloud/worker.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+
+/* node:sqlite 要 Node ≥ 22.5（v24 已稳定）。Node 20 的 CI 镜像里没有这个内置模块，
+   直接 import 会在模块解析阶段就抛 ERR_UNKNOWN_BUILTIN_MODULE —— 那种「本机没这个运行时」
+   不该被当成「代码错了」，所以先探测，缺就明确跳过（exit 0 并打印原因）。 */
+let DatabaseSync = null;
+try {
+  ({ DatabaseSync } = await import('node:sqlite'));
+} catch (e) {
+  console.log('⚠ 跳过：当前 Node ' + process.version + ' 没有 node:sqlite（需 ≥ 22.5）。本机测试请用 Node 22+ 跑。');
+  console.log('  （这不是代码失败：Cloudflare D1 侧接口不变，CI 用 Node 20 时这条自动跳过。）');
+  process.exit(0);
+}
 
 // ── D1 形状的 shim ────────────────────────────────────────────────────────
 function makeEnv() {

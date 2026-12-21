@@ -28,7 +28,9 @@ jobs:
       - uses: actions/setup-node@v4
         if: env.CF_TOKEN != ''
         with:
-          node-version: '20'
+          # 22：多人账本自测要用内置 node:sqlite（Node ≥ 22.5）。20 上这条会自动跳过，
+          # 但那样等于 CI 里永远不验服务端逻辑，所以发布这条链路用 22。
+          node-version: '22'
 
       # 发布关键路径上不跑浏览器端到端：e2e 是一个「一路点下去」的长脚本（约 4 分钟），
       # 它的独立 job 在下面并行跑，红叉一样能看到，但不该让站点停更等它。
