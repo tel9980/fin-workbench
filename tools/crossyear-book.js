@@ -169,7 +169,7 @@ eq('2025-11 ~ 2026-01 累计经营现金净额 91,000', FB.cashFlowRange('2025-1
 
 /* ============ 年结 2025：报表数字一分不变 ============ */
 head('年结 2025 → 2026-01 数字不变；撤销 / 先结后撤也不变');
-const yc2025 = FB.yearEndClose('2025');
+const yc2025 = FB.yearEndClose('2025', { force: true });
 eq('年结 2025：结转净利 39,000', yc2025.netProfit, 39000);
 eq('年结 2025：结转前未分配 0', yc2025.retainedBefore, 0);
 eq('年结 2025：结转后未分配 39,000', yc2025.retainedAfter, 39000);
@@ -191,7 +191,7 @@ eq('年结 2025：结转后未分配 39,000', yc2025.retainedAfter, 39000);
 }
 
 /* 再结 2026（这年只到 1 月；年结记录按全年利润表合计算） */
-const yc2026 = FB.yearEndClose('2026');
+const yc2026 = FB.yearEndClose('2026', { force: true });
 eq('年结 2026：结转净利 35,000', yc2026.netProfit, 35000);
 eq('年结 2026：结转前未分配 39,000', yc2026.retainedBefore, 39000);
 eq('年结 2026：结转后未分配 74,000', yc2026.retainedAfter, 74000);
@@ -232,8 +232,8 @@ ok('撤销年结 2026 返回 true', FB.yearEndReopen('2026') === true);
 }
 
 /* 重新按顺序结 2025 → 2026，回原样 */
-FB.yearEndClose('2025');
-FB.yearEndClose('2026');
+FB.yearEndClose('2025', { force: true });
+FB.yearEndClose('2026', { force: true });
 {
   const bs = FB.balanceSheet('2026-01');
   eq('按顺序重结：2026-01 以前年度未分配 74,000', bs.priorRetained, 74000);

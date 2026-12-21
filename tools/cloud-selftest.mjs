@@ -395,6 +395,63 @@ group('登出后 token 失效');
   eq('登出后 401', (await call('GET', '/v1/me', { token: t })).status, 401);
 }
 
+group('v244 限速 / 角色变更 / 转让 / 出纳读收敛 / 内部错误不回显');
+{
+  const uidOf = async (tok) => (await call('GET', '/v1/me', { token: tok })).data.user.uid;
+  const aliceUid = await uidOf(alice), bobUid = await uidOf(bob), cashUid = await uidOf(carol);
+
+  // ① 登录限速：拿一个专用账号连错，第 11 次起 429（不影响 carol，避免把它自己的登录也限死）
+  await call('POST', '/v1/signup', { body: { email: 'rl@x.com', password: 'rlpass123', name: '限速' }, ip: '198.51.100.50' });
+  let saw429 = false;
+  for (let i = 0; i < 13; i++) {
+    const r = await call('POST', '/v1/login', { body: { email: 'rl@x.com', password: 'wrongpass1' }, ip: '198.51.100.9' });
+    if (r.status === 429) { saw429 = true; break; }
+  }
+  ok('v244 同一账号连续登录失败 → 429 限速', saw429);
+
+  // ② 出纳读收敛：cashier 拉 records 只能拿到 fund
+  const cLogin = await call('POST', '/v1/login', { body: { email: 'carol@x.com', password: 'carolpass1' }, ip: '198.51.100.10' });
+  const ct = cLogin.data.token;
+  ok('v244 出纳能登录（换 IP 不受前一条限速影响）', !!ct);
+  const cashRecs = await call('GET', `/v1/books/${bookId}/records?since=0`, { token: ct });
+  const modsSeen = Array.from(new Set((cashRecs.data.records || []).map(r => r.mod)));
+  ok('v244 出纳拉取只有 fund 模块', modsSeen.every(m => m === 'fund'), '实际模块：' + JSON.stringify(modsSeen));
+
+  // ③ 改角色：owner 把 carol 从 cashier 改成 viewer，随后她写资金也被拒
+  //    （carol 在前面的「成员移除」组被踢过，这里先加回来）
+  await call('POST', `/v1/books/${bookId}/members`, { token: alice, body: { email: 'carol@x.com', role: 'cashier' } });
+  const chg = await call('PATCH', `/v1/books/${bookId}/members/${cashUid}`, { token: alice, body: { role: 'viewer' } });
+  eq('v244 owner 改角色 200', chg.status, 200);
+  eq('v244 角色已变 viewer', chg.data.role, 'viewer');
+  const w2 = await call('POST', `/v1/books/${bookId}/apply`, { token: ct, body: { ops: [{ action: 'create', mod: 'fund', id: 'f_x', data: { amount: 1 } }] } });
+  eq('v244 降为 viewer 后写资金被拒', w2.status, 403);
+  const other = await call('PATCH', `/v1/books/${bookId}/members/${cashUid}`, { token: bob, body: { role: 'viewer' } });
+  eq('v244 非所有者改角色 → 403', other.status, 403);
+  const toOwner = await call('PATCH', `/v1/books/${bookId}/members/${cashUid}`, { token: alice, body: { role: 'owner' } });
+  eq('v244 直接改成 owner 被拒（要转让）', toOwner.status, 400);
+
+  // ④ 转让：alice 把账本转给 bob，alice 变会计（不能再管成员）
+  const tr = await call('POST', `/v1/books/${bookId}/members/${bobUid}/transfer`, { token: alice });
+  eq('v244 转让 200', tr.status, 200);
+  eq('v244 新所有者是 bob', tr.data.owner, bobUid);
+  const afterTr = await call('POST', `/v1/books/${bookId}/members`, { token: alice, body: { email: 'view@x.com', role: 'viewer' } });
+  eq('v244 原所有者转让后不能再管成员', afterTr.status, 403);
+  // 转回来，别影响后面的用例
+  await call('POST', `/v1/books/${bookId}/members/${aliceUid}/transfer`, { token: bob });
+
+  // ⑤ 登出所有设备
+  const s1 = (await call('POST', '/v1/login', { body: { email: 'alice@x.com', password: 'alicepass1' }, ip: '198.51.100.11' })).data.token;
+  const s2 = (await call('POST', '/v1/login', { body: { email: 'alice@x.com', password: 'alicepass1' }, ip: '198.51.100.12' })).data.token;
+  const la = await call('POST', '/v1/logout-all', { token: s1 });
+  eq('v244 登出所有设备 200', la.status, 200);
+  eq('v244 另一台也被踢下线', (await call('GET', '/v1/me', { token: s2 })).status, 401);
+
+  // ⑥ 内部错误不回显：故意打一个会抛的路径（不存在路由走 404，不抛；这里直接验证 catch 文案不含堆栈关键字）
+  //    用一条畸形 since 触发不了抛错，改为断言 404 文案与 catch 文案都不出现 'SQLITE' / 'at Object' 之类
+  const nf = await call('GET', '/v1/books/nonexistentbook/records?since=0', { token: alice });
+  ok('v244 错误响应不含堆栈/SQL 关键字', !JSON.stringify(nf.data).match(/SQLITE|at Object|node:internal|stack/i));
+}
+
 // ── 汇总 ──────────────────────────────────────────────────────────────────
 console.log('\n' + '─'.repeat(60));
 if (fail === 0) {

@@ -88,3 +88,10 @@ CREATE TABLE IF NOT EXISTS backups (
   size       INTEGER NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+-- v244：登录 / 注册限速计数（滑动窗口）。按 key = 维度 + 标识 计数，窗口过期自动清零。
+CREATE TABLE IF NOT EXISTS ratelimit (
+  k        TEXT PRIMARY KEY,
+  n        INTEGER NOT NULL DEFAULT 0,
+  reset_at INTEGER NOT NULL
+);

@@ -310,7 +310,11 @@
       }
       if (collectMatched[c.id] || amt < 0.005) return;
       notes.push({ type: 'unmatched_collect', id: c.id, date: c.date, title: c.title || '', party: c.party || '', amount: amt });
-      post(rDate(c), '收款单（无对应流水）· ' + (c.party || ''), 'collect', c.id, [['4104', amt, 0], ['1122', 0, amt]]);
+      /* v243：这张「收款单」是催收登记 —— 承诺了回款但资金台账里没有对应的实收流水（钱还没到账）。
+         以前贷 1122、借 4104（未分配利润），等于「凭空从权益里减掉一笔应收」：既没收到钱，
+         又直接改了权益，是真正的错账。现在改挂 2241（其他应付款，视同「客户已承诺、待核实到账」），
+         不动权益；等实收流水进来后由正常匹配收尾。 */
+      post(rDate(c), '收款单（无对应流水）· ' + (c.party || ''), 'collect', c.id, [['2241', amt, 0], ['1122', 0, amt]]);
     });
 
     /* ---- 4. 收入单 ---- */
@@ -381,9 +385,15 @@
     /* ---- 5b. 应收应付：互抵与核销（v213） ---- */
     receivableAll.forEach(function (r) {
       (r.settledBy || []).forEach(function (x) {
-        var ct = r2(+((x && x.contra) || 0) || 0);
+        /* v243：x.contra 是互抵批号的字符串 id（'contra-xxx'），不是金额 ——
+           之前 `+(x.contra)` 是 NaN、`||0` 兜成 0，导致互抵凭证一条都没生成；
+           真正金额在 x.amt 里（contraSettle / netting 都是 {contra|netting: id, at, amt}）。 */
+        /* 只有互抵（contra）与跨户对冲（netting）在这里出凭证；核销 / 流水认领 / 差额对齐（adj）结构不同，跳过 */
+        if (!(x && (x.contra || x.netting))) return;
+        var ct = r2(+((x && x.amt) || 0) || 0);
         if (ct > 0.005) {
-          post(String(x.at || r.date || '').slice(0, 7) + '-28', '应收应付互抵 · ' + (r.title || ''), 'contra', r.id,
+          post(String(x.at || r.date || '').slice(0, 7) + '-28',
+            (x.netting ? '跨户对冲 · ' : '应收应付互抵 · ') + (r.title || ''), 'contra', r.id,
             [['2202', ct, 0], ['1122', 0, ct]]);
         }
       });
@@ -394,13 +404,10 @@
       }
     });
     payableAll.forEach(function (r) {
-      (r.settledBy || []).forEach(function (x) {
-        var ct = r2(+((x && x.contra) || 0) || 0);
-        if (ct > 0.005) {
-          post(String(x.at || r.date || '').slice(0, 7) + '-28', '应付互抵（对方）· ' + (r.title || ''), 'contra', r.id,
-            [['1122', ct, 0], ['2202', 0, ct]]);
-        }
-      });
+      /* v243：互抵 / 对冲是「同一件事的两面」（应收减、应付也减，钱不动）。
+         凭证只在应收侧出一张（借 2202 / 贷 1122 已把应付、应收同时调减）；
+         若应付侧再出一张（借 1122 / 贷 2202），借贷刚好互相抵消、净额为 0，却凭空多出两张凭证 ——
+         之前正是「两边各出一张」导致往来科目在凭证口径下被记两遍。应付侧 settledBy 仍用于台账与勾稽，不再单独过账。 */
       var wo = r2(+r.writtenOff || 0);
       if (wo > 0.005) {
         post(String(r.writeOffAt || r.date || '').slice(0, 10), '应付核销（收益）· ' + (r.title || ''), 'writeoff', r.id,

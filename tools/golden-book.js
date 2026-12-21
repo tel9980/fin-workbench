@@ -183,7 +183,7 @@ eq('现金 = 期初 300,000 + 累计净变动', FB.balanceOf('fund', '2026-03'),
 
 /* ---- v215：年结转账凭证 —— 已结转年度同样走凭证口径 ---- */
 head('v215 年结');
-FB.yearEndClose('2026');
+FB.yearEndClose('2026', { force: true });
 eq('v215 年结记录净利 106,600', FB.db.yearClose['2026'].netProfit, 106600);
 const vcC = FB.voucherCheck('2026-03');
 eq('v215 年结后凭证差异 0', vcC.diffCount, 0);

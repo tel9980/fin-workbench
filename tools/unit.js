@@ -7621,12 +7621,12 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
   FB.addRecord('expense', { date: '2026-03-11', title: '房租', dim: '管理费用', amount: 4000, status: '已完成' });
   const np26 = FB.yearNetProfit('2026');
   const bs26 = FB.balanceSheet('2026-12');
-  const yc = FB.yearEndClose('2026');
+  const yc = FB.yearEndClose('2026', { force: true });
   eq('年终结转：本年利润与 yearNetProfit 一致', yc.netProfit, np26);
   eq('年终结转：未分配利润 = 期初 + 本年利润', yc.retainedAfter, Math.round((bs26.priorRetained + np26) * 100) / 100);
   eq('年终结转：实收资本取自 12 月资产负债表', yc.paidIn, bs26.paidIn);
   ok('年终结转：账套里留下记录', !!D.yearClose['2026']);
-  const yc2 = FB.yearEndClose('2026');
+  const yc2 = FB.yearEndClose('2026', { force: true });
   eq('年终结转：重复调用返回同一条，不重复结转', yc2.at, yc.at);
   ok('年终结转：重复调用后未分配利润没翻倍', yc2.retainedAfter === yc.retainedAfter);
   eq('撤销结转：第一次返回 true', FB.yearEndReopen('2026'), true);
@@ -10374,7 +10374,7 @@ eq('v213 现金净增加额与现行表一致', vc213.cashflow[3].diff, 0);
 var bs213 = FB.balanceSheet('2026-01');
 eq('v213 报表其他应收款含借支', bs213.assets.filter(function (x) { return x.label === '其他应收款（借支）'; })[0].value, 1800);
 eq('v213 报表平衡差额为 0', bs213.equityAdjust, 0);
-FB.yearEndClose('2026');
+FB.yearEndClose('2026', { force: true });
 eq('v213 年结转后平衡差额为 0', FB.balanceSheet('2026-12').equityAdjust, 0);
 /* v215：年结转账凭证过账后，已结转年度也能走凭证口径 */
 ok('v215 年结后闸门仍开（走凭证口径）', FB.voucherActive('2026-12') === true, '');
@@ -10913,7 +10913,7 @@ group('v237 · 上年没结转 / 先结后撤：以前年度利润不能掉进�
   eq('v237 未年结：2026-01 现金桥残差 0', FB.cashBridge('2026-01').residual, 0);
 
   /* ② 结转 2025 后，2026-01 的报表数字一分不变 */
-  var yc1 = FB.yearEndClose('2025');
+  var yc1 = FB.yearEndClose('2025', { force: true });
   eq('v237 结 2025：结转净利 55,000', yc1.netProfit, 55000);
   eq('v237 结 2025：结转前未分配 0', yc1.retainedBefore, 0);
   eq('v237 结 2025：结转后未分配 55,000', yc1.retainedAfter, 55000);
@@ -10927,7 +10927,7 @@ group('v237 · 上年没结转 / 先结后撤：以前年度利润不能掉进�
   eq('v237 结 2025：2025-12 平衡差额 0', bs25.equityAdjust, 0);
 
   /* ③ 再结转 2026，再「撤掉 2025」：2026 的以前年度未分配仍是 90,000，不能掉回 35,000 */
-  FB.yearEndClose('2026');
+  FB.yearEndClose('2026', { force: true });
   var bs2 = FB.balanceSheet('2026-01');
   eq('v237 结 2026：2026-01 本年利润显示 0', bs2.curProfit, 0);
   eq('v237 结 2026：2026-01 以前年度未分配 90,000', bs2.priorRetained, 90000);
@@ -11014,7 +11014,7 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
   eq('v239 通过时无阻断项', ck2.blockers.length, 0);
 
   /* ---- ③ 已结转的一年再体检 → 拦「已结转过」 ---- */
-  FB.yearEndClose('2026');
+  FB.yearEndClose('2026', { force: true });
   var ck3 = FB.yearCloseCheck('2026');
   eq('v239 已结转：体检不通过', ck3.ok, false);
   ok('v239 已结转：提示先撤销', ck3.blockers.join('|').indexOf('已经结转过了') >= 0, JSON.stringify(ck3.blockers));
@@ -11255,10 +11255,13 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
     eq('v242 applied 后指纹按本地内容算', snap['income|' + inc.id].h, FB.muHash(incNow));
     eq('v242 applied 后不再产生增量', FB.muDiff(snap).filter(o => o.id === inc.id).length, 0);
 
-    // 冲突回填：服务端说「你落后了，最新是 v5」→ 记下 v5，指纹留空等拉取补
+    // 冲突回填：服务端说「你落后了，最新是 v5」→ 记下 v5，指纹记本地当前内容
+    // v243 修：以前记空串，下一轮必然又判定「有改动」再推一次，变成本地盖云端；
+    //          现在记本地指纹（表示这条处理过了、别再推），真正内容等 pull 拿云端版本。
     snap = FB.muApplySnap(snap, [], [], [{ mod: 'income', id: inc.id, reason: 'stale', version: 5, data: { amount: 7000 } }]);
     eq('v242 冲突后记录服务端 version=5', snap['income|' + inc.id].v, 5);
-    eq('v242 冲突后指纹清空（等拉取补）', snap['income|' + inc.id].h, '');
+    eq('v243 冲突后指纹记本地内容（不再空串导致重复推送）', snap['income|' + inc.id].h, FB.muHash(incNow));
+    eq('v243 冲突记录不再产生重复推送', FB.muDiff(snap).filter(o => o.id === inc.id).length, 0);
 
     // D. 用假 fetch 跑登录 / 建账 / 推送 / 拉取
     const calls = [];
@@ -11341,6 +11344,106 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
 
     // 清理
     localStorage.removeItem('FIN_WORKBENCH_MU_V1');
+}).then(function () {
+  /* v243：三处会计口径错误（用户实际会碰到的错账，不是理论问题） */
+  group('v243 · 互抵/对冲凭证、催收单不碰权益、年结前拦截');
+
+  /* ① 互抵曾经一条凭证都不生成：settledBy 里存的是 {'contra': 'contra-xxx'(字符串 id), amt}，
+        旧代码 `+(x.contra)||0` 恒为 0。现在按 x.amt 出凭证，且只在应收侧出一张。 */
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-03', name: 'v243 互抵', opening: { cash: 500000 }, equity: 500000, taxRate: 0 });
+  FB.addRecord('receivable', { date: '2026-03-01', title: '货款', party: '华东商贸', amount: 10000, openAmt: 10000, status: '处理中' });
+  FB.addRecord('payable', { date: '2026-03-02', title: '加工费', supplier: '华东商贸', amount: 8600, openAmt: 8600, status: '处理中' });
+  const ct243 = FB.contraSettle('华东商贸', Infinity, '2026-03');
+  eq('v243 互抵金额 8600', ct243.amount, 8600);
+  const ctV = FB.voucherList('2026-03').filter(v => v.kind === 'contra');
+  eq('v243 互抵只出一张凭证（不再两侧各一张）', ctV.length, 1);
+  eq('v243 互抵凭证借 2202 应付 8600', ctV[0] && ctV[0].lines[0].acct + '/' + ctV[0].lines[0].dr, '2202/8600');
+  eq('v243 互抵凭证贷 1122 应收 8600', ctV[0] && ctV[0].lines[1].acct + '/' + ctV[0].lines[1].cr, '1122/8600');
+  const vcCt = FB.voucherCheck('2026-03');
+  ok('v243 互抵后凭证试算平', vcCt.trial.balanced === true && !vcCt.trial.errors, JSON.stringify(vcCt.trial));
+  eq('v243 互抵后凭证口径应收 = 现行报表应收（1400）', vcCt.gl.ar, 1400);
+  eq('v243 互抵后凭证口径应付 = 0', vcCt.gl.ap, 0);
+
+  /* ② 跨户对冲同样只出一张凭证（netting 也是 {netting:id, amt}） */
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-03', name: 'v243 对冲', opening: { cash: 500000 }, equity: 500000, taxRate: 0 });
+  const rcN = FB.addRecord('receivable', { date: '2026-03-01', title: '货款', party: 'C', amount: 3000, openAmt: 3000, status: '处理中' });
+  const pyN = FB.addRecord('payable', { date: '2026-03-02', title: '加工费', supplier: 'Z', amount: 2000, openAmt: 2000, status: '处理中' });
+  const nt243 = FB.netting(rcN.id, pyN.id, 2000, '2026-03', '对冲');
+  ok('v243 对冲成功', nt243 && nt243.ok === true, JSON.stringify(nt243));
+  const ntV = FB.voucherList('2026-03').filter(v => v.kind === 'contra');
+  eq('v243 对冲只出一张凭证', ntV.length, 1);
+  ok('v243 对冲凭证摘要写「跨户对冲」', /跨户对冲/.test(ntV[0] ? ntV[0].memo : ''), ntV[0] && ntV[0].memo);
+  ok('v243 对冲后试算平', FB.voucherCheck('2026-03').trial.balanced === true, '');
+
+  /* ③ 催收单（钱没到账）不能贷 1122、借 4104 凭空改权益 —— 以前会这么干。
+        现在挂 2241 其他应付款（待核实到账），不动未分配利润。 */
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-03', name: 'v243 催收', opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+  FB.addRecord('receivable', { date: '2026-03-01', title: '货款', party: '甲', amount: 5000, openAmt: 5000, status: '处理中' });
+  FB.addRecord('collect', { date: '2026-03-15', title: '催收甲', party: '甲', amount: 5000, status: '处理中', recovered: 0 });
+  const clV = FB.voucherList('2026-03').filter(v => v.kind === 'collect');
+  eq('v243 催收单生成一张凭证', clV.length, 1);
+  eq('v243 催收单借的是 2241 而不是 4104', clV[0] && clV[0].lines[0].acct, '2241');
+  ok('v243 催收单不再碰 4104 未分配利润', !clV[0] || !clV[0].lines.some(l => l.acct === '4104'), JSON.stringify(clV[0]));
+  ok('v243 催收单凭证试算平', FB.voucherCheck('2026-03').trial.balanced === true, '');
+
+  /* ④ 年结：默认先体检，12 月没数据要拦（不再默默封账）；force 才放行 */
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-03', name: 'v243 年结', opening: { cash: 10000 }, equity: 10000, taxRate: 0 });
+  FB.addRecord('income', { date: '2026-03-10', title: '服务费', party: '甲', amount: 1000, status: '已完成' });
+  const r243 = FB.yearEndClose('2026');
+  eq('v243 只有 3 月数据时年结被拦', r243.ok, false);
+  eq('v243 拦截需要用户确认', r243.needConfirm, true);
+  ok('v243 拦截写明「12 月还没有数据」', (r243.blockers || []).join('|').indexOf('12 月还没有数据') >= 0, JSON.stringify(r243.blockers));
+  ok('v243 被拦时没写进库', !(FB.db.yearClose && FB.db.yearClose['2026']));
+  const r243f = FB.yearEndClose('2026', { force: true });
+  eq('v243 force 后结转净利 1000', r243f.netProfit, 1000);
+  ok('v243 force 后库里有了 yearClose', !!(FB.db.yearClose && FB.db.yearClose['2026']));
+  FB.yearEndReopen('2026');
+  FB.init();
+}).then(function () {
+  /* v244：增量拉取分页（hasMore 续拉，不跳页）+ 登出所有设备 */
+  group('v244 · 拉取分页续传 / 冲突不重复推 / 登出所有设备');
+
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-03', name: 'v244 分页', opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+
+  // 假服务端：第一次给 2 条并说 hasMore，第二次再给 2 条收尾
+  let round244 = 0;
+  const pageFetch = function (url, opt) {
+    const p = String(url).replace(/^https?:\/\/[^/]+/, '');
+    const ok = (obj) => Promise.resolve(new Response(JSON.stringify(obj), { status: 200, headers: { 'content-type': 'application/json' } }));
+    if (/\/records\?/.test(p)) {
+      round244 += 1;
+      if (round244 === 1) return ok({ seq: 20, hasMore: true, records: [
+        { mod: 'income', id: 'i_a', version: 1, deleted: false, seq: 11, data: { id: 'i_a', date: '2026-03-05', amount: 111, title: 'A' } },
+        { mod: 'income', id: 'i_b', version: 1, deleted: false, seq: 20, data: { id: 'i_b', date: '2026-03-06', amount: 222, title: 'B' } }
+      ] });
+      return ok({ seq: 40, hasMore: false, records: [
+        { mod: 'expense', id: 'e_a', version: 1, deleted: false, seq: 31, data: { id: 'e_a', date: '2026-03-07', amount: 333, title: 'C' } },
+        { mod: 'expense', id: 'e_b', version: 1, deleted: false, seq: 40, data: { id: 'e_b', date: '2026-03-08', amount: 444, title: 'D' } }
+      ] });
+    }
+    return ok({});
+  };
+  FB.muSetCfg({ token: 'tok_x', bookId: 'b_x', seq: 0, snap: {} });
+  return FB.muPull({ fetch: pageFetch }).then(function (pr) {
+    eq('v244 分页拉取总条数 4', pr.pulled, 4);
+    eq('v244 分页拉取最终游标 40', FB.muCfg().seq, 40);
+    ok('v244 第一页的两条也进来了（没跳页）', FB.records('income').some(r => r.id === 'i_a') && FB.records('income').some(r => r.id === 'i_b'));
+    ok('v244 第二页的两条也进来了', FB.records('expense').some(r => r.id === 'e_a') && FB.records('expense').some(r => r.id === 'e_b'));
+    const loaFetch = function () {
+      return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    };
+    return FB.muLogoutAll({ fetch: loaFetch });
+  }).then(function () {
+    eq('v244 登出所有设备后 token 清空', FB.muCfg().token, '');
+    eq('v244 登出所有设备后未登录', FB.muLoggedIn(), false);
+    localStorage.removeItem('FIN_WORKBENCH_MU_V1');
+    FB.init();
+  });
 }).then(__unitReport, function (e) {
   fail++; fails.push('异步用例抛错：' + ((e && e.stack) || e));
   __unitReport();

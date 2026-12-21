@@ -419,7 +419,8 @@
     muCfg: muCfg, muSetCfg: muSetCfg, muLoggedIn: muLoggedIn, muUrl: muUrl,
     muSignup: muSignup, muLogin: muLogin, muLogout: muLogout, muChangePassword: muChangePassword, muStatusText: muStatusText,
     muBooks: muBooks, muCreateBook: muCreateBook, muBindBook: muBindBook,
-    muMembers: muMembers, muAddMember: muAddMember, muDelMember: muDelMember, muAudit: muAudit,
+    muMembers: muMembers, muAddMember: muAddMember, muDelMember: muDelMember,
+    muSetMemberRole: muSetMemberRole, muTransferOwner: muTransferOwner, muLogoutAll: muLogoutAll, muAudit: muAudit,
     muHash: muHash, muDiff: muDiff, muApplySnap: muApplySnap, muPush: muPush, muPull: muPull, muSync: muSync,
     // v241：本机大容量库（IndexedDB）扩容 + 兜底（含单测用的裸函数）
     idbOK: idbOK, idbRecover: idbRecover, idbShadowSave: idbShadowSave, idbShadowNow: idbShadowNow,

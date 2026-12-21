@@ -48,7 +48,11 @@
       // 不剔掉的话：1 月计提附加 3,792、2 月上缴再记一张 3,792 → 2 月利润表附加税翻倍。
       if (String(r.isRemit || '') === '上缴') return;
       var t = String(r.taxType || r.dim || '');
-      var a = Math.abs(+r.amount || 0);
+      // v243：金额按「带符号」累加（与 vatSummary v69 同一口径）。
+      // 红字税单本来就是负数，是「冲销多计提」；以前这里取绝对值，等于冲销反而再加一笔，
+      // 让税金及附加 / 所得税费用 / 应交税费三处一起偏高。只有「上缴」单被排除（见上）
+      // 和「已作废」单被跳过，其余一律保留符号。
+      var a = +r.amount || 0;
       switch (taxKind(t)) {
         case 'vat': vat += a; break;
         case 'cit': cit += a; break;

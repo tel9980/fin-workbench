@@ -132,6 +132,26 @@
     return muCall('DELETE', '/v1/books/' + c.bookId + '/members/' + uid, undefined, opt).then(function (j) { return j; });
   }
 
+  /* v244：改成员角色 / 转让所有者 / 登出所有设备 */
+  function muSetMemberRole(uid, role, opt) {
+    var c = muCfg();
+    if (!c.bookId) return Promise.reject(new Error('还没绑定账本'));
+    return muCall('PATCH', '/v1/books/' + c.bookId + '/members/' + uid, { role: role }, opt).then(function (j) { return j; });
+  }
+
+  function muTransferOwner(uid, opt) {
+    var c = muCfg();
+    if (!c.bookId) return Promise.reject(new Error('还没绑定账本'));
+    return muCall('POST', '/v1/books/' + c.bookId + '/members/' + uid + '/transfer', undefined, opt).then(function (j) { return j; });
+  }
+
+  function muLogoutAll(opt) {
+    return muCall('POST', '/v1/logout-all', undefined, opt).then(function (j) {
+      muSetCfg({ token: '', bookId: '', seq: 0, snap: {} });
+      return j;
+    });
+  }
+
   function muAudit(opt2, opt) {
     var c = muCfg();
     if (!c.bookId) return Promise.reject(new Error('还没绑定账本'));
@@ -191,7 +211,14 @@
     });
     (conflicts || []).forEach(function (cf) {
       var key = cf.mod + '|' + cf.id;
-      if (cf.version != null) snap[key] = { v: cf.version, h: '' };  // 下一轮 pull 会补上正确指纹
+      /* v243 修：这里原来把 h 写成空串，下一轮 muDiff 拿空指纹和本地记录一比必然「有改动」，
+         于是把被服务端判为冲突的那条**又推一次**，最后反而是本地覆盖云端 ——
+         和界面提示「已采用云端版本」正好相反，两个人同时改会互相盖。
+         现在记下本地当前指纹（h = 本地内容哈希），表示「这条已经处理过、别再推」，
+         真正的内容以随后 muPull 拉到的云端版本为准（pull 会用云端 data 覆盖本地并重记指纹）。 */
+      var rec = null, arr = (db.records[cf.mod] || []);
+      for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === cf.id) { rec = arr[i]; break; }
+      if (cf.version != null) snap[key] = { v: cf.version, h: rec ? muHash(rec) : '' };
       else delete snap[key];
     });
     return snap;
@@ -239,26 +266,38 @@
     if (!c.token || !c.bookId) return Promise.reject(new Error('还没登录 / 没绑定账本'));
     var snap = c.snap || {};
     var since = c.seq || 0;
-    return muCall('GET', '/v1/books/' + c.bookId + '/records?since=' + since, undefined, opt).then(function (j) {
-      var recs = j.records || [];
-      db.records = db.records || {};
-      recs.forEach(function (r) {
-        db.records[r.mod] = db.records[r.mod] || [];
-        var arr = db.records[r.mod], at = -1;
-        for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === r.id) { at = i; break; }
-        if (r.deleted) {
-          if (at >= 0) arr.splice(at, 1);
-          delete snap[r.mod + '|' + r.id];
-          return;
-        }
-        if (at >= 0) arr[at] = r.data; else arr.push(r.data);
-        snap[r.mod + '|' + r.id] = { v: r.version, h: muHash(r.data) };
-        // 本地记一下「最后是谁改的」，界面上能看出来
-        try { if (r.data && typeof r.data === 'object') r.data._by = r.data._by || ''; } catch (e) { }
+    db.records = db.records || {};
+    var total = 0, lastSeq = since, guard = 0;
+    /* v244：服务端可能一次只给一页（hasMore）。以前直接拿 j.seq 当最终游标，
+       中间被截断的页就跳过了。现在循环续拉，直到 hasMore=false 才停。 */
+    function page() {
+      guard += 1;
+      if (guard > 200) return Promise.resolve();   // 死循环保险
+      return muCall('GET', '/v1/books/' + muCfg().bookId + '/records?since=' + lastSeq, undefined, opt).then(function (j) {
+        var recs = j.records || [];
+        recs.forEach(function (r) {
+          db.records[r.mod] = db.records[r.mod] || [];
+          var arr = db.records[r.mod], at = -1;
+          for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === r.id) { at = i; break; }
+          if (r.deleted) {
+            if (at >= 0) arr.splice(at, 1);
+            delete snap[r.mod + '|' + r.id];
+            return;
+          }
+          if (at >= 0) arr[at] = r.data; else arr.push(r.data);
+          snap[r.mod + '|' + r.id] = { v: r.version, h: muHash(r.data) };
+          try { if (r.data && typeof r.data === 'object') r.data._by = r.data._by || ''; } catch (e) { }
+        });
+        total += recs.length;
+        var advanced = j.seq != null ? j.seq : lastSeq;
+        if (j.hasMore && advanced > lastSeq) { lastSeq = advanced; return page(); }
+        lastSeq = advanced;
       });
-      muSetCfg({ seq: j.seq != null ? j.seq : since, snap: snap, lastAt: new Date().toISOString(), lastErr: '' });
-      if (recs.length) { try { rebuildMonths(); rebuildAllSeries(); save(true); } catch (e) { } }
-      return { pulled: recs.length, seq: j.seq };
+    }
+    return page().then(function () {
+      muSetCfg({ seq: lastSeq, snap: snap, lastAt: new Date().toISOString(), lastErr: '' });
+      if (total) { try { rebuildMonths(); rebuildAllSeries(); save(true); } catch (e) { } }
+      return { pulled: total, seq: lastSeq };
     }).catch(function (e) {
       muSetCfg({ lastErr: String(e.message || e) });
       throw e;

@@ -302,7 +302,13 @@
               '\n\n继续结转？';
           }
           if (!confirm(msg)) return;
-          FB.yearEndClose(y);
+          /* v243：用户在上面已经看过 blockers 仍点「确定」，这里必须显式 force ——
+             否则 yearEndClose 会走默认拦截、直接返回 {ok:false}，表现为「点了没反应」。 */
+          var r = FB.yearEndClose(y, (ck && !ck.ok) ? { force: true } : undefined);
+          if (r && r.ok === false && r.needConfirm) {
+            alert('结转没有执行：\n' + (r.blockers || []).map(function (s) { return '· ' + s; }).join('\n'));
+            return;
+          }
           closeModal(mask); openClosing(); render();
           toast(y + ' 年已结转：' + moneyFmt(np));
         }

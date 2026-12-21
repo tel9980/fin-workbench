@@ -20,6 +20,7 @@
       '<div class="bk-btn-row"><button class="btn ghost sm" id="muLogin">登录</button>' +
       '<button class="btn ghost sm" id="muSignup">注册新账号</button>' +
       '<button class="btn ghost sm" id="muOut"' + (on ? '' : ' disabled') + '>退出登录</button>' +
+      '<button class="btn ghost sm" id="muOutAll"' + (on ? '' : ' disabled') + ' title="所有设备（含这台）都下线，别人捡到你电脑也用不了">登出所有设备</button>' +
       '<button class="btn ghost sm" id="muPwd2" title="邮箱 + 新密码 + 点这里">改密码（重设）</button></div>' +
       '<div class="bk-sub">账本</div>' +
       '<div class="bk-btn-row"><select class="inp sm" id="muBook" style="min-width:200px"' + (on ? '' : ' disabled') + '><option value="">（还没绑定账本）</option></select>' +
@@ -51,7 +52,7 @@
     function refresh() {
       if (line) line.textContent = FB.muStatusText();
       var on = FB.muLoggedIn();
-      ['#muOut', '#muBook', '#muUse', '#muBookName', '#muNew', '#muSync', '#muPull', '#muMemAdd', '#muAudit'].forEach(function (s) {
+      ['#muOut', '#muOutAll', '#muBook', '#muUse', '#muBookName', '#muNew', '#muSync', '#muPull', '#muMemAdd', '#muAudit'].forEach(function (s) {
         var e = q(s); if (e) e.disabled = !on;
       });
     }
@@ -81,8 +82,30 @@
         box.innerHTML = list.map(function (m) {
           return '<div style="display:flex;gap:8px;align-items:center">' +
             '<span>' + esc(m.name || m.email) + ' · ' + esc(MU_ROLE_NAME[m.role] || m.role) + '</span>' +
-            (m.role === 'owner' ? '' : '<button class="btn ghost sm" data-mudel="' + esc(m.uid) + '">移除</button>') + '</div>';
+            (m.role === 'owner' ? '' :
+              '<select data-murole="' + esc(m.uid) + '" class="mu-role-sel">' +
+                ['accountant', 'cashier', 'viewer'].map(function (r) {
+                  return '<option value="' + r + '"' + (m.role === r ? ' selected' : '') + '>' + esc(MU_ROLE_NAME[r]) + '</option>';
+                }).join('') +
+              '</select>' +
+              '<button class="btn ghost sm" data-mutr="' + esc(m.uid) + '">设为所有者</button>' +
+              '<button class="btn ghost sm" data-mudel="' + esc(m.uid) + '">移除</button>') + '</div>';
         }).join('') || '（只有你自己）';
+        box.querySelectorAll('[data-murole]').forEach(function (sel) {
+          sel.addEventListener('change', function () {
+            var uid = sel.getAttribute('data-murole'), role = sel.value;
+            FB.muSetMemberRole(uid, role).then(function () { toast('角色已改为' + (MU_ROLE_NAME[role] || role), 'ok'); loadMembers(); })
+              .catch(function (e) { toast('改角色失败：' + e.message, 'err'); loadMembers(); });
+          });
+        });
+        box.querySelectorAll('[data-mutr]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var uid = b.getAttribute('data-mutr');
+            if (!confirm('把这本账的所有者转让给这个人？转让后你变成会计，不能再管成员。')) return;
+            FB.muTransferOwner(uid).then(function () { toast('已转让所有者', 'ok'); refresh(); loadMembers(); loadBooks(); })
+              .catch(function (e) { toast('转让失败：' + e.message, 'err'); });
+          });
+        });
         box.querySelectorAll('[data-mudel]').forEach(function (b) {
           b.addEventListener('click', function () {
             var uid = b.getAttribute('data-mudel');
@@ -102,7 +125,8 @@
           var t = '';
           try { t = new Date(a.at).toLocaleString('zh-CN'); } catch (e) { t = a.at; }
           var act = { create: '新增', update: '修改', delete: '删除', restore: '恢复', snapshot: '快照',
-            'book.create': '建账', 'member.add': '加成员', 'member.remove': '移成员' }[a.action] || a.action;
+            'book.create': '建账', 'member.add': '加成员', 'member.remove': '移成员',
+            'member.role': '改角色', 'book.transfer': '转让所有者' }[a.action] || a.action;
           var what = (a.mod || '') + (a.id ? ' ' + a.id : '');
           var diff = '';
           if (a.action === 'update' && a.before && a.after) {
@@ -151,6 +175,16 @@
       }).catch(function (e) { say('改密码失败：' + e.message, 'err'); });
     });
 
+    (q('#muOutAll') || {}).addEventListener && q('#muOutAll').addEventListener('click', function () {
+      if (!confirm('这台和所有其它设备都会退出登录（要重新登录才能用）。确定？')) return;
+      FB.muLogoutAll().then(function () {
+        refresh(); say('已登出所有设备', 'ok');
+        var ml = q('#muMemList'); if (ml) ml.textContent = '登录后可见';
+        var al = q('#muAuditList'); if (al) al.textContent = '登录后可见';
+        var sb = q('#muBook'); if (sb) sb.innerHTML = '<option value="">（还没绑定账本）</option>';
+      }).catch(function (e) { say('登出失败：' + e.message, 'err'); });
+    });
+
     (q('#muOut') || {}).addEventListener && q('#muOut').addEventListener('click', function () {
       FB.muLogout().then(function () {
         refresh(); say('已退出登录', 'ok');
@@ -179,8 +213,9 @@
         if (r.skipped) { say('上一次同步还没结束', 'err'); return; }
         var s = '同步完成：推上去 ' + r.pushed + ' 条，别人改了 ' + r.pulled + ' 条';
         if (r.conflicts && r.conflicts.length) {
-          s += '；有 ' + r.conflicts.length + ' 条冲突（别人先改了，已采用云端版本）';
-          toast('有 ' + r.conflicts.length + ' 条被别人改过，已用云端版本覆盖本地', 'warn');
+          /* v243：文案与真实行为对齐 —— 冲突条目不推本地、以云端版本为准（见 16e muApplySnap 修复） */
+          s += '；有 ' + r.conflicts.length + ' 条冲突（别人先改了，本次不覆盖，已拉取云端版本）';
+          toast('有 ' + r.conflicts.length + ' 条被别人先改过，本次保留云端版本（你的改动未提交）', 'warn');
         }
         say(s, r.conflicts && r.conflicts.length ? 'err' : 'ok');
         refresh(); loadAudit();

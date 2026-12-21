@@ -1013,7 +1013,7 @@ function applyCloseTest(R) {
 
 function applyYearEnd(R) {
   const y = 2026;
-  const rec = FB.yearEndClose(y);
+  const rec = FB.yearEndClose(y, { force: true });
   const bs = FB.balanceSheet('2026-12');
   tagNow = tagNow;
   ok('yearEndClose(2026) 后 yearClosed 为真', bs.yearClosed === true);

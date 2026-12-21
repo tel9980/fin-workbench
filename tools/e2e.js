@@ -10204,7 +10204,7 @@ function loadPlaywright() {
         window.FB.addRecord('income', { date: m + '-20', title: 'v239 月结收入', party: '甲', amount: 1000, actualIn: 1000, collected: 1000, status: '已完成' });
         window.FB.addRecord('fund', { date: m + '-20', title: 'v239 月结收款', dir: 'in', amount: 1000, status: '已确认' });
       });
-      window.FB.yearEndClose('2026');
+      window.FB.yearEndClose('2026', { force: true });
       const bk = (window.FB.books() || []).filter((b) => b.name === NB)[0];
       window.__v239bookId = bk ? bk.id : '';
     });

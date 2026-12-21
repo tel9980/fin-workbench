@@ -586,10 +586,21 @@
     return out;
   }
 
-  function yearEndClose(year) {
+  function yearEndClose(year, opt) {
     var y = String(year);
+    opt = opt || {};
     db.yearClose = db.yearClose || {};
     if (db.yearClose[y]) return db.yearClose[y];
+    /* v243：结转前先过一遍 yearCloseCheck。默认不硬来 —— 12 月没数据（年度没走完）、
+       或最后一个月勾稽不平，直接写库会把一个不完整的年度封死，事后只能撤销重结。
+       要强行结转（已知年度完整、或批量生成的固定账套）传 opt.force=true。 */
+    if (!opt.force) {
+      var chk = null;
+      try { chk = yearCloseCheck(y); } catch (e) { chk = null; }
+      if (chk && chk.blockers && chk.blockers.length) {
+        return { ok: false, needConfirm: true, year: y, blockers: chk.blockers, warns: chk.warns || [], check: chk };
+      }
+    }
     var np = yearNetProfit(y);
     var bs = balanceSheet(y + '-12');
     var rec = {
