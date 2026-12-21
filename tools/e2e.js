@@ -5584,8 +5584,11 @@ function loadPlaywright() {
     const m = document.querySelector('.mask');
     const txt = m ? m.textContent : '';
     const u = FB.storageUsage();
+    // v241：等「大容量库」那行异步统计出来
+    await new Promise((r) => setTimeout(r, 350));
+    const tierEl = m && m.querySelector('#idbTier');
     const out = {
-      open: !!m, txt: txt.slice(0, 4000),
+      open: !!m, txt: m ? m.textContent : '', tierTxt: tierEl ? tierEl.textContent : '',
       siteKb: u.siteKb, kb: u.kb, sitePct: u.sitePct, left: u.siteLeftKb,
       siteGeBook: (u.siteBytes || 0) >= (u.bytes || 0)
     };
@@ -5602,44 +5605,56 @@ function loadPlaywright() {
   ok('v95 storageUsage 给出整站数字', panel.siteKb > 0 && panel.sitePct > 0);
   ok('v95 整站 ≥ 本账套（同源共享）', panel.siteGeBook === true, panel.siteKb + ' vs ' + panel.kb);
   ok('v95 给出剩余可用 KB', typeof panel.left === 'number' && panel.left > 0, String(panel.left));
+  ok('v241 面板显示大容量库一行', /大容量库/.test(panel.tierTxt || ''), panel.tierTxt || '(空)');
+  ok('v241 面板说明「5 MB 满了会自动转存」', /5 MB 满了会自动转存/.test(panel.tierTxt || ''), panel.tierTxt || '(空)');
 
-  // ② 写盘失败 → 持久横幅 + 「先导一份备份」出口
+  // ② 写盘失败（配额满）→ v241：自动转存大容量库 + 挂持久横幅（说清数据没丢、仍在这台机器、建议备份）
   const qBefore = await page.evaluate(() => FB.records('receivable').length);
   muted.quota = true;
   const failed = await page.evaluate(async () => {
     const bak = localStorage.setItem;
-    let barTxt = '';
+    let barTxt = '', failTxt = '';
+    // v241：只让「真正写账的 key」抛配额，别把 ::idbOnly 标记也拦掉（否则测不到兜底分支）
+    const bookKey = FB.bookKey();
     const bakErr = FB.onError;
     try {
-      localStorage.setItem = function () { throw new Error('QuotaExceededError'); };
+      localStorage.setItem = function (k, v) {
+        if (String(k).indexOf(bookKey) === 0 && String(k).indexOf('::idbOnly') < 0) {
+          const e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; throw e;
+        }
+        return bak.call(localStorage, k, v);
+      };
       const mm = new Date();
       const curM = mm.getFullYear() + '-' + ('0' + (mm.getMonth() + 1)).slice(-2);
       FB.addRecord('receivable', {
         date: curM + '-15', title: 'v95 配额测试单', party: '配额测试户',
         amount: 1234, status: '已完成'
       });
-      // save() 是 260ms 防抖的，等它真跑完
-      await new Promise((r) => setTimeout(r, 700));
-      const bar = document.querySelector('.health-bar.save-fail');
+      // save() 是 260ms 防抖的；v241 的 IDB 兜底是异步的，再多等一会
+      await new Promise((r) => setTimeout(r, 1400));
+      const bar = document.querySelector('.health-bar.idb-fallback') || document.querySelector('.health-bar.save-fail');
       barTxt = bar ? bar.textContent : '';
+      const sf = document.querySelector('.health-bar.save-fail');
+      failTxt = sf ? sf.textContent : '';
     } finally {
       localStorage.setItem = bak;
       FB.onError = bakErr;
     }
     return {
-      bar: !!barTxt, barTxt: barTxt.slice(0, 200),
+      bar: !!barTxt, barTxt: barTxt.slice(0, 300), failTxt: failTxt.slice(0, 120),
       dirtyPill: (document.querySelector('#savePill') || {}).className || '',
       inMemory: FB.records('receivable').length
     };
   });
-  ok('v95 写盘失败挂出持久横幅', failed.bar === true, failed.barTxt || '(没挂出来)');
-  ok('v95 横幅点明「保存没写进去」', /保存没写进去/.test(failed.barTxt));
-  ok('v95 横幅给出「先导一份备份」出口', /先导一份备份/.test(failed.barTxt));
-  ok('v95 横幅给出下一步（清理旧月份/换浏览器）', /清理旧月份|换(个|台)浏览器/.test(failed.barTxt));
+  ok('v95/v241 配额满挂出持久横幅', failed.bar === true, failed.barTxt || '(没挂出来)');
+  ok('v241 横幅说清「已自动改存大容量库」', /大容量库/.test(failed.barTxt), failed.barTxt);
+  ok('v241 横幅点明「数据没丢」', /数据没丢|可以照常记/.test(failed.barTxt), failed.barTxt);
+  ok('v241 横幅给出「导一份备份」出口', /导一份备份/.test(failed.barTxt), failed.barTxt);
+  ok('v241 配额满后旧的「保存没写进去」红条已摘掉', failed.failTxt === '', failed.failTxt || '(无红条，符合预期)');
   ok('v95 失败后数据仍在内存里', failed.inMemory === qBefore + 1, qBefore + ' → ' + failed.inMemory);
 
   const bakOpen = await page.evaluate(async () => {
-    const b = document.querySelector('.health-bar.save-fail [data-act="backup"]');
+    const b = document.querySelector('.health-bar.idb-fallback [data-act="backup"]');
     if (!b) return { open: false };
     b.click();
     await new Promise((r) => setTimeout(r, 200));
@@ -5650,7 +5665,7 @@ function loadPlaywright() {
     await new Promise((r) => setTimeout(r, 120));
     return { open: !!m, hasExport: /导出|备份/.test(t) };
   });
-  ok('v95 横幅的「先导一份备份」能打开备份页', bakOpen.open === true);
+  ok('v241 横幅的「导一份备份」能打开备份页', bakOpen.open === true);
   ok('v95 备份页里有导出入口', bakOpen.hasExport === true);
 
   // ③ 空间恢复后能补写进去，刷新页面数据不丢

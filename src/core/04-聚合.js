@@ -98,10 +98,13 @@
     return r.list;
   }
   function bookId() { return curBook; }
-  function switchBook(id) {
+ function switchBook(id) {
     if (!/^[a-z0-9_-]{1,24}$/.test(String(id || ''))) return false;
     if (id === curBook) return false;
     save(true);
+    /* v241：切走之前，把当前这本账在 IndexedDB 里的影子立刻补一次（不等防抖），
+       免得刚记完就切账套、影子还停在上一版。 */
+    try { if (typeof idbShadowNow === 'function') { var _sp = idbShadowNow(); if (_sp && _sp.catch) _sp.catch(function () { }); } } catch (e) { }
     curBook = id;
     try { localStorage.setItem(CUR_KEY, id); } catch (e) { }
     undoStack = [];
@@ -279,6 +282,8 @@
     var r = readBooks();
     r.list = r.list.filter(function (x) { return x.id !== id; });
     writeBooks(r);
+    // v241：账套删了，它在 IndexedDB 里的影子快照也删掉（否则可能被误恢复、库也越堆越大）
+    try { if (typeof idbDelBook === 'function') idbDelBook(id); } catch (e) { }
     if (curBook === id) {
       curBook = 'main';
       try { localStorage.setItem(CUR_KEY, 'main'); } catch (e) { }
@@ -329,6 +334,10 @@
     rebuildMonths();
     undoStack = Array.isArray(db.undoStack) ? db.undoStack.slice(-UNDO_KEEP) : [];
     try { if (typeof settleEnsure === 'function') settleEnsure(db); } catch (e) { softFail('核销记录补齐', e); }
+    /* v241：localStorage 里的这份读完了。大容量库（IndexedDB）里若还躺着一份「更新」的账
+       （上次 localStorage 配额满、只写进了 IDB），这里异步把它接进来并重绘。
+       纯附加：没有 IndexedDB / 没有更新副本时，什么都不做。 */
+    try { if (typeof idbRecover === 'function') { var _rp = idbRecover(); if (_rp && _rp.catch) _rp.catch(function () { }); } } catch (e) { }
     return db;
   }
 
@@ -955,6 +964,8 @@
         try { localStorage.removeItem(dirtyKey()); } catch (e0) { }
         saveInterrupted = false;
         if (window.FB && window.FB.onSaved) window.FB.onSaved();
+        // v241：落盘成功，顺手在 IndexedDB 里也存一份完整影子（缓存被清/磁盘异常时可救回）
+        try { if (typeof idbShadowSave === 'function') idbShadowSave(); } catch (e1) { }
       } catch (e) {
         console.error('保存失败', e);
         /* v96 P0-3：以前不管什么原因都报「可能空间不足」—— 隐私模式禁用存储、单条超大、
@@ -975,6 +986,17 @@
           msg = '保存失败：' + (name || (e && e.message) || '未知原因');
         }
         if (window.FB && window.FB.onError) window.FB.onError(msg);
+        /* v241：localStorage 满了 → 改存大容量库（IndexedDB），账不会被 5 MB 卡死。
+           只在「配额满 / 隐私模式拒绝写入」时兜底；其它错误（如单条超大）仍按原样报。 */
+        if (isQuota || /SecurityError|denied|not allowed/i.test(name + ' ' + String((e && e.message) || ''))) {
+          try {
+            if (typeof idbOnlySave === 'function') {
+              idbOnlySave().then(function (ok) {
+                if (ok && window.FB && window.FB.onIdbFallback) window.FB.onIdbFallback();
+              });
+            }
+          } catch (e3) { }
+        }
       }
     };
     if (immediate) { write(); return; }

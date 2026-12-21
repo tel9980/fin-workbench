@@ -90,6 +90,29 @@
     if (/写入失败|空间不足|quota/i.test(String(m || ''))) saveFailedBar();
   };
 
+  /* v241：localStorage 的 5 MB 用完时，核心层会把整本账改存进「大容量库（IndexedDB）」。
+     数据没丢、能继续记 —— 但这不是「扩容到无上限就万事大吉」，得让用户知道三件事：
+     ① 现在存在哪；② 换电脑/清浏览器数据会一起没（所以还是要备份）；③ 别再按 5MB 去清老数据。 */
+  FB.onIdbFallback = function () {
+    toast('本机 5 MB 用完了，已自动把账改存到「大容量库」，数据没丢，可以继续记', 'warn');
+    try {
+      if (document.querySelector('.health-bar.idb-fallback')) return;
+      var host = document.querySelector('.main');
+      var content = host && host.querySelector('.content');
+      if (!host || !content) return;
+      var bar = document.createElement('div');
+      bar.className = 'health-bar idb-fallback';
+      bar.innerHTML = 'ℹ 本机 5 MB 已满，账已自动改存到<b>大容量库（IndexedDB）</b> —— 数据没丢，可以照常记。' +
+        '但它和原来一样<b>只在这台电脑这个浏览器里</b>，换电脑 / 清浏览器数据会一起消失，建议现在导一份备份。' +
+        '<button class="btn ghost sm" data-act="backup">导一份备份</button>' +
+        '<button class="hb-close" data-act="healthClose" aria-label="关闭提示">×</button>';
+      host.insertBefore(bar, content);
+      // 保存失败横幅（如果说的是空间不足）此时已不准确 —— 摘掉，换成这条
+      var sf = document.querySelector('.health-bar.save-fail');
+      if (sf) sf.parentNode && sf.parentNode.removeChild(sf);
+    } catch (e) { }
+  };
+
   /* v202：界面显示程序版本号 + 点一下查有没有新版。
      读的是同一份 index.html 里的 `VERSION = N`，所以它反映「服务器上现在的版本」；
      和页面自己跑的 FB.version 一比，就知道有没有更新到。带 ts 参数绕开 Service Worker 缓存。 */

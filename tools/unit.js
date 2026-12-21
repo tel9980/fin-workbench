@@ -11047,6 +11047,105 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
   ok('v239 被动同步后盘上仍是「另一个标签」的写入者', JSON.parse(after).by === 'other-tab-xyz', after);
 })();
 
+/* v241：本机大容量库（IndexedDB）—— 用内存假 IDB 模拟 open/upgrade/事务，
+   验证「影子快照结构 / 配额满兜底立标记 / 启动接管 / 删账套清影子 / 用量统计」五条路径。 */
+(async function () {
+  group('v241 · 大容量库（IndexedDB）扩容 + 配额满兜底');
+  const rows = Object.create(null);
+  const stores = [];
+  function makeStore() {
+    return {
+      put(row) { rows[row.id] = JSON.parse(JSON.stringify(row)); return { result: row.id }; },
+      get(id) { return { result: rows[id] ? JSON.parse(JSON.stringify(rows[id])) : undefined }; },
+      delete(id) { delete rows[id]; return { result: undefined }; },
+      getAll() { return { result: Object.keys(rows).map(k => JSON.parse(JSON.stringify(rows[k]))) }; }
+    };
+  }
+  const fakeIndexedDB = {
+    open() {
+      const rq = { result: null, error: null };
+      const db = {
+        objectStoreNames: { contains: n => stores.indexOf(n) >= 0 },
+        createObjectStore(n) { stores.push(n); },
+        transaction() {
+          const st = makeStore();
+          const tx = { objectStore: () => st, oncomplete: null, onerror: null, onabort: null };
+          // 真实代码是「先拿到 tx、同步调 fn、再挂 oncomplete」，所以这里推迟一拍再触发
+          setTimeout(() => { if (tx.oncomplete) tx.oncomplete(); }, 0);
+          return tx;
+        }
+      };
+      rq.result = db;
+      setTimeout(() => {
+        if (rq.onupgradeneeded) rq.onupgradeneeded();
+        if (rq.onsuccess) rq.onsuccess();
+      }, 0);
+      return rq;
+    }
+  };
+  ctx.indexedDB = fakeIndexedDB;
+
+  eq('v241 有 IndexedDB 时 idbOK() 为 true', FB.idbOK(), true);
+
+  // A. 影子快照结构：一本账 → 一行 { id, book, name, t, at, by, bytes, data }
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-05', name: 'v241 大库', opening: { cash: 80000 }, equity: 80000, taxRate: 0 });
+  FB.addRecord('income', { date: '2026-05-06', title: '大库单据', party: '甲', amount: 3600, status: '已完成' });
+  FB.flush();
+  const snap = FB._idb.snapshot();
+  ok('v241 快照 id 就是当前账套 key', !!snap && snap.id === FB.bookKey(), snap && snap.id);
+  ok('v241 快照带书名/时间/体积', !!snap && snap.name === 'v241 大库' && !!snap.t && snap.bytes > 0, JSON.stringify(snap && { name: snap.name, t: snap.t, bytes: snap.bytes }));
+  let parsed = null; try { parsed = JSON.parse(snap.data); } catch (e) { }
+  ok('v241 快照 data 能还原整本账（含刚录的单）', !!parsed && !!parsed.records && (parsed.records.income || []).some(r => r.title === '大库单据'));
+
+  // A2. idbShadowNow 真正写进「库」，且能读回同一份
+  const written = await FB.idbShadowNow();
+  ok('v241 idbShadowNow 写入成功', !!written && !!rows[FB.bookKey()], written && written.id);
+  const got = await FB._idb.get(FB.bookKey());
+  ok('v241 影子能从库里读回（书名对得上）', !!got && got.name === 'v241 大库');
+
+  // B. 配额满兜底：把账套主键/分片写操作改成抛 QuotaExceededError，save 应改存 IDB 并立标记
+  const realSet = localStorage.setItem;
+  localStorage.setItem = function (k, v) {
+    if (k.indexOf(FB.bookKey()) === 0 && k.indexOf('::idbOnly') < 0 && k.indexOf('::dirty') < 0) {
+      const e = new Error('quota exceeded'); e.name = 'QuotaExceededError'; throw e;
+    }
+    return realSet.call(localStorage, k, v);
+  };
+  let fellBack = false;
+  const realErr = console.error; console.error = function () { };   // 这条 Quota 报错是故意造的，别刷屏
+  try { FB.flush(); } catch (e) { }
+  console.error = realErr;
+  localStorage.setItem = realSet;
+  await new Promise(r => setTimeout(r, 30));
+  const marker = localStorage.getItem(FB.bookKey() + '::idbOnly');
+  ok('v241 配额满后立了 ::idbOnly 标记', !!marker, marker || 'no-marker');
+  ok('v241 配额满时整本账进了大容量库', !!rows[FB.bookKey()] && JSON.parse(rows[FB.bookKey()].data).records.income.some(r => r.title === '大库单据'));
+
+  // C. 启动接管：删掉 localStorage 主键（模拟只存在 IDB），idbRecover 应把它接回来
+  localStorage.removeItem(FB.bookKey());
+  const recovered = await FB.idbRecover();
+  eq('v241 localStorage 缺主键时 idbRecover 接管成功', recovered, true);
+  const ttl = (FB.db.records.income || []).some(r => r.title === '大库单据');
+  ok('v241 接管后内存里的账确实来自 IDB（含那张单）', ttl);
+
+  // D. 删账套清影子
+  const bid = FB.bookId();
+  const del = await FB.idbDelBook(bid);
+  eq('v241 idbDelBook 删掉一行返回 1', del, 1);
+  ok('v241 删账套后库里不再有这本账', !rows[FB.bookKey()]);
+
+  // E. storageTier 汇总
+  const tier = await FB.storageTier();
+  ok('v241 storageTier 返回 {ok,books,bytes,list}', !!tier && tier.ok === true && Array.isArray(tier.list));
+
+  // F. 无 IndexedDB 时全部安静降级
+  delete ctx.indexedDB;
+  eq('v241 无 IndexedDB 时 idbOK() 为 false', FB.idbOK(), false);
+  eq('v241 无 IndexedDB 时 idbShadowNow 返回 null', await FB.idbShadowNow(), null);
+  eq('v241 无 IndexedDB 时 idbRecover 返回 false', await FB.idbRecover(), false);
+})();
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');

@@ -415,6 +415,10 @@
     cloudAuth: cloudAuth, cloudEncrypt: cloudEncrypt, cloudDecrypt: cloudDecrypt,
     cloudPush: cloudPush, cloudPull: cloudPull, cloudMeta: cloudMeta,
     cloudStatusText: cloudStatusText, cloudUrl: cloudUrl,
+    // v241：本机大容量库（IndexedDB）扩容 + 兜底（含单测用的裸函数）
+    idbOK: idbOK, idbRecover: idbRecover, idbShadowSave: idbShadowSave, idbShadowNow: idbShadowNow,
+    idbOnlySave: idbOnlySave, idbDelBook: idbDelBook, storageTier: storageTier,
+    _idb: { open: idbOpenData, put: idbPut, get: idbGet, del: idbDel, all: idbAll, snapshot: idbSnapshotRow, onlyKey: idbOnlyKey },
     _internal: { generateMonth: generateMonth, freshDB: freshDB, seedInto: seedInto }
   };
 })();

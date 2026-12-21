@@ -248,6 +248,7 @@
           '<div class="bk-meta">其中当前账套 ' + u.kb + ' KB（' + Math.round(u.pct * 100) + '%）· ' + u.records + ' 条记录 · ' + u.keys + ' 个存储分片' +
           (other > 0 ? '；其他账套合计 ' + other + ' KB' : '') + '</div>' +
           '<div class="bk-meta" id="idbUsage">附件：统计中…</div>' +
+          '<div class="bk-meta" id="idbTier">大容量库：统计中…</div>' +
           (function () {
             // v95：Safari（尤其 iOS）给 localStorage 的额度比 Chrome 小得多，
             // 同一个 5MB 提示会让人以为还能记很久。命中就多提一句。
@@ -345,6 +346,17 @@
       idbUsage().then(function (r) {
         el.textContent = '附件：' + r.count + ' 个 · ' + fmtSize(r.bytes) + '（存在浏览器文件库，不占上面 5 MB 配额）';
       }).catch(function () { el.textContent = '附件：无法读取'; });
+    })();
+
+    /* v241：本机大容量库（IndexedDB）—— 展示「影子账本」有几份、占多少，说明 5MB 满了会自动转存到这里 */
+    (function showTier() {
+      var el = mask.querySelector('#idbTier');
+      if (!el || !FB.storageTier) return;
+      FB.storageTier().then(function (t) {
+        if (!t || !t.ok) { el.textContent = '大容量库：这个浏览器不支持（5 MB 满了会自动改存到这里，但当前不可用）'; return; }
+        el.innerHTML = '大容量库（IndexedDB）：已存 <b>' + t.books + '</b> 本账的影子副本，共 ' + fmtSize(t.bytes) +
+          ' · <b>5 MB 满了会自动转存到这里，不会存不进去</b>（同样只在本机这个浏览器里，仍需定期导备份）';
+      }).catch(function () { el.textContent = '大容量库：无法读取'; });
     })();
 
     // v95 P3-3：快照列表（每个账套最近 5 份）
@@ -470,4 +482,3 @@
       closeModal(mask); render(); toast('模块已重置');
     });
   }
-
