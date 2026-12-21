@@ -17,7 +17,14 @@ export CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-7362bcc9f4ecec8318bceefe1
 # 本机 shell 常带代理变量，wrangler 走代理会 TLS 失败
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy NODE_USE_ENV_PROXY 2>/dev/null || true
 
-echo "==> 部署云备份 Worker（cloud/）"
+echo "==> 建表 / 补表结构（幂等：schema.sql 全是 IF NOT EXISTS）"
 cd cloud
+npx --yes wrangler@4 d1 execute fin-workbench-cloud --remote --file schema.sql -y
+
+echo "==> 部署 Worker（cloud/worker.mjs：老云备份 + 新多用户账本同一份代码）"
 npx --yes wrangler@4 deploy
+
+echo "==> 自检"
+curl -sS https://fin-workbench-cloud.tel9980.workers.dev/health || true
+echo
 echo "==> 完成：https://fin-workbench-cloud.tel9980.workers.dev/health"

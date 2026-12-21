@@ -1,0 +1,396 @@
+/**
+ * B 档多用户账本的「本机同构测试」。
+ *
+ * 为什么要有它：多用户账本的逻辑全在 cloud/worker.mjs 里，而那张表只有在 Cloudflare 上才有。
+ * 这里用 node:sqlite 造一个与 D1 形状一致的 shim（prepare/bind/all/first/run），
+ * 把同一份 worker.mjs import 进来跑 —— 测的就是即将上线的那个文件，不是复制的第二份。
+ *
+ * 覆盖 docs/方案_多用户生产部署.md 3.7 的六条验收：
+ *   ① 两个账号各改不同单据，互不覆盖
+ *   ② 改同一张单，第二个人拿到 409（本实现用 conflicts[].reason='stale' 表示）
+ *   ③ 出纳（cashier）动非资金模块 → 拒绝
+ *   ④ 审计带 before/after/uid/ip，且普通账号没有删审计的能力
+ *   ⑤ 快照可存可读可恢复
+ *   ⑥ 导出 JSON 与单机同格式（由前端 exportData 保证，这里只验服务端快照能被还原成 records）
+ *
+ * 跑法：node tools/cloud-selftest.mjs
+ */
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { handle } from '../cloud/worker.mjs';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+
+// ── D1 形状的 shim ────────────────────────────────────────────────────────
+function makeEnv() {
+  const db = new DatabaseSync(':memory:');
+  const sql = readFileSync(join(ROOT, 'cloud/schema.sql'), 'utf8')
+    .split('\n').filter(l => !/^\s*--/.test(l)).join('\n');
+  db.exec(sql);
+
+  function prepare(query) {
+    let binds = [];
+    const api = {
+      bind(...args) {
+        binds = args.map(a => (a === undefined ? null : a));
+        return api;
+      },
+      async all() {
+        const rows = db.prepare(query).all(...binds);
+        return { results: rows };
+      },
+      async first() {
+        const rows = db.prepare(query).all(...binds);
+        return rows.length ? rows[0] : null;
+      },
+      async run() {
+        const info = db.prepare(query).run(...binds);
+        return { meta: { changes: Number(info.changes || 0) } };
+      }
+    };
+    return api;
+  }
+  return { DB: { prepare }, _raw: db };
+}
+
+// ── 测试脚手架 ────────────────────────────────────────────────────────────
+let pass = 0, fail = 0;
+const fails = [];
+function eq(name, actual, expect) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expect);
+  if (a === e) { pass++; }
+  else { fail++; fails.push(name + '\n    实际: ' + a + '\n    期望: ' + e); }
+}
+function ok(name, cond, extra) {
+  if (cond) pass++;
+  else { fail++; fails.push(name + (extra ? '\n    ' + extra : '')); }
+}
+function group(t) { console.log('\n▸ ' + t); }
+
+const env = makeEnv();
+
+async function call(method, path, { token, body } = {}) {
+  const headers = { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7', 'user-agent': 'selftest/1.0' };
+  if (token) headers.authorization = 'Bearer ' + token;
+  const req = new Request('https://x.test' + path, {
+    method, headers, body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const res = await handle(req, env);
+  let data = null;
+  try { data = await res.json(); } catch (e) { data = null; }
+  return { status: res.status, data };
+}
+
+// ── 开场 ──────────────────────────────────────────────────────────────────
+group('健康检查 & 老接口不回归');
+{
+  const h = await call('GET', '/health');
+  eq('GET /health 200', h.status, 200);
+  ok('health 说明是 multiuser 模式', h.data && h.data.mode === 'multiuser');
+
+  const noTok = await call('GET', '/v1/backup');
+  eq('老 /v1/backup 无 token → 401', noTok.status, 401);
+
+  const tok = 'a'.repeat(32);
+  const put = await call('PUT', '/v1/backup', { token: tok, body: undefined });
+  // PUT 需要原始 body，这里走 fetch 直连
+  const r = await handle(new Request('https://x.test/v1/backup', {
+    method: 'PUT', headers: { authorization: 'Bearer ' + tok, 'content-type': 'text/plain' }, body: 'CIPHERTEXT'
+  }), env);
+  eq('老 /v1/backup PUT 200', r.status, 200);
+  const g = await handle(new Request('https://x.test/v1/backup', { headers: { authorization: 'Bearer ' + tok } }), env);
+  const gj = await g.json();
+  eq('老 /v1/backup 读回密文', gj.cipher, 'CIPHERTEXT');
+  ok('老接口不受影响', put !== null);
+}
+
+group('注册 / 登录 / 会话');
+let alice, bob, carol;
+{
+  const a = await call('POST', '/v1/signup', { body: { email: 'alice@x.com', password: 'alicepass1', name: '阿丽' } });
+  eq('注册 alice 200', a.status, 200);
+  ok('注册返回 token', !!(a.data && a.data.token));
+  alice = a.data.token;
+  eq('注册返回用户名', a.data.user.name, '阿丽');
+
+  const dup = await call('POST', '/v1/signup', { body: { email: 'alice@x.com', password: 'alicepass1' } });
+  eq('重复邮箱 → 409', dup.status, 409);
+
+  const bad = await call('POST', '/v1/signup', { body: { email: 'nope', password: 'x' } });
+  eq('邮箱格式不对 → 400', bad.status, 400);
+
+  const shortpwd = await call('POST', '/v1/signup', { body: { email: 'z@z.com', password: '123' } });
+  eq('密码太短 → 400', shortpwd.status, 400);
+
+  const b = await call('POST', '/v1/signup', { body: { email: 'bob@x.com', password: 'bobpass12', name: '小博' } });
+  bob = b.data.token;
+  const c = await call('POST', '/v1/signup', { body: { email: 'carol@x.com', password: 'carolpass1', name: '出纳小卡' } });
+  carol = c.data.token;
+
+  const lg = await call('POST', '/v1/login', { body: { email: 'alice@x.com', password: 'alicepass1' } });
+  eq('登录 200', lg.status, 200);
+  ok('登录给新 token', lg.data.token !== alice);
+
+  const badpwd = await call('POST', '/v1/login', { body: { email: 'alice@x.com', password: 'wrongpass' } });
+  eq('密码错 → 401', badpwd.status, 401);
+  eq('密码错文案不泄露', badpwd.data.error, '邮箱或密码不对');
+
+  const noemail = await call('POST', '/v1/login', { body: { email: 'ghost@x.com', password: 'whatever1' } });
+  eq('邮箱不存在文案相同', noemail.data.error, '邮箱或密码不对');
+
+  const meReq = await call('GET', '/v1/me', { token: alice });
+  ok('GET /v1/me 返回 alice', meReq.data.user.email === 'alice@x.com');
+  eq('alice 还没有账本', meReq.data.books.length, 0);
+
+  const noAuth = await call('GET', '/v1/me');
+  eq('未登录取 /v1/me → 401', noAuth.status, 401);
+}
+
+group('建账 + 角色（RBAC 服务端强制）');
+let bookId;
+{
+  const b = await call('POST', '/v1/books', { token: alice, body: { name: '2026 年公司账' } });
+  eq('建账 200', b.status, 200);
+  bookId = b.data.book.id;
+  ok('建账人自动是 owner', b.data.book.role === 'owner');
+
+  const lb = await call('GET', '/v1/books', { token: alice });
+  eq('alice 看到 1 本账', lb.data.books.length, 1);
+
+  const lb2 = await call('GET', '/v1/books', { token: bob });
+  eq('bob 看不到 alice 的账', lb2.data.books.length, 0);
+
+  const peek = await call('GET', `/v1/books/${bookId}/records`, { token: bob });
+  eq('bob 直接猜 bookId → 403', peek.status, 403);
+
+  const addBob = await call('POST', `/v1/books/${bookId}/members`, { token: alice, body: { email: 'bob@x.com', role: 'accountant' } });
+  eq('加 bob 为会计 200', addBob.status, 200);
+
+  const addCarol = await call('POST', `/v1/books/${bookId}/members`, { token: alice, body: { email: 'carol@x.com', role: 'cashier' } });
+  eq('加 carol 为出纳 200', addCarol.status, 200);
+
+  const addGhost = await call('POST', `/v1/books/${bookId}/members`, { token: alice, body: { email: 'ghost@x.com', role: 'viewer' } });
+  eq('加未注册成员 → 404', addGhost.status, 404);
+
+  const addByBob = await call('POST', `/v1/books/${bookId}/members`, { token: bob, body: { email: 'carol@x.com', role: 'viewer' } });
+  eq('会计无权加人 → 403', addByBob.status, 403);
+
+  const mem = await call('GET', `/v1/books/${bookId}/members`, { token: alice });
+  eq('成员 3 人', mem.data.members.length, 3);
+  eq('成员邮箱带出来', mem.data.members.map(m => m.email).sort().join(','), 'alice@x.com,bob@x.com,carol@x.com');
+}
+
+group('验收① 两个人各改不同单据，互不覆盖');
+let recA, recB;
+{
+  const a1 = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: alice, body: { ops: [{ action: 'create', mod: 'income', id: 'i_1', data: { amount: 100, title: 'A 的收入' } }] }
+  });
+  eq('alice 建 i_1 成功', a1.data.applied.length, 1);
+  eq('alice 建 i_1 无冲突', a1.data.conflicts.length, 0);
+  recA = a1.data.applied[0].version;
+
+  const b1 = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: bob, body: { ops: [{ action: 'create', mod: 'expense', id: 'e_1', data: { amount: 30, title: 'B 的费用' } }] }
+  });
+  eq('bob 建 e_1 成功（不同模块）', b1.data.applied.length, 1);
+  recB = b1.data.applied[0].version;
+
+  const pull = await call('GET', `/v1/books/${bookId}/records?since=0`, { token: alice });
+  eq('拉全量拿到 2 条', pull.data.records.length, 2);
+  const ids = pull.data.records.map(r => r.id).sort();
+  eq('两条都在', ids.join(','), 'e_1,i_1');
+
+  // 两人各改自己刚建的那条
+  const a2 = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: alice, body: { ops: [{ action: 'update', mod: 'income', id: 'i_1', version: recA, data: { amount: 150 } }] }
+  });
+  const b2 = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: bob, body: { ops: [{ action: 'update', mod: 'expense', id: 'e_1', version: recB, data: { amount: 45 } }] }
+  });
+  eq('alice 改 i_1 成功', a2.data.applied.length, 1);
+  eq('bob 改 e_1 成功', b2.data.applied.length, 1);
+
+  const pull2 = await call('GET', `/v1/books/${bookId}/records?since=0`, { token: alice });
+  const inc = pull2.data.records.find(r => r.id === 'i_1');
+  const exp = pull2.data.records.find(r => r.id === 'e_1');
+  eq('i_1 是新值 150', inc.data.amount, 150);
+  eq('e_1 是新值 45', exp.data.amount, 45);
+}
+
+group('验收② 改同一张单第二个人 → 冲突（409 语义），不静默覆盖');
+{
+  const cur = (await call('GET', `/v1/books/${bookId}/records?since=0`, { token: alice })).data.records.find(r => r.id === 'i_1');
+  const staleVer = cur.version;
+
+  const a = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: alice, body: { ops: [{ action: 'update', mod: 'income', id: 'i_1', version: staleVer, data: { amount: 999 } }] }
+  });
+  eq('alice 用最新版改 → 成功', a.data.applied.length, 1);
+
+  // bob 还拿着旧的 staleVer
+  const b = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: bob, body: { ops: [{ action: 'update', mod: 'income', id: 'i_1', version: staleVer, data: { amount: 1 } }] }
+  });
+  eq('bob 用过期 version → 0 条通过', b.data.applied.length, 0);
+  eq('bob 收到 stale 冲突', b.data.conflicts[0].reason, 'stale');
+  eq('冲突里带最新数据给前端合并', b.data.conflicts[0].data.amount, 999);
+  ok('冲突带最新 version', b.data.conflicts[0].version === staleVer + 1);
+
+  const after = (await call('GET', `/v1/books/${bookId}/records?since=0`, { token: alice })).data.records.find(r => r.id === 'i_1');
+  eq('数据仍是 alice 的 999，没被 bob 覆盖', after.data.amount, 999);
+}
+
+group('验收③ 出纳只能动资金流水');
+{
+  const no = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: carol, body: { ops: [{ action: 'create', mod: 'income', id: 'i_bad', data: { amount: 1 } }] }
+  });
+  eq('出纳建收入 → 0 通过', no.data.applied.length, 0);
+  eq('原因 no-permission', no.data.conflicts[0].reason, 'no-permission');
+
+  const yes = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: carol, body: { ops: [{ action: 'create', mod: 'fund', id: 'f_1', data: { amount: 500 } }] }
+  });
+  eq('出纳建资金流水 → 成功', yes.data.applied.length, 1);
+
+  const del = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: carol, body: { ops: [{ action: 'delete', mod: 'expense', id: 'e_1', version: 1 }] }
+  });
+  eq('出纳删费用 → 拒绝', del.data.applied.length, 0);
+}
+
+group('验收④ 审计带 before/after/uid/ip；普通账号读不到/删不掉');
+{
+  const ad = await call('GET', `/v1/books/${bookId}/audit?limit=200`, { token: alice });
+  eq('owner 能读审计 200', ad.status, 200);
+  const rows = ad.data.audit;
+  ok('审计有记录（>5 条）', rows.length > 5, '实际 ' + rows.length);
+
+  const upd = rows.find(r => r.action === 'update');
+  ok('有 update 审计', !!upd);
+  ok('update 审计带 before', upd && upd.before && upd.before.amount !== undefined);
+  ok('update 审计带 after', upd && upd.after && upd.after.amount !== undefined);
+  ok('审计带 uid', !!(upd && upd.uid));
+  ok('审计带 ip', !!(upd && upd.ip), 'ip=' + (upd && upd.ip));
+  ok('审计带时间', !!(upd && upd.at));
+
+  const del = rows.find(r => r.action === 'delete' || r.action === 'create');
+  ok('create 审计 before 为空', del && del.before === null);
+
+  const byCarol = await call('GET', `/v1/books/${bookId}/audit`, { token: carol });
+  eq('出纳读审计 → 403', byCarol.status, 403);
+
+  // 尝试各种删审计的路子，都必须 404/405（没有这种路由）
+  for (const p of [`/v1/books/${bookId}/audit`, `/v1/books/${bookId}/audit/1`]) {
+    const r = await call('DELETE', p, { token: alice });
+    ok('删审计无路由 ' + p, r.status === 404 || r.status === 405, 'status=' + r.status);
+  }
+  const ad2 = await call('GET', `/v1/books/${bookId}/audit?limit=200`, { token: alice });
+  eq('审计条数没变（append-only）', ad2.data.audit.length, rows.length);
+}
+
+group('验收⑤ 快照可存、可列、可恢复');
+{
+  const s = await call('POST', `/v1/books/${bookId}/snapshot`, { token: alice });
+  eq('存快照 200', s.status, 200);
+  ok('快照有字节数', s.data.bytes > 0);
+  eq('快照记录数 3', s.data.count, 3);
+
+  const list = await call('GET', `/v1/books/${bookId}/snapshots`, { token: alice });
+  eq('列出 1 份快照', list.data.snapshots.length, 1);
+
+  const one = await call('GET', `/v1/books/${bookId}/snapshots/${list.data.snapshots[0].id}`, { token: alice });
+  eq('读快照 200', one.status, 200);
+  ok('快照里有 records', Array.isArray(one.data.data.records));
+  const ids = one.data.data.records.map(r => r.id).sort().join(',');
+  eq('快照能还原成这 3 条', ids, 'e_1,f_1,i_1');
+
+  const byCarol = await call('POST', `/v1/books/${bookId}/snapshot`, { token: carol });
+  eq('出纳也能存快照（有写权限）', byCarol.status, 200);
+}
+
+group('增量拉取（since）与删除标记');
+{
+  const all = await call('GET', `/v1/books/${bookId}/records?since=0`, { token: alice });
+  const headSeq = all.data.seq;
+  ok('seq_head > 0', headSeq > 0);
+
+  const inc = await call('GET', `/v1/books/${bookId}/records?since=${headSeq}`, { token: alice });
+  eq('since=最新 时无增量', inc.data.records.length, 0);
+
+  // 删一条，再用 since 拉到 deleted 标记
+  const e1 = all.data.records.find(r => r.id === 'e_1');
+  const d = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: bob, body: { ops: [{ action: 'delete', mod: 'expense', id: 'e_1', version: e1.version }] }
+  });
+  eq('删 e_1 成功', d.data.applied.length, 1);
+
+  const delta = await call('GET', `/v1/books/${bookId}/records?since=${headSeq}`, { token: alice });
+  eq('增量拿到 1 条', delta.data.records.length, 1);
+  eq('是删除标记', delta.data.records[0].deleted, true);
+  eq('删除后 data 为 null', delta.data.records[0].data, null);
+}
+
+group('viewer 只读');
+{
+  const v = await call('POST', '/v1/signup', { body: { email: 'view@x.com', password: 'viewpass1', name: '看账的' } });
+  const vTok = v.data.token;
+  await call('POST', `/v1/books/${bookId}/members`, { token: alice, body: { email: 'view@x.com', role: 'viewer' } });
+
+  const rd = await call('GET', `/v1/books/${bookId}/records?since=0`, { token: vTok });
+  eq('viewer 能读', rd.status, 200);
+
+  const wr = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: vTok, body: { ops: [{ action: 'create', mod: 'income', id: 'v_x', data: { amount: 1 } }] }
+  });
+  eq('viewer 写 → 403', wr.status, 403);
+}
+
+group('成员移除 + 移除后立即失去访问');
+{
+  const rm = await call('DELETE', `/v1/books/${bookId}/members/${(await call('GET', `/v1/me`, { token: carol })).data.user.uid}`, { token: alice });
+  eq('移除 carol 200', rm.status, 200);
+  const after = await call('GET', `/v1/books/${bookId}/records`, { token: carol });
+  eq('carol 被移除后 403', after.status, 403);
+
+  const self = await call('DELETE', `/v1/books/${bookId}/members/${(await call('GET', `/v1/me`, { token: alice })).data.user.uid}`, { token: alice });
+  eq('所有者不能删自己 → 400', self.status, 400);
+}
+
+group('改密码：要旧密码、改完踢掉其它设备');
+{
+  const u = (await call('POST', '/v1/signup', { body: { email: 'pwd@x.com', password: 'pwdpass11', name: '改密' } })).data.token;
+  const dev2 = (await call('POST', '/v1/login', { body: { email: 'pwd@x.com', password: 'pwdpass11' } })).data.token;
+
+  eq('旧密码错 → 401', (await call('POST', '/v1/password', { token: u, body: { oldPassword: 'wrong', newPassword: 'newpass11' } })).status, 401);
+  eq('新密码太短 → 400', (await call('POST', '/v1/password', { token: u, body: { oldPassword: 'pwdpass11', newPassword: '123' } })).status, 400);
+
+  const ch = await call('POST', '/v1/password', { token: u, body: { oldPassword: 'pwdpass11', newPassword: 'newpass11' } });
+  eq('改密码 200', ch.status, 200);
+  eq('改完当前设备还在', (await call('GET', '/v1/me', { token: u })).status, 200);
+  eq('改完另一台设备被踢', (await call('GET', '/v1/me', { token: dev2 })).status, 401);
+  eq('旧密码不能登', (await call('POST', '/v1/login', { body: { email: 'pwd@x.com', password: 'pwdpass11' } })).status, 401);
+  eq('新密码能登', (await call('POST', '/v1/login', { body: { email: 'pwd@x.com', password: 'newpass11' } })).status, 200);
+}
+
+group('登出后 token 失效');
+{
+  const t = (await call('POST', '/v1/login', { body: { email: 'bob@x.com', password: 'bobpass12' } })).data.token;
+  eq('新 token 可用', (await call('GET', '/v1/me', { token: t })).status, 200);
+  await call('POST', '/v1/logout', { token: t });
+  eq('登出后 401', (await call('GET', '/v1/me', { token: t })).status, 401);
+}
+
+// ── 汇总 ──────────────────────────────────────────────────────────────────
+console.log('\n' + '─'.repeat(60));
+if (fail === 0) {
+  console.log('✅ 云端多用户账本自测：' + pass + ' 项全通过');
+  process.exit(0);
+} else {
+  console.log('❌ ' + fail + ' 项失败 / 共 ' + (pass + fail) + ' 项：\n');
+  fails.forEach(f => console.log('  · ' + f));
+  process.exit(1);
+}

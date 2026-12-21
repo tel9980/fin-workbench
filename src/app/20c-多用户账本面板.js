@@ -1,0 +1,234 @@
+  /* ============================================================
+   * v242 · 多用户账本面板（B 档 · Cloudflare Worker + D1）
+   * 卡片挂进「数据备份与恢复」弹窗；纯逻辑在 core 16e-多用户账本.js（可单测）
+   *
+   * 和上面的「云备份」区别一句话：
+   *   云备份 = 整本加密覆盖上传，一台设备一份；
+   *   这里 = 登录后按单据增量提交，多人各改各的不打架，服务端还留审计。
+   * ============================================================ */
+  var MU_ROLE_NAME = { owner: '所有者', accountant: '会计', cashier: '出纳', viewer: '只读' };
+
+  function muCardHTML() {
+    var c = FB.muCfg();
+    var on = FB.muLoggedIn();
+    return '<div class="bk-card" id="muCard"><div class="bk-title">多人共用一本账 · 多用户账本（B 档）</div>' +
+      '<p class="modal-text">登录后，你和同事各在一台电脑上记<b>同一本账</b>。每张单据单独提交，' +
+      '两个人改不同的单互不覆盖；改到同一张会明确告诉你「这张被别人改过了」，服务端还留一条审计（谁、什么时候、改前改后）。</p>' +
+      '<div class="bk-meta" id="muLine">' + esc(FB.muStatusText()) + '</div>' +
+      '<div class="bk-btn-row"><input class="inp sm" id="muEmail" type="email" autocomplete="username" placeholder="邮箱" value="' + esc(c.email || '') + '" style="min-width:180px">' +
+      '<input class="inp sm" id="muPwd" type="password" autocomplete="current-password" placeholder="密码（至少 8 位）" style="min-width:170px"></div>' +
+      '<div class="bk-btn-row"><button class="btn ghost sm" id="muLogin">登录</button>' +
+      '<button class="btn ghost sm" id="muSignup">注册新账号</button>' +
+      '<button class="btn ghost sm" id="muOut"' + (on ? '' : ' disabled') + '>退出登录</button>' +
+      '<button class="btn ghost sm" id="muPwd2" title="邮箱 + 新密码 + 点这里">改密码（重设）</button></div>' +
+      '<div class="bk-sub">账本</div>' +
+      '<div class="bk-btn-row"><select class="inp sm" id="muBook" style="min-width:200px"' + (on ? '' : ' disabled') + '><option value="">（还没绑定账本）</option></select>' +
+      '<button class="btn ghost sm" id="muUse"' + (on ? '' : ' disabled') + '>用这本</button>' +
+      '<input class="inp sm" id="muBookName" placeholder="新账本名字" style="min-width:150px"' + (on ? '' : ' disabled') + '>' +
+      '<button class="btn ghost sm" id="muNew"' + (on ? '' : ' disabled') + '>建新账</button></div>' +
+      '<div class="bk-btn-row"><button class="btn ghost sm" id="muSync"' + (on ? '' : ' disabled') + '>立即同步（推 + 拉）</button>' +
+      '<button class="btn ghost sm" id="muPull"' + (on ? '' : ' disabled') + '>只拉别人的改动</button>' +
+      '<label class="bk-meta" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="muAuto"' + (c.auto ? ' checked' : '') + '>保存后自动同步</label></div>' +
+      '<div class="bk-meta" id="muMsg"></div>' +
+      '<div class="bk-sub">成员与权限</div>' +
+      '<div id="muMemList" class="bk-meta">' + (on ? '读取中…' : '登录后可见') + '</div>' +
+      '<div class="bk-btn-row"><input class="inp sm" id="muMemEmail" type="email" placeholder="对方邮箱（须已注册）" style="min-width:200px">' +
+      '<select class="inp sm" id="muMemRole"><option value="accountant">会计（全模块）</option><option value="cashier">出纳（只能动资金流水）</option><option value="viewer">只读</option></select>' +
+      '<button class="btn ghost sm" id="muMemAdd"' + (on ? '' : ' disabled') + '>加入</button></div>' +
+      '<div class="bk-sub">最近改动（审计）</div>' +
+      '<div id="muAuditList" class="bk-meta" style="max-height:150px;overflow:auto">' + (on ? '读取中…' : '登录后可见') + '</div>' +
+      '<div class="bk-btn-row"><button class="btn ghost sm" id="muAudit"' + (on ? '' : ' disabled') + '>刷新审计</button></div>' +
+      '<div class="bk-warn">服务器：' + esc(c.url || '') + '。登录态和同步进度只存在这台设备的浏览器里（换电脑要重新登录，账在云端）。' +
+      '真要正式多人用，建议先看 docs/方案_多用户生产部署.md 的验收清单。</div></div>';
+  }
+
+  function bindMuCard(mask) {
+    var card = mask.querySelector('#muCard');
+    if (!card) return;
+    var line = card.querySelector('#muLine');
+    var msg = card.querySelector('#muMsg');
+    function q(s) { return card.querySelector(s); }
+    function refresh() {
+      if (line) line.textContent = FB.muStatusText();
+      var on = FB.muLoggedIn();
+      ['#muOut', '#muBook', '#muUse', '#muBookName', '#muNew', '#muSync', '#muPull', '#muMemAdd', '#muAudit'].forEach(function (s) {
+        var e = q(s); if (e) e.disabled = !on;
+      });
+    }
+    function say(t, cls) {
+      if (!msg) return;
+      msg.textContent = t || '';
+      msg.style.color = cls === 'err' ? 'var(--danger, #c33)' : (cls === 'ok' ? 'var(--ok, #2a7)' : '');
+    }
+    function email() { return String((q('#muEmail') || {}).value || '').trim(); }
+    function pwd() { return String((q('#muPwd') || {}).value || ''); }
+
+    function loadBooks() {
+      if (!FB.muLoggedIn()) return;
+      FB.muBooks().then(function (list) {
+        var sel = q('#muBook'); if (!sel) return;
+        var c = FB.muCfg();
+        sel.innerHTML = '<option value="">（还没绑定账本）</option>' + list.map(function (b) {
+          return '<option value="' + esc(b.id) + '">' + esc(b.name) + ' · ' + esc(MU_ROLE_NAME[b.role] || b.role) + '</option>';
+        }).join('');
+        sel.value = c.bookId || '';
+      }).catch(function (e) { say('读账本失败：' + e.message, 'err'); });
+    }
+    function loadMembers() {
+      if (!FB.muLoggedIn()) return;
+      FB.muMembers().then(function (list) {
+        var box = q('#muMemList'); if (!box) return;
+        box.innerHTML = list.map(function (m) {
+          return '<div style="display:flex;gap:8px;align-items:center">' +
+            '<span>' + esc(m.name || m.email) + ' · ' + esc(MU_ROLE_NAME[m.role] || m.role) + '</span>' +
+            (m.role === 'owner' ? '' : '<button class="btn ghost sm" data-mudel="' + esc(m.uid) + '">移除</button>') + '</div>';
+        }).join('') || '（只有你自己）';
+        box.querySelectorAll('[data-mudel]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var uid = b.getAttribute('data-mudel');
+            if (!confirm('把这个人移出这本账？')) return;
+            FB.muDelMember(uid).then(function () { toast('已移除', 'ok'); loadMembers(); })
+              .catch(function (e) { toast('移除失败：' + e.message, 'err'); });
+          });
+        });
+      }).catch(function (e) { var box = q('#muMemList'); if (box) box.textContent = '读成员失败：' + e.message; });
+    }
+    function loadAudit() {
+      if (!FB.muLoggedIn()) return;
+      FB.muAudit({ limit: 200 }).then(function (list) {
+        var box = q('#muAuditList'); if (!box) return;
+        if (!list.length) { box.textContent = '（还没有改动记录）'; return; }
+        box.innerHTML = list.map(function (a) {
+          var t = '';
+          try { t = new Date(a.at).toLocaleString('zh-CN'); } catch (e) { t = a.at; }
+          var act = { create: '新增', update: '修改', delete: '删除', restore: '恢复', snapshot: '快照',
+            'book.create': '建账', 'member.add': '加成员', 'member.remove': '移成员' }[a.action] || a.action;
+          var what = (a.mod || '') + (a.id ? ' ' + a.id : '');
+          var diff = '';
+          if (a.action === 'update' && a.before && a.after) {
+            var keys = [];
+            Object.keys(a.after).forEach(function (k) {
+              if (k === '_by') return;
+              if (JSON.stringify(a.before[k]) !== JSON.stringify(a.after[k])) keys.push(k);
+            });
+            if (keys.length) diff = '（' + keys.slice(0, 3).join('、') + ' 变了）';
+          }
+          return '<div>' + esc(t) + ' · ' + esc(act) + ' ' + esc(what) + esc(diff) + ' · ' + esc(a.uid) + '</div>';
+        }).join('');
+      }).catch(function (e) { var box = q('#muAuditList'); if (box) box.textContent = '读审计失败：' + e.message; });
+    }
+
+    function afterLogin(verb) {
+      refresh(); loadBooks(); loadMembers(); loadAudit();
+      say(verb + '成功', 'ok');
+      toast(verb + '成功', 'ok');
+    }
+
+    (q('#muLogin') || {}).addEventListener && q('#muLogin').addEventListener('click', function () {
+      if (!email() || pwd().length < 8) { say('邮箱必填，密码至少 8 位', 'err'); return; }
+      say('登录中…');
+      FB.muLogin(email(), pwd()).then(function () { afterLogin('登录'); })
+        .catch(function (e) { say('登录失败：' + e.message, 'err'); });
+    });
+
+    (q('#muSignup') || {}).addEventListener && q('#muSignup').addEventListener('click', function () {
+      if (!email() || pwd().length < 8) { say('邮箱必填，密码至少 8 位', 'err'); return; }
+      say('注册中…');
+      FB.muSignup(email(), pwd(), '').then(function () { afterLogin('注册'); })
+        .catch(function (e) { say('注册失败：' + e.message, 'err'); });
+    });
+
+    (q('#muPwd2') || {}).addEventListener && q('#muPwd2').addEventListener('click', function () {
+      if (!FB.muLoggedIn()) { say('先登录，再改密码', 'err'); return; }
+      if (pwd().length < 8) { say('上面那格填「旧密码」（至少 8 位），再点这里', 'err'); return; }
+      var np = prompt('输入新密码（至少 8 位）：');
+      if (np == null) return;
+      if (String(np).length < 8) { say('新密码至少 8 位', 'err'); return; }
+      say('改密码中…');
+      FB.muChangePassword(pwd(), np).then(function () {
+        say('密码已改，其它设备已下线（这台还登着）', 'ok');
+        toast('密码已改', 'ok');
+      }).catch(function (e) { say('改密码失败：' + e.message, 'err'); });
+    });
+
+    (q('#muOut') || {}).addEventListener && q('#muOut').addEventListener('click', function () {
+      FB.muLogout().then(function () {
+        refresh(); say('已退出登录', 'ok');
+        var ml = q('#muMemList'); if (ml) ml.textContent = '登录后可见';
+        var al = q('#muAuditList'); if (al) al.textContent = '登录后可见';
+        var sb = q('#muBook'); if (sb) sb.innerHTML = '<option value="">（还没绑定账本）</option>';
+      });
+    });
+
+    (q('#muUse') || {}).addEventListener && q('#muUse').addEventListener('click', function () {
+      var sel = q('#muBook'); if (!sel || !sel.value) { say('先选一本账', 'err'); return; }
+      FB.muBindBook(sel.value);
+      refresh(); say('已绑定这本账 · 点「立即同步」拉下来', 'ok');
+    });
+
+    (q('#muNew') || {}).addEventListener && q('#muNew').addEventListener('click', function () {
+      var nm = String((q('#muBookName') || {}).value || '').trim() || '我的账本';
+      FB.muCreateBook(nm).then(function (b) {
+        loadBooks(); refresh(); say('建好了：' + b.name + '（本地数据会在第一次同步时推上去）', 'ok');
+      }).catch(function (e) { say('建账失败：' + e.message, 'err'); });
+    });
+
+    function doSync() {
+      say('同步中…');
+      FB.muSync().then(function (r) {
+        if (r.skipped) { say('上一次同步还没结束', 'err'); return; }
+        var s = '同步完成：推上去 ' + r.pushed + ' 条，别人改了 ' + r.pulled + ' 条';
+        if (r.conflicts && r.conflicts.length) {
+          s += '；有 ' + r.conflicts.length + ' 条冲突（别人先改了，已采用云端版本）';
+          toast('有 ' + r.conflicts.length + ' 条被别人改过，已用云端版本覆盖本地', 'warn');
+        }
+        say(s, r.conflicts && r.conflicts.length ? 'err' : 'ok');
+        refresh(); loadAudit();
+        if (r.pulled) { try { if (window.FBApp && FBApp.rerender) FBApp.rerender(); } catch (e) { } }
+      }).catch(function (e) { say('同步失败：' + e.message, 'err'); });
+    }
+    (q('#muSync') || {}).addEventListener && q('#muSync').addEventListener('click', doSync);
+
+    (q('#muPull') || {}).addEventListener && q('#muPull').addEventListener('click', function () {
+      say('拉取中…');
+      FB.muPull().then(function (r) {
+        say('拉到 ' + r.pulled + ' 条别人的改动', 'ok');
+        refresh(); loadAudit();
+      }).catch(function (e) { say('拉取失败：' + e.message, 'err'); });
+    });
+
+    (q('#muAuto') || {}).addEventListener && q('#muAuto').addEventListener('change', function () {
+      FB.muSetCfg({ auto: !!q('#muAuto').checked });
+      say(q('#muAuto').checked ? '已开：每次保存后自动同步' : '已关：手动点「立即同步」', 'ok');
+    });
+
+    (q('#muMemAdd') || {}).addEventListener && q('#muMemAdd').addEventListener('click', function () {
+      var e2 = String((q('#muMemEmail') || {}).value || '').trim();
+      var r2 = (q('#muMemRole') || {}).value || 'viewer';
+      if (!e2) { say('填对方邮箱', 'err'); return; }
+      FB.muAddMember(e2, r2).then(function (m) {
+        say('已加入：' + (m.name || m.email) + '（' + (MU_ROLE_NAME[m.role] || m.role) + '）', 'ok');
+        loadMembers();
+      }).catch(function (e) { say('加入失败：' + e.message, 'err'); });
+    });
+
+    (q('#muAudit') || {}).addEventListener && q('#muAudit').addEventListener('click', loadAudit);
+
+    if (FB.muLoggedIn()) { loadBooks(); loadMembers(); loadAudit(); }
+    refresh();
+  }
+
+  /* 保存后自动同步：钩在 onSaved 上（与本地同步的钩子链式共存，谁都不会覆盖谁） */
+  (function hookMuAutoSync() {
+    if (typeof FB.onSaved !== 'function' || FB.onSaved._muHooked) return;
+    var orig = FB.onSaved;
+    var wrapped = function () {
+      try { orig.apply(this, arguments); } catch (e) { }
+      try {
+        var c = FB.muCfg();
+        if (c.auto && c.token && c.bookId) FB.muSync().catch(function () { });
+      } catch (e) { }
+    };
+    wrapped._muHooked = true;
+    FB.onSaved = wrapped;
+  })();

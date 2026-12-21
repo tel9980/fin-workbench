@@ -5997,6 +5997,51 @@ function loadPlaywright() {
   ok('v209 当前停在第 2 步（写一份）', /②/.test(ndStep2.curTxt), ndStep2.curTxt);
   ok('v209 卡片上有「我已去网盘确认过」按钮', ndStep2.hasVerify === true);
 
+  console.log('\n— 19y1. v242 多人账本卡片（登录前先能把卡片打开、按钮都在、文案不吹）');
+
+  const muCard = await page.evaluate(async () => {
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    try { await FB.muLogout(); } catch (e) { }
+    const bkBtn = document.querySelector('[data-act="backup"]');
+    if (bkBtn) bkBtn.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const card = document.querySelector('#muCard');
+    const txt = card ? card.textContent : '';
+    const ids = ['muEmail', 'muPwd', 'muLogin', 'muSignup', 'muOut', 'muBook', 'muSync', 'muPull', 'muAuto', 'muAudit'];
+    const missing = ids.filter((id) => !(card && card.querySelector('#' + id)));
+    return {
+      has: !!card, txt, missing,
+      outDisabled: !!(card && card.querySelector('#muOut') && card.querySelector('#muOut').disabled),
+      status: (document.querySelector('#muLine') || {}).textContent || ''
+    };
+  });
+  ok('v242 备份弹窗里有「多人账本」卡片', muCard.has === true);
+  ok('v242 卡片按钮齐全', muCard.missing.length === 0, JSON.stringify(muCard.missing));
+  ok('v242 未登录时「退出登录」是灰的', muCard.outDisabled === true);
+  ok('v242 卡片说清它是「按单据」提交、冲突会提示', /每张单据单独提交/.test(muCard.txt) && /被别人改过/.test(muCard.txt), muCard.txt.slice(0, 120));
+  ok('v242 状态行报「还没登录」', /还没登录/.test(muCard.status), muCard.status);
+
+  const muLocal = await page.evaluate(async () => {
+    // 纯逻辑：指纹顺序无关、内容变则变；空快照 → 两条 create；无变化 → 0 条
+    const h1 = FB.muHash({ a: 1, b: 2 }), h2 = FB.muHash({ b: 2, a: 1 });
+    FB.newBook('e2e v242');
+    FB.setOpening({ cash: 1000 });
+    const mm = FB.latestMonth();
+    FB.addRecord('income', { date: mm + '-05', title: '货款', amount: 1000, actualIn: 1000, status: '已确认' });
+    FB.addRecord('fund', { date: mm + '-06', title: '收款', dim: '流入', amount: 1000, status: '已完成' });
+    const snap = {};
+    const d1 = FB.muDiff(snap);
+    /* 模拟服务端全部接收：每条 applied 回一个 version */
+    FB.muApplySnap(snap, d1, d1.map((o) => ({ mod: o.mod, id: o.id, version: 1 })), []);
+    const d2 = FB.muDiff(snap);
+    document.querySelectorAll('.mask').forEach((m) => m.remove());
+    return { sameHash: h1 === h2, diffCount: d1.length, afterApply: d2.length,
+      actions: d1.map((o) => o.action).sort() };
+  });
+  ok('v242 指纹与字段顺序无关', muLocal.sameHash === true);
+  ok('v242 空快照把本地单据都算成新增', muLocal.diffCount >= 2 && muLocal.actions.indexOf('create') >= 0, JSON.stringify(muLocal));
+  ok('v242 回填指纹后不再报增量', muLocal.afterApply === 0, String(muLocal.afterApply));
+
   console.log('\n— 19y2. v210 现金桥 9 项（税 / 投资 / 筹资）+ 向导成本步认费用单');
 
   const v210 = await page.evaluate(async () => {

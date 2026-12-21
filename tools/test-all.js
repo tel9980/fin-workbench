@@ -69,6 +69,9 @@ const STEPS = [
   { name: '教程建账演练', cmd: 'node', args: ['tools/scene-tutorial.js'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '死代码体检', cmd: 'node', args: ['tools/lint-dead.js', '--strict'] },
+  /* v242：多用户账本 Worker（cloud/worker.mjs）—— 用 node:sqlite 造 D1 形状 shim 真跑一遍。
+     纯 Node、不开浏览器、不连网，几秒完成，所以放进常规体检。 */
+  { name: '多人账本云端自测', cmd: 'node', args: ['tools/cloud-selftest.mjs'] },
   /* v192：镜像字段（openAmt/claims/applied/settled/actualIn/actualOut/collected）的赋值点只减不增 ——
      新代码应走派生函数，不要手写一份「算出来」的镜像（这一轮的四个 bug 都是这么来的）。 */
   { name: '镜像赋值点只减不增', cmd: 'node', args: ['tools/lint-mirror.js'] },

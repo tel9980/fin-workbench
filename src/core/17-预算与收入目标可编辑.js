@@ -415,6 +415,12 @@
     cloudAuth: cloudAuth, cloudEncrypt: cloudEncrypt, cloudDecrypt: cloudDecrypt,
     cloudPush: cloudPush, cloudPull: cloudPull, cloudMeta: cloudMeta,
     cloudStatusText: cloudStatusText, cloudUrl: cloudUrl,
+    // v242：多用户账本（B 档 · Worker + D1）—— 登录 / 角色 / 增量同步 / 审计 / 快照
+    muCfg: muCfg, muSetCfg: muSetCfg, muLoggedIn: muLoggedIn, muUrl: muUrl,
+    muSignup: muSignup, muLogin: muLogin, muLogout: muLogout, muChangePassword: muChangePassword, muStatusText: muStatusText,
+    muBooks: muBooks, muCreateBook: muCreateBook, muBindBook: muBindBook,
+    muMembers: muMembers, muAddMember: muAddMember, muDelMember: muDelMember, muAudit: muAudit,
+    muHash: muHash, muDiff: muDiff, muApplySnap: muApplySnap, muPush: muPush, muPull: muPull, muSync: muSync,
     // v241：本机大容量库（IndexedDB）扩容 + 兜底（含单测用的裸函数）
     idbOK: idbOK, idbRecover: idbRecover, idbShadowSave: idbShadowSave, idbShadowNow: idbShadowNow,
     idbOnlySave: idbOnlySave, idbDelBook: idbDelBook, storageTier: storageTier,

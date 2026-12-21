@@ -77,8 +77,18 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: cd deploy && npx --yes wrangler@4 deploy
 
-      # v208：云备份服务（独立 Worker + D1，和静态站点分开部署；失败不影响主站）
-      - name: 发布云备份 Worker（cloud/）
+      # v242：先把表结构补齐（schema.sql 全是 IF NOT EXISTS，跑多少次都安全），
+      #        再发布 Worker —— 不然新加的多人账本接口会因为缺表 500。
+      - name: 补齐 D1 表结构（cloud/schema.sql）
+        if: env.CF_TOKEN != ''
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: cd cloud && npx --yes wrangler@4 d1 execute fin-workbench-cloud --remote --file schema.sql -y
+
+      # v208：云备份 + v242：多人账本（同一个 Worker，独立 D1，和静态站点分开；失败不影响主站）
+      - name: 发布云服务 Worker（cloud/：云备份 + 多人账本）
         if: env.CF_TOKEN != ''
         continue-on-error: true
         env:

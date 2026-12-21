@@ -277,6 +277,7 @@
       '<div class="bk-meta" id="lsLine">' + esc(FB.syncStatusText()) + '</div>' +
       '<div class="bk-btn-row"><button class="btn ghost" id="doLocalSync">打开本地同步…</button></div></div>' +
       cloudCardHTML() +
+      muCardHTML() +
       '<div class="bk-card"><div class="bk-title">自动快照</div>' +
       '<p class="modal-text">恢复备份、清理某一年、重置数据这些「一按就变」的操作，点下去之前会自动给当前账套存一份快照。' +
       '快照存在浏览器的文件库里，<b>不占上面 5 MB 配额</b>；每个账套只留最近 ' + SNAP_KEEP + ' 份，旧的自动淘汰。</p>' +
@@ -297,6 +298,7 @@
     });
 
     bindCloudCard(mask);
+    bindMuCard(mask);
     bindNetDiskCard(mask);
 
     (function bindYear() {

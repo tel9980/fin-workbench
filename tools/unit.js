@@ -11146,6 +11146,7 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
   eq('v241 无 IndexedDB 时 idbRecover 返回 false', await FB.idbRecover(), false);
 })();
 
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');
@@ -11200,8 +11201,148 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
   const stTxt = FB.cloudStatusText();
   ok('v208 状态文案带上「上次上传」', /上次上传/.test(stTxt), stTxt);
   FB.cloudSetCfg({ pass: '', lastAt: '', lastSize: 0, lastErr: '' });
-})().then(__unitReport, function (e) {
-  fail++; fails.push('v208 云备份用例抛错：' + ((e && e.stack) || e));
+})().then(async function () {
+  /* v242：多用户账本（B 档）接入层 —— 指纹 / 增量 / 快照回填 / 网络调用（用假 fetch） */
+    group('v242 · 多用户账本接入层（增量同步 + 冲突处理）');
+
+    // 干净起点：清掉登录态
+    localStorage.removeItem('FIN_WORKBENCH_MU_V1');
+    FB.muSetCfg({ token: '', bookId: '', seq: 0, snap: null });
+    eq('v242 未登录时 muLoggedIn() 为 false', FB.muLoggedIn(), false);
+    ok('v242 未登录提示语含「还没登录」', FB.muStatusText().indexOf('还没登录') >= 0, FB.muStatusText());
+
+    // A. 指纹：字段顺序无关，内容变则变
+    const h1 = FB.muHash({ a: 1, b: 2 }), h2 = FB.muHash({ b: 2, a: 1 }), h3 = FB.muHash({ a: 1, b: 3 });
+    eq('v242 指纹与字段顺序无关', h1, h2);
+    ok('v242 内容变了指纹就变', h1 !== h3);
+
+    // B. 增量：新建 / 修改 / 删除三种都能算出来
+    FB.init();
+    FB.initBook({ mode: 'blank', start: '2026-06', name: 'v242 多用户', opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+    FB.addRecord('income', { date: '2026-06-03', title: '甲客户货款', party: '甲', amount: 5000, status: '已完成' });
+    FB.addRecord('expense', { date: '2026-06-04', title: '房租', party: '房东', amount: 3000, status: '已完成' });
+    FB.flush();
+    const inc = FB.records('income')[0], exp = FB.records('expense')[0];
+
+    let d = FB.muDiff({});
+    eq('v242 空快照 → 2 条 create', d.filter(o => o.action === 'create').length, 2);
+    eq('v242 create 不带 version', d[0].version, undefined);
+
+    // 模拟「已同步」快照：两条都在，version=1，指纹按当前内容
+    let snap = {};
+    snap['income|' + inc.id] = { v: 1, h: FB.muHash(inc) };
+    snap['expense|' + exp.id] = { v: 1, h: FB.muHash(exp) };
+    d = FB.muDiff(snap);
+    eq('v242 全部同步过 → 0 条增量', d.length, 0);
+
+    // 改一条 → 1 条 update，且带 version
+    FB.updateRecord('income', inc.id, { amount: 6000 });
+    d = FB.muDiff(snap);
+    eq('v242 改一条 → 1 条 update', d.length, 1);
+    eq('v242 update 带旧 version', d[0].version, 1);
+    eq('v242 update 是新内容', d[0].data.amount, 6000);
+
+    // 删一条 → 1 条 delete
+    FB.deleteRecord('expense', exp.id);
+    d = FB.muDiff(snap);
+    eq('v242 删一条 → 出现 delete', d.filter(o => o.action === 'delete').length, 1);
+    eq('v242 delete 带 version', d.find(o => o.action === 'delete').version, 1);
+
+    // C. 快照回填：applied 之后指纹要跟上，避免下轮又报一遍
+    const incNow = FB.records('income').find(r => r.id === inc.id);
+    snap = FB.muApplySnap(snap, [], [{ mod: 'income', id: inc.id, version: 2, seq: 9 }], []);
+    eq('v242 applied 后 version 记成 2', snap['income|' + inc.id].v, 2);
+    eq('v242 applied 后指纹按本地内容算', snap['income|' + inc.id].h, FB.muHash(incNow));
+    eq('v242 applied 后不再产生增量', FB.muDiff(snap).filter(o => o.id === inc.id).length, 0);
+
+    // 冲突回填：服务端说「你落后了，最新是 v5」→ 记下 v5，指纹留空等拉取补
+    snap = FB.muApplySnap(snap, [], [], [{ mod: 'income', id: inc.id, reason: 'stale', version: 5, data: { amount: 7000 } }]);
+    eq('v242 冲突后记录服务端 version=5', snap['income|' + inc.id].v, 5);
+    eq('v242 冲突后指纹清空（等拉取补）', snap['income|' + inc.id].h, '');
+
+    // D. 用假 fetch 跑登录 / 建账 / 推送 / 拉取
+    const calls = [];
+    const fakeFetch = function (url, opt) {
+      calls.push({ url: url, method: (opt && opt.method) || 'GET', body: opt && opt.body });
+      const p = String(url).replace(/^https?:\/\/[^/]+/, '');
+      const ok = (obj, status) => Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { 'content-type': 'application/json' } }));
+      if (p === '/v1/signup' || p === '/v1/login') return ok({ token: 'tok_abc', user: { uid: 'u_1', email: 'a@x.com', name: '阿丽' } });
+      if (p === '/v1/books' && opt.method === 'POST') return ok({ book: { id: 'b_1', name: '新账', role: 'owner' } });
+      if (p === '/v1/books') return ok({ books: [{ id: 'b_1', name: '新账', role: 'owner' }] });
+      if (/\/apply$/.test(p)) {
+        const ops = JSON.parse(opt.body).ops;
+        return ok({ seq: 10, applied: ops.map((o, i) => ({ mod: o.mod, id: o.id, version: (o.version || 0) + 1, seq: i + 1 })), conflicts: [] });
+      }
+      if (/\/records\?/.test(p)) return ok({ seq: 10, records: [{ mod: 'fund', id: 'f_9', version: 1, deleted: false, seq: 10, data: { id: 'f_9', date: '2026-06-20', amount: 888, title: '别人记的流水' } }] });
+      if (p === '/v1/password') return ok({ ok: true });
+    if (p === '/v1/password') return ok({ ok: true });
+    if (/\/members$/.test(p)) return ok({ members: [{ uid: 'u_1', role: 'owner', email: 'a@x.com' }] });
+      if (/\/audit/.test(p)) return ok({ audit: [{ seq: 3, action: 'update', uid: 'u_1' }] });
+      return ok({ error: 'no route' }, 404);
+    };
+
+    const u = await FB.muSignup('a@x.com', 'pass12345', '阿丽', { fetch: fakeFetch });
+    eq('v242 注册返回用户', u.email, 'a@x.com');
+    eq('v242 注册后 token 落地', FB.muCfg().token, 'tok_abc');
+
+    const bk = await FB.muCreateBook('新账', { fetch: fakeFetch });
+    eq('v242 建账后绑定 bookId', FB.muCfg().bookId, 'b_1');
+
+    const books = await FB.muBooks({ fetch: fakeFetch });
+    eq('v242 列账本 1 本', books.length, 1);
+
+    // 推送：先重置快照为「全部已同步」，然后改一条
+    const inc2 = FB.records('income').find(r => r.id === inc.id);
+    FB.muSetCfg({ snap: { ['income|' + inc.id]: { v: 1, h: FB.muHash(inc2) } } });
+    FB.updateRecord('income', inc.id, { amount: 6200 });
+    const push = await FB.muPush({ fetch: fakeFetch });
+    eq('v242 推送 1 条', push.ops, 1);
+    eq('v242 推送无冲突', push.conflicts.length, 0);
+    ok('v242 推送后 seq 前进', FB.muCfg().seq === 10, String(FB.muCfg().seq));
+
+    // 拉取：把别人记的 fund 流水合并进本地
+    const beforeFund = FB.records('fund').length;
+    const pull = await FB.muPull({ fetch: fakeFetch });
+    eq('v242 拉到 1 条', pull.pulled, 1);
+    eq('v242 本地资金流水多了一条', FB.records('fund').length, beforeFund + 1);
+    ok('v242 拉进来的单据内容对', FB.records('fund').some(r => r.id === 'f_9' && r.amount === 888));
+
+    // 再拉一次同一条（since 已前进但假服务端仍返回）→ 应该覆盖而不是重复
+    const beforeFund2 = FB.records('fund').length;
+    await FB.muPull({ fetch: fakeFetch });
+    eq('v242 同一条重复拉取不会新增', FB.records('fund').length, beforeFund2);
+
+    // 成员 / 审计接口走得通
+    const mem = await FB.muMembers({ fetch: fakeFetch });
+    eq('v242 成员 1 人', mem.length, 1);
+    const aud = await FB.muAudit({ limit: 50 }, { fetch: fakeFetch });
+    eq('v242 审计 1 条', aud.length, 1);
+
+    // 改密码：短密码本地就拦；正常走通
+    let cpErr = '';
+    try { await FB.muChangePassword('old12345', '123', { fetch: fakeFetch }); } catch (e) { cpErr = e.message; }
+    eq('v242 新密码太短本地就拦', cpErr, '新密码至少 8 位');
+    const cp = await FB.muChangePassword('old12345', 'new12345', { fetch: fakeFetch });
+    eq('v242 改密码成功返回 true', cp, true);
+
+    // 登出
+    await FB.muLogout({ fetch: fakeFetch });
+    eq('v242 登出后 token 清空', FB.muCfg().token, '');
+    eq('v242 登出后 muLoggedIn 为 false', FB.muLoggedIn(), false);
+
+    // E. 报错要带服务端文案（401 时不吞掉）
+    const badFetch = function () {
+      return Promise.resolve(new Response(JSON.stringify({ error: '邮箱或密码不对' }), { status: 401, headers: { 'content-type': 'application/json' } }));
+    };
+    let errMsg = '';
+    try { await FB.muLogin('a@x.com', 'wrong', { fetch: badFetch }); } catch (e) { errMsg = e.message; }
+    eq('v242 登录失败文案来自服务端', errMsg, '邮箱或密码不对');
+    ok('v242 失败信息记进 lastErr', FB.muCfg().lastErr === '邮箱或密码不对', FB.muCfg().lastErr);
+
+    // 清理
+    localStorage.removeItem('FIN_WORKBENCH_MU_V1');
+}).then(__unitReport, function (e) {
+  fail++; fails.push('异步用例抛错：' + ((e && e.stack) || e));
   __unitReport();
 });
 
