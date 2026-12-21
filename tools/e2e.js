@@ -10070,6 +10070,104 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('v232 异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 20p. v239 年结前先体检：12 月没数据 → 琥珀「仍要结转」+ 原因摊开');
+  try {
+    // 自建一本只录到 4 月的临时账套（演示账套年份不一定有「部分年度」，结果不确定）
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      const NB = '__v239tmp2__';
+      window.FB.newBook(NB);
+      window.FB.initBook({ mode: 'blank', start: '2026-01', name: NB, opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+      ['01','02','03','04'].forEach((mm) => {
+        const m = '2026-' + mm;
+        window.FB.addRecord('income', { date: m + '-10', title: 'v239 只到4月', party: '甲', amount: 1000, actualIn: 1000, collected: 1000, status: '已完成' });
+        window.FB.addRecord('fund', { date: m + '-10', title: 'v239 收款', dir: 'in', amount: 1000, status: '已确认' });
+      });
+      const bk = (window.FB.books() || []).filter((b) => b.name === NB)[0];
+      window.__v239bookId2 = bk ? bk.id : '';
+    });
+    await settle(page, 300);
+    await page.click('[data-act="closing"]');
+    await page.waitForSelector('.yc-row', { timeout: 8000 });
+    const v239a = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.yc-row')];
+      const r = rows.find((x) => /12 月还没有数据/.test((x.querySelector('.yc-warn') || {}).textContent || '')) || rows[0];
+      const btn = r.querySelector('[data-yc]');
+      return {
+        n: rows.length,
+        blockedCls: r.classList.contains('blocked'),
+        blockedAttr: btn && btn.getAttribute('data-blocked'),
+        btnText: btn && btn.textContent.trim(),
+        warn: (r.querySelector('.yc-warn') || {}).textContent || ''
+      };
+    });
+    ok('v239 年结列表有行', v239a.n >= 1, JSON.stringify(v239a));
+    ok('v239 12 月没数据 → 行标 blocked', v239a.blockedCls === true, JSON.stringify(v239a));
+    ok('v239 按钮变「仍要结转」并带 data-blocked', v239a.btnText === '仍要结转' && v239a.blockedAttr === '1', v239a.btnText);
+    ok('v239 把原因摊开「12 月还没有数据」', /12 月还没有数据/.test(v239a.warn), v239a.warn.slice(0, 120));
+
+    // 点「仍要结转」→ 覆盖 window.confirm 截消息、返回 false（不真结），验证提示内容
+    const v239dlg = await page.evaluate(() => {
+      let msg = '';
+      const orig = window.confirm;
+      window.confirm = (m) => { msg = m; return false; };
+      const btn = document.querySelector('.yc-row.blocked [data-yc][data-blocked="1"]');
+      if (btn) btn.click();
+      window.confirm = orig;
+      return msg;
+    });
+    await settle(page, 400);
+    ok('v239 点「仍要结转」弹确认，明说「还没准备好结转」', /还没准备好结转/.test(v239dlg) && /12 月还没有数据/.test(v239dlg), v239dlg.slice(0, 140));
+    const stillOpen = await page.evaluate(() => !(window.FB.db.yearClose || {})['2026']);
+    ok('v239 取消后没有真的结转', stillOpen === true, String(stillOpen));
+
+    // 清理：回主账套、删临时账套
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      const b = window.__v239bookId2;
+      try { window.FB.switchBook('main'); } catch (e) { }
+      try { if (b && b !== 'main') window.FB.deleteBook(b); } catch (e) { }
+    });
+    await settle(page, 300);
+  } catch (e) { fail++; fails.push('v239 年结体检异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+
+  console.log('\n— 20q. v239 已结转年份 → 列表显示「已结转」+「撤销结转」按钮');
+  {
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      const NB = '__v239tmp__';
+      // 先建一本临时账套，避免动到演示账套
+      window.FB.newBook(NB);
+      window.FB.initBook({ mode: 'blank', start: '2026-01', name: NB, opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+      ['01','02','03','04','05','06','07','08','09','10','11','12'].forEach((mm) => {
+        const m = '2026-' + mm;
+        window.FB.addRecord('income', { date: m + '-20', title: 'v239 月结收入', party: '甲', amount: 1000, actualIn: 1000, collected: 1000, status: '已完成' });
+        window.FB.addRecord('fund', { date: m + '-20', title: 'v239 月结收款', dir: 'in', amount: 1000, status: '已确认' });
+      });
+      window.FB.yearEndClose('2026');
+      const bk = (window.FB.books() || []).filter((b) => b.name === NB)[0];
+      window.__v239bookId = bk ? bk.id : '';
+    });
+    await settle(page, 300);
+    await page.click('[data-act="closing"]');
+    await page.waitForSelector('.yc-row', { timeout: 8000 });
+    const v239b = await page.evaluate(() => {
+      const r = [...document.querySelectorAll('.yc-row')].find((x) => x.classList.contains('done'));
+      const btn = r && r.querySelector('[data-yc]');
+      return { found: !!r, mode: btn && btn.getAttribute('data-mode'), text: btn && btn.textContent.trim(), state: r && (r.querySelector('.yc-state') || {}).textContent };
+    });
+    ok('v239 已结转年份出现「撤销结转」', v239b.mode === 'reopen', JSON.stringify(v239b));
+    ok('v239 已结转状态写「已结转」', /已结转/.test(v239b.state || ''), v239b.state);
+    // 清理：回到主账套、删掉临时账套
+    await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      const b = window.__v239bookId;
+      try { window.FB.switchBook('main'); } catch (e) { }
+      try { if (b && b !== 'main') window.FB.deleteBook(b); } catch (e) { }
+    });
+    await settle(page, 300);
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
