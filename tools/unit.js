@@ -10983,6 +10983,70 @@ group('v238 · 删掉期初挂账后又重建，再「撤销删除」：不能�
   eq('v238 派生镜像一致（应付侧）', FB.derivedDiffs().length, 0);
 })();
 
+group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双标签写不再互相覆盖');
+(function () {
+  /* ---- ① 年度没走完（12 月没数据）→ 拦 ---- */
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-04', name: 'v239 年结体检', opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+  FB.addRecord('income', { date: '2026-04-10', title: '服务费', party: '甲', amount: 5000, status: '已完成' });
+  var ck1 = FB.yearCloseCheck('2026');
+  eq('v239 只录到 4 月：体检不通过', ck1.ok, false);
+  eq('v239 只录到 4 月：hasDec 为假', ck1.hasDec, false);
+  eq('v239 只录到 4 月：最新有数据月是 2026-04', ck1.lastMonth, '2026-04');
+  ok('v239 只录到 4 月：拦住并说明「12 月还没数据」',
+     ck1.blockers.join('|').indexOf('12 月还没有数据') >= 0, JSON.stringify(ck1.blockers));
+
+  /* ---- ② 一整年都有数据 → 通过 ---- */
+  FB.init();
+  var lp = FB.newLoopBook('v239 全年');
+  var months = FB.MONTHS.filter(function (m) { return m.slice(0, 4) === '2026'; });
+  // newLoopBook 只铺 6~8 月，把 9~12 月补成有数据的月份（复制 8 月的空转一笔收入+流水）
+  for (var i = 0; i < months.length; i++) {
+    var m = months[i];
+    if ((FB.monthRecCount(m) || {}).n > 0) continue;
+    FB.addRecord('income', { date: m + '-10', title: 'v239 补充收入', party: '甲', amount: 1000, status: '已完成' });
+    FB.addRecord('fund', { date: m + '-10', title: 'v239 补充收款', direction: 'in', amount: 1000, status: '已完成' });
+  }
+  var ck2 = FB.yearCloseCheck('2026');
+  eq('v239 12 月有数据：hasDec 为真', ck2.hasDec, true);
+  eq('v239 12 月有数据：最新有数据月是 2026-12', ck2.lastMonth, '2026-12');
+  ok('v239 全年齐 + 账平：体检通过', ck2.ok === true, JSON.stringify(ck2.blockers));
+  eq('v239 通过时无阻断项', ck2.blockers.length, 0);
+
+  /* ---- ③ 已结转的一年再体检 → 拦「已结转过」 ---- */
+  FB.yearEndClose('2026');
+  var ck3 = FB.yearCloseCheck('2026');
+  eq('v239 已结转：体检不通过', ck3.ok, false);
+  ok('v239 已结转：提示先撤销', ck3.blockers.join('|').indexOf('已经结转过了') >= 0, JSON.stringify(ck3.blockers));
+  FB.yearEndReopen('2026');
+
+  /* ---- ④ 空年份 → 拦「没数据」 ---- */
+  var ck4 = FB.yearCloseCheck('2019');
+  eq('v239 空年份：体检不通过', ck4.ok, false);
+  ok('v239 空年份：提示一笔数据都没有', ck4.blockers.join('|').indexOf('一笔数据都没有') >= 0, JSON.stringify(ck4.blockers));
+})();
+
+/* v239 多标签并发：reload({fromOther:true}) 不得回写（否则会把对方写入盖掉） */
+(function () {
+  group('v239 · 多标签并发写：被动同步不回写 + 指针记写入者');
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-04', name: 'v239 多标签', opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+  FB.addRecord('income', { date: '2026-04-10', title: 'A 标签单据', party: '甲', amount: 5000, status: '已完成' });
+  FB.flush();                                    // 落到盘上，指针里应带 by
+  var raw = localStorage.getItem(FB.bookKey());
+  var p = JSON.parse(raw);
+  ok('v239 指针里记了写入者 by', !!(p && p.by), raw);
+  // 模拟「另一个标签」先把盘上数据换掉：直接改写指针的 by 和 t
+  var other = JSON.parse(raw); other.by = 'other-tab-xyz'; other.t = '2099-01-01T00:00:00.000Z';
+  localStorage.setItem(FB.bookKey(), JSON.stringify(other));
+  var before = localStorage.getItem(FB.bookKey());
+  // 此时本页内存里还是自己那份（含 A 标签单据）。fromOther 的被动同步不应回写。
+  FB.reload({ fromOther: true });
+  var after = localStorage.getItem(FB.bookKey());
+  eq('v239 被动同步（fromOther）不回写指针', after, before);
+  ok('v239 被动同步后盘上仍是「另一个标签」的写入者', JSON.parse(after).by === 'other-tab-xyz', after);
+})();
+
 /* v208：云备份（端到端加密 + 上传/下载/查状态）—— 要 WebCrypto，放最后用 async 跑 */
 (async function () {
   group('v208 · 云备份（Cloudflare 免费空间 · 端到端加密）');

@@ -88,14 +88,36 @@
         var np = FB.yearNetProfit(y);
         var rec = (FB.db.yearClose || {})[y];
         var hasDec = FB.MONTHS.indexOf(y + '-12') >= 0;
-        var note = rec ? '已结转 · ' + new Date(rec.at).toLocaleDateString('zh-CN')
-          : (hasDec ? '未结转' : '该年 12 月还没有数据');
-        return '<div class="yc-row' + (rec ? ' done' : '') + '">' +
+        /* v239：点「结转」前先把这一年体检一遍 —— 12 月有没有数据、最后一个月账平不平。
+           体检不过不直接禁掉按钮（老账本来就平不了），而是把原因摊开、要用户确认才结。 */
+        var ck = rec ? null : (FB.yearCloseCheck ? FB.yearCloseCheck(y) : null);
+        var blocked = !!(ck && !ck.ok);
+        var note, btn;
+        if (rec) {
+          note = '已结转 · ' + new Date(rec.at).toLocaleDateString('zh-CN');
+          btn = '<button class="btn ghost sm" data-yc="' + y + '" data-mode="reopen">撤销结转</button>';
+        } else if (!ck) {
+          note = hasDec ? '未结转' : '该年 12 月还没有数据';
+          btn = '<button class="btn primary sm" data-yc="' + y + '" data-mode="close">结转</button>';
+        } else if (blocked) {
+          note = '有 ' + ck.blockers.length + ' 项要先看';
+          btn = '<button class="btn warn sm" data-yc="' + y + '" data-mode="close" data-blocked="1">仍要结转</button>';
+        } else {
+          note = '可结转' + (ck.warns.length ? '（' + ck.warns.length + ' 项提示）' : '');
+          btn = '<button class="btn primary sm" data-yc="' + y + '" data-mode="close">结转</button>';
+        }
+        var detail = (ck && (ck.blockers.length || ck.warns.length))
+          ? '<div class="yc-warn">' +
+              ck.blockers.map(function (s) { return '<div class="yc-blk">✕ ' + esc(s) + '</div>'; }).join('') +
+              ck.warns.map(function (s) { return '<div class="yc-wr">! ' + esc(s) + '</div>'; }).join('') +
+            '</div>'
+          : '';
+        return '<div class="yc-row' + (rec ? ' done' : '') + (blocked ? ' blocked' : '') + '">' +
           '<span class="yc-year">' + y + ' 年</span>' +
           '<span class="yc-np">净利润 <b>' + moneyFmt(np) + '</b></span>' +
           '<span class="yc-state">' + esc(note) + '</span>' +
-          (rec ? '<button class="btn ghost sm" data-yc="' + y + '" data-mode="reopen">撤销结转</button>'
-            : '<button class="btn primary sm" data-yc="' + y + '" data-mode="close">结转</button>') +
+          btn +
+          detail +
           '</div>';
       }).join('') + '</div>';
     }
@@ -266,7 +288,20 @@
           toast(y + ' 年已撤销结转，本年利润退回');
         } else {
           var np = FB.yearNetProfit(y);
-          if (!confirm(y + ' 年结转：把本年利润 ' + moneyFmt(np) + ' 转入以前年度未分配利润。\n结转后该年「本年利润」显示为 0，可随时撤销。继续？')) return;
+          var ck = FB.yearCloseCheck ? FB.yearCloseCheck(y) : null;
+          var msg = y + ' 年结转：把本年利润 ' + moneyFmt(np) + ' 转入以前年度未分配利润。\n结转后该年「本年利润」显示为 0，可随时撤销。';
+          /* v239：体检不通过时，把「为什么」逐条摆出来，让用户看清再决定，而不是默默结掉 */
+          if (ck && !ck.ok) {
+            msg = '⚠ 这一年还没准备好结转：\n\n' +
+              ck.blockers.map(function (s) { return '· ' + s; }).join('\n') +
+              (ck.warns.length ? '\n\n另需留意：\n' + ck.warns.map(function (s) { return '· ' + s; }).join('\n') : '') +
+              '\n\n现在结转会把一个可能不完整的年度封账，以后要改得先「撤销结转」。\n\n仍要结转 ' + y + ' 年（净利润 ' + moneyFmt(np) + '）吗？';
+          } else if (ck && ck.warns.length) {
+            msg = y + ' 年结转：把本年利润 ' + moneyFmt(np) + ' 转入以前年度未分配利润。\n\n留意：\n' +
+              ck.warns.map(function (s) { return '· ' + s; }).join('\n') +
+              '\n\n继续结转？';
+          }
+          if (!confirm(msg)) return;
           FB.yearEndClose(y);
           closeModal(mask); openClosing(); render();
           toast(y + ' 年已结转：' + moneyFmt(np));

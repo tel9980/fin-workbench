@@ -11,7 +11,7 @@
 | 照着把乱账录进去（六种常见情形） | [小会计操作卡.md](小会计操作卡.md) |
 | 看每一版改了什么、为什么改 | [优化方案.md](优化方案.md) |
 | 查某一轮的详细方案 | [docs/ 索引](docs/README.md) |
-| 改代码 / 跑测试 | `npm test`（29 步体检一次跑完：构建 / 单测 4325 / 数据层覆盖率基线 / 性能闸门 / 切模块体感 / 产物冒烟 / 发布产物压缩 / 股东借钱 / 勾稽 29 项 / 六场景 / 手算标准账 / 跨年标准账 / 模拟数据随机体检 / 随机操作序列体检 / 教程数据层回归 / 第三轮复核（手算）/ 教程建账演练 / 死代码 / 镜像赋值点只减不增 / CSS 层级 / 对比度 / 版本号 / 文案一致 / SW 版本 / 代码地图 / 按钮级（空账套）/ 按钮级端到端 / 浏览器端到端 1543 项 / 界面层覆盖率（吃 e2e 成品））；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
+| 改代码 / 跑测试 | `npm test`（29 步体检一次跑完：构建 / 单测 4340 / 数据层覆盖率基线 / 性能闸门 / 切模块体感 / 产物冒烟 / 发布产物压缩 / 股东借钱 / 勾稽 29 项 / 六场景 / 手算标准账 / 跨年标准账 / 模拟数据随机体检 / 随机操作序列体检 / 教程数据层回归 / 第三轮复核（手算）/ 教程建账演练 / 死代码 / 镜像赋值点只减不增 / CSS 层级 / 对比度 / 版本号 / 文案一致 / SW 版本 / 代码地图 / 按钮级（空账套）/ 按钮级端到端 / 浏览器端到端 1543 项 / 界面层覆盖率（吃 e2e 成品））；`npm run build` → `财务系统.html`；`npm run deploy` → 发到 Cloudflare Pages |
 | 想知道某函数在哪 | 搜 [`docs/代码地图.md`](docs/代码地图.md)（962 个函数 → `文件:行` + 一句话说明），或直接翻 `src/core/` `src/app/` 里按章节切好的文件 |
 | 装到别人电脑上（不装环境） | `npm run pack` → `dist/财务工作台_v96_windows_x64.exe`（免安装）＋ 镜像 `ghcr.io/tel9980/fin-workbench:v96`（或 `docker build -t fin-workbench packaging/docker`），详见 [docs/方案_分发打包.md](docs/方案_分发打包.md) |
 | 看同类开源项目怎么做的 | [开源调研.md](开源调研.md) |
@@ -1395,7 +1395,7 @@ src/app/          界面层按章节切成 31 段：外壳 / 概览 / 图表 / �
                    拼出来的字节与原单体文件完全相同，行号不变）
 src/css.css       样式（三档主题变量组、打印、移动端、减弱动效）
 src/inflate.js    同步 raw-DEFLATE 解压（用于内联 gzip 后的 SheetJS）
-vendor/           第三方库：SheetJS 0.18.5、Chart.js 4.4.1
+vendor/           第三方库：SheetJS 0.20.3、Chart.js 4.4.1
 tools/            数据层单测 unit.js（2916 项）、PPTX 引擎测试 shareholder-test.js（66 项）、
                   覆盖率闸门 coverage.js（94.2%/90.3% 基线 + 16 个必测函数点名）、
                   性能闸门 perf-gate.js（9000 条记录量 9 条热路径，超基线 3 倍即红）、
@@ -1478,7 +1478,7 @@ node tools/from-factory.js 导出包.json --book 2 -o out.json        # 多账�
 
 ## 第三方组件
 
-- [SheetJS Community Edition](https://github.com/SheetJS/sheetjs) 0.18.5（Apache-2.0）
+- [SheetJS Community Edition](https://github.com/SheetJS/sheetjs) 0.20.3（Apache-2.0）
 - [Chart.js](https://github.com/chartjs/Chart.js) 4.4.1（MIT）
 
 ## 许可

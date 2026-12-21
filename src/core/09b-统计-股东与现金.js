@@ -528,6 +528,64 @@
     });
     return (_priorNetC.y[y] = r2(s));
   }
+  /* v239：年结前置体检 —— 以前点「结转」直接记账，不管这一年是不是真的结束了、
+     12 月账平不平。结果：年中就结转，把半年的利润当全年推走；12 月还有不平项，
+     结转后「平衡差额」也跟着进了以前年度未分配，越结越乱。
+     这里只负责「能不能结 / 有什么要先看」，不替用户拍板 —— 返回结构给 UI 用：
+       { ok, year, months, hasDec, missingDec, lastMonth, np,
+         recon: {month, failed, warns, items:[{no,name}]},
+         blockers: [字符串], warns: [字符串] } */
+  function yearCloseCheck(year) {
+    var y = String(year);
+    // 「这一年到底有没有走到年底」不能只看 MONTHS —— MONTHS 是按建账月铺的整 12 个月窗口，
+    // 12 月永远在列表里。要看 12 月到底有没有录过单据。
+    var monthsIn = MONTHS.filter(function (m) { return m.slice(0, 4) === y; });
+    var withData = monthsIn.filter(function (m) {
+      try { return (monthRecCount(m) || {}).n > 0; } catch (e) { return false; }
+    });
+    var hasDec = withData.indexOf(y + '-12') >= 0;
+    var lastMonth = withData.length ? withData[withData.length - 1] : '';
+    var blockers = [], warns = [];
+    var out = {
+      ok: true, year: y, months: withData.length, hasDec: hasDec,
+      missingDec: !hasDec, lastMonth: lastMonth,
+      np: 0, recon: null, blockers: blockers, warns: warns
+    };
+    if (yearClosed(y)) {
+      blockers.push(y + ' 年已经结转过了，如需重结请先「撤销结转」');
+      out.ok = false;
+      return out;
+    }
+    if (!withData.length) {
+      blockers.push(y + ' 年一笔数据都没有，没什么可结转的');
+      out.ok = false;
+      return out;
+    }
+    out.np = yearNetProfit(y);
+    // 12 月没数据 = 这一年还没走到年底（或数据没录全），结转会把不完整的年度封账
+    if (!hasDec) {
+      blockers.push('该年 12 月还没有数据（最新到 ' + lastMonth + '），年度可能还没结束 —— 现在结转会把不完整的年度封账');
+    }
+    // 对有数据的最后一个月跑一遍勾稽，只看 fail 类，warn 只提示
+    try {
+      var rc = reconcileCached(lastMonth);
+      var fails = (rc.issues || []).map(function (x) { return { no: x.no, name: x.name }; });
+      var ws = rc.warns || [];
+      out.recon = { month: lastMonth, failed: fails.length, warns: ws.length, items: fails.slice(0, 4) };
+      if (fails.length) {
+        blockers.push('结账前最后一个月（' + lastMonth + '）勾稽有 ' + fails.length + ' 项不平：' +
+          fails.slice(0, 3).map(function (x) { return x.no + ' ' + x.name; }).join('；'));
+      }
+      if (ws.length) {
+        warns.push(lastMonth + ' 有 ' + ws.length + ' 项提示（不影响结转，但建议先看一眼）');
+      }
+    } catch (e) {
+      warns.push('勾稽体检没跑起来（' + (e && e.message || e) + '），结转前请手动点一次「数据勾稽校验」');
+    }
+    out.ok = blockers.length === 0;
+    return out;
+  }
+
   function yearEndClose(year) {
     var y = String(year);
     db.yearClose = db.yearClose || {};

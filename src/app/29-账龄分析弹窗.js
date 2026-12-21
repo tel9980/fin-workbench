@@ -380,6 +380,22 @@
       case 'healthClose': (function () {
         var bar = document.querySelector('.health-bar');
         if (bar) bar.remove();
+        if (typeof conflictBar !== 'undefined') conflictBar = null;
+      })(); break;
+      /* v239：冲突条上「用对方那份」—— 放弃本页改动，以盘上最新（别的标签写的）为准 */
+      case 'useOther': (function () {
+        try {
+          FB.reload({ fromOther: true });
+          FB.clearUndo();
+          if (ST.month && FB.MONTHS.indexOf(ST.month) < 0) ST.month = FB.DATA_END;
+          var bar = document.querySelector('.conflict-bar');
+          if (bar) bar.remove();
+          if (typeof conflictBar !== 'undefined') conflictBar = null;
+          render();
+          toast('已改用另一个标签页的数据，本页未保存的改动已放弃', 'warn');
+        } catch (err) {
+          toast('同步失败，请手动刷新页面', 'err');
+        }
       })(); break;
     }
   });

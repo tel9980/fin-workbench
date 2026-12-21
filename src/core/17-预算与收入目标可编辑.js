@@ -284,7 +284,7 @@
     ownerBudgetView: ownerBudgetView, ownerSnapDiff: ownerSnapDiff, ownerDetail: ownerDetail, budgetAutoRuleName: budgetAutoRuleName,
     quarterRange: quarterRange, ytdRange: ytdRange,
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
-    yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,
+    yearCloseCheck: yearCloseCheck, yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,
     isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth, afterCloseState: afterCloseState,
     reconcile: reconcile, reconcileCached: reconcileCached, reportTruth: reportTruth, unlinkedGuide: unlinkedGuide,
     voucherCheck: voucherCheck, voucherList: voucherList,

@@ -64,7 +64,30 @@
     } catch (e) { }
   })();
 
-  /* P0-1：多标签页同步 —— 另一标签页写盘后，本页重新加载数据并提示，避免静默互相覆盖 */
+  /* P0-1：多标签页同步 —— 另一标签页写盘后，本页重新加载数据并提示，避免静默互相覆盖
+     v239：① 被动同步用 reload({fromOther:true})，不再回写自己的旧内存态（那是覆盖对方的元凶）；
+           ② 本页有未保存改动时不再静默 reload，改为挂一条冲突条，让用户决定「用对方那份」还是「顶掉对方」。 */
+  var conflictBar = null;
+  function showConflictBar(info) {
+    try {
+      if (conflictBar && document.body.contains(conflictBar)) return;
+      var host = document.querySelector('.main');
+      var content = host && host.querySelector('.content');
+      if (!host || !content) return;
+      var bar = document.createElement('div');
+      bar.className = 'health-bar err conflict-bar';
+      bar.innerHTML = '⚠ 另一个标签页（' + esc(String(info.other || '').slice(-5)) + '）也改了这本账，' +
+        '刚才的保存把对方的改动盖掉了。两边的数据不会自动合并 ——' +
+        '<button class="btn ghost sm" data-act="useOther">用对方那份（放弃本页改动）</button>' +
+        '<button class="hb-close" data-act="healthClose" aria-label="关闭提示">×</button>';
+      host.insertBefore(bar, content);
+      conflictBar = bar;
+    } catch (e) { }
+  }
+  function hasLocalDirty() {
+    try { return !!localStorage.getItem(FB.bookKey() + '::dirty'); } catch (e) { return false; }
+  }
+  FB.onConflict = function (info) { showConflictBar(info || {}); };
   window.addEventListener('storage', function (e) {
     if (!e.key || e.key.indexOf('FIN_WORKBENCH_V2') !== 0) return;
     // 另一个标签页切了账套：整页刷新最省事，避免两套数据混在一个页面里
@@ -73,8 +96,16 @@
     // 只同步「当前账套」自己的 key，别的账套在后台保存不该打扰这边
     if (e.key.indexOf(FB.bookKey()) !== 0) return;
     if (!e.newValue && !e.oldValue) return;
+    /* v239：如果本页此刻也有没落盘的改动，直接 reload 会把这份改动冲掉 ——
+       不静默同步，提示用户自己选（下方按钮「用对方那份」才真正 reload）。 */
+    if (hasLocalDirty()) {
+      var otherBy = '';
+      try { var p = JSON.parse(e.newValue || '{}'); otherBy = p && p.by || ''; } catch (e0) { }
+      showConflictBar({ other: otherBy, at: '' });
+      return;
+    }
     try {
-      FB.reload();
+      FB.reload({ fromOther: true });
       FB.clearUndo();
       if (ST.month && FB.MONTHS.indexOf(ST.month) < 0) ST.month = FB.DATA_END;
       render();

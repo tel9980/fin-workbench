@@ -248,6 +248,9 @@ input,select,textarea{outline:none}
 .btn.primary:hover{background:linear-gradient(180deg,#248a63,#1a7654)}
 .btn.danger{background:var(--red);color:var(--on-dark)}
 .btn.danger:hover{background:#c9432f}
+/* v239：年结「仍要结转」—— 风险动作走琥珀色，别和正常「结转」的绿按钮混为一谈 */
+.btn.warn{background:#b4791c;color:#fff;box-shadow:0 6px 16px -10px rgba(150,100,20,.9)}
+.btn.warn:hover{background:#9c6a12}
 .btn.sm{height:29px;padding:0 10px;font-size:12px}
 .btn[data-badge]::after{
   content:attr(data-badge);margin-left:3px;padding:0 5px;height:16px;line-height:16px;
@@ -1261,6 +1264,14 @@ html[data-theme="night"] .mp-m:hover{background:#16241d;border-color:#3d6b53;col
 .yc-np{color:var(--ink-2);flex:1}
 .yc-np b{color:var(--ink);font-variant-numeric:tabular-nums}
 .yc-state{color:var(--ink-3);font-size:12px;margin-right:4px}
+/* v239：年结体检明细 —— 不通过时把「为什么」摊在行下面，不用去别处找 */
+.yc-row.blocked{border-color:#e6cf9f;background:#fffaf0}
+.yc-warn{flex:1 0 100%;font-size:12px;line-height:1.6;margin-top:2px}
+.yc-blk{color:#a4551a}
+.yc-wr{color:#8a6a1a}
+html[data-theme="night"] .yc-row.blocked{background:#241d10;border-color:#4a3a1c}
+html[data-theme="night"] .yc-blk{color:#f0b48a}
+html[data-theme="night"] .yc-wr{color:#f0c78a}
 
 html[data-theme="night"] .seg{background:#1b2420}
 html[data-theme="night"] .seg-btn.on{background:#243029;color:#8fe0b8}

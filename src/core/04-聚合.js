@@ -297,6 +297,12 @@
     if (!/^[a-z0-9_-]{1,24}$/.test(curBook)) curBook = 'main';
     try { saveInterrupted = !!localStorage.getItem(dirtyKey()); } catch (e) { saveInterrupted = false; }
     try { raw = localStorage.getItem(bookKey()); } catch (e) { raw = null; }
+    try {
+      if (raw) {
+        var p0 = JSON.parse(raw);
+        if (p0 && p0.by) lastWrite = { by: p0.by, t: p0.t || '' };
+      }
+    } catch (e) { }
     if (raw && raw.indexOf('"sharded"') >= 0) {
       var sharded = readSharded();
       if (sharded && sharded.records && Object.keys(sharded.records).length) {
@@ -800,6 +806,20 @@
   var saveTimer = null;
   var shardCache = {};
   var saveInterrupted = false;          // 上次写盘是否被中途打断（配额满 / 关标签页）
+  /* ===== v239：多标签并发写 ———— 每个标签一个写入者身份 =====
+     原来只有「另一个标签写了 → 本页 reload()」，而 reload() 会先把自己的内存态 save(true)
+     落盘 —— 等于把对方的写入又盖回去。这就是两个标签同时开时「数据互相覆盖」的根。
+     现在：① 落盘时在指针里记 `by`（写入者 id）；② 来自 storage 事件的 reload 不再回写；
+     ③ 保存前比对「盘上是不是别人刚写过」，是则通过 onConflict 交给界面提示。 */
+  var TAB_ID = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  var lastWrite = { by: '', t: '' };    // 本页已知的盘上最新一次写入
+  function readPointer() {
+    try {
+      var raw = localStorage.getItem(bookKey());
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (e) { return null; }
+  }
   function dirtyKey() { return bookKey() + '::dirty'; }
   /* ===== v94：分片「列式」落盘 =====
      原来每条记录都是 {"id":"income-…","date":"2025-01-10","title":…}，
@@ -899,6 +919,18 @@
     }
     var write = function () {
       try {
+        /* v239：写之前先看盘上是不是「别的标签页刚写过」。
+           是的话本页再写就会把对方那次改动盖掉 —— 至少要让用户知道（不静默覆盖），
+           并把「以本页为准」这句话说清楚。真正合并两份账在单机版里做不到，能做的是：
+           不静默、能一键改用对方那份（reload）。 */
+        try {
+          var p = readPointer();
+          if (p && p.by && p.by !== TAB_ID && p.t && p.t !== lastWrite.t) {
+            if (window.FB && window.FB.onConflict) {
+              window.FB.onConflict({ other: p.by, at: p.t, kept: TAB_ID });
+            }
+          }
+        } catch (e0) { }
         // v18：先立「正在写」标记，全部写完再摘掉。
         // 中途配额满时标记会留在盘上，下次打开能知道「上次没写完」，而不是默默读到混合数据。
         localStorage.setItem(dirtyKey(), String(Date.now()));
@@ -916,7 +948,9 @@
         }
         localStorage.setItem(metaKey(), JSON.stringify(meta));
         // 只留一个很小的指针，保证 storage 事件照常触发（跨标签页同步靠它）
-        localStorage.setItem(bookKey(), JSON.stringify({ v: VERSION, sharded: 1, t: db.updatedAt }));
+        // v239：指针里带 `by` = 本次写入者，别的标签据此判断「是谁写的、要不要提示冲突」
+        localStorage.setItem(bookKey(), JSON.stringify({ v: VERSION, sharded: 1, t: db.updatedAt, by: TAB_ID }));
+        lastWrite = { by: TAB_ID, t: db.updatedAt };
         touchBook();
         try { localStorage.removeItem(dirtyKey()); } catch (e0) { }
         saveInterrupted = false;
@@ -949,12 +983,15 @@
   }
 
   // 从 localStorage 重新载入（另一标签页写入后用于同步），不触发种子/清库
-  function reload() {
+  // v239：opt.fromOther=true 表示「是另一个标签页写了，被动同步」—— 这种情况**绝不回写**，
+  //        否则本页会拿自己（可能更新的）内存态把对方的写入又盖回去。
+  function reload(opt) {
+    var fromOther = !!(opt && opt.fromOther);
     // v23：先把防抖中的改动落盘，否则「改完立刻 reload」会读到旧快照。
     // 但如果上次的写入本来就是半截的（dirty 标记还在），不能拿内存里的数据去覆盖，只提示。
     var wasDirty = false;
     try { wasDirty = !!localStorage.getItem(dirtyKey()); } catch (e) { }
-    if (!wasDirty) { try { save(true); } catch (e) { console.warn('重新载入前的落盘失败', e); } }
+    if (!fromOther && !wasDirty) { try { save(true); } catch (e) { console.warn('重新载入前的落盘失败', e); } }
     saveInterrupted = wasDirty;
     var raw = null;
     try { raw = localStorage.getItem(bookKey()); } catch (e) { return db; }
@@ -972,6 +1009,7 @@
         next = migrate(parsed);
       }
       db = next;
+      if (parsed && parsed.by) lastWrite = { by: parsed.by, t: parsed.t || '' };
       rebuildMonths();
       undoStack = Array.isArray(db.undoStack) ? db.undoStack.slice(-UNDO_KEEP) : [];
       return db;
