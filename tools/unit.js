@@ -11618,6 +11618,86 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
       eq('v247 换账：已经在用 → 不再拉', r2.same, true);
     });
   });
+}).then(function () {
+  group('v248 · 云端快照一键回滚');
+  localStorage.removeItem('FIN_WORKBENCH_MU_V1');
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-08', name: 'v248 账本', opening: { cash: 200000 }, equity: 200000, taxRate: 0.25 });
+  FB.addRecord('income', { date: '2026-08-05', title: '八月货款', party: '甲', amount: 9000, status: '已完成' });
+  FB.addRecord('expense', { date: '2026-08-06', title: '八月房租', party: '房东', amount: 3000, status: '已完成' });
+  FB.flush();
+  const inR = FB.records('income')[0], exR = FB.records('expense')[0];
+  const localSnap = {};
+  localSnap['income|' + inR.id] = { v: 2, h: FB.muHash(inR) };
+  localSnap['expense|' + exR.id] = { v: 2, h: FB.muHash(exR) };
+  const bookIds = ['opening', 'reports', 'budgets', 'targets', 'closings', 'yearClose', 'fields', 'dims', 'dimOptions',
+    'templates', 'materials', 'partyTags', 'ownerSnaps', 'ownerHeads', 'adjust', 'voucherAck', 'nettings', 'aliases', 'meta', 'settings'];
+  bookIds.forEach(function (id) { localSnap['__book|' + id] = { v: 1, h: FB.muHashVal(FB.muBookLocal(id)) }; });
+  FB.muSetCfg({ token: 'tok_v248', email: 'a@x.com', name: '阿丽', role: 'owner', bookId: 'b_v248', seq: 10, snap: localSnap });
+
+  // 快照里：收入 5000（后来被改成 9000）、没有那笔房租、期初现金 150000（后来改成 200000）
+  const openingOld = JSON.parse(JSON.stringify(FB.muBookLocal('opening')));
+  openingOld.cash = 150000;
+  const incomeOld = Object.assign({}, inR, { amount: 5000 });
+  const snapRecs248 = [
+    { mod: 'income', id: inR.id, data: JSON.stringify(incomeOld), version: 3, deleted: 0 },
+    { mod: '__book', id: 'opening', data: JSON.stringify(openingOld), version: 1, deleted: 0 }
+  ];
+  const appliedBatches = [];
+  const fakeSnapFetch = function (url, opt) {
+    const p = String(url).replace(/^https?:\/\/[^/]+/, '');
+    const method = (opt && opt.method) || 'GET';
+    const ok = (obj, st) => Promise.resolve(new Response(JSON.stringify(obj), { status: st || 200, headers: { 'content-type': 'application/json' } }));
+    if (/\/apply$/.test(p)) {
+      const ops = JSON.parse(opt.body).ops;
+      appliedBatches.push(ops);
+      return ok({ seq: 10 + ops.length, applied: ops.map((o, i) => ({ mod: o.mod, id: o.id, version: (o.version || 0) + 1, seq: 11 + i })), conflicts: [] });
+    }
+    if (/\/records\?/.test(p)) return ok({ seq: 10, records: [], hasMore: false });
+    if (/\/snapshots$/.test(p)) return ok({ snapshots: [{ id: 9, at: '2026-08-01T02:10:00.000Z', bytes: 1200 }] });
+    if (/\/snapshot$/.test(p) && method === 'POST') return ok({ ok: true, at: '2026-08-20T02:10:00.000Z', bytes: 1300, count: 3 });
+    if (/\/snapshots\/9$/.test(p)) return ok({ at: '2026-08-01T02:10:00.000Z', bytes: 1200, data: { at: '2026-08-01T02:10:00.000Z', records: snapRecs248 } });
+    return Promise.reject(new Error('v248 意外请求：' + method + ' ' + p));
+  };
+
+  return FB.muSnapshots({ fetch: fakeSnapFetch }).then(function (list) {
+    eq('v248 列出云端快照 1 份', list.length, 1);
+    eq('v248 快照 id', String(list[0].id), '9');
+    return FB.muRestoreSnapshot(9, { fetch: fakeSnapFetch });
+  }).then(function (r) {
+    eq('v248 恢复写了 3 条（改收入 / 删房租 / 改期初）', r.ops, 3);
+    eq('v248 全部被服务端接受', r.applied.length, 3);
+    eq('v248 没冲突', r.conflicts.length, 0);
+    const ops = appliedBatches[0] || [];
+    const uIn = ops.find(o => o.mod === 'income'), dEx = ops.find(o => o.mod === 'expense'),
+      uOp = ops.find(o => o.mod === '__book' && o.id === 'opening');
+    ok('v248 收入是以快照内容 update（带旧 version 2）', !!uIn && uIn.action === 'update' && uIn.version === 2 && uIn.data.amount === 5000, JSON.stringify(uIn));
+    ok('v248 快照里没有的房租被删除', !!dEx && dEx.action === 'delete' && dEx.version === 2, JSON.stringify(dEx));
+    ok('v248 期初现金退回 150000', !!uOp && uOp.action === 'update' && uOp.data.cash === 150000, JSON.stringify(uOp));
+    eq('v248 本机收入金额回到 5000', FB.records('income')[0].amount, 5000);
+    eq('v248 本机房租被删掉', FB.records('expense').length, 0);
+    eq('v248 本机期初现金回到 150000', FB.muBookLocal('opening').cash, 150000);
+    const left = FB.muDiff(FB.muCfg().snap).filter(o => o.id !== exR.id);
+    eq('v248 恢复后无残留增量', left.length, 0);
+
+    // 手动存一份快照：返回条数 / 大小
+    return FB.muSaveSnapshot({ fetch: fakeSnapFetch }).then(function (j) {
+      eq('v248 手动存快照成功', j.ok, true);
+      eq('v248 快照里单据条数', j.count, 3);
+
+      // 权限：出纳 / 只读不能存、不能恢复
+      FB.muSetCfg({ role: 'cashier' });
+      return FB.muRestoreSnapshot(9, { fetch: fakeSnapFetch }).then(function () {
+        ok('v248 出纳恢复应被拒', false);
+      }, function (e) {
+        ok('v248 出纳恢复被拒', /只有账本所有者/.test(e.message), e.message);
+      }).then(function () { return FB.muSaveSnapshot({ fetch: fakeSnapFetch }); }).then(function () {
+        ok('v248 出纳存快照应被拒', false);
+      }, function (e) {
+        ok('v248 出纳存快照被拒', /只有账本所有者/.test(e.message), e.message);
+      }).then(function () { FB.muSetCfg({ role: 'owner' }); });
+    });
+  });
 }).then(__unitReport, function (e) {
   fail++; fails.push('异步用例抛错：' + ((e && e.stack) || e));
   __unitReport();

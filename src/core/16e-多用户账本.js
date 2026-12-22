@@ -396,14 +396,11 @@
     return snap;
   }
 
-  /* 提交增量（不含拉取） */
-  function muPush(opt) {
+  /* 把一批已经算好的增量分成 ≤400 条一捆提交上去（muPush 与 v248「恢复快照」共用）。
+     bid 为一整轮锁死的账本；每批回来把 applied/conflicts 记回快照、推进 seq。 */
+  function muSubmitOps(ops, bid, opt) {
     var c = muCfg();
-    if (!c.token || !c.bookId) return Promise.reject(new Error('还没登录 / 没绑定账本'));
-    var bid = c.bookId;   // v247：整轮推送锁死这一本，别在半路切了账套把旧账推到新账里
-    var snap = c.snap || {};
-    var ops = muDiff(snap);
-    if (!ops.length) return Promise.resolve({ ops: 0, applied: [], conflicts: [] });
+    var snap = c.snap || {}, seq = c.seq || 0;
     var batches = [], cur = [];
     ops.forEach(function (o) {
       cur.push(o);
@@ -411,7 +408,7 @@
     });
     if (cur.length) batches.push(cur);
 
-    var applied = [], conflicts = [], seq = c.seq;
+    var applied = [], conflicts = [];
     var chain = Promise.resolve();
     batches.forEach(function (b) {
       chain = chain.then(function () {
@@ -434,6 +431,110 @@
     }).catch(function (e) {
       muSetCfg({ lastErr: String(e.message || e) });
       throw e;
+    });
+  }
+
+  /* 提交增量（不含拉取） */
+  function muPush(opt) {
+    var c = muCfg();
+    if (!c.token || !c.bookId) return Promise.reject(new Error('还没登录 / 没绑定账本'));
+    var bid = c.bookId;   // v247：整轮推送锁死这一本，别在半路切了账套把旧账推到新账里
+    var ops = muDiff(c.snap || {});
+    if (!ops.length) return Promise.resolve({ ops: 0, applied: [], conflicts: [] });
+    return muSubmitOps(ops, bid, opt);
+  }
+
+  /* v248：云端快照列表（给「找回旧数据」用；服务端每日自动存一份 + 手动快照） */
+  function muSnapshots(opt) {
+    var c = muCfg();
+    if (!c.token || !c.bookId) return Promise.reject(new Error('还没登录 / 没绑定账本'));
+    return muCall('GET', '/v1/books/' + c.bookId + '/snapshots', undefined, opt).then(function (j) {
+      return j.snapshots || [];
+    });
+  }
+
+  /* v248：手动存一份云端快照（恢复前的「退路」；服务端只留最近 40 份） */
+  function muSaveSnapshot(opt) {
+    var c = muCfg();
+    if (!c.token || !c.bookId) return Promise.reject(new Error('还没登录 / 没绑定账本'));
+    if (!muCfgWritable()) return Promise.reject(new Error('只有账本所有者 / 会计能存快照'));
+    return muCall('POST', '/v1/books/' + c.bookId + '/snapshot', {}, opt).then(function (j) { return j || {}; });
+  }
+
+  /* v248：把云端某份快照恢复成本机当前内容，并作为一批「普通单据增量」推回云端。
+     以前只能由服务端定时/接口留快照，界面上没法用它 —— 出事了找不回来。
+     快照里记的是 records（单据 + mod='__book' 的账套配置）。恢复 = 和本地逐条比：
+       快照有、本地没有 → 新增；两边都有且内容不同 → 用快照内容 update（版本用同步记录里的）；
+       本地有、快照没有 → 删除（退回到快照那一刻还没有的状态）；__book 配置只增改不删。
+     恢复前先推一次本地改动、拉一次别人的，保证版本号与快照对得上；恢复本身走正常 apply，
+     权限与「关账月不许改」照样生效（该月已关账的新增/改删会被服务端拒，回来后以云端为准）。
+     返回 { ops, applied, conflicts, pulled, seq }，conflicts 的 reason 同 muSync。 */
+  function muRestoreSnapshot(sid, opt) {
+    var c = muCfg();
+    if (!c.token || !c.bookId) return Promise.reject(new Error('还没登录 / 没绑定账本'));
+    if (!muCfgWritable()) return Promise.reject(new Error('只有账本所有者 / 会计能恢复快照'));
+    var bid = c.bookId;
+    return muPush(opt).then(function () { return muPull(opt); }).then(function () {
+      return muCall('GET', '/v1/books/' + bid + '/snapshots/' + encodeURIComponent(sid), undefined, opt);
+    }).then(function (j) {
+      var d = j && j.data;
+      if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { d = {}; } }
+      var recs = (d && d.records) || [];
+      var snap = muCfg().snap || {};
+      var ops = [], seen = {}, nCfg = 0, nRec = 0;
+      recs.forEach(function (r) {
+        if (!r || !r.mod || !r.id) return;
+        var data = r.data;
+        if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { data = null; } }
+        if (data == null) return;
+        var key = r.mod + '|' + r.id;
+        seen[key] = 1;
+        var old = snap[key];
+        if (r.mod === MU_BOOK) {
+          if (MU_BOOK_ALL.indexOf(r.id) < 0) return;
+          if (muHashVal(muBookLocal(r.id)) === muHashVal(data)) return;
+          muBookSet(r.id, data);
+          ops.push(old ? { action: 'update', mod: MU_BOOK, id: r.id, version: old.v, data: data }
+            : { action: 'create', mod: MU_BOOK, id: r.id, data: data });
+          nCfg += 1;
+          return;
+        }
+        db.records = db.records || {};
+        var arr = db.records[r.mod] = db.records[r.mod] || [], at = -1;
+        for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === r.id) { at = i; break; }
+        if (at < 0) {
+          arr.push(data);
+          ops.push({ action: 'create', mod: r.mod, id: r.id, data: data });
+          nRec += 1;
+        } else if (muHash(arr[at]) !== muHash(data)) {
+          ops.push({ action: 'update', mod: r.mod, id: r.id, version: old ? old.v : 0, data: data });
+          arr[at] = data;
+          nRec += 1;
+        }
+      });
+      Object.keys(db.records || {}).forEach(function (mod) {
+        var arr = db.records[mod] || [];
+        for (var i = arr.length - 1; i >= 0; i--) {
+          var r = arr[i]; if (!r || !r.id) continue;
+          var key = mod + '|' + r.id;
+          if (seen[key]) continue;
+          var old = snap[key];
+          if (!old) continue;   // 没同步过的新单留给正常推送，不当成「要删」
+          ops.push({ action: 'delete', mod: mod, id: r.id, version: old.v });
+          arr.splice(i, 1);
+          nRec += 1;
+        }
+      });
+      muSetCfg({ lastErr: '' });
+      if (ops.length) muNeedRebuild = true;
+      var done = function (r) {
+        return muPull(opt).then(function (q) {
+          return { ops: r.ops, applied: r.applied, conflicts: r.conflicts, pulled: q.pulled, seq: muCfg().seq || 0,
+            snapshot: { id: sid, at: j.at || (d && d.at) || '', rec: nRec, cfg: nCfg } };
+        });
+      };
+      if (!ops.length) return done({ ops: 0, applied: [], conflicts: [] });
+      return muSubmitOps(ops, bid, opt).then(done);
     });
   }
 

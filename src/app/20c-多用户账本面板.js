@@ -44,6 +44,11 @@
       '<div class="bk-sub">最近改动（审计）</div>' +
       '<div id="muAuditList" class="bk-meta" style="max-height:150px;overflow:auto">' + (on ? '读取中…' : '登录后可见') + '</div>' +
       '<div class="bk-btn-row"><button class="btn ghost sm" id="muAudit"' + (on ? '' : ' disabled') + '>刷新审计</button></div>' +
+      '<div class="bk-sub">云端快照（整本账退回到那一刻）</div>' +
+      '<div id="muSnapList" class="bk-meta" style="max-height:150px;overflow:auto">' + (on ? '读取中…' : '登录后可见') + '</div>' +
+      '<div class="bk-btn-row"><button class="btn ghost sm" id="muSnaps"' + (on ? '' : ' disabled') + '>刷新快照</button>' +
+      '<button class="btn ghost sm" id="muSnapSave"' + (on ? '' : ' disabled') + ' title="改大东西之前先存一份，随时能退回来">现在存一份快照</button></div>' +
+      '<div class="bk-meta">服务端每天 02:10 自动留一份（保留最近 40 份）；点「恢复」把单据 + 期初 / 税率 / 关账等设置整套退回那一刻</div>' +
       '<div class="bk-warn">服务器：' + esc(c.url || '') + '。登录态和同步进度只存在这台设备的浏览器里（换电脑要重新登录，账在云端）。' +
       '真要正式多人用，建议先看 docs/方案_多用户生产部署.md 的验收清单。</div></div>';
   }
@@ -57,7 +62,7 @@
     function refresh() {
       if (line) line.textContent = FB.muStatusText();
       var on = FB.muLoggedIn();
-      ['#muOut', '#muOutAll', '#muBook', '#muUse', '#muBookName', '#muNew', '#muSync', '#muPull', '#muMemAdd', '#muAudit'].forEach(function (s) {
+      ['#muOut', '#muOutAll', '#muBook', '#muUse', '#muBookName', '#muNew', '#muSync', '#muPull', '#muMemAdd', '#muAudit', '#muSnaps', '#muSnapSave'].forEach(function (s) {
         var e = q(s); if (e) e.disabled = !on;
       });
     }
@@ -167,6 +172,55 @@
         if (box) box.textContent = /权限/.test(String(e.message)) ? '没有查看成员的权限（仅所有者 / 会计）' : '读成员失败：' + e.message;
       });
     }
+    /* v248：云端快照列表 + 一键恢复（恢复走 FB.muRestoreSnapshot，见 core 16e） */
+    function snapSize(n) {
+      n = Number(n) || 0;
+      return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : (n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B');
+    }
+    function loadSnaps() {
+      if (!FB.muLoggedIn()) return;
+      var box = q('#muSnapList'); if (!box) return;
+      if (!FB.muSnapshots) { box.textContent = '这台服务器没有快照功能'; return; }
+      var c0 = FB.muCfg();
+      var canW = !c0.role || c0.role === 'owner' || c0.role === 'accountant';
+      FB.muSnapshots().then(function (list) {
+        if (!list.length) { box.textContent = '（云端还没有快照；服务端每天 02:10 自动留一份）'; return; }
+        box.innerHTML = list.map(function (s) {
+          var t = '';
+          try { t = new Date(s.at).toLocaleString('zh-CN'); } catch (e) { t = s.at; }
+          return '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between">' +
+            '<span>' + esc(t) + ' · ' + esc(snapSize(s.bytes)) + '</span>' +
+            '<button class="btn ghost sm" data-snap="' + esc(s.id) + '"' + (canW ? '' : ' disabled title="只有所有者 / 会计能恢复"') + '>恢复</button></div>';
+        }).join('');
+        var btns = box.querySelectorAll('[data-snap]');
+        for (var i = 0; i < btns.length; i++) btns[i].addEventListener('click', function (ev) {
+          var sid = ev.currentTarget.getAttribute('data-snap');
+          var row = list.filter(function (x) { return String(x.id) === String(sid); })[0] || {};
+          var when = ''; try { when = new Date(row.at).toLocaleString('zh-CN'); } catch (e) { }
+          if (!window.confirm('把这本账恢复成 ' + when + ' 的快照？\n\n单据和期初 / 税率 / 关账等设置都会退回那一刻，之后的改动会被覆盖（别人之后新改的会在恢复时再拉一次混进来）。\n恢复前建议先在本地「导出全量数据」备份一份。')) return;
+          say('恢复中…（先同步本地改动，再套用快照）');
+          FB.muRestoreSnapshot(sid).then(function (r) {
+            var s2 = '已恢复：' + (r.ops || 0) + ' 条改动写回' + (r.pulled ? '，又拉到别人的 ' + r.pulled + ' 条' : '');
+            if (r.conflicts && r.conflicts.length) {
+              var closedN = r.conflicts.filter(function (x) { return x.reason === 'closed'; }).length;
+              var otherN = r.conflicts.length - closedN;
+              var bits = [];
+              if (closedN) bits.push(closedN + ' 条落在已关账月份');
+              if (otherN) bits.push(otherN + ' 条别的设备先改了');
+              s2 += '；' + r.conflicts.length + ' 条被拒（' + bits.join('、') + '，以云端为准）';
+              toast('恢复时有 ' + r.conflicts.length + ' 条没写上：' + bits.join('、'), 'warn');
+            }
+            say(s2, r.conflicts && r.conflicts.length ? 'err' : 'ok');
+            refresh(); loadSnaps(); loadAudit();
+            try { if (window.FBApp && FBApp.rerender) FBApp.rerender(); } catch (e) { }
+          }).catch(function (e) { say('恢复失败：' + e.message, 'err'); });
+        });
+      }).catch(function (e) {
+        var m = String(e.message || e);
+        box.textContent = /权限/.test(m) ? '没有查看快照的权限（仅所有者 / 会计）' : '读快照失败：' + m;
+      });
+    }
+
     function loadAudit() {
       if (!FB.muLoggedIn()) return;
       FB.muAudit({ limit: 200 }).then(function (list) {
@@ -197,7 +251,7 @@
     }
 
     function afterLogin(verb) {
-      refresh(); loadBooks(); loadMembers(); loadAudit();
+      refresh(); loadBooks(); loadMembers(); loadAudit(); loadSnaps();
       say(verb + '成功', 'ok');
       toast(verb + '成功', 'ok');
     }
@@ -254,6 +308,7 @@
         refresh(); say('已登出所有设备', 'ok');
         var ml = q('#muMemList'); if (ml) ml.textContent = '登录后可见';
         var al = q('#muAuditList'); if (al) al.textContent = '登录后可见';
+        var sl = q('#muSnapList'); if (sl) sl.textContent = '登录后可见';
         var sb = q('#muBook'); if (sb) sb.innerHTML = '<option value="">（还没绑定账本）</option>';
       }).catch(function (e) { say('登出失败：' + e.message, 'err'); });
     });
@@ -263,6 +318,7 @@
         refresh(); say('已退出登录', 'ok');
         var ml = q('#muMemList'); if (ml) ml.textContent = '登录后可见';
         var al = q('#muAuditList'); if (al) al.textContent = '登录后可见';
+        var sl = q('#muSnapList'); if (sl) sl.textContent = '登录后可见';
         var sb = q('#muBook'); if (sb) sb.innerHTML = '<option value="">（还没绑定账本）</option>';
       });
     });
@@ -277,7 +333,7 @@
       if (!confirm('把本机当前这个账套清空，整本换成云端的「' + bname + '」？\n\n本机上还没同步上去的改动会被丢掉；云端这本账不受影响。')) return;
       say('换账中：清掉本机这笔，从云端拉整本…');
       FB.muJoinBook(bid).then(function (r) {
-        loadBooks(); refresh();
+        loadBooks(); refresh(); loadSnaps();
         say('已换成这本账：拉下来 ' + r.pulled + ' 条单据' + (r.cfg ? '、' + r.cfg + ' 项账套设置' : ''), 'ok');
         try { if (window.FBApp && FBApp.rerender) FBApp.rerender(); } catch (e) { }
       }).catch(function (e) { say('换账失败：' + e.message, 'err'); });
@@ -286,7 +342,7 @@
     (q('#muNew') || {}).addEventListener && q('#muNew').addEventListener('click', function () {
       var nm = String((q('#muBookName') || {}).value || '').trim() || '我的账本';
       FB.muCreateBook(nm).then(function (b) {
-        loadBooks(); refresh(); say('建好了：' + b.name + '（本地数据会在第一次同步时推上去）', 'ok');
+        loadBooks(); refresh(); loadSnaps(); say('建好了：' + b.name + '（本地数据会在第一次同步时推上去）', 'ok');
       }).catch(function (e) { say('建账失败：' + e.message, 'err'); });
     });
 
@@ -337,7 +393,18 @@
 
     (q('#muAudit') || {}).addEventListener && q('#muAudit').addEventListener('click', loadAudit);
 
-    if (FB.muLoggedIn()) { loadBooks(); loadMembers(); loadAudit(); }
+    (q('#muSnaps') || {}).addEventListener && q('#muSnaps').addEventListener('click', loadSnaps);
+
+    (q('#muSnapSave') || {}).addEventListener && q('#muSnapSave').addEventListener('click', function () {
+      if (!FB.muSaveSnapshot) { say('这台服务器没有快照功能', 'err'); return; }
+      say('正在存快照…');
+      FB.muSaveSnapshot().then(function (r) {
+        say('已存一份快照' + (r.count != null ? '（' + r.count + ' 条单据' : '') + (r.bytes ? '，' + snapSize(r.bytes) + '）' : (r.count != null ? '）' : '')), 'ok');
+        loadSnaps();
+      }).catch(function (e) { say('存快照失败：' + e.message, 'err'); });
+    });
+
+    if (FB.muLoggedIn()) { loadBooks(); loadMembers(); loadAudit(); loadSnaps(); }
     refresh();
   }
 

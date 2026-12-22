@@ -6013,17 +6013,20 @@ function loadPlaywright() {
     await new Promise((r) => setTimeout(r, 400));
     const card = document.querySelector('#muCard');
     const txt = card ? card.textContent : '';
-    const ids = ['muEmail', 'muPwd', 'muLogin', 'muSignup', 'muOut', 'muBook', 'muSync', 'muPull', 'muAuto', 'muAudit'];
+    const ids = ['muEmail', 'muPwd', 'muLogin', 'muSignup', 'muOut', 'muBook', 'muSync', 'muPull', 'muAuto', 'muAudit', 'muSnaps'];
     const missing = ids.filter((id) => !(card && card.querySelector('#' + id)));
     return {
       has: !!card, txt, missing,
       outDisabled: !!(card && card.querySelector('#muOut') && card.querySelector('#muOut').disabled),
+      snapsDisabled: !!(card && card.querySelector('#muSnaps') && card.querySelector('#muSnaps').disabled),
+      hasSnapBox: !!(card && card.querySelector('#muSnapList')),
       status: (document.querySelector('#muLine') || {}).textContent || ''
     };
   });
   ok('v242 备份弹窗里有「多人账本」卡片', muCard.has === true);
   ok('v242 卡片按钮齐全', muCard.missing.length === 0, JSON.stringify(muCard.missing));
   ok('v242 未登录时「退出登录」是灰的', muCard.outDisabled === true);
+  ok('v248 卡片有「云端快照」区与刷新按钮（未登录时灰）', muCard.hasSnapBox === true && muCard.snapsDisabled === true);
   ok('v242 卡片说清它是「按单据」提交、冲突会提示', /每张单据单独提交/.test(muCard.txt) && /被别人改过/.test(muCard.txt), muCard.txt.slice(0, 120));
   ok('v242 状态行报「还没登录」', /还没登录/.test(muCard.status), muCard.status);
 
