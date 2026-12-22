@@ -49,13 +49,18 @@ const fails = [];
 const ok = (cond, msg, extra) => { if (!cond) fails.push(msg + (extra ? ' → ' + extra : '')); };
 
 /* ---------- 3) 导航分组 ---------- */
-const groups = [...navSrc.matchAll(/\{ k: '(\w+)', name: '([^']+)', mods:/g)].map((m) => m[2]);
+/* v246：分组有两套（完整模式 NAV_GROUPS / 基本模式 NAV_GROUPS_BASIC），第 3 章讲的是基本模式那套 */
+const basicStart = navSrc.indexOf('var NAV_GROUPS_BASIC');
+const basicBlock = navSrc.slice(basicStart, navSrc.indexOf('];', basicStart));
+const groups = [...navSrc.slice(0, basicStart).matchAll(/\{ k: '(\w+)', name: '([^']+)', mods:/g)].map((m) => m[2]);
+const basicGroups = [...basicBlock.matchAll(/name: '([^']+)'/g)].map((m) => m[1]);
 ok(groups.length >= 5, 'NAV_GROUPS 至少 5 组', String(groups.length));
 ok(new Set(groups).size === groups.length, '分组重名：' + groups.join('/'));
+ok(basicGroups.length === 2, 'NAV_GROUPS_BASIC 应为 2 组', String(basicGroups.length));
 
 const ch3 = ch('日常只用五个入口', '客户付款对不上单子怎么办');
 ok(ch3.length > 200, '找得到第 3 章');
-ok(groups.filter((g) => ch3.includes(g)).length >= 4, '第 3 章至少提到 4 个当前分组名');
+ok(basicGroups.every((g) => ch3.includes(g)), '第 3 章要提到基本模式的两组名：' + basicGroups.join('/'));
 [/\d+\s*个模块听着多/, /签了合同 \/ 开了发票，钱还没到/].forEach((re) => ok(!re.test(ch3), '第 3 章还有过期说法：' + re));
 ok(/对账单/.test(ch3), '第 3 章没写「对账单」——收入管理是对账单口径');
 ok(/收入管理[^<]*对账单|对账单[^<]*收入管理|按<b>对账单/.test(ch3), '「收入管理」与「对账单金额」没挂在一起');

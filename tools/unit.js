@@ -1822,6 +1822,35 @@ eq('恢复后计划组回来', FB.navGroups('2026-08').length, 6);
 FB.navOpenAll(true);
 
 // ============================================================
+// v246：基本模式侧栏去重（五入口覆盖的四个模块不在下面重复列）
+// ============================================================
+group('v246 · 基本模式侧栏不再重复列四个模块');
+(function () {
+  FB.setMode('full');
+  eq('完整模式仍是 6 组', FB.navGroups('2026-08').length, 6);
+  FB.setMode('basic');
+  var bg = FB.navGroups('2026-08');
+  eq('基本模式并成 2 组', bg.map(function (g) { return g.k; }).join(','), 'party,bills');
+  eq('往来与对账含 收入/应收/催收/应付', bg[0].items.map(function (it) { return it.k; }).join(','), 'income,receivable,collect,payable');
+  eq('票据与固定含 发票/固定资产', bg[1].items.map(function (it) { return it.k; }).join(','), 'invoice,asset');
+  eq('基本模式不再重复列 expense', bg.some(function (g) { return g.items.some(function (it) { return it.k === 'expense'; }); }), false);
+  eq('基本模式不再重复列 payroll', bg.some(function (g) { return g.items.some(function (it) { return it.k === 'payroll'; }); }), false);
+  eq('基本模式不再重复列 tax', bg.some(function (g) { return g.items.some(function (it) { return it.k === 'tax'; }); }), false);
+  eq('基本模式不再重复列 fund', bg.some(function (g) { return g.items.some(function (it) { return it.k === 'fund'; }); }), false);
+  eq('基本模式归组：收入 → 往来与对账', FB.navGroupOf('income'), 'party');
+  eq('基本模式归组：发票 → 票据与固定', FB.navGroupOf('invoice'), 'bills');
+  eq('基本模式归组：费用不再属于任何组', FB.navGroupOf('expense'), null);
+  delete FB.db.settings.navOpen.party; delete FB.db.settings.navOpen.bills;
+  eq('基本模式往来组默认展开', FB.isNavOpen('party'), true);
+  eq('基本模式票据组默认收起', FB.isNavOpen('bills'), false);
+  FB.navOpenAll(true);
+  eq('navOpenAll 也管基本模式两组', FB.isNavOpen('party') && FB.isNavOpen('bills'), true);
+  FB.setMode('full');
+  eq('切回完整模式仍是 6 组', FB.navGroups('2026-08').length, 6);
+  eq('切回完整模式归组不变：费用 → 费用与报销', FB.navGroupOf('expense'), 'exp');
+})();
+
+// ============================================================
 // v23：复制上月 / 今日待办 / 操作历史 / 勾稽缓存 / 常用组合
 // ============================================================
 group('v22 · 复制上月（受控账套）');
@@ -4679,7 +4708,8 @@ group('v57 · 基本模式 / 完整模式');
   var before = FB.records('cost').length;
   ok('v57 切到基本模式', FB.setMode('basic') === true);
   eq('v57 模式记住了', FB.mode(), 'basic');
-  eq('v57 基本模式 10 个模块（v226 含工资）', FB.navGroups('2026-07').reduce(function (a, g) { return a + g.items.length; }, 0), 10);
+  eq('v57 基本模式侧栏 6 个模块（v246 五入口覆盖的四个不再重复列）', FB.navGroups('2026-07').reduce(function (a, g) { return a + g.items.length; }, 0), 6);
+  ok('v57 基本模式费用/工资/税/资金仍启用（只是侧栏不重复）', ['expense', 'payroll', 'tax', 'fund'].every(function (k) { return FB.moduleEnabled(k); }));
   ok('v57 基本模式没有成本模块', FB.moduleEnabled('cost') === false);
   ok('v57 基本模式没有预算模块', FB.moduleEnabled('budget') === false);
   ok('v57 基本模式保留收入', FB.moduleEnabled('income') === true);
@@ -10592,7 +10622,7 @@ group('v225 · 调整凭证管理入口（一人财务）');
   ok('v225 侧栏工具里有调整凭证', keys.indexOf('adjust') >= 0, keys.join(','));
   var tg225 = FB.toolGroups('2026-08').filter(function (g) { return g.k === 'rpt'; })[0];
   ok('v225 调整凭证归在填报与核对组，标签是「调整凭证」', !!tg225.items.filter(function (it) { return it.k === 'adjust' && it.label === '调整凭证'; }).length);
-  eq('v225 基本模式模块数 10 个（v226 工资进基本模式）', FB.navGroups('2026-07').reduce(function (a, g) { return a + g.items.length; }, 0), 10);
+  eq('v225 基本模式侧栏模块数 6 个（v246 五入口覆盖的四个不再重复列）', FB.navGroups('2026-07').reduce(function (a, g) { return a + g.items.length; }, 0), 6);
   FB.setMode('full');
   ok('v225 完整模式也有', FB.toolEnabled('adjust'));
 })();

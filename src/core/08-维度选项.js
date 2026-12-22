@@ -189,6 +189,17 @@
     { k: 'tax', name: '税务与开票', mods: ['tax', 'invoice', 'verify'] },
     { k: 'more', name: '成本与计划', mods: ['cost', 'payroll', 'asset', 'budget'] }
   ];
+  /* v246：基本模式侧栏去重 —— 「日常五个入口」已经覆盖了费用 / 工资 / 税 / 资金四个模块，
+     侧栏下面就不再重复列这四个模块（以前 expense / payroll / tax / fund 各出现两次，
+     名字还不一样：费用单 vs 费用报销）。剩下的 6 个模块并成 2 组：
+     - 往来与对账：收入管理 / 应收账款 / 应收催收 / 应付账款
+     - 票据与固定：发票管理 / 固定资产
+     被省掉的四个模块仍在 MODMAP 和模块管理里（key 一个没动），完整模式照旧 6 组。 */
+  var NAV_GROUPS_BASIC = [
+    { k: 'party', name: '往来与对账', mods: ['income', 'receivable', 'collect', 'payable'] },
+    { k: 'bills', name: '票据与固定', mods: ['invoice', 'asset'] }
+  ];
+  function navGroupDefs() { return mode() === 'basic' ? NAV_GROUPS_BASIC : NAV_GROUPS; }
   // 工具项：标签与徽标集中在这里，侧栏与命令面板共用同一份数据
   var NAV_TOOLS = [
     /* v226：一人财务的五个日常入口 —— 只在基本模式出现，放在侧栏最上面。
@@ -234,7 +245,7 @@
     { k: 'set', name: '账套与设置' }
   ];
   // 默认展开：最常用的两组，其余收起——1366×768 下默认零滚动
-  var NAV_DEFAULT_OPEN = { daily: 1, in: 1, cash: 1, rpt: 1 };
+  var NAV_DEFAULT_OPEN = { daily: 1, in: 1, cash: 1, rpt: 1, party: 1 };
 
   function navOpenMap() {
     if (!db || !db.settings) return {};
@@ -255,13 +266,14 @@
   function toggleNavGroup(gk) { return setNavOpen(gk, !isNavOpen(gk)); }
   function navOpenAll(open) {
     var st = navOpenMap();
-    NAV_GROUPS.concat(TOOL_GROUPS).forEach(function (g) { st[g.k] = !!open; });
+    NAV_GROUPS.concat(NAV_GROUPS_BASIC, TOOL_GROUPS).forEach(function (g) { st[g.k] = !!open; });
     save(true);
     return !!open;
   }
   function navGroupOf(modKey) {
-    for (var i = 0; i < NAV_GROUPS.length; i++) {
-      if (NAV_GROUPS[i].mods.indexOf(modKey) >= 0) return NAV_GROUPS[i].k;
+    var defs = navGroupDefs();
+    for (var i = 0; i < defs.length; i++) {
+      if (defs[i].mods.indexOf(modKey) >= 0) return defs[i].k;
     }
     return null;
   }
@@ -443,7 +455,7 @@
   function navGroups(month) {
     var counts = navCounts(month);
     var out = [];
-    NAV_GROUPS.forEach(function (g) {
+    navGroupDefs().forEach(function (g) {
       var items = g.mods.filter(moduleEnabled).map(function (k) {
         return { k: k, name: moduleName(k), badge: MODMAP[k].badge, count: counts[k] || 0 };
       });

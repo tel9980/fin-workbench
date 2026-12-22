@@ -3264,14 +3264,20 @@ function loadPlaywright() {
     pill: (document.getElementById('modePillText') || {}).textContent,
     hasCost: !!document.querySelector('#nav [data-mod="cost"]'),
     hasIncome: !!document.querySelector('#nav [data-mod="income"]'),
-    shareholder: !!document.querySelector('#nav [data-act="shareholder"]')
+    shareholder: !!document.querySelector('#nav [data-act="shareholder"]'),
+    dup: ['expense', 'payroll', 'tax', 'fund'].filter((k) => !!document.querySelector('#nav [data-mod="' + k + '"]')),
+    groups: Array.from(document.querySelectorAll('#nav .nav-group')).map((g) => (g.querySelector('.nav-head-name') || {}).textContent)
   }));
   ok('v57 已切到基本模式', v57c.mode === 'basic', v57c.mode);
-  ok('v57 侧栏 10 个模块 + 总览 = 11（v226 工资进基本模式）', v57c.nav === 11, String(v57c.nav));
+  ok('v57 侧栏 6 个模块 + 总览 = 7（v246 五入口覆盖的四个模块不再重复列）', v57c.nav === 7, String(v57c.nav));
   ok('v57 药丸跟着变', v57c.pill === '基本模式', String(v57c.pill));
   ok('v57 成本模块入口没了', v57c.hasCost === false);
   ok('v57 收入模块还在', v57c.hasIncome === true);
   ok('v57 经营总结 PPT 入口没了', v57c.shareholder === false);
+  ok('v57 费用/工资/税/资金不再重复出现在模块列表里', v57c.dup.length === 0, v57c.dup.join(','));
+  ok('v57 基本模式侧栏并成「往来与对账 / 票据与固定」两组',
+    v57c.groups.indexOf('往来与对账') >= 0 && v57c.groups.indexOf('票据与固定') >= 0 &&
+    v57c.groups.indexOf('费用与报销') < 0 && v57c.groups.indexOf('成本与计划') < 0, v57c.groups.join(' / '));
 
   await page.evaluate(() => { window.FBApp.go('payable'); });
   await settle(page, 600);
@@ -6372,7 +6378,11 @@ function loadPlaywright() {
     await settle(page, 300);
 
     /* —— 流水认领 —— */
-    await page.click('#nav [data-mod="fund"]');
+    /* v246：基本模式下资金模块只在「五入口」里（data-act），没有 data-mod 的模块项 */
+    await page.evaluate(() => {
+      const b = document.querySelector('#nav [data-act="n:fund"]') || document.querySelector('#nav [data-mod="fund"]');
+      if (b) b.click();
+    });
     await settle(page, 500);
     await page.click('[data-act="claims"]');
     await settle(page, 600);
@@ -9476,7 +9486,7 @@ function loadPlaywright() {
       });
       ok('v221 建账完成即进入基本模式', r221b.mode === 'basic', String(r221b.mode));
       ok('v221 建账后账套名生效', r221b.name === 'e2e v221', r221b.name);
-      ok('v221 建账后侧栏 10 个模块 + 总览 = 11', r221b.nav === 11, String(r221b.nav));
+      ok('v221 建账后侧栏 6 个模块 + 总览 = 7（v246 五入口覆盖的四个不再重复列）', r221b.nav === 7, String(r221b.nav));
       ok('v221 模式药丸显示基本模式', r221b.pill.indexOf('基本模式') >= 0, r221b.pill);
 
       const r221c = await page.evaluate(async () => {
@@ -10226,6 +10236,78 @@ function loadPlaywright() {
       try { if (b && b !== 'main') window.FB.deleteBook(b); } catch (e) { }
     });
     await settle(page, 300);
+  }
+
+  console.log('\n— 20V38. v246 基本模式侧栏去重（五入口覆盖的四个模块不再重复列）');
+  {
+    try {
+      await page.evaluate(() => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v246');
+        FB.initBook({ name: 'e2e v246', start: '2027-12', mode: 'blank' });
+        FB.setMode('basic');
+        window.FBApp.state.month = '2027-12';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.renderNav();
+        window.FBApp.render();
+      });
+      await settle(page, 300);
+      const a = await page.evaluate(() => {
+        const g = (k) => document.querySelector('#nav .nav-group[data-gk="' + k + '"]');
+        const gs = Array.from(document.querySelectorAll('#nav .nav-group'));
+        return {
+          mods: Array.from(document.querySelectorAll('#nav [data-mod]')).map((b) => b.getAttribute('data-mod')),
+          groupKeys: gs.map((x) => x.getAttribute('data-gk')),
+          groupNames: gs.map((x) => ((x.querySelector('.nav-head-name') || {}).textContent || '')),
+          partyItems: g('party') ? Array.from(g('party').querySelectorAll('.nav-item')).map((b) => b.getAttribute('data-mod')) : [],
+          billsItems: g('bills') ? Array.from(g('bills').querySelectorAll('.nav-item')).map((b) => b.getAttribute('data-mod')) : [],
+          dailyItems: g('daily') ? g('daily').querySelectorAll('.nav-item').length : 0,
+          dailyFirst: gs[0] && gs[0].getAttribute('data-gk')
+        };
+      });
+      ok('v246 基本模式侧栏仍是 6 个模块 + 总览 = 7', a.mods.length === 7, a.mods.join(','));
+      ok('v246 五个日常入口仍在、排最上面', a.dailyFirst === 'daily' && a.dailyItems === 5, a.dailyFirst + ' / ' + a.dailyItems);
+      ok('v246 侧栏不再重复列 费用/工资/税/资金',
+        ['expense', 'payroll', 'tax', 'fund'].every((k) => a.mods.indexOf(k) < 0), a.mods.join(','));
+      ok('v246 只留「往来与对账」「票据与固定」两组模块组',
+        a.groupKeys.indexOf('party') >= 0 && a.groupKeys.indexOf('bills') >= 0 &&
+        a.groupNames.indexOf('费用与报销') < 0 && a.groupNames.indexOf('成本与计划') < 0, a.groupNames.join(' / '));
+      ok('v246 往来与对账 = 收入/应收/催收/应付',
+        a.partyItems.join(',') === 'income,receivable,collect,payable', a.partyItems.join(','));
+      ok('v246 票据与固定 = 发票/固定资产', a.billsItems.join(',') === 'invoice,asset', a.billsItems.join(','));
+
+      const b = await page.evaluate(() => {
+        const g = (k) => document.querySelector('#nav .nav-group[data-gk="' + k + '"]');
+        return { partyOpen: g('party') && !g('party').classList.contains('closed'), billsClosed: g('bills') && g('bills').classList.contains('closed') };
+      });
+      ok('v246 往来与对账默认展开', b.partyOpen === true, JSON.stringify(b));
+      ok('v246 票据与固定默认收起', b.billsClosed === true, JSON.stringify(b));
+
+      await page.evaluate(() => { const x = document.querySelector('#nav [data-act="n:expense"]'); if (x) x.click(); });
+      await settle(page, 400);
+      const c = await page.evaluate(() => ({ mod: window.FBApp.state.mod }));
+      ok('v246 从五入口「费用单」仍能进 expense 模块', c.mod === 'expense', c.mod);
+
+      await page.evaluate(() => { FB.setMode('full'); window.FBApp.renderNav(); window.FBApp.render(); });
+      await settle(page, 300);
+      const f = await page.evaluate(() => ({
+        mods: document.querySelectorAll('#nav [data-mod]').length,
+        names: Array.from(document.querySelectorAll('#nav .nav-head-name')).map((x) => x.textContent),
+        hasPayroll: !!document.querySelector('#nav [data-mod="payroll"]')
+      }));
+      ok('v246 完整模式回到 15 模块 + 总览 = 16', f.mods === 16, String(f.mods));
+      ok('v246 完整模式 6 组原名都在',
+        ['收入与对账', '采购与付款', '费用与报销', '资金流水', '税务与开票', '成本与计划'].every((n) => f.names.indexOf(n) >= 0), f.names.join(' / '));
+      ok('v246 完整模式工资模块照旧在侧栏', f.hasPayroll === true);
+
+      await page.evaluate(() => {
+        window.FBApp.closeAllModals();
+        const bk = (window.FB.books() || []).filter((x) => x.name === 'e2e v246')[0];
+        try { window.FB.switchBook('main'); } catch (e) { }
+        try { if (bk && bk.id !== 'main') window.FB.deleteBook(bk.id); } catch (e) { }
+      });
+      await settle(page, 300);
+    } catch (e) { fail++; fails.push('v246 异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
   console.log('\n— 20. 运行期无 JS 报错');
