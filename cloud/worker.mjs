@@ -306,11 +306,15 @@ async function route(req, env) {
   if (path === '/v1/backup' || path === '/v1/meta') return legacyBackup(req, env, url);
 
   // ── 注册 / 登录 ──
-  /* v245：邮箱验证开关。默认关（保持老客户端可直接注册），生产环境在 wrangler.toml 里
-     设 ENVIRONMENT="production" 或显式 REQUIRE_EMAIL_VERIFY="1" 即强制先收验证码。 */
+  /* v245：邮箱验证开关。显式 REQUIRE_EMAIL_VERIFY=1 或配了 RESEND_API_KEY 即强制先收验证码；
+     显式 0 可强制关掉。都没给时按「没配邮件服务」处理，不拦注册。 */
   function verifyRequired(env) {
     const v = String((env && (env.REQUIRE_EMAIL_VERIFY || env.ENVIRONMENT)) || '').toLowerCase();
-    return v === '1' || v === 'true' || v === 'production' || v === 'prod';
+    if (v === '1' || v === 'true' || v === 'production' || v === 'prod') return true;
+    if (v === '0' || v === 'false' || v === 'off') return false;
+    /* 没显式开关时：配了邮件服务就默认要求验证（能收信就能用），没配就不拦 —— 
+       这样 prod 一加 RESEND_API_KEY 就自动生效，不会出现「填了 key 却还在裸奔」 */
+    return !!(env && env.RESEND_API_KEY);
   }
 
   /* GET /v1/config —— 前端据此决定注册表单要不要显示「验证码」一栏，不用耍小聪明去猜。 */

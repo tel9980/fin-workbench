@@ -484,6 +484,15 @@ group('v245 邮箱验证码：注册 / 找回密码');
   eq('v245 默认不需要邮箱验证', cfg0.data.verifyEmail, false);
   eq('v245 默认没配邮件服务', cfg0.data.mailConfigured, false);
 
+  // 配了邮件服务但没写开关 → 自动要求验证（不让 prod 配了 key 还裸奔）
+  const envAuto = Object.assign({}, env, { RESEND_API_KEY: 'auto-key' });
+  const cfgAuto = await handle(new Request('https://x.test/v1/config'), envAuto);
+  eq('v245 配了 RESEND_API_KEY 就自动要求验证', (await cfgAuto.json()).verifyEmail, true);
+  // 显式关掉优先级最高
+  const envOff = Object.assign({}, envAuto, { REQUIRE_EMAIL_VERIFY: '0' });
+  const cfgOff = await handle(new Request('https://x.test/v1/config'), envOff);
+  eq('v245 显式 REQUIRE_EMAIL_VERIFY=0 可强制关', (await cfgOff.json()).verifyEmail, false);
+
   // 打开强制验证但没有邮件服务 → 注册被明确拒绝，绝不悄悄放行
   const envV = Object.assign({}, env, { REQUIRE_EMAIL_VERIFY: '1' });
   const cfg1 = await handle(new Request('https://x.test/v1/config'), envV);
