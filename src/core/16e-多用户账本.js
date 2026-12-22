@@ -18,7 +18,7 @@
   var MU_CFG_KEY = 'FIN_WORKBENCH_MU_V1';
 
   function muDefaultCfg() {
-    return { url: MU_URL, token: '', uid: '', email: '', name: '', bookId: '', seq: 0, lastAt: '', lastErr: '', snap: null, auto: true };
+    return { url: MU_URL, token: '', uid: '', email: '', name: '', bookId: '', role: '', seq: 0, lastAt: '', lastErr: '', snap: null, auto: true };
   }
 
   function muCfg() {
@@ -114,7 +114,7 @@
     var c = muCfg();
     var done = c.token ? muCall('POST', '/v1/logout', {}, opt).catch(function () { }) : Promise.resolve();
     return done.then(function () {
-      muSetCfg({ token: '', uid: '', email: '', name: '', bookId: '', seq: 0, snap: null, lastAt: '' });
+      muSetCfg({ token: '', uid: '', email: '', name: '', bookId: '', role: '', seq: 0, snap: null, lastAt: '' });
       return true;
     });
   }
@@ -130,7 +130,7 @@
 
   function muCreateBook(name, opt) {
     return muCall('POST', '/v1/books', { name: name }, opt).then(function (j) {
-      muSetCfg({ bookId: j.book.id, seq: 0, snap: {} });
+      muSetCfg({ bookId: j.book.id, role: j.book.role || 'owner', seq: 0, snap: {} });
       return j.book;
     });
   }
@@ -138,6 +138,38 @@
   function muBindBook(bookId) {
     muSetCfg({ bookId: bookId, seq: 0, snap: {} });
     return muCfg();
+  }
+
+  /* v247：加入 / 切换到另一本云端账本 —— 本机现有账套会被清空，整本以云端为准。
+     v246 的「用这本」只换了 bookId 就让人点同步：本机原来那本（比如另一家公司的演示账）还躺在 db 里，
+     同步时 seq=0 全量拉云端，同时 muDiff 拿空快照把本地这些单据全当「新增」推上去 ——
+     两本账的单据混进同一本云账，而且客户端 create 撞上服务端已存在的 id 就报冲突、不覆盖，后落地者乱套。
+     现在：本机换一本空白账套 → 给各配置段先记一份「当前指纹」占位（空本不会把配置推上去）→
+     以 seq=0 全量拉云端。不同账本之间是「换一本」，不是「合并」。 */
+  function muJoinBook(bookId, opt) {
+    if (!bookId) return Promise.reject(new Error('没选账本'));
+    var c = muCfg();
+    if (c.bookId === bookId && (c.seq || 0) > 0) return Promise.resolve({ same: true, pulled: 0, cfg: 0, seq: c.seq });
+    try { muSetCfg({ auto: false }); save(true); } catch (e) { }   // 先存旧账，别在本机切换途中触发自动同步
+    var nid = 'b' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    curBook = nid;
+    try { localStorage.setItem(CUR_KEY, nid); } catch (e) { }
+    db = freshDB();
+    db.meta.seeded = true;
+    db.meta.demo = false;
+    db.meta.dataEnd = '';
+    db.meta.minCash = 0;
+    try { db.meta.bookStart = new Date().toISOString().slice(0, 7); } catch (e) { }
+    db.settings.brand = '单机版 · 自建账套';
+    db.settings.bookName = '';
+    undoStack = [];
+    closedBlocked = null;
+    var snap = {};
+    MU_BOOK_ALL.forEach(function (id) { snap[MU_BOOK + '|' + id] = { v: 0, h: muHashVal(muBookLocal(id)) }; });
+    muSetCfg({ bookId: bookId, seq: 0, snap: snap, auto: c.auto !== false });
+    return muPull(opt).then(function (q) {
+      return { same: false, pulled: q.pulled, cfg: q.cfg || 0, seq: q.seq };
+    });
   }
 
   function muMembers(opt) {
@@ -173,7 +205,7 @@
 
   function muLogoutAll(opt) {
     return muCall('POST', '/v1/logout-all', undefined, opt).then(function (j) {
-      muSetCfg({ token: '', bookId: '', seq: 0, snap: {} });
+      muSetCfg({ token: '', bookId: '', role: '', seq: 0, snap: {} });
       return j;
     });
   }
@@ -200,6 +232,73 @@
     } catch (e) { return 'err'; }
   }
 
+  /* ── v247：账套级配置（期初 / 税率 / 预算 / 关账 / 年结 / 字段维度）纳入同步 ──────────
+     以前多用户只同步 db.records 里的单据：db.opening、db.reports、db.budgets、db.targets、
+     db.closings、db.yearClose、db.fields/dims/dimOptions 全在本机 localStorage —— 同一本账
+     老板电脑按 118 万期初和 25% 税率算、会计电脑按 0 和默认税率算，两份报表对不上；本机关了账
+     别人那台照样能改已关账月份。
+     现在这些段以 mod='__book'、id=段名 的整段记录进 records（跟单据同一套 version + 审计），
+     服务端 apply 也按 closings 拦已关账月。个人偏好（navOrder、guideSeen、wizard、claimHabits、
+     archives、series、audit）不同步 —— 它们本来就不属于「这本账」的公共口径。 */
+  var MU_BOOK = '__book';
+  var MU_BOOK_SECTIONS = ['opening', 'reports', 'budgets', 'targets', 'closings', 'yearClose', 'fields', 'dims',
+    'dimOptions', 'templates', 'materials', 'partyTags', 'ownerSnaps', 'ownerHeads', 'adjust', 'voucherAck',
+    'nettings', 'aliases'];
+  var MU_BOOK_META = ['bookStart', 'dataEnd', 'demo', 'minCash'];
+  var MU_BOOK_SETTINGS = ['title', 'subtitle', 'brand', 'bookName', 'allowClosedEdit'];
+  var MU_BOOK_ALL = MU_BOOK_SECTIONS.concat(['meta', 'settings']);
+
+  /* 本机这一段的值（meta / settings 只挑公共字段，不带本机个人偏好） */
+  function muBookLocal(id) {
+    if (id === 'meta') {
+      var m = {};
+      MU_BOOK_META.forEach(function (k) { if (db.meta && db.meta[k] !== undefined) m[k] = db.meta[k]; });
+      return m;
+    }
+    if (id === 'settings') {
+      var s = {};
+      MU_BOOK_SETTINGS.forEach(function (k) { if (db.settings && db.settings[k] !== undefined) s[k] = db.settings[k]; });
+      return s;
+    }
+    var v = db[id];
+    return v === undefined ? null : v;
+  }
+
+  /* 服务端 / 别人的这一段写回本机（只回写公共字段，本机私有的不动） */
+  function muBookSet(id, val) {
+    if (id == null || val == null) return;
+    if (id === 'meta') {
+      db.meta = db.meta || {};
+      MU_BOOK_META.forEach(function (k) { if (typeof val === 'object' && k in val) db.meta[k] = val[k]; });
+      return;
+    }
+    if (id === 'settings') {
+      db.settings = db.settings || {};
+      MU_BOOK_SETTINGS.forEach(function (k) { if (typeof val === 'object' && k in val) db.settings[k] = val[k]; });
+      return;
+    }
+    if (MU_BOOK_SECTIONS.indexOf(id) < 0) return;
+    try { db[id] = JSON.parse(JSON.stringify(val)); } catch (e) { db[id] = val; }
+  }
+
+  /* 稳定序列化（key 递归排序）：同一个配置在不同设备上字段顺序可能不同，直接 stringify 指纹会不一样 */
+  function muStable(v) {
+    if (v === null || typeof v !== 'object') return JSON.stringify(v === undefined ? null : v);
+    if (Array.isArray(v)) return '[' + v.map(muStable).join(',') + ']';
+    return '{' + Object.keys(v).sort().filter(function (k) { return v[k] !== undefined; })
+      .map(function (k) { return JSON.stringify(k) + ':' + muStable(v[k]); }).join(',') + '}';
+  }
+  function muHashVal(v) {
+    var s = muStable(v), h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+    return h.toString(36) + ':' + s.length;
+  }
+  /* 只有所有者 / 会计能改账套级配置（出纳、只读推上来必被拒，干脆别推） */
+  function muCfgWritable() {
+    var r = muCfg().role;
+    return !r || r === 'owner' || r === 'accountant';
+  }
+
   /* 拿当前 db.records 跟快照比，算出要提交的增量 */
   function muDiff(snap) {
     snap = snap || {};
@@ -218,25 +317,72 @@
         else if (old.h !== h) { ops.push({ action: 'update', mod: mod, id: r.id, version: old.v, data: r }); }
       }
     });
+    /* v247：账套级配置也跟单据一样比指纹、走 create / update（mod='__book'，id=段名，整段一条） */
+    if (muCfgWritable()) {
+      MU_BOOK_ALL.forEach(function (id) {
+        var val = muBookLocal(id);
+        if (val === undefined || val === null) return;
+        var key = MU_BOOK + '|' + id;
+        seen[key] = 1;
+        var h = muHashVal(val);
+        var old = snap[key];
+        if (!old) { ops.push({ action: 'create', mod: MU_BOOK, id: id, data: val }); }
+        else if (old.h !== h) { ops.push({ action: 'update', mod: MU_BOOK, id: id, version: old.v, data: val }); }
+      });
+    } else {
+      MU_BOOK_ALL.forEach(function (id) { seen[MU_BOOK + '|' + id] = 1; });
+    }
     Object.keys(snap).forEach(function (key) {
       if (seen[key]) return;
+      if (key.indexOf(MU_BOOK + '|') === 0) return;   // 配置段只增改不删
       var p = key.split('|');
       ops.push({ action: 'delete', mod: p[0], id: p[1], version: snap[key].v });
     });
     return ops;
   }
 
+  var muNeedRebuild = false;   // 同步过程中本机 db 被改过（回滚了被关账拦下的改动 / 采纳了别人的配置）
+
   /* 把服务端返回的 applied / conflicts 记回快照 */
   function muApplySnap(snap, ops, applied, conflicts) {
     snap = snap || {};
     applied.forEach(function (a) {
       var key = a.mod + '|' + a.id;
+      if (a.mod === MU_BOOK) { snap[key] = { v: a.version, h: muHashVal(muBookLocal(a.id)) }; return; }
       var rec = null, arr = (db.records[a.mod] || []);
       for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === a.id) { rec = arr[i]; break; }
       snap[key] = { v: a.version, h: rec ? muHash(rec) : '' };
     });
     (conflicts || []).forEach(function (cf) {
       var key = cf.mod + '|' + cf.id;
+      /* v247 账套级配置冲突：别人先设过 / 先改了 → 以云端为准写回本机；没权限写配置的（出纳）记一笔别再推 */
+      if (cf.mod === MU_BOOK) {
+        if (cf.data != null) {
+          muBookSet(cf.id, cf.data);
+          snap[key] = { v: cf.version != null ? cf.version : 0, h: muHashVal(cf.data) };
+          muNeedRebuild = true;
+        } else if (cf.reason === 'no-permission' || cf.reason === 'bad-config') {
+          snap[key] = { v: 0, h: muHashVal(muBookLocal(cf.id)) };
+        } else {
+          snap[key] = { v: cf.version != null ? cf.version : 1, h: '' };
+        }
+        return;
+      }
+      /* v247 关账月锁：服务端拒收（那台设备已经关了账）。以云端为准回滚本地改动；
+         cf.data 为空说明这是一条新增单 —— 直接把它从本地删掉。 */
+      if (cf.reason === 'closed') {
+        var arr0 = (db.records[cf.mod] || []), at0 = -1;
+        for (var j0 = 0; j0 < arr0.length; j0++) if (arr0[j0] && arr0[j0].id === cf.id) { at0 = j0; break; }
+        if (cf.data != null) {
+          if (at0 >= 0) arr0[at0] = cf.data; else arr0.push(cf.data);
+          snap[key] = { v: cf.version != null ? cf.version : 0, h: muHash(cf.data) };
+        } else {
+          if (at0 >= 0) arr0.splice(at0, 1);
+          delete snap[key];
+        }
+        muNeedRebuild = true;
+        return;
+      }
       /* v243 修：这里原来把 h 写成空串，下一轮 muDiff 拿空指纹和本地记录一比必然「有改动」，
          于是把被服务端判为冲突的那条**又推一次**，最后反而是本地覆盖云端 ——
          和界面提示「已采用云端版本」正好相反，两个人同时改会互相盖。
@@ -254,6 +400,7 @@
   function muPush(opt) {
     var c = muCfg();
     if (!c.token || !c.bookId) return Promise.reject(new Error('还没登录 / 没绑定账本'));
+    var bid = c.bookId;   // v247：整轮推送锁死这一本，别在半路切了账套把旧账推到新账里
     var snap = c.snap || {};
     var ops = muDiff(snap);
     if (!ops.length) return Promise.resolve({ ops: 0, applied: [], conflicts: [] });
@@ -268,7 +415,7 @@
     var chain = Promise.resolve();
     batches.forEach(function (b) {
       chain = chain.then(function () {
-        return muCall('POST', '/v1/books/' + muCfg().bookId + '/apply', { ops: b }, opt).then(function (j) {
+        return muCall('POST', '/v1/books/' + bid + '/apply', { ops: b }, opt).then(function (j) {
           applied = applied.concat(j.applied || []);
           conflicts = conflicts.concat(j.conflicts || []);
           seq = j.seq != null ? j.seq : seq;
@@ -278,6 +425,10 @@
       });
     });
     return chain.then(function () {
+      if (muNeedRebuild) {
+        muNeedRebuild = false;
+        try { rebuildMonths(); rebuildAllSeries(); save(true); } catch (e) { }
+      }
       muSetCfg({ lastAt: new Date().toISOString(), lastErr: '' });
       return { ops: ops.length, applied: applied, conflicts: conflicts, seq: seq };
     }).catch(function (e) {
@@ -290,18 +441,27 @@
   function muPull(opt) {
     var c = muCfg();
     if (!c.token || !c.bookId) return Promise.reject(new Error('还没登录 / 没绑定账本'));
+    var bid = c.bookId;   // v247：整轮拉取锁死同一本
     var snap = c.snap || {};
     var since = c.seq || 0;
     db.records = db.records || {};
-    var total = 0, lastSeq = since, guard = 0;
+    var total = 0, cfgN = 0, lastSeq = since, guard = 0;
     /* v244：服务端可能一次只给一页（hasMore）。以前直接拿 j.seq 当最终游标，
        中间被截断的页就跳过了。现在循环续拉，直到 hasMore=false 才停。 */
     function page() {
       guard += 1;
       if (guard > 200) return Promise.resolve();   // 死循环保险
-      return muCall('GET', '/v1/books/' + muCfg().bookId + '/records?since=' + lastSeq, undefined, opt).then(function (j) {
+      return muCall('GET', '/v1/books/' + bid + '/records?since=' + lastSeq, undefined, opt).then(function (j) {
         var recs = j.records || [];
         recs.forEach(function (r) {
+          /* v247 账套级配置也是 records 里的一行（mod='__book'），但不进 db.records，写回对应配置段 */
+          if (r.mod === MU_BOOK) {
+            if (r.deleted) { delete snap[MU_BOOK + '|' + r.id]; muNeedRebuild = true; return; }
+            muBookSet(r.id, r.data);
+            snap[MU_BOOK + '|' + r.id] = { v: r.version, h: muHashVal(r.data) };
+            cfgN += 1;
+            return;
+          }
           db.records[r.mod] = db.records[r.mod] || [];
           var arr = db.records[r.mod], at = -1;
           for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === r.id) { at = i; break; }
@@ -314,16 +474,18 @@
           snap[r.mod + '|' + r.id] = { v: r.version, h: muHash(r.data) };
           try { if (r.data && typeof r.data === 'object') r.data._by = r.data._by || ''; } catch (e) { }
         });
-        total += recs.length;
+        total += recs.filter(function (r) { return r.mod !== MU_BOOK; }).length;
         var advanced = j.seq != null ? j.seq : lastSeq;
         if (j.hasMore && advanced > lastSeq) { lastSeq = advanced; return page(); }
         lastSeq = advanced;
       });
     }
     return page().then(function () {
+      var dirty = !!(total || cfgN || muNeedRebuild);
+      muNeedRebuild = false;
       muSetCfg({ seq: lastSeq, snap: snap, lastAt: new Date().toISOString(), lastErr: '' });
-      if (total) { try { rebuildMonths(); rebuildAllSeries(); save(true); } catch (e) { } }
-      return { pulled: total, seq: lastSeq };
+      if (dirty) { try { rebuildMonths(); rebuildAllSeries(); save(true); } catch (e) { } }
+      return { pulled: total, cfg: cfgN, seq: lastSeq };
     }).catch(function (e) {
       muSetCfg({ lastErr: String(e.message || e) });
       throw e;
@@ -338,7 +500,7 @@
     return muPush(opt).then(function (p) {
       return muPull(opt).then(function (q) {
         muBusy = false;
-        return { pushed: p.ops, applied: p.applied.length, conflicts: p.conflicts, pulled: q.pulled };
+        return { pushed: p.ops, applied: p.applied.length, conflicts: p.conflicts, pulled: q.pulled, cfg: q.cfg || 0 };
       });
     }).catch(function (e) { muBusy = false; throw e; });
   }

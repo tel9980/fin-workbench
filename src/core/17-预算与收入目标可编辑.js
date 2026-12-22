@@ -421,6 +421,8 @@
     // v245：邮箱验证码 / 找回密码
     muConfig: muConfig, muSendSignupCode: muSendSignupCode, muForgotPassword: muForgotPassword, muResetPassword: muResetPassword,
     muBooks: muBooks, muCreateBook: muCreateBook, muBindBook: muBindBook,
+    // v247：换到另一本云端账（清空本机、整本以云端为准）+ 账套级配置同步
+    muJoinBook: muJoinBook, muBookLocal: muBookLocal, muBookSet: muBookSet, muHashVal: muHashVal,
     muMembers: muMembers, muAddMember: muAddMember, muDelMember: muDelMember,
     muSetMemberRole: muSetMemberRole, muTransferOwner: muTransferOwner, muLogoutAll: muLogoutAll, muAudit: muAudit,
     muHash: muHash, muDiff: muDiff, muApplySnap: muApplySnap, muPush: muPush, muPull: muPull, muSync: muSync,

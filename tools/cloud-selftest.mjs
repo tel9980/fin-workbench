@@ -320,7 +320,10 @@ group('验收⑤ 快照可存、可列、可恢复');
   eq('快照能还原成这 3 条', ids, 'e_1,f_1,i_1');
 
   const byCarol = await call('POST', `/v1/books/${bookId}/snapshot`, { token: carol });
-  eq('出纳也能存快照（有写权限）', byCarol.status, 200);
+  // v247：快照是整本全模块的——出纳只能看资金，不能再存 / 列快照
+  eq('v247 出纳不能存快照', byCarol.status, 403);
+  const listByCarol = await call('GET', `/v1/books/${bookId}/snapshots`, { token: carol });
+  eq('v247 出纳不能列快照', listByCarol.status, 403);
 }
 
 group('增量拉取（since）与删除标记');
@@ -576,10 +579,11 @@ group('v245 邮箱验证码：注册 / 找回密码');
   }
 }
 
+let aliceTok247;   // v245 组里 alice 重新登录的 token，v247 组接着用（省得再登录撞限速）
 group('v245 每日定时快照（scheduled）');
 {
   // 用一个干净的账本：alice 建一本，录两条，然后跑 scheduled，看有没有多出 system 快照
-  const tok = (await call('POST', '/v1/login', { body: { email: 'alice@x.com', password: 'alicepass1' } })).data.token;
+  const tok = aliceTok247 = (await call('POST', '/v1/login', { body: { email: 'alice@x.com', password: 'alicepass1' } })).data.token;
   const nb = await call('POST', '/v1/books', { token: tok, body: { name: '定时快照账' } });
   const bid = nb.data.book.id;
   await call('POST', `/v1/books/${bid}/apply`, { token: tok, body: { ops: [
@@ -608,6 +612,104 @@ group('v245 每日定时快照（scheduled）');
   const keepRows = await call('GET', `/v1/books/${bid}/snapshots`, { token: tok });
   ok('v245 快照按上限保留（SNAPSHOT_KEEP=2 → 只剩 2 份）', keepRows.data.snapshots.length <= 2,
     '实际 ' + keepRows.data.snapshots.length + ' 份');
+}
+
+group('v247 权限收紧（出纳看不到快照 / 成员）+ 账套配置同步 + 关账月拦截');
+{
+  const aTok = aliceTok247, bTok = bob, cTok = carol;
+  const uidOf = async (tok) => (await call('GET', '/v1/me', { token: tok })).data.user.uid;
+  // 前面 v244 组把 carol 降成了 viewer，先改回出纳再看收敛后的边界
+  await call('PATCH', `/v1/books/${bookId}/members/${await uidOf(cTok)}`, { token: aTok, body: { role: 'cashier' } });
+
+  eq('v247 出纳列快照 → 403', (await call('GET', `/v1/books/${bookId}/snapshots`, { token: cTok })).status, 403);
+  eq('v247 出纳存快照 → 403', (await call('POST', `/v1/books/${bookId}/snapshot`, { token: cTok })).status, 403);
+  eq('v247 出纳读成员 → 403', (await call('GET', `/v1/books/${bookId}/members`, { token: cTok })).status, 403);
+  eq('v247 会计读成员 → 200', (await call('GET', `/v1/books/${bookId}/members`, { token: bTok })).status, 200);
+
+  // ── 账套级配置（mod=__book）：不走业务模块权限，走「谁能改账本设置」= owner / accountant ──
+  const c1 = await call('POST', `/v1/books/${bookId}/apply`, { token: aTok, body: { ops: [
+    { action: 'create', mod: '__book', id: 'opening', data: { cash: 100000 } },
+    { action: 'create', mod: '__book', id: 'hack', data: { x: 1 } }
+  ] } });
+  eq('v247 owner 写账套配置(opening) 通过', c1.data.applied.length, 1);
+  eq('v247 坏段名被拒 bad-config', (c1.data.conflicts[0] || {}).reason, 'bad-config');
+  const openVer = c1.data.applied[0].version;
+
+  const c2 = await call('POST', `/v1/books/${bookId}/apply`, { token: cTok, body: { ops: [
+    { action: 'create', mod: '__book', id: 'budgets', data: { expenseMonthly: 1 } }
+  ] } });
+  eq('v247 出纳写账套配置 → no-permission', (c2.data.conflicts[0] || {}).reason, 'no-permission');
+
+  const c3 = await call('POST', `/v1/books/${bookId}/apply`, { token: bTok, body: { ops: [
+    { action: 'update', mod: '__book', id: 'opening', version: openVer, data: { cash: 200000 } },
+    { action: 'create', mod: '__book', id: 'opening', data: { cash: 300000 } }
+  ] } });
+  eq('v247 会计改账套配置 通过', c3.data.applied.length, 1);
+  eq('v247 重复建配置 → exists 且带云端 data', (c3.data.conflicts[0] || {}).reason, 'exists');
+  eq('v247 exists 冲突回传 cloud data', ((c3.data.conflicts[0] || {}).data || {}).cash, 200000);
+
+  const c4 = await call('POST', `/v1/books/${bookId}/apply`, { token: bTok, body: { ops: [
+    { action: 'update', mod: '__book', id: 'opening', version: openVer, data: { cash: 999 } }
+  ] } });
+  eq('v247 旧 version 改配置 → stale', (c4.data.conflicts[0] || {}).reason, 'stale');
+  eq('v247 stale 冲突带云端 data', ((c4.data.conflicts[0] || {}).data || {}).cash, 200000);
+
+  // ── 关账月拦截：服务端关账？apply 里拒 ──
+  // 先在开着的月份建一条单（10 月），后面把它关掉再改
+  const mk = await call('POST', `/v1/books/${bookId}/apply`, { token: bTok, body: { ops: [
+    { action: 'create', mod: 'income', id: 'i_v247', data: { id: 'i_v247', date: '2026-10-02', title: '十月货款', amount: 5000 } }
+  ] } });
+  eq('v247 开账月建单 通过', mk.data.applied.length, 1);
+  const iVer = mk.data.applied[0].version;
+
+  // owner 关 10 月
+  const cl = await call('POST', `/v1/books/${bookId}/apply`, { token: aTok, body: { ops: [
+    { action: 'create', mod: '__book', id: 'closings', data: { '2026-10': { at: '2026-11-01T00:00:00Z', count: 1 } } }
+  ] } });
+  eq('v247 关账配置写入 通过', cl.data.applied.length, 1);
+  const clVer = cl.data.applied[0].version;
+
+  const upd = await call('POST', `/v1/books/${bookId}/apply`, { token: bTok, body: { ops: [
+    { action: 'update', mod: 'income', id: 'i_v247', version: iVer, data: { id: 'i_v247', date: '2026-10-02', title: '十月货款', amount: 9999 } }
+  ] } });
+  eq('v247 已关账月份改单 → 拒', upd.data.applied.length, 0);
+  eq('v247 原因 closed', (upd.data.conflicts[0] || {}).reason, 'closed');
+  eq('v247 closed 冲突带月份', (upd.data.conflicts[0] || {}).month, '2026-10');
+  eq('v247 closed 冲突带回云端旧内容', ((upd.data.conflicts[0] || {}).data || {}).amount, 5000);
+
+  const add = await call('POST', `/v1/books/${bookId}/apply`, { token: bTok, body: { ops: [
+    { action: 'create', mod: 'expense', id: 'e_v247', data: { id: 'e_v247', date: '2026-10-08', title: '补单', amount: 1 } }
+  ] } });
+  eq('v247 已关账月份新增 → 拒', (add.data.conflicts[0] || {}).reason, 'closed');
+
+  // 同一批里：先更新关账表（把 11 月也关掉）+ 再在 11 月建单 → 要拦
+  const batch = await call('POST', `/v1/books/${bookId}/apply`, { token: aTok, body: { ops: [
+    { action: 'update', mod: '__book', id: 'closings', version: clVer, data: { '2026-10': { at: '2026-11-01T00:00:00Z', count: 1 }, '2026-11': { at: '2026-12-01T00:00:00Z', count: 0 } } },
+    { action: 'create', mod: 'income', id: 'i_v247b', data: { id: 'i_v247b', date: '2026-11-05', title: '同批补单', amount: 1 } }
+  ] } });
+  eq('v247 同批先关 11 月：关账配置写入', batch.data.applied.length, 1);
+  eq('v247 同批再在 11 月建单 → closed', (batch.data.conflicts[0] || {}).reason, 'closed');
+
+  // 关账表配置撤销（owner 解账）→ 可以改了
+  const open = await call('POST', `/v1/books/${bookId}/apply`, { token: aTok, body: { ops: [
+    { action: 'update', mod: '__book', id: 'closings', version: clVer + 1, data: {} }
+  ] } });
+  eq('v247 owner 解账（清空关账表）通过', open.data.applied.length, 1);
+  const upd2 = await call('POST', `/v1/books/${bookId}/apply`, { token: bTok, body: { ops: [
+    { action: 'update', mod: 'income', id: 'i_v247', version: iVer, data: { id: 'i_v247', date: '2026-10-02', title: '十月货款', amount: 9999 } }
+  ] } });
+  eq('v247 解账后同一条改单 通过', upd2.data.applied.length, 1);
+
+  // allowClosedEdit 开关：关着账也能改
+  const cl2 = await call('POST', `/v1/books/${bookId}/apply`, { token: aTok, body: { ops: [
+    { action: 'create', mod: '__book', id: 'settings', data: { allowClosedEdit: true } },
+    { action: 'update', mod: '__book', id: 'closings', version: clVer + 2, data: { '2026-10': { at: '2026-11-01T00:00:00Z', count: 1 } } }
+  ] } });
+  eq('v247 写 settings + 再关 10 月 通过', cl2.data.applied.length, 2);
+  const upd3 = await call('POST', `/v1/books/${bookId}/apply`, { token: bTok, body: { ops: [
+    { action: 'update', mod: 'income', id: 'i_v247', version: iVer + 1, data: { id: 'i_v247', date: '2026-10-02', title: '十月货款', amount: 8888 } }
+  ] } });
+  eq('v247 allowClosedEdit=true 时关账月也能改', upd3.data.applied.length, 1);
 }
 
 // ── 汇总 ──────────────────────────────────────────────────────────────────

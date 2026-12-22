@@ -11255,22 +11255,25 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
     const inc = FB.records('income')[0], exp = FB.records('expense')[0];
 
     let d = FB.muDiff({});
-    eq('v242 空快照 → 2 条 create', d.filter(o => o.action === 'create').length, 2);
-    eq('v242 create 不带 version', d[0].version, undefined);
+    // v247：账套级配置（__book：期初 / 税率 / 关账…）也走同一套增量；核对单据增量时把它滤掉
+    const noBook = (arr) => arr.filter(o => o.mod !== '__book');
+    ok('v247 空快照也带账套配置 create（期初）', d.some(o => o.mod === '__book' && o.id === 'opening' && o.action === 'create'));
+    eq('v242 空快照 → 2 条 create', noBook(d).filter(o => o.action === 'create').length, 2);
+    eq('v242 create 不带 version', noBook(d)[0].version, undefined);
 
     // 模拟「已同步」快照：两条都在，version=1，指纹按当前内容
     let snap = {};
     snap['income|' + inc.id] = { v: 1, h: FB.muHash(inc) };
     snap['expense|' + exp.id] = { v: 1, h: FB.muHash(exp) };
     d = FB.muDiff(snap);
-    eq('v242 全部同步过 → 0 条增量', d.length, 0);
+    eq('v242 全部同步过 → 0 条单据增量', noBook(d).length, 0);
 
     // 改一条 → 1 条 update，且带 version
     FB.updateRecord('income', inc.id, { amount: 6000 });
     d = FB.muDiff(snap);
-    eq('v242 改一条 → 1 条 update', d.length, 1);
-    eq('v242 update 带旧 version', d[0].version, 1);
-    eq('v242 update 是新内容', d[0].data.amount, 6000);
+    eq('v242 改一条 → 1 条 update', noBook(d).length, 1);
+    eq('v242 update 带旧 version', noBook(d)[0].version, 1);
+    eq('v242 update 是新内容', noBook(d)[0].data.amount, 6000);
 
     // 删一条 → 1 条 delete
     FB.deleteRecord('expense', exp.id);
@@ -11326,7 +11329,9 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
 
     // 推送：先重置快照为「全部已同步」，然后改一条
     const inc2 = FB.records('income').find(r => r.id === inc.id);
-    FB.muSetCfg({ snap: { ['income|' + inc.id]: { v: 1, h: FB.muHash(inc2) } } });
+    const snapCfg0 = {};
+    FB.muDiff({}).forEach(function (o) { if (o.mod === '__book') snapCfg0[o.mod + '|' + o.id] = { v: 1, h: FB.muHashVal(o.data) }; });
+    FB.muSetCfg({ snap: Object.assign({ ['income|' + inc.id]: { v: 1, h: FB.muHash(inc2) } }, snapCfg0) });
     FB.updateRecord('income', inc.id, { amount: 6200 });
     const push = await FB.muPush({ fetch: fakeFetch });
     eq('v242 推送 1 条', push.ops, 1);
@@ -11518,6 +11523,100 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
     eq('v245 注册后 token 落地', FB.muCfg().token, 't2');
     localStorage.removeItem('FIN_WORKBENCH_MU_V1');
     FB.init();
+  }).then(function () {
+    group('v247 · 账套级配置同步（期初 / 税率 / 关账）与换账');
+    localStorage.removeItem('FIN_WORKBENCH_MU_V1');
+    FB.init();
+    FB.initBook({ mode: 'blank', start: '2026-07', name: 'v247 账本', opening: { cash: 120000 }, equity: 120000, taxRate: 0.25 });
+    FB.flush();
+    FB.muSetCfg({ token: 'tok_v247', email: 'a@x.com', role: 'owner' });
+
+    // A. 配置指纹：字段顺序无关（不同设备字段顺序可能不同，直接 stringify 会对不上）
+    eq('v247 配置指纹与字段顺序无关', FB.muHashVal({ a: 1, b: { c: 2, d: 3 } }), FB.muHashVal({ b: { d: 3, c: 2 }, a: 1 }));
+    ok('v247 配置内容变了指纹就变', FB.muHashVal({ a: 1 }) !== FB.muHashVal({ a: 2 }));
+
+    // B. 账套配置进增量：期初 / 税率 / 关账 都该被推
+    let d = FB.muDiff({});
+    const opCreate = d.find(o => o.mod === '__book' && o.id === 'opening');
+    ok('v247 空快照带账套配置（opening）', !!opCreate && opCreate.action === 'create');
+    eq('v247 opening 里带的是当前期初现金', opCreate && opCreate.data.cash, FB.opening().cash);
+    ok('v247 reports 里有税率', d.some(o => o.mod === '__book' && o.id === 'reports' && o.data && o.data.taxRate === 0.25));
+    ok('v247 closings 也同步', d.some(o => o.mod === '__book' && o.id === 'closings'));
+
+    // 出纳 / 只读不改账套配置 —— 不推（不然每次都吃 no-permission）
+    FB.muSetCfg({ role: 'cashier' });
+    ok('v247 出纳不推账套配置', FB.muDiff({}).every(o => o.mod !== '__book'));
+    FB.muSetCfg({ role: 'owner' });
+
+    // C. 写回本机：只回写公共字段，本机私有偏好（guideSeen / navOrder）不动
+    const gs0 = JSON.stringify((FB.settings() || {}).guideSeen || {});
+    FB.muSetCfg({ role: 'owner' });
+    FB.muBookSet('settings', { title: '云端起的标题', guideSeen: { hacked: 1 } });
+    eq('v247 settings 回写 title', FB.settings().title, '云端起的标题');
+    eq('v247 settings 回写不动本机 guideSeen', JSON.stringify(FB.settings().guideSeen || {}), gs0);
+    FB.muBookSet('opening', { cash: 777777 });
+    eq('v247 opening 回写 cash', FB.opening().cash, 777777);
+
+    // D. 关账月冲突：服务端拒收 → 本地改动作废，回到云端版本；新增单直接删掉
+    FB.addRecord('income', { date: '2026-07-10', title: '七月货款', amount: 5000, status: '已完成' });
+    const rec = FB.records('income')[0];
+    FB.closeMonth('2026-07');
+    FB.updateRecord('income', rec.id, { amount: 9999 });
+    let snap = {};
+    snap['income|' + rec.id] = { v: 1, h: FB.muHash(FB.records('income')[0]) };
+    snap = FB.muApplySnap(snap, [], [], [{ mod: 'income', id: rec.id, reason: 'closed', version: 2, data: { id: rec.id, date: '2026-07-10', title: '七月货款', amount: 5000, status: '已完成' } }]);
+    eq('v247 关账冲突：本地改动回滚成云端版本', FB.records('income')[0].amount, 5000);
+    eq('v247 关账冲突：快照记云端 version', snap['income|' + rec.id].v, 2);
+    ok('v247 关账冲突：回滚后不再反复推这条', !FB.muDiff(snap).some(o => o.mod === 'income' && o.id === rec.id));
+
+    // 新增单被关账拦住（cf.data 为空）→ 本地这条删掉
+    FB.reopenMonth('2026-07');
+    FB.addRecord('income', { date: '2026-07-11', title: '关账后补的', amount: 123, status: '已完成' });
+    const rec2 = FB.records('income').find(r => r.title === '关账后补的');
+    let snap2 = {};
+    snap2 = FB.muApplySnap(snap2, [], [], [{ mod: 'income', id: rec2.id, reason: 'closed', data: null }]);
+    ok('v247 关账冲突（新增）：本地这条被删掉', !FB.records('income').some(r => r.id === rec2.id));
+    ok('v247 关账冲突（新增）：快照里不留这条', !snap2['income|' + rec2.id]);
+
+    // E. 账套配置冲突（exists / stale，带云端 data）→ 采纳云端、记云端 version
+    let snap3 = {};
+    snap3 = FB.muApplySnap(snap3, [], [], [{ mod: '__book', id: 'opening', reason: 'exists', version: 4, data: { cash: 555555 } }]);
+    eq('v247 配置冲突：采纳云端 opening', FB.opening().cash, 555555);
+    eq('v247 配置冲突：快照记云端 version', snap3['__book|opening'].v, 4);
+    ok('v247 配置冲突：采纳后不再推 opening', !FB.muDiff(snap3).some(o => o.mod === '__book' && o.id === 'opening'));
+
+    // F. 换账（muJoinBook）：本机原来那本的单调不混进新账；旧数据清空，整本从云端拉
+    const calls = [];
+    const fakeJoin = function (url, opt) {
+      calls.push({ url: url, method: (opt && opt.method) || 'GET', body: opt && opt.body });
+      const p = String(url).replace(/^https?:\/\/[^/]+/, '');
+      const ok = (obj) => Promise.resolve(new Response(JSON.stringify(obj), { status: 200, headers: { 'content-type': 'application/json' } }));
+      if (/\/records\?/.test(p)) {
+        return ok({ seq: 8, hasMore: false, records: [
+          { mod: '__book', id: 'opening', version: 3, deleted: false, seq: 7, data: { cash: 333000 } },
+          { mod: '__book', id: 'settings', version: 2, deleted: false, seq: 8, data: { title: '云端那本账' } },
+          { mod: 'income', id: 'i_cloud', version: 1, deleted: false, seq: 8, data: { id: 'i_cloud', date: '2026-07-02', title: '云端的单', amount: 8800, status: '已完成' } }
+        ] });
+      }
+      return ok({ error: 'no route' });
+    };
+    return FB.muJoinBook('b_newbook', { fetch: fakeJoin }).then(function (r) {
+      eq('v247 换账：不是同一本', r.same, false);
+      eq('v247 换账：绑定新账本', FB.muCfg().bookId, 'b_newbook');
+      eq('v247 换账：拉下来 1 条单据', r.pulled, 1);
+      eq('v247 换账：拉下来 2 项配置', r.cfg, 2);
+      eq('v247 换账：本地旧单被清掉', FB.records('income').length, 1);
+      ok('v247 换账：服务端没有旧账的单被当新增推过去', !calls.some(c => /\/apply$/.test(c.url)));
+      ok('v247 换账：留下的那条来自云端', FB.records('income')[0].id === 'i_cloud', JSON.stringify(FB.records('income').map(r => r.id)));
+      eq('v247 换账：期初换成云端的', FB.opening().cash, 333000);
+      eq('v247 换账：标题换成云端的', FB.settings().title, '云端那本账');
+      eq('v247 换账：游标到云端 seq', FB.muCfg().seq, 8);
+      ok('v247 换账：旧账的单不在了', !FB.records('income').some(r => r.id === rec.id));
+      // 同一本再点一次：不重复拉
+      return FB.muJoinBook('b_newbook', { fetch: fakeJoin });
+    }).then(function (r2) {
+      eq('v247 换账：已经在用 → 不再拉', r2.same, true);
+    });
   });
 }).then(__unitReport, function (e) {
   fail++; fails.push('异步用例抛错：' + ((e && e.stack) || e));

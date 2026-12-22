@@ -145,6 +145,27 @@ function readModsOf(role) {
   return r.readMods === '*' ? null : (r.readMods || []);
 }
 
+/* v247：账套级配置（期初 / 税率 / 预算 / 关账 / 字段维度 / 年结…）也走 records 同步 ——
+   放在 mod='__book' 下，一段配置一条记录（id=段名），跟单据一样有 version 和审计。
+   这样同一本账在不同设备上看到的期初、税率、关账状态不再各算各的。 */
+const BOOK_CFG_MOD = '__book';
+const BOOK_CFG_IDS = ['opening', 'reports', 'budgets', 'targets', 'closings', 'yearClose', 'fields', 'dims',
+  'dimOptions', 'templates', 'materials', 'partyTags', 'ownerSnaps', 'ownerHeads', 'adjust', 'voucherAck',
+  'nettings', 'aliases', 'meta', 'settings'];
+
+/* 单据落在哪个月：按业务日期（date 前 7 位 YYYY-MM）；没有日期就不算落在任何月 */
+function cfgMonthOf(data) {
+  if (!data || typeof data !== 'object') return '';
+  const d = String(data.date || '');
+  return d.length >= 7 ? d.slice(0, 7) : '';
+}
+/* 已关账月份表；账套设置里显式勾了「允许修改已关账月份」就返回 null（不拦） */
+function closedMonthsOf(cfg) {
+  const st = cfg && cfg.settings && typeof cfg.settings === 'object' ? cfg.settings : {};
+  if (st.allowClosedEdit) return null;
+  return (cfg && cfg.closings && typeof cfg.closings === 'object') ? cfg.closings : {};
+}
+
 /* v244：滑动窗口限速。窗口过期自动清零；超限返回 false。 */
 async function rateOk(env, key, limit, winSec) {
   const now = Math.floor(Date.now() / 1000);
@@ -559,19 +580,56 @@ async function route(req, env) {
     let seq = newHead - wantOps;   // 本批从这里的下一个号开始用
     const applied = [], conflicts = [];
 
+    /* v247：先读这本账当前的账套级配置（关账状态在 closings、allowClosedEdit 在 settings）。
+       同一批里先改配置再改单据（比如先关账、后面跟一张补单）按发生顺序判，所以每应用一条
+       __book 记录就更新内存里的 bookCfg —— 不用每条都再查库。 */
+    const cfgRows = await qAll(env, 'SELECT id, data, deleted FROM records WHERE book_id=? AND mod=?',
+      bookId, BOOK_CFG_MOD);
+    const bookCfg = {};
+    cfgRows.forEach(function (r) { if (!r.deleted) bookCfg[r.id] = safeParse(r.data); });
+
     for (const op of ops) {
       const mod = String(op.mod || '');
       const id = String(op.id || '');
       const action = String(op.action || 'update');
       if (!mod || !id) { conflicts.push({ mod, id, reason: 'bad op' }); continue; }
       if (!can(role, 'write', mod)) { conflicts.push({ mod, id, reason: 'no-permission', role }); continue; }
+      if (mod === BOOK_CFG_MOD && BOOK_CFG_IDS.indexOf(id) < 0) { conflicts.push({ mod, id, reason: 'bad-config' }); continue; }
 
       const cur = await qFirst(env,
         'SELECT data, version, deleted, updated_seq, updated_by FROM records WHERE book_id=? AND mod=? AND id=?',
         bookId, mod, id);
 
+      /* v247 关账月锁：别人在另一台设备上关掉的月份，不能再从这里改。
+         以前关账只是本机 UI 的 guardClosed，换一台设备（或直接调接口）就能改已关账月份。
+         现在按「新月份 + 旧月份」两个都查：改到关账月、从关账月挪走、删掉关账月里的单，全部拒收。
+         __book 本身不受关账限制（否则关了账就没法再关/解锁了）。 */
+      if (mod !== BOOK_CFG_MOD) {
+        const closed = closedMonthsOf(bookCfg);
+        if (closed) {
+          const oldData = cur && !cur.deleted ? safeParse(cur.data) : null;
+          const om = cfgMonthOf(oldData);
+          const nm = action === 'delete' ? '' : cfgMonthOf(op.data);
+          const hit = (nm && closed[nm]) ? nm : ((om && closed[om]) ? om : '');
+          if (hit) {
+            conflicts.push({
+              mod, id, reason: 'closed', month: hit,
+              version: cur && !cur.deleted ? cur.version : null, data: oldData
+            });
+            continue;
+          }
+        }
+      }
+      /* 成功应用一条 __book 之后把这台「内存里的配置」也跟着改掉，后面的单按新配置判 */
+      const rememberCfg = function () {
+        if (mod !== BOOK_CFG_MOD) return;
+        if (action === 'delete') delete bookCfg[id];
+        else bookCfg[id] = op.data == null ? {} : op.data;
+      };
+
       if (action === 'create') {
-        if (cur && !cur.deleted) { conflicts.push({ mod, id, reason: 'exists', version: cur.version }); continue; }
+        /* v247：带 data —— 客户端建账套配置（__book）撞上已存在时，要以云端这份为准写回本机 */
+        if (cur && !cur.deleted) { conflicts.push({ mod, id, reason: 'exists', version: cur.version, data: safeParse(cur.data) }); continue; }
         seq += 1;
         const payload = JSON.stringify(op.data == null ? {} : op.data);
         if (payload.length > MAX_BODY) { seq -= 1; conflicts.push({ mod, id, reason: 'too-large' }); continue; }
@@ -587,6 +645,7 @@ async function route(req, env) {
           await audit(env, bookId, me.uid, 'create', mod, id, null, safeParse(payload), meta);
         }
         applied.push({ mod, id, version: (cur ? cur.version + 1 : 1), seq });
+        rememberCfg();
         continue;
       }
 
@@ -608,6 +667,7 @@ async function route(req, env) {
         if (!n) { seq -= 1; conflicts.push({ mod, id, reason: 'race' }); continue; }
         await audit(env, bookId, me.uid, 'update', mod, id, safeParse(cur.data), safeParse(payload), meta);
         applied.push({ mod, id, version: expect + 1, seq });
+        rememberCfg();
         continue;
       }
 
@@ -620,6 +680,7 @@ async function route(req, env) {
         if (!n) { seq -= 1; conflicts.push({ mod, id, reason: 'race' }); continue; }
         await audit(env, bookId, me.uid, 'delete', mod, id, safeParse(cur.data), null, meta);
         applied.push({ mod, id, version: expect + 1, seq });
+        rememberCfg();
         continue;
       }
 
@@ -662,22 +723,23 @@ async function route(req, env) {
 
   // 快照
   if (rest === 'snapshot' && req.method === 'POST') {
-    // 快照是「给整本账留个底」，只要有一点写权限就行，不按模块卡
-    if (!ROLES[role] || !ROLES[role].write) return json({ error: '没有权限' }, 403);
+    /* v247：快照是「给整本账留个底」，只能是能看全本的人做（所有者 / 会计）。
+       以前只判 write —— 出纳能先 POST 一份、再 GET 走，v244 对出纳的「只看资金流水」就被绕过了。 */
+    if (!ROLES[role] || !ROLES[role].write || readModsOf(role) !== null) return json({ error: '没有权限' }, 403);
     const r = await takeSnapshot(env, bookId, me.uid, meta);
     if (!r.ok) return json({ error: '这本账太大，单条快照存不下，请用「导出」备份', bytes: r.bytes }, 413);
     return json({ ok: true, at: r.at, bytes: r.bytes, count: r.count });
   }
 
   if (rest === 'snapshots' && req.method === 'GET') {
-    if (!can(role, 'read')) return json({ error: '没有权限' }, 403);
+    if (readModsOf(role) !== null) return json({ error: '没有权限' }, 403);
     const rows = await qAll(env, 'SELECT id,at,bytes FROM snapshots WHERE book_id = ? ORDER BY id DESC', bookId);
     return json({ snapshots: rows });
   }
 
   const ms = /^snapshots\/(\d+)$/.exec(rest);
   if (ms && req.method === 'GET') {
-    if (!can(role, 'read')) return json({ error: '没有权限' }, 403);
+    if (readModsOf(role) !== null) return json({ error: '没有权限' }, 403);
     const row = await qFirst(env, 'SELECT at,bytes,data FROM snapshots WHERE book_id = ? AND id = ?', bookId, parseInt(ms[1], 10));
     if (!row) return json({ error: '没有这份快照' }, 404);
     return json({ at: row.at, bytes: row.bytes, data: safeParse(row.data) });
@@ -686,7 +748,8 @@ async function route(req, env) {
   // 成员
   if (rest === 'members') {
     if (req.method === 'GET') {
-      if (!can(role, 'read')) return json({ error: '没有权限' }, 403);
+      // v247：成员名单带邮箱，只给所有者 / 会计看（出纳、只读不需要知道同事邮箱）
+      if (role !== 'owner' && role !== 'accountant') return json({ error: '没有权限' }, 403);
       const rows = await qAll(env,
         'SELECT m.uid, m.role, m.added_at, u.email, u.name FROM members m JOIN users u ON u.uid = m.uid WHERE m.book_id = ? ORDER BY m.added_at',
         bookId);

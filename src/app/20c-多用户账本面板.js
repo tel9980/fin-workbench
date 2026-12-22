@@ -64,7 +64,7 @@
     function say(t, cls) {
       if (!msg) return;
       msg.textContent = t || '';
-      msg.style.color = cls === 'err' ? 'var(--danger, #c33)' : (cls === 'ok' ? 'var(--ok, #2a7)' : '');
+      msg.style.color = cls === 'err' ? 'var(--danger, #c33)' : (cls === 'ok' ? 'var(--ok, #2a7)' : (cls === 'warn' ? 'var(--warn, #b7791f)' : ''));
     }
     function email() { return String((q('#muEmail') || {}).value || '').trim(); }
     function pwd() { return String((q('#muPwd') || {}).value || ''); }
@@ -82,6 +82,11 @@
         if (tip && muNeedCode && c.mailConfigured === false) {
           tip.textContent = '⚠ 服务器未配邮件服务，验证码发不出来';
           tip.style.color = 'var(--danger, #c33)';
+        } else if (tip && !muNeedCode && c.mailConfigured === false) {
+          /* v247：没开邮箱验证 = 谁填个邮箱+密码就能注册。不拦着用，但得让人知道这台服务器的状态 */
+          tip.textContent = '⚠ 服务器没开邮箱验证：注册只凭邮箱+密码';
+          tip.style.color = 'var(--warn, #b7791f)';
+          say('提示：这台服务器没开邮箱验证，注册只凭邮箱 + 密码（2～5 人内部用没问题，但对公网开放时建议先配 RESEND_API_KEY 并开验证）', 'warn');
         }
       }).catch(function () { muNeedCode = false; });
     }
@@ -113,6 +118,9 @@
           return '<option value="' + esc(b.id) + '">' + esc(b.name) + ' · ' + esc(MU_ROLE_NAME[b.role] || b.role) + '</option>';
         }).join('');
         sel.value = c.bookId || '';
+        var curB = null;
+        list.forEach(function (b) { if (b.id === c.bookId) curB = b; });
+        if (curB && curB.role && curB.role !== c.role) FB.muSetCfg({ role: curB.role });   // v247：角色缓存给 muDiff 用（出纳不推账套配置）
       }).catch(function (e) { say('读账本失败：' + e.message, 'err'); });
     }
     function loadMembers() {
@@ -154,7 +162,10 @@
               .catch(function (e) { toast('移除失败：' + e.message, 'err'); });
           });
         });
-      }).catch(function (e) { var box = q('#muMemList'); if (box) box.textContent = '读成员失败：' + e.message; });
+      }).catch(function (e) {
+        var box = q('#muMemList');
+        if (box) box.textContent = /权限/.test(String(e.message)) ? '没有查看成员的权限（仅所有者 / 会计）' : '读成员失败：' + e.message;
+      });
     }
     function loadAudit() {
       if (!FB.muLoggedIn()) return;
@@ -179,7 +190,10 @@
           }
           return '<div>' + esc(t) + ' · ' + esc(act) + ' ' + esc(what) + esc(diff) + ' · ' + esc(a.uid) + '</div>';
         }).join('');
-      }).catch(function (e) { var box = q('#muAuditList'); if (box) box.textContent = '读审计失败：' + e.message; });
+      }).catch(function (e) {
+        var box = q('#muAuditList');
+        if (box) box.textContent = /权限/.test(String(e.message)) ? '没有查看审计的权限（仅所有者 / 会计）' : '读审计失败：' + e.message;
+      });
     }
 
     function afterLogin(verb) {
@@ -255,8 +269,18 @@
 
     (q('#muUse') || {}).addEventListener && q('#muUse').addEventListener('click', function () {
       var sel = q('#muBook'); if (!sel || !sel.value) { say('先选一本账', 'err'); return; }
-      FB.muBindBook(sel.value);
-      refresh(); say('已绑定这本账 · 点「立即同步」拉下来', 'ok');
+      /* v247：「用这本」原来只换 bookId —— 本机手头那本账的单据还在，点同步就被当成新增全推上去，
+         两本账混在一起。现在换成「清掉本机这笔、整本以云端为准」的换账。 */
+      var bid = sel.value, c0 = FB.muCfg();
+      if (c0.bookId === bid) { say('已经在用这本了；点「立即同步」就好', 'ok'); return; }
+      var bname = (sel.options[sel.selectedIndex] || {}).text || bid;
+      if (!confirm('把本机当前这个账套清空，整本换成云端的「' + bname + '」？\n\n本机上还没同步上去的改动会被丢掉；云端这本账不受影响。')) return;
+      say('换账中：清掉本机这笔，从云端拉整本…');
+      FB.muJoinBook(bid).then(function (r) {
+        loadBooks(); refresh();
+        say('已换成这本账：拉下来 ' + r.pulled + ' 条单据' + (r.cfg ? '、' + r.cfg + ' 项账套设置' : ''), 'ok');
+        try { if (window.FBApp && FBApp.rerender) FBApp.rerender(); } catch (e) { }
+      }).catch(function (e) { say('换账失败：' + e.message, 'err'); });
     });
 
     (q('#muNew') || {}).addEventListener && q('#muNew').addEventListener('click', function () {
@@ -272,9 +296,14 @@
         if (r.skipped) { say('上一次同步还没结束', 'err'); return; }
         var s = '同步完成：推上去 ' + r.pushed + ' 条，别人改了 ' + r.pulled + ' 条';
         if (r.conflicts && r.conflicts.length) {
-          /* v243：文案与真实行为对齐 —— 冲突条目不推本地、以云端版本为准（见 16e muApplySnap 修复） */
-          s += '；有 ' + r.conflicts.length + ' 条冲突（别人先改了，本次不覆盖，已拉取云端版本）';
-          toast('有 ' + r.conflicts.length + ' 条被别人先改过，本次保留云端版本（你的改动未提交）', 'warn');
+          /* v243：冲突条目不推本地、以云端版本为准；v247 区分「关账月被拒」和「被别人先改」 */
+          var closedN = r.conflicts.filter(function (x) { return x.reason === 'closed'; }).length;
+          var otherN = r.conflicts.length - closedN;
+          var bits = [];
+          if (closedN) bits.push(closedN + ' 条落在已关账月份，改动已作废（以云端版本为准）');
+          if (otherN) bits.push(otherN + ' 条别人先改了，本次不覆盖（已用云端版本）');
+          s += '；' + bits.join('；');
+          toast('有 ' + r.conflicts.length + ' 条改动没提交：' + bits.join('；'), 'warn');
         }
         say(s, r.conflicts && r.conflicts.length ? 'err' : 'ok');
         refresh(); loadAudit();
@@ -286,7 +315,7 @@
     (q('#muPull') || {}).addEventListener && q('#muPull').addEventListener('click', function () {
       say('拉取中…');
       FB.muPull().then(function (r) {
-        say('拉到 ' + r.pulled + ' 条别人的改动', 'ok');
+        say('拉到 ' + r.pulled + ' 条别人的改动' + (r.cfg ? '、' + r.cfg + ' 项账套设置' : ''), 'ok');
         refresh(); loadAudit();
       }).catch(function (e) { say('拉取失败：' + e.message, 'err'); });
     });
