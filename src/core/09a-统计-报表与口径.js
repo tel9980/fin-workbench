@@ -219,11 +219,16 @@
     var outBase = 0, inBase = 0;
     // v70：免税 / 零税率 / 不征税 与「0%」不是一回事 —— 免税进项不得抵扣，零税率可退
     var exemptBase = 0, zeroBase = 0, noTaxBase = 0;
-    monthly('invoice', month).forEach(function (r) {
+    /* v249：进项票按「认证（抵扣）月份」入申报口径，不是开票月份 ——
+       8 月开票、9 月才勾选认证的进项，8 月就抵掉等于提前少交税。
+       销项票仍按开票日期（纳税义务发生时间）。 */
+    records('invoice').forEach(function (r) {
       if (!live(r)) return;
       // 作废票不计入申报口径
       if (r.status === '已作废') return;
       var dir = invoiceDir(r);
+      var effM = String((dir === 'in' && r.certDate) ? r.certDate : (r.date || '')).slice(0, 7);
+      if (effM !== month) return;
       // v69：金额与税额按「带符号」累加。红字票本来就是负数，取绝对值等于「冲销反而多交税」
       var amt = +r.amount || 0;
       var tax = +r.taxAmt || 0;
@@ -379,12 +384,18 @@
     return Math.round((Date.parse(exp + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 864e5);
   }
   // 把一张待认证票标成已认证（发票走字段，认证模块走 verified 金额）
-  function certifyInvoice(id, on) {
+  function certifyInvoice(id, on, month) {
     var arr = records('invoice'), r = null;
     for (var i = 0; i < arr.length; i++) if (arr[i].id === id) { r = arr[i]; break; }
     if (!r) return null;
     r.verified = on === false ? '待认证' : '已认证';
-    if (on !== false && !r.certDate) r.certDate = new Date().toISOString().slice(0, 10);
+    /* v249：进项按认证月抵扣。界面是在「某个账期」里点的认证，认证日就落在这个月；
+       没传月份时才用今天。 */
+    if (on !== false) {
+      var mm0 = String(month || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(mm0)) r.certDate = mm0 + '-28';
+      else if (!r.certDate) r.certDate = new Date().toISOString().slice(0, 10);
+    }
     logAudit('update', 'invoice', r.id, '认证状态改为「' + r.verified + '」');
     save(true);
     return r;

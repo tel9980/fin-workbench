@@ -348,6 +348,37 @@ group('增量拉取（since）与删除标记');
   eq('删除后 data 为 null', delta.data.records[0].data, null);
 }
 
+group('v249 游标：推送不跳号（两人交叉写，谁都不能漏）');
+{
+  // A 先看到当前水位
+  const a0 = await call('GET', `/v1/books/${bookId}/records?since=0`, { token: alice });
+  const aCursor = a0.data.seq;
+
+  // B 先写一条 → 拿到号 s1
+  const b1 = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: bob, body: { ops: [{ action: 'create', mod: 'income', id: 'i_cursor_b', data: { id: 'i_cursor_b', date: '2026-07-01', amount: 101, title: 'B 的单' } }] }
+  });
+  ok('B 写入成功', b1.data.applied.length === 1);
+
+  // A 再写一条 → apply 返回的 seq 是 A 自己的号（> B 的号）
+  const a1 = await call('POST', `/v1/books/${bookId}/apply`, {
+    token: alice, body: { ops: [{ action: 'create', mod: 'income', id: 'i_cursor_a', data: { id: 'i_cursor_a', date: '2026-07-02', amount: 202, title: 'A 的单' } }] }
+  });
+  ok('A 写入成功', a1.data.applied.length === 1);
+  ok('A 的号比 B 大（交叉写的典型场景）', a1.data.seq > b1.data.seq);
+
+  // 关键断言：A 用自己上一次的游标拉，必须拿到 B 那条
+  const a2 = await call('GET', `/v1/books/${bookId}/records?since=${aCursor}`, { token: alice });
+  ok('A 从旧游标拉得到 B 的单', a2.data.records.some(r => r.id === 'i_cursor_b'),
+    '拿到: ' + JSON.stringify(a2.data.records.map(r => r.id)));
+  ok('A 从旧游标拉得到自己的单', a2.data.records.some(r => r.id === 'i_cursor_a'));
+  // 游标只到「本页最后一条」，不会超过实际读到的号
+  ok('游标 <= 本页最大 updated_seq', a2.data.seq <= Math.max(...a2.data.records.map(r => r.seq)));
+  // 用新游标再拉，应该干净（没有漏掉的、也没有重复的）
+  const a3 = await call('GET', `/v1/books/${bookId}/records?since=${a2.data.seq}`, { token: alice });
+  eq('用返回游标再拉 → 无重复', a3.data.records.length, 0);
+}
+
 group('viewer 只读');
 {
   const v = await call('POST', '/v1/signup', { body: { email: 'view@x.com', password: 'viewpass1', name: '看账的' } });

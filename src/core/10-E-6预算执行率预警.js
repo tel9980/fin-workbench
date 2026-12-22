@@ -675,6 +675,7 @@
     // 母资产 dep 通常保持 0，把累计写回它会让资产负债表累计折旧被重复加一遍。
     var depBefore = 0;
     (db.records.asset || []).forEach(function (r) {
+      if (!live(r)) return;   // v249：作废的折旧记录不算「已提」，否则以后每月都少提
       if (r.source === 'depreciation' && r.assetId === assetId) depBefore += (+r.dep || 0);
     });
     depBefore = round2(depBefore);
@@ -690,7 +691,7 @@
   }
   function depreciationDone(assetId, month) {
     return (db.records.asset || []).some(function (r) {
-      return r.source === 'depreciation' && r.assetId === assetId && r.depMonth === month;
+      return live(r) && r.source === 'depreciation' && r.assetId === assetId && r.depMonth === month;
     });
   }
   // v15：本月还差几个月没提 —— 用于在弹窗里提前告知「有 3 台资产缺 7 个月」，不再闷头只提当月。
@@ -836,7 +837,10 @@
     var month = date.slice(0, 7);
     if (isClosed(month)) return { error: '处置日期所在月份已关账，请先取消关账' };
     // 处置当月照提：当月还没提的话先补上，否则净值会多算一个月折旧
-    var pend = depreciationPlan(assetId, month);
+    // v249 修：这里必须再查一次「当月是否已经提过」—— 常见顺序是「先计提折旧、再处置」，
+    //          以前无条件调 depreciationPlan，当月就生成两条折旧记录，折旧翻倍、
+    //          处置净值偏低、处置利得虚增。
+    var pend = depreciationDone(assetId, month) ? null : depreciationPlan(assetId, month);
     if (pend && pend.amount > 0) {
       addRecord('asset', {
         date: month + '-28', title: '折旧 · ' + assetLabel(a), category: a.category || '',

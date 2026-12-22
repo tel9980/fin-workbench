@@ -55,6 +55,9 @@ function corsHeaders(origin, env) {
 }
 
 const MAX_BODY = 1900000;            // D1 单行上限 2,000,000 B，留余量
+/* v249：按 UTF-8 字节算，不是字符串长度 —— 中文一个字 3 字节，payload.length 1.9M 的中文
+   实际 5.7MB，写进去 D1 直接报错（而且报在事务中间）。 */
+const byteLen = function (s) { return new TextEncoder().encode(s).length; };
 const SESSION_DAYS = 7;              // v244：会话 30 天收短到 7 天（丢了重登不麻烦，泄露窗口小得多）
 const PBKDF2_ITERS = 100000;
 const PULL_LIMIT = 5000;             // 单次增量拉取上限；超过要靠 hasMore 续拉，不能一次跳过
@@ -156,8 +159,10 @@ const BOOK_CFG_IDS = ['opening', 'reports', 'budgets', 'targets', 'closings', 'y
 /* 单据落在哪个月：按业务日期（date 前 7 位 YYYY-MM）；没有日期就不算落在任何月 */
 function cfgMonthOf(data) {
   if (!data || typeof data !== 'object') return '';
-  const d = String(data.date || '');
-  return d.length >= 7 ? d.slice(0, 7) : '';
+  // v249：除了 date，还认 month / period / ym —— 有些模块的单据只存月份不存日期，
+  //       以前取不到月份就当「不在关账月」，换台设备就能改掉已关账月份的单。
+  const d = String(data.date || data.month || data.period || data.ym || '');
+  return /^\d{4}-\d{2}/.test(d) ? d.slice(0, 7) : '';
 }
 /* 已关账月份表；账套设置里显式勾了「允许修改已关账月份」就返回 null（不拦） */
 function closedMonthsOf(cfg) {
@@ -537,21 +542,20 @@ async function route(req, env) {
       'SELECT mod, id, data, version, deleted, updated_seq FROM records WHERE book_id = ? AND updated_seq > ?' + modFilter +
       ' ORDER BY updated_seq LIMIT ' + (PULL_LIMIT + 1),
       bookId, since, ...modParams);
-    /* v244 修游标：以前不管截没截断都返回 books.seq_head，客户端一置到底 →
-       一旦某次结果被 LIMIT 截断，中间那批记录就永远跳过了。
-       现在：还有更多就只回本批最大 seq，让客户端接着拉；拉完了才给真正的 head。 */
+    /* v249 修游标（第二次）：游标只能是「这一页里真正读到的最大的 updated_seq」。
+       v244 只修了「被 LIMIT 截断」那一种跳号；没截断时仍给 books.seq_head，
+       可 apply 是「先原子预占号段、再逐条写 records」—— 预占之后、写库之前来读的人，
+       游标会被推到还没落库的号上，下次 since 就再也拉不到那些行（并发下必漏账）。
+       现在：有行就前进到本页最后一条的号，没行就原地不动（下次还能再拉到）。
+       出纳/只读角色读的是过滤后的子集，游标只代表「这个角色看到哪了」，
+       所以响应里带上 role，客户端角色变了就把游标清零重拉（见 16e muPull）。 */
     const hasMore = rows.length > PULL_LIMIT;
     const page = hasMore ? rows.slice(0, PULL_LIMIT) : rows;
-    let cursor;
-    if (hasMore) {
-      cursor = page.length ? page[page.length - 1].updated_seq : since;
-    } else {
-      const head = await qFirst(env, 'SELECT seq_head FROM books WHERE id = ?', bookId);
-      cursor = head ? head.seq_head : since;
-    }
+    const cursor = page.length ? page[page.length - 1].updated_seq : since;
     return json({
       seq: cursor,
       hasMore: hasMore,
+      role: role,
       records: page.map(r => ({
         mod: r.mod, id: r.id, version: r.version, deleted: !!r.deleted,
         seq: r.updated_seq, data: r.deleted ? null : safeParse(r.data)
@@ -632,7 +636,7 @@ async function route(req, env) {
         if (cur && !cur.deleted) { conflicts.push({ mod, id, reason: 'exists', version: cur.version, data: safeParse(cur.data) }); continue; }
         seq += 1;
         const payload = JSON.stringify(op.data == null ? {} : op.data);
-        if (payload.length > MAX_BODY) { seq -= 1; conflicts.push({ mod, id, reason: 'too-large' }); continue; }
+        if (byteLen(payload) > MAX_BODY) { seq -= 1; conflicts.push({ mod, id, reason: 'too-large' }); continue; }
         if (cur) {
           await qRun(env,
             'UPDATE records SET data=?, version=version+1, deleted=0, updated_seq=?, updated_at=?, updated_by=? WHERE book_id=? AND mod=? AND id=?',
@@ -658,7 +662,7 @@ async function route(req, env) {
 
       if (action === 'update') {
         const payload = JSON.stringify(op.data == null ? {} : op.data);
-        if (payload.length > MAX_BODY) { conflicts.push({ mod, id, reason: 'too-large' }); continue; }
+        if (byteLen(payload) > MAX_BODY) { conflicts.push({ mod, id, reason: 'too-large' }); continue; }
         seq += 1;
         const n = await qRun(env,
           'UPDATE records SET data=?, version=version+1, deleted=0, updated_seq=?, updated_at=?, updated_by=? ' +
@@ -705,7 +709,7 @@ async function route(req, env) {
     const from = url.searchParams.get('from') || '';
     const to = url.searchParams.get('to') || '';
     const uid = url.searchParams.get('uid') || '';
-    const limit = Math.min(parseInt(url.searchParams.get('limit') || '200', 10) || 200, 1000);
+    const limit = Math.max(1, Math.min(parseInt(url.searchParams.get('limit') || '200', 10) || 200, 1000));
     let sql = 'SELECT seq,uid,action,mod,rec_id,before,after,ip,ua,at FROM audit WHERE book_id = ?';
     const p = [bookId];
     if (from) { sql += ' AND at >= ?'; p.push(from); }
@@ -834,7 +838,7 @@ async function takeSnapshot(env, bookId, uid, meta) {
     'SELECT mod,id,data,version,deleted FROM records WHERE book_id = ? AND deleted = 0', bookId);
   const at = nowISO();
   const payload = JSON.stringify({ book: bookId, at: at, count: rows.length, records: rows });
-  if (payload.length > MAX_BODY) return { ok: false, bytes: payload.length };
+  if (byteLen(payload) > MAX_BODY) return { ok: false, bytes: byteLen(payload) };
   await qRun(env, 'INSERT INTO snapshots (book_id,at,bytes,data) VALUES (?,?,?,?)', bookId, at, payload.length, payload);
   await audit(env, bookId, uid, 'snapshot', null, null, null, { bytes: payload.length, count: rows.length, auto: uid === 'system' }, meta);
   // 只留最近 N 份：删掉「本账本里 id 比第 N 新还老」的那些
@@ -867,7 +871,7 @@ async function legacyBackup(req, env, url) {
   if (url.pathname === '/v1/backup' && req.method === 'PUT') {
     const body = (await req.text()).trim();
     if (!body) return json({ error: 'empty body' }, 400);
-    if (body.length > MAX_BODY) return json({ error: 'too large', max: MAX_BODY }, 413);
+    if (byteLen(body) > MAX_BODY) return json({ error: 'too large', max: MAX_BODY }, 413);
     const at = nowISO();
     await qRun(env,
       'INSERT INTO backups (k, blob, size, updated_at) VALUES (?, ?, ?, ?) ' +
@@ -887,7 +891,7 @@ async function readJson(req) {
   let raw;
   try { raw = await req.text(); } catch (e) { return { err: '读不到请求体' }; }
   if (!raw) return { v: {} };
-  if (raw.length > 4 * MAX_BODY) return { err: '请求体太大' };
+  if (byteLen(raw) > 4 * MAX_BODY) return { err: '请求体太大' };
   try { return { v: JSON.parse(raw) || {} }; } catch (e) { return { err: 'JSON 格式不对' }; }
 }
 

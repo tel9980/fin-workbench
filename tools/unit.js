@@ -5980,7 +5980,9 @@ group('v71 · 基本模式五轮优化（增值税入账 / 待认证 / 对账明
   ok('一句话里提到待认证', String(FB.nextThreeThings(m).line || '').indexOf('待认证') >= 0);
   var r = FB.certifyInvoice(in1.id, true);
   ok('认证成功', !!r && r.verified === '已认证');
-  eq('认证后进项可抵', FB.vatSummary(m).inTax, 6500);
+  // v249：进项按「认证月」抵扣（认证日 = 今天，可能晚于开票月）
+  eq('认证后进项可抵（按认证月）', FB.vatSummary(String(r.certDate || '').slice(0, 7)).inTax, 6500);
+  eq('开票月不再提前抵扣', FB.vatSummary(m).inTax, 0);
   eq('认证后没有待认证', FB.certifyList(m).list.length, 0);
 })();
 
@@ -7469,7 +7471,8 @@ eq('1 月末应收 = 10000 + 8000', ser.receivable['2026-01'], 18000);
 eq('2 月末应收 = 18000 − 3000', ser.receivable['2026-02'], 15000);
 eq('3 月末应收 = 15000 − 10000', ser.receivable['2026-03'], 5000);
 eq('4 月末应收 = 5000 − 2000', ser.receivable['2026-04'], 3000);
-eq('2 月末应付 = 5000 − 1000（核销差额落在单据月）', ser.payable['2026-02'], 4000);
+eq('2 月末应付 = 5000（核销发生在 5 月，2 月不受影响）', ser.payable['2026-02'], 5000);
+eq('5 月末应付 = 5000 − 1000（核销按核销月扣）', ser.payable['2026-05'], 4000);
 eq('6 月末应收 = 3000 + 700', ser.receivable['2026-06'], 3700);
 
 // 对账差额走 settleAt：不在单据月扣，要扣在差额生效的那个月
@@ -10959,13 +10962,14 @@ group('v237 · 上年没结转 / 先结后撤：以前年度利润不能掉进�
   /* ③ 再结转 2026，再「撤掉 2025」：2026 的以前年度未分配仍是 90,000，不能掉回 35,000 */
   FB.yearEndClose('2026', { force: true });
   var bs2 = FB.balanceSheet('2026-01');
-  eq('v237 结 2026：2026-01 本年利润显示 0', bs2.curProfit, 0);
-  eq('v237 结 2026：2026-01 以前年度未分配 90,000', bs2.priorRetained, 90000);
+  // v249：结转只影响「12 月那一期」的列报；回看 1 月要按当时实际累计利润列报（否则 7~12 月的利润被提前算进权益 → 不平）
+  eq('v237 结 2026：2026-01 本年利润仍是 35,000', bs2.curProfit, 35000);
+  eq('v237 结 2026：2026-01 以前年度未分配仍是 55,000', bs2.priorRetained, 55000);
   eq('v237 结 2026：2026-01 平衡差额 0', bs2.equityAdjust, 0);
   eq('v237 结 2026：结转记录 2026 累计净利 35,000', FB.db.yearClose['2026'].netProfit, 35000);
   FB.yearEndReopen('2025');
   var bs3 = FB.balanceSheet('2026-01');
-  eq('v237 撤 2025（2026 已结）：以前年度未分配仍 90,000', bs3.priorRetained, 90000);
+  eq('v237 撤 2025（2026 已结）：以前年度未分配仍 55,000', bs3.priorRetained, 55000);
   eq('v237 撤 2025（2026 已结）：平衡差额 0', bs3.equityAdjust, 0);
   eq('v237 撤 2025（2026 已结）：勾稽失败 0', FB.reconcile('2026-01').failed, 0);
 
@@ -11075,6 +11079,55 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
   var after = localStorage.getItem(FB.bookKey());
   eq('v239 被动同步（fromOther）不回写指针', after, before);
   ok('v239 被动同步后盘上仍是「另一个标签」的写入者', JSON.parse(after).by === 'other-tab-xyz', after);
+})();
+
+/* v249：处置资产同月「先计提、再处置」不能把折旧提两次 */
+(function () {
+  group('v249 · 处置当月不重复计提折旧');
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v249处置',
+    opening: { cash: 200000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 200000 });
+  const a = FB.addRecord('asset', { date: '2026-01-10', title: '设备购置', assetName: '注塑机',
+    original: 120000, dep: 0, life: 10, status: '已完成', budgetItem: '管理费用' });
+  FB.runDepreciation('2026-03');
+  const before = FB.db.records.asset.filter(r => r.source === 'depreciation' && r.assetId === a.id && r.depMonth === '2026-03').length;
+  eq('先计提：3 月已有 1 条折旧', before, 1);
+  const res = FB.disposeAsset(a.id, { date: '2026-03-20', income: 100000, fee: 0 });
+  ok('同月处置成功', !res.error, res.error);
+  const after = FB.db.records.asset.filter(r => r.source === 'depreciation' && r.assetId === a.id && r.depMonth === '2026-03');
+  eq('处置后 3 月仍只有 1 条折旧', after.length, 1);
+  eq('累计折旧只算两个月（2、3 月各 1000）', FB.assetAccum(a.id, '2026-03'), 2000);
+})();
+
+/* v249：年结后回看历史月份，资产负债表必须还是平的 */
+(function () {
+  group('v249 · 年结后回看历史月份仍平');
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v249年结',
+    opening: { cash: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 100000, taxRate: 0 });
+  FB.addRecord('income', { date: '2026-03-10', title: '3月收入', amount: 10000, actualIn: 10000, status: '已完成' });
+  FB.addRecord('expense', { date: '2026-06-10', title: '6月费用', budgetItem: '管理费用', amount: 2000, actualOut: 2000, status: '已完成' });
+  FB.addRecord('income', { date: '2026-09-10', title: '9月收入', amount: 5000, actualIn: 5000, status: '已完成' });
+  const b6 = FB.balanceSheet('2026-06');
+  eq('年结前 6 月平衡差额为 0', b6.equityAdjust, 0);
+  FB.yearEndClose('2026', { force: true });
+  const b6c = FB.balanceSheet('2026-06');
+  eq('年结后回看 6 月仍平', b6c.equityAdjust, 0);
+  eq('年结后回看 6 月本年利润 = 当时累计', b6c.curProfit, b6.curProfit);
+  eq('年结后 12 月本年利润为 0', FB.balanceSheet('2026-12').curProfit, 0);
+  eq('年结后 12 月仍平', FB.balanceSheet('2026-12').equityAdjust, 0);
+})();
+
+/* v249：期初应交税费缴掉后必须真的变 0（以前只夹 0，期初那笔永远挂着） */
+(function () {
+  group('v249 · 期初应交税费可缴清');
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v249期初税',
+    opening: { cash: 100000, taxPayable: 1000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 99000, taxRate: 0 });
+  eq('期初当月应交税费 = 1000', FB.balanceSheet('2026-01').taxPayable, 1000);
+  FB.addRecord('tax', { date: '2026-02-15', title: '缴期初税', taxType: '增值税', amount: 1000, isRemit: '上缴', status: '已缴纳' }, { silent: true });
+  eq('缴税后应交税费 = 0', FB.balanceSheet('2026-02').taxPayable, 0);
+  eq('缴税后平衡差额 = 0', FB.balanceSheet('2026-02').equityAdjust, 0);
 })();
 
 /* v241：本机大容量库（IndexedDB）—— 用内存假 IDB 模拟 open/upgrade/事务，
@@ -11291,9 +11344,12 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
     // 冲突回填：服务端说「你落后了，最新是 v5」→ 记下 v5，指纹记本地当前内容
     // v243 修：以前记空串，下一轮必然又判定「有改动」再推一次，变成本地盖云端；
     //          现在记本地指纹（表示这条处理过了、别再推），真正内容等 pull 拿云端版本。
-    snap = FB.muApplySnap(snap, [], [], [{ mod: 'income', id: inc.id, reason: 'stale', version: 5, data: { amount: 7000 } }]);
+    snap = FB.muApplySnap(snap, [], [], [{ mod: 'income', id: inc.id, reason: 'stale', version: 5, data: { id: inc.id, amount: 7000 } }]);
     eq('v242 冲突后记录服务端 version=5', snap['income|' + inc.id].v, 5);
-    eq('v243 冲突后指纹记本地内容（不再空串导致重复推送）', snap['income|' + inc.id].h, FB.muHash(incNow));
+    // v249：带 data 的冲突以云端为准覆盖本地，指纹按云端内容算（不再出现「版本是云端的、
+    //       指纹是本地内容」这种错配 —— 那会让下一次编辑拿云端版本号把本地内容推上去）
+    eq('v249 冲突后本地被云端版本覆盖', FB.records('income').find(r => r.id === inc.id).amount, 7000);
+    eq('v249 冲突后指纹按云端内容算', snap['income|' + inc.id].h, FB.muHash({ id: inc.id, amount: 7000, _by: '' }));
     eq('v243 冲突记录不再产生重复推送', FB.muDiff(snap).filter(o => o.id === inc.id).length, 0);
 
     // D. 用假 fetch 跑登录 / 建账 / 推送 / 拉取
@@ -11336,12 +11392,13 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
     const push = await FB.muPush({ fetch: fakeFetch });
     eq('v242 推送 1 条', push.ops, 1);
     eq('v242 推送无冲突', push.conflicts.length, 0);
-    ok('v242 推送后 seq 前进', FB.muCfg().seq === 10, String(FB.muCfg().seq));
+    ok('v249 推送不推进拉取游标（apply 回的号不是游标）', FB.muCfg().seq === 0, String(FB.muCfg().seq));
 
     // 拉取：把别人记的 fund 流水合并进本地
     const beforeFund = FB.records('fund').length;
     const pull = await FB.muPull({ fetch: fakeFetch });
     eq('v242 拉到 1 条', pull.pulled, 1);
+    ok('v249 游标只由 pull 推进', FB.muCfg().seq === 10, String(FB.muCfg().seq));
     eq('v242 本地资金流水多了一条', FB.records('fund').length, beforeFund + 1);
     ok('v242 拉进来的单据内容对', FB.records('fund').some(r => r.id === 'f_9' && r.amount === 888));
 

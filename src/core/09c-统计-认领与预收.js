@@ -1098,7 +1098,9 @@
     var dAp = r2(bal('payable', month) - bal('payable', pm));
     var dAdv = r2(pp.adv - ppB.adv);
     var dPfd = r2(pp.pfd - ppB.pfd);
-    var dTax = r2(taxPayableOf(month) - (pm ? taxPayableOf(pm) : 0));
+    /* v249：首月没有上月，基线用「期初应交税费」—— taxPayableOf 现在把期初算进余额了，
+       直接减 0 会把期初那笔当成「本月新增欠税」，桥表多出一截。 */
+    var dTax = r2(taxPayableOf(month) - (pm ? taxPayableOf(pm) : (+((db.opening || {}).taxPayable) || 0)));
     /* v234：押金 / 长期待摊 / 员工借支 / 应付职工薪酬 —— 这四项以前只进了资产负债表，
        没进桥表，于是一份完全正确的账（付押金、借支、待摊、计提工资没发）桥表也会差出
        这几笔的金额，报表可信度跟着一直报「对不上」。现在补进桥里。

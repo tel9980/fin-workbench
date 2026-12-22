@@ -388,10 +388,29 @@
          和界面提示「已采用云端版本」正好相反，两个人同时改会互相盖。
          现在记下本地当前指纹（h = 本地内容哈希），表示「这条已经处理过、别再推」，
          真正的内容以随后 muPull 拉到的云端版本为准（pull 会用云端 data 覆盖本地并重记指纹）。 */
+      /* v249 修：stale / exists 冲突时服务端会把云端那份 data 一起带回来。
+         以前这里只把快照记成「云端版本 + 本地哈希」—— 版本和内容描述的不是同一份东西，
+         只要随后那轮 pull 没拉到这条（v249 之前游标会跳号），下次改任何字段就会拿
+         云端版本号把本地内容推上去，静默盖掉别人的改动。
+         现在：带 data 就以云端为准覆盖本地并重记指纹；不带 data（missing）说明云端已删，
+         把本地那条也删掉 —— 以前只删指纹、留着本地记录，下一轮 muDiff 会当成新单
+         重新 create，服务端把 deleted=1 又改回 0，别人删的单就「复活」了。 */
       var rec = null, arr = (db.records[cf.mod] || []);
       for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === cf.id) { rec = arr[i]; break; }
-      if (cf.version != null) snap[key] = { v: cf.version, h: rec ? muHash(rec) : '' };
-      else delete snap[key];
+      if (cf.data != null) {
+        if (rec) arr[i] = cf.data; else arr.push(cf.data);
+        try { if (cf.data && typeof cf.data === 'object') cf.data._by = cf.data._by || ''; } catch (e) { }
+        snap[key] = { v: cf.version != null ? cf.version : 0, h: muHash(cf.data) };
+        muNeedRebuild = true;
+      } else if (cf.reason === 'missing') {
+        if (rec) arr.splice(i, 1);
+        delete snap[key];
+        muNeedRebuild = true;
+      } else if (cf.version != null) {
+        snap[key] = { v: cf.version, h: rec ? muHash(rec) : '' };
+      } else {
+        delete snap[key];
+      }
     });
     return snap;
   }
@@ -415,7 +434,10 @@
         return muCall('POST', '/v1/books/' + bid + '/apply', { ops: b }, opt).then(function (j) {
           applied = applied.concat(j.applied || []);
           conflicts = conflicts.concat(j.conflicts || []);
-          seq = j.seq != null ? j.seq : seq;
+          /* v249：这里**不能**拿 apply 返回的 seq 当拉取游标。
+             apply 回的是「本批最后用到的号」，不是「全局已经发到哪」；
+             而 muSync 是先推后拉 —— 一旦把游标置成自己的号，别人在它之前写的
+             那些号（还没拉过）就永远漏掉了。游标只由 muPull 推进。 */
           snap = muApplySnap(snap, b, j.applied || [], j.conflicts || []);
           muSetCfg({ snap: snap, seq: seq });
         });
@@ -546,13 +568,22 @@
     var snap = c.snap || {};
     var since = c.seq || 0;
     db.records = db.records || {};
-    var total = 0, cfgN = 0, lastSeq = since, guard = 0;
+    var total = 0, cfgN = 0, lastSeq = since, guard = 0, roleFixed = false;
     /* v244：服务端可能一次只给一页（hasMore）。以前直接拿 j.seq 当最终游标，
        中间被截断的页就跳过了。现在循环续拉，直到 hasMore=false 才停。 */
     function page() {
       guard += 1;
       if (guard > 200) return Promise.resolve();   // 死循环保险
       return muCall('GET', '/v1/books/' + bid + '/records?since=' + lastSeq, undefined, opt).then(function (j) {
+        /* v249：角色变了（出纳升会计、只读升可写）就从头重拉一遍 ——
+           游标是「这个角色看到哪了」，换了视角，旧游标就不作数了。 */
+        if (!roleFixed && j.role && c.role && j.role !== c.role) {
+          roleFixed = true;
+          c.role = j.role;
+          muSetCfg({ role: j.role, seq: 0 });
+          lastSeq = 0;
+          return page();
+        }
         var recs = j.records || [];
         recs.forEach(function (r) {
           /* v247 账套级配置也是 records 里的一行（mod='__book'），但不进 db.records，写回对应配置段 */
@@ -572,8 +603,8 @@
             return;
           }
           if (at >= 0) arr[at] = r.data; else arr.push(r.data);
-          snap[r.mod + '|' + r.id] = { v: r.version, h: muHash(r.data) };
           try { if (r.data && typeof r.data === 'object') r.data._by = r.data._by || ''; } catch (e) { }
+          snap[r.mod + '|' + r.id] = { v: r.version, h: muHash(r.data) };
         });
         total += recs.filter(function (r) { return r.mod !== MU_BOOK; }).length;
         var advanced = j.seq != null ? j.seq : lastSeq;

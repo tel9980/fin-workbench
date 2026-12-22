@@ -328,7 +328,10 @@
   // 但 'tax' 没有余额序列，恒返回 0，间接法里的「应交税费增加」等于没算。
   function taxPayableOf(month) {
     month = monthKey(month);
-    var sum = 0;
+    // v249：期初「应交税费」必须进余额本身 —— 以前只在资产负债表里 `+ opTax` 挂着，
+    //       缴税单（isRemit）把钱付掉后，余额被夹到 0，期初那笔欠税却永远挂着 → 越缴越欠。
+    var bm = String((db.meta && db.meta.bookStart) || '').slice(0, 7);
+    var sum = (bm && month >= bm) ? (+((db.opening || {}).taxPayable) || 0) : 0;
     records('tax').forEach(function (r) {
       if (!live(r)) return;
       if (String(r.date || '').slice(0, 7) > month) return;
@@ -357,6 +360,7 @@
     var addOrig = 0, addDep = 0;
     records('asset').forEach(function (r) {
       if ((r.date || '').slice(0, 7) > month) return;
+      if (!live(r)) return;   // v249：作废的折旧/处置记录不能再进资产负债表
       addOrig += r.original || 0;
       addDep += r.dep || 0;
     });
@@ -399,7 +403,7 @@
     var payrollPay = 0;
     try { payrollPay = r2(payrollPayable(month)); } catch (e) { payrollPay = 0; }
     var totalLiab = r2(payable + taxPayable + ppBook.adv + payrollPay +
-      opTax + opAdv + opPayroll + opOtherPay + opShortLoan);
+      opAdv + opPayroll + opOtherPay + opShortLoan);
     var equity = r2(totalAssets - totalLiab);
     /* v71：已开票但还没入账的增值税。
        不动合计（单边记负债会让权益凭空变负），只作为「应交税费」下面的一行小字露出来 ——
@@ -422,7 +426,11 @@
     var openingEquity = r2((op.cash || 0) + (op.receivable || 0) - (op.payable || 0) +
       ((op.assetOrig || 0) - (op.assetDep || 0)) + opDeposit + opLoan + opPrepaid -
       opTax - opAdv - opPayroll - opOtherPay - opShortLoan);
-    var curProfit = yearProfit(y, month);
+    /* v249：已结转的年份只有「12 月」这一期把本年利润转成未分配利润；
+       回看 1~11 月时必须按当时实际累计利润列报，否则权益多出 7~12 月的利润 → 不平。 */
+    var yClosed = yearClosed(y);
+    var closedAtEnd = yClosed && month === (y + '-12');
+    var curProfit = closedAtEnd ? 0 : yearProfit(y, month);
     /* v213：已结转的当年净利润要并进「以前年度未分配利润」。
        结转后 yearProfit 返回 0，若这里不补回 yearClose[y].netProfit，
        该年报表会整年多出一笔「平衡差额 = 当年利润」（v212 影子账本对账时发现）。
@@ -430,7 +438,7 @@
        只认年结记录时，上一年忘了点结转（或先结后撤）会让上年利润整个掉进
        「平衡差额（未联动损益）」—— 明明损益全联动了，跨年标准账里却显示 ¥39,000 未联动。 */
     var priorRetained = r2(openingEquity - paidIn - capReserve - surplusReserve + priorYearsNetProfit(y) +
-      (yearClosed(y) ? (+((db.yearClose || {})[y] || {}).netProfit || 0) : 0));
+      (closedAtEnd ? (+((db.yearClose || {})[y] || {}).netProfit || 0) : 0));
     var equityDerived = r2(paidIn + capReserve + surplusReserve + curProfit + priorRetained);
     var equityAdjust = r2(equity - equityDerived);
     var retained = r2(equity - paidIn);
@@ -452,7 +460,7 @@
         { label: '应付账款', value: r2(payable), drill: 'ap' },
         { label: '预收款项', value: r2(ppBook.adv + opAdv) },
         { label: '应付职工薪酬', value: r2(payrollPay + opPayroll) },
-        { label: '应交税费', value: r2(taxPayable + opTax) },
+        { label: '应交税费', value: r2(taxPayable) },
         { label: '其他应付款', value: opOtherPay },
         { label: '短期借款', value: opShortLoan },
         { label: '其中：已开票未入账', value: taxUnbooked, aux: true },
@@ -462,13 +470,13 @@
         { label: '实收资本', value: r2(paidIn) },
         { label: '资本公积', value: capReserve },
         { label: '盈余公积', value: surplusReserve },
-        { label: '本年利润' + (yearClosed(y) ? '（已结转）' : ''), value: curProfit },
+        { label: '本年利润' + (closedAtEnd ? '（已结转）' : ''), value: curProfit },
         { label: '未分配利润（以前年度）', value: priorRetained },
         { label: '平衡差额（未联动损益）', value: equityAdjust, aux: true },
         { label: '所有者权益合计', value: equity, strong: true, total: true }
       ],
       paidIn: r2(paidIn), capReserve: capReserve, surplusReserve: surplusReserve,
-      taxPayable: r2(taxPayable + opTax), taxUnbooked: taxUnbooked,
+      taxPayable: r2(taxPayable), taxUnbooked: taxUnbooked,
       payrollPayable: r2(payrollPay + opPayroll),
       otherPayable: opOtherPay, shortLoan: opShortLoan,
       prepaidAdv: r2(ppBook.adv + opAdv), prepaidPfd: r2(ppBook.pfd + opPrepaid),
@@ -491,10 +499,13 @@
   function yearClosed(year) {
     return !!(db.yearClose && db.yearClose[String(year)]);
   }
-  // 该年 1 月～month 的累计净利润；已结转的年份算 0（已推进以前年度）
+  // 该年 1 月～month 的累计净利润。
+  // v249：已结转的年份**不再**一律返回 0 —— 结转只是把「本年利润」挪进未分配利润，
+  //       并不改变 1~6 月当时实际赚了多少。以前返回 0、同时又往未分配利润里塞了全年净利，
+  //       回看 1~11 月时权益多出一截（7~12 月的利润），资产负债表直接不平。
+  //       现在：结转只影响「12 月那一期」的列报（见 balanceSheet 的 yClosed 分支）。
   function yearProfit(year, month) {
     var y = String(year);
-    if (yearClosed(y)) return 0;
     var upto = month || (y + '-12');
     var s = 0;
     MONTHS.forEach(function (m) {

@@ -300,7 +300,7 @@
       if (!ids.length) { toast('先勾选要标记的票', 'info'); return; }
       var n = 0;
       ids.forEach(function (id) {
-        try { if (FB.certifyInvoice(id, true)) n++; } catch (e) { /* 单张失败不影响其它 */ }
+        try { if (FB.certifyInvoice(id, true, m)) n++; } catch (e) { /* 单张失败不影响其它 */ }
       });
       toast('已标记 ' + n + ' 张为已认证，本月应交增值税已更新', n ? 'ok' : 'warn');
       closeModal(mk);

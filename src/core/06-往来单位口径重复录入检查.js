@@ -1065,6 +1065,15 @@
       byMonth[cm] = (byMonth[cm] || 0) + a;
       settled -= a;
     });
+    // v249：核销按核销日所在月扣（与 writeOffSplit 记营业外支出的月份一致），
+    //       以前落到 settleAt||date（开票月）→ 余额在开票月就少了、损益却记在核销月 → 勾稽不平。
+    (r.writeOffLog || []).forEach(function (w) {
+      var wm = String(w.date || '').slice(0, 7);
+      var a = +w.amount || 0;
+      if (!/^\d{4}-\d{2}$/.test(wm) || a <= 0) return;
+      byMonth[wm] = (byMonth[wm] || 0) + a;
+      settled -= a;
+    });
     if (settled > 0.005) {
       // 对账导入（importArAp）会把「账实差额」的生效月份记在 settleAt 上，
       // 否则差额会被算回单据所属月，本月末余额纹丝不动，对账就白做了。
@@ -1447,6 +1456,15 @@
       var a = +s.amt || 0;
       if (a <= 0) return;
       ev[cm] = (ev[cm] || 0) + a;
+      settled -= a;
+    });
+    /* v249：核销（writeOffLog）有自己发生的那一天，不能把「3 月核销」算回 1 月开票那张单的月份 ——
+       以前核销额没进 ev，全部落进下面的残差、按 settleAt||date（开票月）扣，1 月应收被提前抹掉。 */
+    (r.writeOffLog || []).forEach(function (w) {
+      var wm = String(w.date || '').slice(0, 7);
+      var a = +w.amount || 0;
+      if (!/^\d{4}-\d{2}$/.test(wm) || a <= 0) return;
+      ev[wm] = (ev[wm] || 0) + a;
       settled -= a;
     });
     if (settled > 0.005) {
