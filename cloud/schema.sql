@@ -95,3 +95,19 @@ CREATE TABLE IF NOT EXISTS ratelimit (
   n        INTEGER NOT NULL DEFAULT 0,
   reset_at INTEGER NOT NULL
 );
+
+-- v245：注册 / 找回密码用的「邮箱验证码」。
+--   · 只存 sha256(email + ':' + code)，不存明文 —— 万一库被拖走，也拿不到能直接用的验证码。
+--   · exp 是 Unix 秒，过期即作废；used=1 表示已用过（一次性）。
+--   · purpose 区分用途：signup（注册） / reset（找回密码），两边互不通用。
+CREATE TABLE IF NOT EXISTS email_codes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  purpose    TEXT NOT NULL,          -- signup / reset
+  email      TEXT NOT NULL,
+  code_hash  TEXT NOT NULL,
+  exp        INTEGER NOT NULL,
+  used       INTEGER NOT NULL DEFAULT 0,
+  tries      INTEGER NOT NULL DEFAULT 0,   -- 猜错次数，超过就作废（防暴力猜 6 位数）
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_codes ON email_codes(purpose, email, exp);

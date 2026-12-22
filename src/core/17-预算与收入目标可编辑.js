@@ -418,6 +418,8 @@
     // v242：多用户账本（B 档 · Worker + D1）—— 登录 / 角色 / 增量同步 / 审计 / 快照
     muCfg: muCfg, muSetCfg: muSetCfg, muLoggedIn: muLoggedIn, muUrl: muUrl,
     muSignup: muSignup, muLogin: muLogin, muLogout: muLogout, muChangePassword: muChangePassword, muStatusText: muStatusText,
+    // v245：邮箱验证码 / 找回密码
+    muConfig: muConfig, muSendSignupCode: muSendSignupCode, muForgotPassword: muForgotPassword, muResetPassword: muResetPassword,
     muBooks: muBooks, muCreateBook: muCreateBook, muBindBook: muBindBook,
     muMembers: muMembers, muAddMember: muAddMember, muDelMember: muDelMember,
     muSetMemberRole: muSetMemberRole, muTransferOwner: muTransferOwner, muLogoutAll: muLogoutAll, muAudit: muAudit,

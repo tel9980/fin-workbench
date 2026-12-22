@@ -15,12 +15,44 @@
  * 本机测试：tools/cloud-selftest.mjs 用 node:sqlite 造一个 D1 形状的 shim 跑同一份逻辑。
  */
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-  'Access-Control-Max-Age': '86400'
-};
+/* v245：CORS 从 `*` 收紧成白名单。
+   · 浏览器带来的 Origin 在白名单里才回显它；不在白名单就**不发** Access-Control-Allow-Origin，
+     浏览器自己会拦下来（curl / 服务端调用没有 Origin，不受影响）。
+   · 白名单 = 三个正式域名 + env.ALLOW_ORIGINS 追加（逗号分隔）+ 本机调试的 localhost / 127.0.0.1 任意端口。
+   · 不用 `*` 的原因：登录 token 存在 localStorage，`*` 等于任何站点都能替用户发请求。
+   · 顺手修一个 v242 就埋着的坑：Allow-Methods 里漏了 PATCH，而「改成员角色」正是 PATCH —— 
+     浏览器预检过不去，真机上那一步根本点不动（本机 selftest 不经过浏览器所以一直没暴露）。 */
+const DEFAULT_ORIGINS = [
+  'https://cw.1211.cc.cd',
+  'https://fin-workbench.pages.dev',
+  'https://fin-workbench-cloud.tel9980.workers.dev'
+];
+const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+function originAllowed(origin, env) {
+  if (!origin) return false;
+  if (LOCAL_ORIGIN_RE.test(origin)) return true;
+  const list = DEFAULT_ORIGINS.slice();
+  String((env && env.ALLOW_ORIGINS) || '').split(',').forEach((s) => {
+    s = s.trim();
+    if (s) list.push(s);
+  });
+  return list.indexOf(origin) >= 0;
+}
+
+function corsHeaders(origin, env) {
+  const h = {
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    'Access-Control-Max-Age': '86400'
+  };
+  if (!origin) return h;                        // 非浏览器请求：不需要 CORS 头
+  if (originAllowed(origin, env)) {
+    h['Access-Control-Allow-Origin'] = origin;
+    h['Vary'] = 'Origin';
+  }
+  return h;                                     // 不在白名单：不带 ACAO，浏览器会拦
+}
 
 const MAX_BODY = 1900000;            // D1 单行上限 2,000,000 B，留余量
 const SESSION_DAYS = 7;              // v244：会话 30 天收短到 7 天（丢了重登不麻烦，泄露窗口小得多）
@@ -32,7 +64,11 @@ const PULL_LIMIT = 5000;             // 单次增量拉取上限；超过要靠 
 const RL = {
   signupIp:  { limit: 10, win: 3600 },   // 同一 IP 每小时最多注册 10 个
   loginUser: { limit: 10, win: 900 },    // 同一邮箱 15 分钟内最多试 10 次
-  loginIp:   { limit: 30, win: 900 }     // 同一 IP 15 分钟内最多试 30 次
+  loginIp:   { limit: 30, win: 900 },    // 同一 IP 15 分钟内最多试 30 次
+  /* v245：验证码相关的限速 —— 发信是有成本的（也可能被拿去刷别人邮箱），必须分开计数 */
+  codeIp:    { limit: 20, win: 3600 },   // 同一 IP 每小时最多要 20 次验证码
+  codeEmail: { limit: 5,  win: 3600 },   // 同一邮箱每小时最多 5 封
+  resetIp:   { limit: 20, win: 3600 }    // 同一 IP 每小时最多试 20 次重置
 };
 
 // 角色 → 能力。mods 为 '*' 表示所有模块；cashier 只能动资金流水（读也只看资金）。
@@ -43,10 +79,10 @@ const ROLES = {
   viewer:     { read: 1, write: 0, mods: [],       audit: 0, admin: 0, readMods: '*' }
 };
 
-function json(obj, status) {
+function json(obj, status, extra) {
   return new Response(JSON.stringify(obj), {
     status: status || 200,
-    headers: { 'content-type': 'application/json; charset=utf-8', ...CORS }
+    headers: { 'content-type': 'application/json; charset=utf-8', ...(extra || {}) }
   });
 }
 
@@ -123,6 +159,84 @@ async function rateOk(env, key, limit, winSec) {
 
 function nowISO() { return new Date().toISOString(); }
 
+// ── v245：邮箱验证码（注册 / 找回密码） ──────────────────────────────────────
+/* 为什么要有：v244 之前注册只要邮箱+密码，填一个别人的邮箱也能注册 —— 邮箱是账号标识，
+   不验证等于谁都能占别人的地址；找回密码更是必须能收到信才能做。
+   这里不引第三方 SDK，直接打 Resend 的 HTTP 接口（env.RESEND_API_KEY / env.MAIL_FROM）。
+   没配邮件服务时：生产环境明确报「邮箱服务未配置」，绝不悄悄放行。 */
+
+const CODE_TTL = 600;          // 验证码 10 分钟有效
+const CODE_TRIES = 5;          // 同一验证码最多试 5 次，超过作废
+
+function sixDigit() {
+  const n = new DataView(crypto.getRandomValues(new Uint8Array(4)).buffer).getUint32(0);
+  return String(n % 1000000).padStart(6, '0');
+}
+
+async function codeHash(email, code) {
+  return sha256hex('v245|' + email + '|' + code);
+}
+
+async function sendMail(env, to, subject, text) {
+  const key = env && env.RESEND_API_KEY;
+  const from = (env && env.MAIL_FROM) || '财务工作台 <no-reply@1211.cc.cd>';
+  if (!key) return { ok: false, reason: 'no-provider' };
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body: JSON.stringify({ from: from, to: [to], subject: subject, text: text })
+    });
+    if (!r.ok) {
+      let d = '';
+      try { d = await r.text(); } catch (e) { }
+      return { ok: false, reason: 'provider-error', status: r.status, detail: d.slice(0, 300) };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: 'network', detail: String(e && e.message || e).slice(0, 200) };
+  }
+}
+
+/* 发一个验证码：先清掉旧的同类未用码（同一邮箱同时只有一个有效），再落新码。 */
+async function issueCode(env, purpose, email) {
+  const code = sixDigit();
+  const exp = Math.floor(Date.now() / 1000) + CODE_TTL;
+  await qRun(env, 'DELETE FROM email_codes WHERE purpose = ? AND email = ? AND used = 0', purpose, email);
+  await qRun(env,
+    'INSERT INTO email_codes (purpose, email, code_hash, exp, used, tries, created_at) VALUES (?,?,?,?,0,0,?)',
+    purpose, email, await codeHash(email, code), exp, nowISO());
+  return code;
+}
+
+/* 校验验证码：对了返回 { ok:true } 并把该码标记已用；错了返回 { ok:false, reason }。
+   「错」也计数 —— 6 位数只有一百万种，不计数就能被穷举。 */
+async function checkCode(env, purpose, email, code) {
+  code = String(code || '').trim();
+  if (!/^\d{6}$/.test(code)) return { ok: false, reason: 'format' };
+  const row = await qFirst(env,
+    'SELECT id, code_hash, exp, used, tries FROM email_codes WHERE purpose = ? AND email = ? AND used = 0 ORDER BY id DESC LIMIT 1',
+    purpose, email);
+  if (!row) return { ok: false, reason: 'none' };
+  if (row.exp < Math.floor(Date.now() / 1000)) return { ok: false, reason: 'expired' };
+  if (row.tries >= CODE_TRIES) return { ok: false, reason: 'too-many' };
+  const good = (await codeHash(email, code)) === row.code_hash;
+  if (!good) {
+    await qRun(env, 'UPDATE email_codes SET tries = tries + 1 WHERE id = ?', row.id);
+    return { ok: false, reason: 'wrong' };
+  }
+  await qRun(env, 'UPDATE email_codes SET used = 1 WHERE id = ?', row.id);
+  return { ok: true };
+}
+
+function codeErrText(reason) {
+  if (reason === 'expired') return '验证码过期了，请重新获取';
+  if (reason === 'too-many') return '试错次数太多，请重新获取验证码';
+  if (reason === 'none') return '没有可用的验证码，请先点「获取验证码」';
+  if (reason === 'format') return '验证码是 6 位数字';
+  return '验证码不对';
+}
+
 // ── 会话 ──────────────────────────────────────────────────────────────────
 async function makeSession(env, uid) {
   const token = randHex(32);
@@ -165,17 +279,67 @@ async function audit(env, bookId, uid, action, mod, recId, before, after, meta) 
     (meta && meta.ip) || '', (meta && meta.ua) || '', nowISO());
 }
 
-// ── 主路由 ────────────────────────────────────────────────────────────────
+/* v245：CORS 只在这一处落地 —— 路由内部一律不管跨域头，出口统一补。
+   好处是以后新增任何一个接口都不会漏掉 CORS（v234 那次 PATCH 漏了就是这么漏的）。 */
 export async function handle(req, env) {
+  const cors = corsHeaders(req.headers.get('origin'), env);
+  let res;
+  try {
+    res = await route(req, env);
+  } catch (e) {
+    throw e;
+  }
+  const h = new Headers(res.headers);
+  Object.keys(cors).forEach(function (k) { h.set(k, cors[k]); });
+  if (!h.has('Vary')) h.set('Vary', 'Origin');
+  return new Response(res.body, { status: res.status, headers: h });
+}
+
+// ── 主路由 ────────────────────────────────────────────────────────────────
+async function route(req, env) {
   const url = new URL(req.url);
   const path = url.pathname;
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
   if (path === '/health') return json({ ok: true, mode: 'multiuser' });
 
   // ── 老接口：单机端到端加密备份 ──
   if (path === '/v1/backup' || path === '/v1/meta') return legacyBackup(req, env, url);
 
   // ── 注册 / 登录 ──
+  /* v245：邮箱验证开关。默认关（保持老客户端可直接注册），生产环境在 wrangler.toml 里
+     设 ENVIRONMENT="production" 或显式 REQUIRE_EMAIL_VERIFY="1" 即强制先收验证码。 */
+  function verifyRequired(env) {
+    const v = String((env && (env.REQUIRE_EMAIL_VERIFY || env.ENVIRONMENT)) || '').toLowerCase();
+    return v === '1' || v === 'true' || v === 'production' || v === 'prod';
+  }
+
+  /* GET /v1/config —— 前端据此决定注册表单要不要显示「验证码」一栏，不用耍小聪明去猜。 */
+  if (path === '/v1/config' && req.method === 'GET') {
+    return json({ verifyEmail: verifyRequired(env), mailConfigured: !!(env && env.RESEND_API_KEY) });
+  }
+
+  /* POST /v1/signup/code {email} —— 发注册验证码（不需要登录） */
+  if (path === '/v1/signup/code' && req.method === 'POST') {
+    const b = await readJson(req);
+    if (b.err) return json({ error: b.err }, 400);
+    const email = String(b.v.email || '').trim().toLowerCase();
+    const ip = clientMeta(req).ip || 'no-ip';
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: '邮箱格式不对' }, 400);
+    if (!(await rateOk(env, 'code:ip:' + ip, RL.codeIp.limit, RL.codeIp.win)))
+      return json({ error: '要验证码太频繁了，过一会儿再试' }, 429);
+    if (!(await rateOk(env, 'code:mail:' + email, RL.codeEmail.limit, RL.codeEmail.win)))
+      return json({ error: '这个邮箱要验证码太频繁了，一小时后再试' }, 429);
+    if (await qFirst(env, 'SELECT uid FROM users WHERE email = ?', email)) return json({ error: '这个邮箱已经注册过了，直接登录就行' }, 409);
+    if (!verifyRequired(env)) return json({ ok: true, skipped: true });
+    const code = await issueCode(env, 'signup', email);
+    const m = await sendMail(env, email, '财务工作台 · 注册验证码', '你的注册验证码是 ' + code + '，10 分钟内有效。不是本人操作请忽略这封邮件。');
+    if (!m.ok) {
+      if (m.reason === 'no-provider') return json({ error: '服务器还没配邮件服务（RESEND_API_KEY），暂时发不了验证码，请联系管理员' }, 503);
+      return json({ error: '验证码邮件发送失败，请稍后再试' }, 502);
+    }
+    return json({ ok: true, expiresIn: CODE_TTL });
+  }
+
   if (path === '/v1/signup' && req.method === 'POST') {
     const b = await readJson(req);
     if (b.err) return json({ error: b.err }, 400);
@@ -188,6 +352,12 @@ export async function handle(req, env) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: '邮箱格式不对' }, 400);
     if (pwd.length < 8) return json({ error: '密码至少 8 位' }, 400);
     if (await qFirst(env, 'SELECT uid FROM users WHERE email = ?', email)) return json({ error: '这个邮箱已经注册过了' }, 409);
+    /* v245：强制验证时，必须先拿到验证码；没配邮件服务就直说，不放行。 */
+    if (verifyRequired(env)) {
+      if (!(env && env.RESEND_API_KEY)) return json({ error: '服务器还没配邮件服务，暂时不能注册，请联系管理员' }, 503);
+      const ck = await checkCode(env, 'signup', email, b.v.code);
+      if (!ck.ok) return json({ error: codeErrText(ck.reason) }, 400);
+    }
     const uid = 'u_' + randHex(8);
     const salt = randHex(16);
     const hash = await pbkdf2(pwd, salt);
@@ -195,6 +365,48 @@ export async function handle(req, env) {
       uid, email, name, hash, salt, nowISO());
     const token = await makeSession(env, uid);
     return json({ token, user: { uid, email, name } });
+  }
+
+  /* ── v245：找回密码（不需要登录）────────────────────────────────────────
+     POST /v1/password/forgot {email}  → 发验证码；无论邮箱是否存在都回 {ok:true}（不泄露注册情况）
+     POST /v1/password/reset  {email, code, password} → 校验码 + 改密 + 踢掉所有会话 */
+  if (path === '/v1/password/forgot' && req.method === 'POST') {
+    const b = await readJson(req);
+    if (b.err) return json({ error: b.err }, 400);
+    const email = String(b.v.email || '').trim().toLowerCase();
+    const ip = clientMeta(req).ip || 'no-ip';
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: '邮箱格式不对' }, 400);
+    if (!(await rateOk(env, 'reset:ip:' + ip, RL.resetIp.limit, RL.resetIp.win)))
+      return json({ error: '操作太频繁了，过一会儿再试' }, 429);
+    if (!(await rateOk(env, 'code:mail:' + email, RL.codeEmail.limit, RL.codeEmail.win)))
+      return json({ error: '这个邮箱要验证码太频繁了，一小时后再试' }, 429);
+    const u = await qFirst(env, 'SELECT uid FROM users WHERE email = ?', email);
+    // 只有确实存在的账号才真发信；但对外一律同一句话
+    if (u && env && env.RESEND_API_KEY) {
+      const code = await issueCode(env, 'reset', email);
+      await sendMail(env, email, '财务工作台 · 重置密码验证码', '你的重置密码验证码是 ' + code + '，10 分钟内有效。不是本人操作请立刻改密码。');
+    }
+    return json({ ok: true });
+  }
+
+  if (path === '/v1/password/reset' && req.method === 'POST') {
+    const b = await readJson(req);
+    if (b.err) return json({ error: b.err }, 400);
+    const email = String(b.v.email || '').trim().toLowerCase();
+    const pwd = String(b.v.password || '');
+    const ip = clientMeta(req).ip || 'no-ip';
+    if (!(await rateOk(env, 'reset:ip:' + ip, RL.resetIp.limit, RL.resetIp.win)))
+      return json({ error: '操作太频繁了，过一会儿再试' }, 429);
+    if (pwd.length < 8) return json({ error: '新密码至少 8 位' }, 400);
+    const u = await qFirst(env, 'SELECT uid FROM users WHERE email = ?', email);
+    if (!u) return json({ error: '验证码不对' }, 400);   // 不暴露账号是否存在
+    const ck = await checkCode(env, 'reset', email, b.v.code);
+    if (!ck.ok) return json({ error: codeErrText(ck.reason) }, 400);
+    const salt = randHex(16);
+    const hash = await pbkdf2(pwd, salt);
+    await qRun(env, 'UPDATE users SET pwd_hash = ?, salt = ? WHERE uid = ?', hash, salt, u.uid);
+    await qRun(env, 'DELETE FROM sessions WHERE uid = ?', u.uid);   // 改完所有设备下线
+    return json({ ok: true });
   }
 
   if (path === '/v1/login' && req.method === 'POST') {
@@ -448,14 +660,9 @@ export async function handle(req, env) {
   if (rest === 'snapshot' && req.method === 'POST') {
     // 快照是「给整本账留个底」，只要有一点写权限就行，不按模块卡
     if (!ROLES[role] || !ROLES[role].write) return json({ error: '没有权限' }, 403);
-    const rows = await qAll(env,
-      'SELECT mod,id,data,version,deleted FROM records WHERE book_id = ? AND deleted = 0', bookId);
-    const payload = JSON.stringify({ book: bookId, at: nowISO(), count: rows.length, records: rows });
-    if (payload.length > MAX_BODY) return json({ error: '这本账太大，单条快照存不下，请用「导出」备份', bytes: payload.length }, 413);
-    const at = nowISO();
-    await qRun(env, 'INSERT INTO snapshots (book_id,at,bytes,data) VALUES (?,?,?,?)', bookId, at, payload.length, payload);
-    await audit(env, bookId, me.uid, 'snapshot', null, null, null, { bytes: payload.length, count: rows.length }, meta);
-    return json({ ok: true, at, bytes: payload.length, count: rows.length });
+    const r = await takeSnapshot(env, bookId, me.uid, meta);
+    if (!r.ok) return json({ error: '这本账太大，单条快照存不下，请用「导出」备份', bytes: r.bytes }, 413);
+    return json({ ok: true, at: r.at, bytes: r.bytes, count: r.count });
   }
 
   if (rest === 'snapshots' && req.method === 'GET') {
@@ -547,6 +754,37 @@ export async function handle(req, env) {
   return json({ error: 'not found' }, 404);
 }
 
+// ── v245：快照（手动 + 每日定时共用同一份逻辑）──────────────────────────────
+/* 保留份数：默认每本账留最近 40 份（每日一份够一个月 + 手动留的几份）。D1 免费额度有限，
+   不设上限迟早撑满；要更长的历史请「导出 JSON」存网盘，不要指望这里的快照当归档。 */
+function snapshotKeep(env) {
+  const n = parseInt((env && env.SNAPSHOT_KEEP) || '40', 10);
+  return Number.isFinite(n) && n > 0 ? n : 40;
+}
+
+async function takeSnapshot(env, bookId, uid, meta) {
+  const rows = await qAll(env,
+    'SELECT mod,id,data,version,deleted FROM records WHERE book_id = ? AND deleted = 0', bookId);
+  const at = nowISO();
+  const payload = JSON.stringify({ book: bookId, at: at, count: rows.length, records: rows });
+  if (payload.length > MAX_BODY) return { ok: false, bytes: payload.length };
+  await qRun(env, 'INSERT INTO snapshots (book_id,at,bytes,data) VALUES (?,?,?,?)', bookId, at, payload.length, payload);
+  await audit(env, bookId, uid, 'snapshot', null, null, null, { bytes: payload.length, count: rows.length, auto: uid === 'system' }, meta);
+  // 只留最近 N 份：删掉「本账本里 id 比第 N 新还老」的那些
+  const keep = snapshotKeep(env);
+  const boundary = await qFirst(env,
+    'SELECT id FROM snapshots WHERE book_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?', bookId, keep);
+  if (boundary && boundary.id) {
+    await qRun(env, 'DELETE FROM snapshots WHERE book_id = ? AND id <= ?', bookId, boundary.id);
+  }
+  return { ok: true, at: at, bytes: payload.length, count: rows.length };
+}
+
+/* 定时任务用：没有任何人登录，所以 uid 记 'system'（审计里一眼能看出是自动快照）。 */
+async function cronSnapshot(env, bookId) {
+  return await takeSnapshot(env, bookId, 'system', { ip: 'cron', ua: 'scheduled' });
+}
+
 // ── 老接口 ────────────────────────────────────────────────────────────────
 async function legacyBackup(req, env, url) {
   const m = /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') || '');
@@ -601,7 +839,37 @@ export default {
          细节只写进 Worker 日志，客户端拿到一个可查的短 id。 */
       const rid = randHex(6);
       try { console.error('[worker] ' + rid + ' ' + (e && e.stack ? e.stack : String(e))); } catch (x) { }
-      return json({ error: '服务器内部错误，请稍后再试（错误码 ' + rid + '）', rid }, 500);
+      return json({ error: '服务器内部错误，请稍后再试（错误码 ' + rid + '）', rid },
+        500, corsHeaders(req.headers.get('origin'), env));
     }
+  },
+
+  /* v245：每日定时快照（wrangler.toml 的 [triggers] crons，UTC 18:10 = 北京 02:10）。
+     为什么放服务端：客户端要人开着浏览器才会存快照；服务端 cron 是「哪怕没人用也每天留一份底」。
+     每本账各存一份，超过保留天数/份数的老快照自动清掉（D1 免费额度有限）。 */
+  async scheduled(event, env, ctx) {
+    const job = (async () => {
+      let books = [];
+      try {
+        books = await qAll(env, 'SELECT id, name FROM books ORDER BY created_at');
+      } catch (e) {
+        try { console.error('[cron] 读账本失败 ' + (e && e.stack ? e.stack : e)); } catch (x) { }
+        return;
+      }
+      const out = { at: nowISO(), books: books.length, ok: 0, failed: 0, skipped: 0 };
+      for (const b of books) {
+        try {
+          const r = await cronSnapshot(env, b.id);
+          if (r.ok) out.ok++; else out.skipped++;
+        } catch (e) {
+          out.failed++;
+          try { console.error('[cron] 快照失败 ' + b.id + ' ' + (e && e.stack ? e.stack : e)); } catch (x) { }
+        }
+      }
+      try { console.log('[cron] 每日快照 ' + JSON.stringify(out)); } catch (x) { }
+    })();
+    // ctx.waitUntil 让 Worker 在响应后继续跑完；本机 selftest 没有 ctx，就直接等
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(job);
+    else await job;
   }
 };

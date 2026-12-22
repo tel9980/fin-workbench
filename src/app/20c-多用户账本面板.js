@@ -17,8 +17,13 @@
       '<div class="bk-meta" id="muLine">' + esc(FB.muStatusText()) + '</div>' +
       '<div class="bk-btn-row"><input class="inp sm" id="muEmail" type="email" autocomplete="username" placeholder="邮箱" value="' + esc(c.email || '') + '" style="min-width:180px">' +
       '<input class="inp sm" id="muPwd" type="password" autocomplete="current-password" placeholder="密码（至少 8 位）" style="min-width:170px"></div>' +
+      '<div class="bk-btn-row" id="muCodeRow" style="display:none">' +
+      '<input class="inp sm" id="muCode" inputmode="numeric" maxlength="6" placeholder="6 位邮箱验证码" style="min-width:130px">' +
+      '<button class="btn ghost sm" id="muSendCode">获取验证码</button>' +
+      '<span class="bk-meta" id="muCodeTip">注册 / 重设密码时填这里收到的码</span></div>' +
       '<div class="bk-btn-row"><button class="btn ghost sm" id="muLogin">登录</button>' +
       '<button class="btn ghost sm" id="muSignup">注册新账号</button>' +
+      '<button class="btn ghost sm" id="muForgot" title="忘了密码？用邮箱验证码重设一个">忘记密码</button>' +
       '<button class="btn ghost sm" id="muOut"' + (on ? '' : ' disabled') + '>退出登录</button>' +
       '<button class="btn ghost sm" id="muOutAll"' + (on ? '' : ' disabled') + ' title="所有设备（含这台）都下线，别人捡到你电脑也用不了">登出所有设备</button>' +
       '<button class="btn ghost sm" id="muPwd2" title="邮箱 + 新密码 + 点这里">改密码（重设）</button></div>' +
@@ -63,6 +68,41 @@
     }
     function email() { return String((q('#muEmail') || {}).value || '').trim(); }
     function pwd() { return String((q('#muPwd') || {}).value || ''); }
+    function code() { return String((q('#muCode') || {}).value || '').replace(/\D/g, '').slice(0, 6); }
+
+    /* v245：想知道这台后端要不要验证码 —— 要的话才把「验证码」那一行显示出来。
+       老后端没有 /v1/config（404），按「不需要验证」处理，行为跟升级前一模一样。 */
+    var muNeedCode = false;
+    function probeConfig() {
+      if (!FB.muConfig) return;
+      FB.muConfig().then(function (c) {
+        muNeedCode = !!(c && c.verifyEmail);
+        var row = q('#muCodeRow'); if (row) row.style.display = muNeedCode ? '' : 'none';
+        var tip = q('#muCodeTip');
+        if (tip && muNeedCode && c.mailConfigured === false) {
+          tip.textContent = '⚠ 服务器未配邮件服务，验证码发不出来';
+          tip.style.color = 'var(--danger, #c33)';
+        }
+      }).catch(function () { muNeedCode = false; });
+    }
+    probeConfig();
+
+    /* 发验证码：注册和忘记密码共用这一行输入框，purpose 决定走哪个接口 */
+    var muSendBusy = false;
+    function sendCode(purpose) {
+      if (muSendBusy) return;
+      if (!email()) { say('先把上面的邮箱填上', 'err'); return; }
+      if (pwd() && pwd().length < 8) { say('密码至少 8 位', 'err'); return; }
+      muSendBusy = true;
+      say('发送验证码…');
+      var p = purpose === 'reset' ? FB.muForgotPassword(email()) : FB.muSendSignupCode(email());
+      p.then(function (r) {
+        muSendBusy = false;
+        if (r && r.skipped) { say('这台服务器没开邮箱验证，直接点「注册新账号」就行', 'ok'); return; }
+        say('验证码已发到 ' + email() + '，10 分钟内有效（没收到看下垃圾箱）', 'ok');
+        var row = q('#muCodeRow'); if (row) row.style.display = '';
+      }).catch(function (e) { muSendBusy = false; say('验证码发送失败：' + e.message, 'err'); });
+    }
 
     function loadBooks() {
       if (!FB.muLoggedIn()) return;
@@ -157,9 +197,28 @@
 
     (q('#muSignup') || {}).addEventListener && q('#muSignup').addEventListener('click', function () {
       if (!email() || pwd().length < 8) { say('邮箱必填，密码至少 8 位', 'err'); return; }
+      if (muNeedCode && !/^\d{6}$/.test(code())) { say('这台服务器要邮箱验证 —— 先点「获取验证码」，再填收到的 6 位数字', 'err'); return; }
       say('注册中…');
-      FB.muSignup(email(), pwd(), '').then(function () { afterLogin('注册'); })
+      FB.muSignup(email(), pwd(), '', { code: code() }).then(function () { afterLogin('注册'); })
         .catch(function (e) { say('注册失败：' + e.message, 'err'); });
+    });
+
+    (q('#muSendCode') || {}).addEventListener && q('#muSendCode').addEventListener('click', function () { sendCode('signup'); });
+
+    /* v245：忘记密码 —— 用邮箱验证码重设，不需要记得旧密码 */
+    (q('#muForgot') || {}).addEventListener && q('#muForgot').addEventListener('click', function () {
+      if (!email()) { say('先填邮箱', 'err'); return; }
+      var np = prompt('给 ' + email() + ' 设一个新密码（至少 8 位）。\n先点「获取验证码」，收到后在这里填新密码，再把验证码填到上面那格。');
+      if (np == null) return;
+      if (String(np).length < 8) { say('新密码至少 8 位', 'err'); return; }
+      if (!/^\d{6}$/.test(code())) { say('还要填 6 位验证码（点「获取验证码」拿）', 'err'); return; }
+      say('重设密码中…');
+      FB.muResetPassword(email(), code(), String(np)).then(function () {
+        say('密码已重设，所有设备已下线；用新密码登录吧', 'ok');
+        toast('密码已重设', 'ok');
+        var pw = q('#muPwd'); if (pw) pw.value = '';
+        var cd = q('#muCode'); if (cd) cd.value = '';
+      }).catch(function (e) { say('重设失败：' + e.message, 'err'); });
     });
 
     (q('#muPwd2') || {}).addEventListener && q('#muPwd2').addEventListener('click', function () {

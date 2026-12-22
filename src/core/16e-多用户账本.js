@@ -71,7 +71,10 @@
   }
 
   function muSignup(email, pwd, name, opt) {
-    return muCall('POST', '/v1/signup', { email: email, password: pwd, name: name || '' }, opt).then(function (j) {
+    var body = { email: email, password: pwd, name: name || '' };
+    /* v245：只有传了验证码才带上（老后端不认识 code 会忽略，新后端没开验证也不看） */
+    if (opt && opt.code) body.code = opt.code;
+    return muCall('POST', '/v1/signup', body, opt).then(function (j) {
       muSetCfg({ token: j.token, uid: j.user.uid, email: j.user.email, name: j.user.name, lastErr: '' });
       return j.user;
     }).catch(function (e) { muSetCfg({ lastErr: String(e.message || e) }); throw e; });
@@ -82,6 +85,29 @@
       muSetCfg({ token: j.token, uid: j.user.uid, email: j.user.email, name: j.user.name, lastErr: '' });
       return j.user;
     }).catch(function (e) { muSetCfg({ lastErr: String(e.message || e) }); throw e; });
+  }
+
+  /* ── v245：邮箱验证码 / 找回密码 ──────────────────────────────────────── */
+  function muConfig(opt) {
+    return muCall('GET', '/v1/config', undefined, opt).then(function (j) {
+      return { verifyEmail: !!(j && j.verifyEmail), mailConfigured: !!(j && j.mailConfigured) };
+    });
+  }
+  /* 要注册验证码（不需要登录）。skipped=true 表示服务端根本没开验证，可直接注册 */
+  function muSendSignupCode(email, opt) {
+    return muCall('POST', '/v1/signup/code', { email: email }, opt).then(function (j) { return j || {}; });
+  }
+  /* 忘记密码：发码（无论邮箱是否存在都成功） */
+  function muForgotPassword(email, opt) {
+    return muCall('POST', '/v1/password/forgot', { email: email }, opt).then(function (j) { return j || {}; });
+  }
+  /* 用验证码重设密码；成功后所有设备下线（本地 token 也清掉） */
+  function muResetPassword(email, code, newPwd, opt) {
+    return muCall('POST', '/v1/password/reset', { email: email, code: code, password: newPwd }, opt)
+      .then(function (j) {
+        muSetCfg({ token: '', lastErr: '' });
+        return j || {};
+      });
   }
 
   function muLogout(opt) {

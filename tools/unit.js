@@ -11444,6 +11444,51 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
     localStorage.removeItem('FIN_WORKBENCH_MU_V1');
     FB.init();
   });
+}).then(function () {
+  group('v245 · 邮箱验证码 / 找回密码（客户端）');
+  localStorage.removeItem('FIN_WORKBENCH_MU_V1');
+  FB.init();
+  let seen = [];
+  const fake = function (url, opt) {
+    const body = opt && opt.body ? JSON.parse(opt.body) : null;
+    seen.push({ url: url, method: opt && opt.method, body: body });
+    let payload = { ok: true };
+    if (url.indexOf('/v1/config') >= 0) payload = { verifyEmail: true, mailConfigured: true };
+    if (url.indexOf('/v1/signup/code') >= 0) payload = { ok: true, expiresIn: 600 };
+    if (url.indexOf('/v1/password/forgot') >= 0) payload = { ok: true };
+    if (url.indexOf('/v1/password/reset') >= 0) payload = { ok: true };
+    return Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } }));
+  };
+  return FB.muConfig({ fetch: fake }).then(function (c) {
+    eq('v245 muConfig 读出 verifyEmail', c.verifyEmail, true);
+    eq('v245 muConfig 读出 mailConfigured', c.mailConfigured, true);
+    return FB.muSendSignupCode('x@y.com', { fetch: fake });
+  }).then(function (r) {
+    eq('v245 发注册码返回 expiresIn', r.expiresIn, 600);
+    ok('v245 发码请求打了 /v1/signup/code', seen.some(s => s.url.indexOf('/v1/signup/code') >= 0));
+    ok('v245 发码带上了邮箱', seen.some(s => s.url.indexOf('/v1/signup/code') >= 0 && s.body && s.body.email === 'x@y.com'));
+    return FB.muForgotPassword('x@y.com', { fetch: fake });
+  }).then(function () {
+    ok('v245 找回密码打到 /v1/password/forgot', seen.some(s => s.url.indexOf('/v1/password/forgot') >= 0));
+    return FB.muResetPassword('x@y.com', '123456', 'newpass123', { fetch: fake });
+  }).then(function () {
+    const resetReq = seen.filter(s => s.url.indexOf('/v1/password/reset') >= 0).pop();
+    ok('v245 重置密码请求带 code + password', !!(resetReq && resetReq.body && resetReq.body.code === '123456' && resetReq.body.password === 'newpass123'), JSON.stringify(resetReq && resetReq.body));
+    eq('v245 重置后本地 token 清空', FB.muCfg().token, '');
+    // muSignup 带验证码：body 里应有 code
+    const fakeSign = function (url, opt) {
+      const b = opt && opt.body ? JSON.parse(opt.body) : null;
+      seen.push({ url: url, body: b });
+      return Promise.resolve(new Response(JSON.stringify({ token: 't2', user: { uid: 'u2', email: 'x@y.com', name: '' } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    };
+    return FB.muSignup('x@y.com', 'pass12345', '', { fetch: fakeSign, code: '654321' });
+  }).then(function () {
+    const signReq = seen.filter(s => s.url.indexOf('/v1/signup') >= 0 && s.url.indexOf('/code') < 0).pop();
+    ok('v245 注册带验证码 code', !!(signReq && signReq.body && signReq.body.code === '654321'), JSON.stringify(signReq && signReq.body));
+    eq('v245 注册后 token 落地', FB.muCfg().token, 't2');
+    localStorage.removeItem('FIN_WORKBENCH_MU_V1');
+    FB.init();
+  });
 }).then(__unitReport, function (e) {
   fail++; fails.push('异步用例抛错：' + ((e && e.stack) || e));
   __unitReport();

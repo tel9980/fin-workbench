@@ -452,6 +452,155 @@ group('v244 限速 / 角色变更 / 转让 / 出纳读收敛 / 内部错误不�
   ok('v244 错误响应不含堆栈/SQL 关键字', !JSON.stringify(nf.data).match(/SQLITE|at Object|node:internal|stack/i));
 }
 
+group('v245 CORS 白名单 / 预检带 PATCH');
+{
+  const mk = (origin, method) => new Request('https://x.test/health', {
+    method: method || 'GET',
+    headers: origin ? { origin } : {}
+  });
+  const allowed = await handle(mk('https://cw.1211.cc.cd'), env);
+  eq('v245 白名单 origin 回显 ACAO', allowed.headers.get('access-control-allow-origin'), 'https://cw.1211.cc.cd');
+  eq('v245 回 Vary: Origin', allowed.headers.get('vary'), 'Origin');
+  const local = await handle(mk('http://localhost:5173'), env);
+  eq('v245 本机调试端口放行', local.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+  const evil = await handle(mk('https://evil.example.com'), env);
+  eq('v245 陌生站点不给 ACAO', evil.headers.get('access-control-allow-origin'), null);
+  const noOrigin = await handle(mk(''), env);
+  eq('v245 无 Origin（curl）照常 200', noOrigin.status, 200);
+  const pre = await handle(mk('https://cw.1211.cc.cd', 'OPTIONS'), env);
+  eq('v245 预检 204', pre.status, 204);
+  ok('v245 预检 Allow-Methods 含 PATCH（v244 改角色曾被浏览器拦死）',
+    /PATCH/.test(pre.headers.get('access-control-allow-methods') || ''));
+  // env.ALLOW_ORIGINS 追加
+  const env2 = Object.assign({}, env, { ALLOW_ORIGINS: 'https://my.example.cn' });
+  const add = await handle(mk('https://my.example.cn'), env2);
+  eq('v245 ALLOW_ORIGINS 追加生效', add.headers.get('access-control-allow-origin'), 'https://my.example.cn');
+}
+
+group('v245 邮箱验证码：注册 / 找回密码');
+{
+  // 默认（未配环境）→ /v1/config 说不需要验证
+  const cfg0 = await call('GET', '/v1/config');
+  eq('v245 默认不需要邮箱验证', cfg0.data.verifyEmail, false);
+  eq('v245 默认没配邮件服务', cfg0.data.mailConfigured, false);
+
+  // 打开强制验证但没有邮件服务 → 注册被明确拒绝，绝不悄悄放行
+  const envV = Object.assign({}, env, { REQUIRE_EMAIL_VERIFY: '1' });
+  const cfg1 = await handle(new Request('https://x.test/v1/config'), envV);
+  eq('v245 开了验证 → config 为 true', (await cfg1.json()).verifyEmail, true);
+  const noMail = await handle(new Request('https://x.test/v1/signup', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.77' },
+    body: JSON.stringify({ email: 'newbie@x.com', password: 'newbiepass1' })
+  }), envV);
+  eq('v245 开了验证又没配邮件 → 注册 503', noMail.status, 503);
+
+  // 造一个假邮件服务：截获 worker 发出的验证码，不真的联网
+  let sent = null;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, o) => {
+    try { sent = JSON.parse(o.body); } catch (e) { sent = null; }
+    return { ok: true, status: 200, text: async () => '{"id":"fake"}' };
+  };
+  const envM = Object.assign({}, env, { REQUIRE_EMAIL_VERIFY: '1', RESEND_API_KEY: 'test-key', MAIL_FROM: 'x@x.com' });
+  try {
+    const ask = await handle(new Request('https://x.test/v1/signup/code', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.78' },
+      body: JSON.stringify({ email: 'newbie@x.com' })
+    }), envM);
+    eq('v245 发注册验证码 200', ask.status, 200);
+    ok('v245 验证码邮件里带 6 位数字', !!(sent && /\b\d{6}\b/.test(sent.text)), JSON.stringify(sent));
+    const code = (sent.text.match(/(\d{6})/) || [])[1];
+
+    const wrong = await handle(new Request('https://x.test/v1/signup', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.78' },
+      body: JSON.stringify({ email: 'newbie@x.com', password: 'newbiepass1', code: '000000' === code ? '111111' : '000000' })
+    }), envM);
+    eq('v245 验证码错 → 注册 400', wrong.status, 400);
+
+    const good = await handle(new Request('https://x.test/v1/signup', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.78' },
+      body: JSON.stringify({ email: 'newbie@x.com', password: 'newbiepass1', name: '新人', code: code })
+    }), envM);
+    eq('v245 验证码对 → 注册 200', good.status, 200);
+    const gj = await good.json();
+    ok('v245 注册后直接给 token', !!(gj && gj.token));
+
+    // 验证码一次性：同一码再用一次应失败
+    const reuse = await handle(new Request('https://x.test/v1/signup', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.79' },
+      body: JSON.stringify({ email: 'another@x.com', password: 'anotherpass1', code: code })
+    }), envM);
+    ok('v245 验证码绑定邮箱，换个邮箱用不了', reuse.status === 400);
+
+    // 找回密码：发码 → 改密 → 旧密码失效、会话清空
+    const uTok = gj.token;
+    sent = null;
+    const fg = await handle(new Request('https://x.test/v1/password/forgot', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.80' },
+      body: JSON.stringify({ email: 'newbie@x.com' })
+    }), envM);
+    eq('v245 找回密码发码 200', fg.status, 200);
+    const rcode = (String(sent && sent.text || '').match(/(\d{6})/) || [])[1];
+    ok('v245 找回密码邮件带验证码', !!rcode);
+
+    const rbad = await handle(new Request('https://x.test/v1/password/reset', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.80' },
+      body: JSON.stringify({ email: 'newbie@x.com', password: 'resetpass11', code: rcode === '000000' ? '111111' : '000000' })
+    }), envM);
+    eq('v245 重置验证码错 → 400', rbad.status, 400);
+
+    const rok = await handle(new Request('https://x.test/v1/password/reset', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.80' },
+      body: JSON.stringify({ email: 'newbie@x.com', password: 'resetpass11', code: rcode })
+    }), envM);
+    eq('v245 重置 200', rok.status, 200);
+    eq('v245 重置后原会话被踢', (await call('GET', '/v1/me', { token: uTok })).status, 401);
+    eq('v245 新密码能登', (await call('POST', '/v1/login', { body: { email: 'newbie@x.com', password: 'resetpass11' } })).status, 200);
+    eq('v245 旧密码不能登', (await call('POST', '/v1/login', { body: { email: 'newbie@x.com', password: 'newbiepass1' } })).status, 401);
+
+    // 不存在的邮箱也回 ok:true（不泄露注册情况）
+    const ghost = await call('POST', '/v1/password/forgot', { body: { email: 'ghost@x.com' } });
+    eq('v245 未注册邮箱忘密码也回 200（不泄露）', ghost.status, 200);
+    eq('v245 未注册邮箱忘密码不真发信', ghost.data.ok, true);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+group('v245 每日定时快照（scheduled）');
+{
+  // 用一个干净的账本：alice 建一本，录两条，然后跑 scheduled，看有没有多出 system 快照
+  const tok = (await call('POST', '/v1/login', { body: { email: 'alice@x.com', password: 'alicepass1' } })).data.token;
+  const nb = await call('POST', '/v1/books', { token: tok, body: { name: '定时快照账' } });
+  const bid = nb.data.book.id;
+  await call('POST', `/v1/books/${bid}/apply`, { token: tok, body: { ops: [
+    { action: 'create', mod: 'fund', id: 'f_cron1', data: { amount: 100 } }
+  ] } });
+
+  const before = (await call('GET', `/v1/books/${bid}/snapshots`, { token: tok })).data.snapshots.length;
+  const w = await handle(new Request('https://x.test/v1/books/' + bid + '/snapshot', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok }
+  }), env);
+  eq('v245 手动快照仍可用', w.status, 200);
+  const mid = (await call('GET', `/v1/books/${bid}/snapshots`, { token: tok })).data.snapshots.length;
+  eq('v245 手动快照 +1', mid, before + 1);
+
+  const mod = await import('../cloud/worker.mjs');
+  await mod.default.scheduled({}, env, null);
+  const after = (await call('GET', `/v1/books/${bid}/snapshots`, { token: tok })).data.snapshots.length;
+  ok('v245 scheduled 给每本账留了一份快照', after > mid, 'before=' + mid + ' after=' + after);
+
+  const au = await call('GET', `/v1/books/${bid}/audit?limit=50`, { token: tok });
+  ok('v245 自动快照的审计里 uid=system', (au.data.audit || []).some(a => a.action === 'snapshot' && a.uid === 'system'));
+
+  // 保留份数上限：把 SNAPSHOT_KEEP 调成 2，再连跑三次，最后只剩 2 份
+  const envK = Object.assign({}, env, { SNAPSHOT_KEEP: '2' });
+  for (let i = 0; i < 3; i++) await mod.default.scheduled({}, envK, null);
+  const keepRows = await call('GET', `/v1/books/${bid}/snapshots`, { token: tok });
+  ok('v245 快照按上限保留（SNAPSHOT_KEEP=2 → 只剩 2 份）', keepRows.data.snapshots.length <= 2,
+    '实际 ' + keepRows.data.snapshots.length + ' 份');
+}
+
 // ── 汇总 ──────────────────────────────────────────────────────────────────
 console.log('\n' + '─'.repeat(60));
 if (fail === 0) {

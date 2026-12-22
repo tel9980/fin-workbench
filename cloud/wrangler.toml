@@ -10,3 +10,20 @@ workers_dev = true
 binding = "DB"
 database_name = "fin-workbench-cloud"
 database_id = "4a61260c-89c0-4483-9f99-c35b14293825"
+
+# ── v245：每日自动快照 ───────────────────────────────────────────────────────
+# 为什么放服务端：客户端要人开着浏览器才会存快照；cron 是「哪怕没人用也每天留一份底」。
+# UTC 18:10 = 北京 02:10（避开白天高峰）。
+[triggers]
+crons = ["10 18 * * *"]
+
+# ── v245：邮箱验证码 / 找回密码 ──────────────────────────────────────────────
+# 收信服务用 Resend（https://resend.com，免费额度够小团队用），不引第三方 SDK。
+# 密钥千万不要写在这里 —— 用 wrangler secret put 存，部署脚本会自动从环境变量灌进去：
+#   wrangler secret put RESEND_API_KEY --config cloud/wrangler.toml
+#
+# [vars]
+# REQUIRE_EMAIL_VERIFY = "1"                 # 强制邮箱验证（生产环境务必开）
+# MAIL_FROM = "财务工作台 <no-reply@你的域名>"
+# ALLOW_ORIGINS = "https://你的自定义域名"      # 追加允许跨域的站点（内置已含 cw.1211.cc.cd）
+# SNAPSHOT_KEEP = "40"                        # 每本账保留最近 N 份快照

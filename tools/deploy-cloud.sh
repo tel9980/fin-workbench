@@ -21,10 +21,27 @@ echo "==> 建表 / 补表结构（幂等：schema.sql 全是 IF NOT EXISTS）"
 cd cloud
 npx --yes wrangler@4 d1 execute fin-workbench-cloud --remote --file schema.sql -y
 
-echo "==> 部署 Worker（cloud/worker.mjs：老云备份 + 新多用户账本同一份代码）"
-npx --yes wrangler@4 deploy
+echo "==> 灌 secrets（v245 邮件验证码；没配就跳过，不报错）"
+# RESEND_API_KEY 用 wrangler secret 存，不进代码不进 git。没有这个环境变量就跳过。
+if [ -n "${RESEND_API_KEY:-}" ]; then
+  printf '%s' "$RESEND_API_KEY" | npx --yes wrangler@4 secret put RESEND_API_KEY
+else
+  echo "    跳过：没有 RESEND_API_KEY（注册验证码 / 找回密码会不可用，其余功能正常）"
+fi
+
+echo "==> 部署 Worker（cloud/worker.mjs：老云备份 + 多用户账本 + 定时快照）"
+# --var 只在部署命令里生效（不落盘），生产环境默认开邮箱验证 + 快照保留 40 份
+DEPLOY_ARGS=(deploy)
+DEPLOY_ARGS+=(--var "REQUIRE_EMAIL_VERIFY:1")
+DEPLOY_ARGS+=(--var "SNAPSHOT_KEEP:40")
+[ -n "${MAIL_FROM:-}" ] && DEPLOY_ARGS+=(--var "MAIL_FROM:${MAIL_FROM}")
+[ -n "${ALLOW_ORIGINS:-}" ] && DEPLOY_ARGS+=(--var "ALLOW_ORIGINS:${ALLOW_ORIGINS}")
+npx --yes wrangler@4 "${DEPLOY_ARGS[@]}"
 
 echo "==> 自检"
 curl -sS https://fin-workbench-cloud.tel9980.workers.dev/health || true
+echo
+echo "==> 配置自检（v245：验证码开关 / 邮件是否配好）"
+curl -sS https://fin-workbench-cloud.tel9980.workers.dev/v1/config || true
 echo
 echo "==> 完成：https://fin-workbench-cloud.tel9980.workers.dev/health"
