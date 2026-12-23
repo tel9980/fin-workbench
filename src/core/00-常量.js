@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 254;  // v254：进项留抵两口径同口径（其他流动资产）；其他应付款计提按口径差列示；折旧行改数值
+    var VERSION = 255;  // v255：应付↔成本配对照日期排序（撤销删除后报数不变）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

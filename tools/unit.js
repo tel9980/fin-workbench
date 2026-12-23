@@ -11287,6 +11287,26 @@ group('v254 · 两口径对平：进项留抵 / 其他应付款计提');
   near('v254 计提未付：凭证侧其他应付款 8,000', FB.balanceSheet('2026-01').otherPayable, 8000);
 })();
 
+group('v255 · 成本配对与数组顺序无关（撤销删除后逐月报数不变）');
+(function () {
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v255', start: '2026-06', mode: 'blank', opening: { cash: 500000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 500000, taxRate: 0 });
+  FB.setAutoSettle(false);
+  FB.addRecord('cost', { id: 'c255', date: '2026-07-20', title: '原材料', party: '恒盛材料', amount: 40000, pool: '直接材料' });
+  FB.addRecord('payable', { id: 'p255a', date: '2026-07-20', title: '原材料款', party: '恒盛材料', amount: 40000 });
+  FB.addRecord('payable', { id: 'p255b', date: '2026-11-20', title: '原材料款', party: '恒盛材料', amount: 40000 });
+  near('v255 7 月应付配上 7 月成本，不挂存货', FB.balanceSheet('2026-07').inv, 0);
+  near('v255 11 月应付无成本可配，挂存货 40,000', FB.balanceSheet('2026-11').inv, 40000);
+  var snap255 = function () {
+    return FB.MONTHS.map(function (m) { return JSON.stringify([FB.incomeStatement(m), FB.balanceSheet(m), FB.cashFlow(m)]); }).join('|');
+  };
+  var before255 = snap255();
+  FB.deleteRecord('payable', 'p255a');
+  FB.undo();
+  eq('v255 删除+撤销后逐月报数逐位一致', snap255(), before255);
+  near('v255 撤销后 7 月存货仍为 0', FB.balanceSheet('2026-07').inv, 0);
+})();
+
 (async function () {
   group('v241 · 大容量库（IndexedDB）扩容 + 配额满兜底');
   const rows = Object.create(null);

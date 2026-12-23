@@ -167,7 +167,13 @@
 
     /* ---- 索引 ---- */
     var receivableAll = liveOf('receivable');
-    var payableAll = liveOf('payable');
+    /* v255：应付↔成本归集「配对」是贪心的（同月优先、先到先得）。以前按数组顺序走，
+       撤销删除会把还原的单据 push 到数组末尾 —— 同一批单据只是顺序变了，配上的成本却可能换人，
+       报表数字就回不到删之前（随机体检 seed=60596367 第16步 undoDel）。
+       这里给配对用的列表做一次稳定排序（日期 + id），与数组顺序无关。 */
+    var payableAll = liveOf('payable').slice().sort(function (a, b) {
+      return String(a.date || '').localeCompare(String(b.date || '')) || String(a.id || '').localeCompare(String(b.id || ''));
+    });
     var collectAll = liveOf('collect');
     var incomeAll = liveOf('income');
     var expenseAll = liveOf('expense');
@@ -175,7 +181,9 @@
     var taxAll = liveOf('tax');
     var payrollAll = liveOf('payroll');
     var assetAll = liveOf('asset');
-    var costAll = liveOf('cost');
+    var costAll = liveOf('cost').slice().sort(function (a, b) {
+      return String(a.date || '').localeCompare(String(b.date || '')) || String(a.id || '').localeCompare(String(b.id || ''));
+    });
     var costUsed = {};
     var invPayables = [];   /* v253：没配上成本单、先挂了 1405 存货的应付 —— 留给后面月份的成本单认领 */
 
@@ -494,7 +502,7 @@
     });
 
     /* ---- 5c. 成本归集（v214） ---- */
-    liveOf('cost').forEach(function (r) {
+    costAll.forEach(function (r) {
       var d = rDate(r);
       var amt = r2(+r.amount || 0);
       if (!d || amt < 0.005) return;
