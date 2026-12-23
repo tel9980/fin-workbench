@@ -266,7 +266,7 @@
         var gross = round2(amt + vat);
         vatOut = round2(vatOut + vat);
         put('income', {
-          id: incId, date: month + '-' + pad2(day), title: dim + ' · ' + cust, party: cust, dim: dim,
+          id: incId, date: month + '-' + pad2(day), title: dim, party: cust, dim: dim,
           amount: amt, taxAmt: vat, status: '已完成', invoiced: amt, collected: 0,
           contract: 'HT-' + month.replace('-', '') + '-' + pad2(j + 1), linkedDoc: arId,
           owner: '市场中心'
