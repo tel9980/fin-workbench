@@ -120,7 +120,9 @@
       var hit = false;
       sb.forEach(function (x) {
         if (!x) return;
-        if (side === 'pay' ? !x.pay : !x.collect) return;
+        /* v251：资金流水认领应付（settledBy 里只有 fund）也是真金白银付出去的 ——
+           演示账套与「流水认领」走的都是这条路，只认 pay/collect 会把实付实收算成 0 */
+        if (side === 'pay' ? !(x.pay || x.fund) : !(x.collect || x.fund)) return;
         var at = String(x.at || '').slice(0, 7);
         if (at === month) { total += (+x.amt || 0); hit = true; }
       });

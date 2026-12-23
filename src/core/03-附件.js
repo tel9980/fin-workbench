@@ -2,6 +2,11 @@
   // 造种时 generateMonth 需要读取全局 db（预算/目标/meta），因此先落好空库再填充
   function seedFresh() {
     db = freshDB();
+    /* v251：MONTH_START 被上一本账改成过别的起点（测试里切来切去，浏览器里新建过晚启用的账套都会），
+       不还原它，rebuildMonths 会从旧起点起算，种子账套的 2025-01 就丢了，seedInto 里
+       mIdx(month) - mIdx('2025-01') 也算成负数 —— 定版数字会跟着变（实测 8 月收入 1,218,700 → 979,200）。
+       种子账套的区间是固定的：2025-01 起、DATA_END 止。 */
+    MONTH_START = '2025-01';
     rebuildMonths();      // 必须先把 MONTHS 填满，seedInto 才能逐月造数
     return seedInto(db);
   }

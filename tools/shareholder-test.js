@@ -61,23 +61,23 @@ console.log('\n【股东月报·结构】');
 
 console.log('\n【股东月报·数值自洽（2026-08）】');
 const c = SH.context('2026-08');
-ok('收入 1,255,000', c.rev === 1255000, c.rev);
+ok('收入 1,218,700', c.rev === 1218700, c.rev);
 ok('毛利 = 收入 - 成本', c.grossProfit === c.rev - c.cost, c.grossProfit);
 const isC = FB.incomeStatement('2026-08');
 ok('净利润 = 营业利润 - 所得税费用', Math.abs(c.netProfit - (c.opProfit - isC.incomeTax)) <= 1, c.netProfit);
-ok('所得税费用取税务模块企业所得税计提 = 42,600', isC.incomeTax === 42600, isC.incomeTax);
-ok('税金及附加 = 17,000（不含增值税/企业所得税）', isC.taxSurcharge === 17000, isC.taxSurcharge);
-ok('增值税不进利润表', isC.vat === 126800 && isC.taxSurcharge < isC.vat, isC.vat);
-ok('期间费用 = 销售 52,300 + 管理 34,150 + 研发 0', isC.sell + isC.admin + isC.rd === isC.expense && isC.expense === 86450, isC.sell + '/' + isC.admin + '/' + isC.rd);
+ok('所得税费用取税务模块企业所得税计提 = 55,439.96', Math.abs(isC.incomeTax - 55439.96) < 0.005, isC.incomeTax);
+ok('税金及附加 = 9,265.17（不含增值税/企业所得税）', Math.abs(isC.taxSurcharge - 9265.17) < 0.005, isC.taxSurcharge);
+ok('增值税不进利润表', isC.vat === 74163 && isC.taxSurcharge < isC.vat, isC.vat);
+ok('期间费用 = 销售 35,400 + 管理 27,475 + 研发 16,900', isC.sell + isC.admin + isC.rd === isC.expense && isC.expense === 79775, isC.sell + '/' + isC.admin + '/' + isC.rd);
 ok('资产负债表平衡', c.balanced === true);
 ok('资产 = 负债 + 权益', c.totalAssets === c.totalLiab + c.totalEquity);
 const cfx = FB.cashFlow('2026-08');
 ok('现金三段净额 = 净增加', Math.abs(cfx.opNet + cfx.invNet + cfx.finNet - cfx.net) <= 0.01,
   cfx.opNet + '+' + cfx.invNet + '+' + cfx.finNet + ' vs ' + cfx.net);
 ok('净增加 = 期末 - 期初', Math.abs(cfx.end - cfx.begin - cfx.net) <= 0.01);
-ok('期末现金与资产负债表一致', c.cash === 1414200, c.cash);
-ok('应收 = 842,600', c.ar === 842600, c.ar);
-ok('应付 = 465,800', c.ap === 465800, c.ap);
+ok('期末现金与资产负债表一致', Math.abs(c.cash - 3387543.05) < 0.005, c.cash);
+ok('应收 = 1,186,241.5', c.ar === 1186241.5, c.ar);
+ok('应付 = 604,042', c.ap === 604042, c.ap);
 ok('账龄分桶合计 = 应收', Math.abs(c.ageBuckets.reduce((a, b) => a + b.value, 0) - c.ar) < 1);
 ok('成本费用四项相加', Math.abs(c.costAll - (c.cost + c.expense + c.payroll + c.taxSurcharge)) < 1);
 ok('成本费用七项相加（含财务费用）', Math.abs(c.costAll - (c.cost + c.sell + c.admin + c.rd + c.fin + c.payroll + c.taxSurcharge)) < 1,
@@ -97,11 +97,11 @@ ok('季度收入 = 7+8+9 月之和',
   Math.abs(q.rev - (FB.total('income', '2026-07') + FB.total('income', '2026-08') + FB.total('income', '2026-09'))) < 1,
   q.rev);
 ok('季度收入 ≥ 单月收入', q.rev >= mo.rev, q.rev + ' vs ' + mo.rev);
-ok('季度净利润 = 243,235（新准则口径）', q.netProfit === 243235, q.netProfit);
+ok('季度净利润 = 337,320.8（新准则口径）', Math.abs(q.netProfit - 337320.8) < 0.005, q.netProfit);
 ok('年度标签 2026 年度', y.P.name === '2026 年度', y.P.name);
 ok('年度区间 01~12', y.P.from === '2026-01' && y.P.to === '2026-12');
-ok('年度收入 = 10,364,100', y.rev === 10364100, y.rev);
-ok('年度净利润 = 749,830（新准则口径）', y.netProfit === 749830, y.netProfit);
+ok('年度收入 = 9,385,200', y.rev === 9385200, y.rev);
+ok('年度净利润 = 1,288,613.56（新准则口径）', Math.abs(y.netProfit - 1288613.56) < 0.005, y.netProfit);
 ok('年度收入 = 1-8 月之和',
   Math.abs(y.rev - (function () {
     let t = 0;
@@ -112,7 +112,7 @@ ok('年度净利润 = 本年累计净利润', Math.abs(y.netProfit - FB.incomeSt
 ok('季度期间字数 3 个月', FB.periodMonths(q.P.from, q.P.to).length === 3);
 ok('年度期间字数 12 个月', FB.periodMonths(y.P.from, y.P.to).length === 12);
 ok('季度上年同期有值', q.cmpRev > 0, q.cmpRev);
-ok('年度上年同期 = 2025 全年 14,852,100', y.cmpRev === 14852100, y.cmpRev);
+ok('年度上年同期 = 2025 全年 12,748,300', y.cmpRev === 12748300, y.cmpRev);
 ok('季度预算基数按 3 个月', Math.abs(q.bgTotalBudget - q.bgTotalBudget) < 1 && q.bgTotalBudget > 0, q.bgTotalBudget);
 ok('年度预算基数 8,640,000', y.bgTotalBudget === 8640000, y.bgTotalBudget);
 ok('季度资产负债表取期内最后有数月', q.bsM === '2026-08', q.bsM);

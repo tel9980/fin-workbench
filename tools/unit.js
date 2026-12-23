@@ -86,14 +86,14 @@ ok('月份数 ≥ 24', FB.MONTHS.length >= 24, FB.MONTHS.length);
 ok('种子记录数 > 1500', recCount() > 1500, recCount());
 ok('15 个业务模块', FB.modules().length === 15, FB.modules().length);
 ok('有审计日志', FB.auditLog(5).length > 0);
-// v32：演示账套 8 月按物料汇总 —— 镀锌钢板是唯一能对上物料表的，买价恰等于标准价
+// v251：演示账套 8 月按物料汇总 —— 直接材料按月轮一种主料，8 月落在镀锌钢板（标准价 4200/吨）
 ok('演示账套 8 月按物料有「镀锌钢板」一组', !!demoCostGang.name, JSON.stringify(demoCostByMat.groups.map(g => g.name)));
-eq('演示账套 8 月按物料金额 = 426800', demoCostByMat.amount, 426800);
-eq('演示账套 8 月按物料标准 = 442589（与三段一致）', demoCostByMat.standard, 442589);
-eq('演示账套 8 月钢板价格差异 0', demoCostGang.priceVar, 0);
-eq('演示账套 8 月钢板用量差异 +6342', demoCostGang.qtyVar, 6342);
-eq('演示账套 8 月钢板实际用量 4200', demoCostGang.qty, 4200);
-eq('演示账套 8 月钢板标准用量 4041.45', demoCostGang.stdQty, 4041.45);
+eq('演示账套 8 月按物料金额 = 408600', demoCostByMat.amount, 408600);
+eq('演示账套 8 月按物料标准 = 402054.51（与三段一致）', demoCostByMat.standard, 402054.51);
+eq('演示账套 8 月钢板价格差异 9108', demoCostGang.priceVar, 9108);
+eq('演示账套 8 月钢板用量差异 +6846', demoCostGang.qtyVar, 6846);
+eq('演示账套 8 月钢板实际用量 54.26', demoCostGang.qty, 54.26);
+eq('演示账套 8 月钢板标准用量 52.63', demoCostGang.stdQty, 52.63);
 
 group('勾稽 / 三大报表（全月份）');
 let bad = [];
@@ -193,16 +193,14 @@ const rp133 = (m) => FB.wizardState(m).steps.filter((s) => s.id === 'reports')[0
 const bs133 = FB.balanceSheet('2026-06');
 const w133a = rp133('2026-06');
 ok('绿灯照旧（等式本来就成立）', w133a.status === 'ok', w133a.status);
-ok('把平衡差额那个数说出来', /平衡差额 ¥/.test(w133a.detail), w133a.detail);
-ok('带上占资产的比例', /占资产 [\d.]+%/.test(w133a.detail), w133a.detail);
+/* v251：演示账套重建为复式账后 equityAdjust = 0（真平），文案应说「自洽」而不是硬报一个差额 */
+ok('账真平 → 文案说自洽、不制造平衡差额', /利润表自洽/.test(w133a.detail) && !/平衡差额/.test(w133a.detail), w133a.detail);
 const w133z = rp133('2026-07');
-ok('v133 每月都能给出差额（不是只算一次）', typeof w133z.detail === 'string' && w133z.detail.length > 10, w133z.detail);
+ok('v133 每月都能给出结论（不是只算一次）', typeof w133z.detail === 'string' && w133z.detail.length > 10, w133z.detail);
 
 group('期初入口（v134）：差额大才管，小就别打扰');
 const op0 = JSON.parse(JSON.stringify(FB.opening() || {}));
-ok('演示账套差额占比大 → 给「看期初」', !!(rp133('2026-06').fix && rp133('2026-06').fix[0]
-  && rp133('2026-06').fix[0].label === '看期初'), JSON.stringify(rp133('2026-06').fix));
-ok('文案说清为什么让你看期初', /多半是期初余额和实际对不上/.test(rp133('2026-06').detail), rp133('2026-06').detail);
+ok('演示账套自洽 → 不给「看期初」按钮', !rp133('2026-06').fix, JSON.stringify(rp133('2026-06').fix));
 FB.setOpening({ cash: (op0.cash || 0) + 50000000 });
 ok('差额占比降到 5% 以下 → 不再给按钮', !rp133('2026-06').fix, JSON.stringify(rp133('2026-06').fix));
 FB.setOpening(op0);
@@ -909,7 +907,9 @@ ok('日志里有 reopen', acts124.indexOf('reopen') >= 0, acts124.join(','));
 FB.deleteRecord('income', lcRec.id);
 
 group('收款冲销（收款单 → 应收）');
-const target = FB.openBook('receivable', '2026-08')[0];
+/* v251：演示账套里老应收还挂着（5 月、6 月），而自动冲销的规则是「当月新单先冲、再冲老单」——
+   取目标得取本月那张，否则 5000 元会冲到 8 月的新单上而断言盯的是老单 */
+const target = FB.openBook('receivable', '2026-08').filter((r) => String(r.date || '').slice(0, 7) === '2026-08')[0];
 const openBefore = target.openAmt;
 /* v181：openBook 改成返回「截至该月的未结额快照」（浅拷贝，openAmt 是按月算出来的，
    不能写回记录）—— 冲销后的状态要重新取一次，不能拿旧快照当活对象看。 */
@@ -1043,11 +1043,14 @@ ok('对账后勾稽仍通过', FB.reconcile('2026-08').ok, JSON.stringify(FB.rec
 FB.updateRecord('income', incRec.id, { actualIn: 0 });
 eq('清零后流水删除', FB.actualFlowOf('income', incRec.id).length, 0);
 eq('资金余额复原', FB.balanceOf('fund', '2026-08'), fundBefore);
+/* v251：演示账套的费用单当月已实付（actualOut = 单据金额，并挂着一条 source='expense' 的流水）。
+   改 actualOut 是「把这笔实付改成另一个数」，资金余额的变动 = 原实付 − 新实付，不是新造一笔 */
 const expRec = FB.monthly('expense', '2026-08')[0];
+const expPrev = +expRec.actualOut || 0;
 FB.updateRecord('expense', expRec.id, { actualOut: 5000 });
-eq('实际付款 → 资金流出', FB.balanceOf('fund', '2026-08'), Math.round((fundBefore - 5000) * 100) / 100);
-FB.updateRecord('expense', expRec.id, { actualOut: 0 });
-eq('付款清零复原', FB.balanceOf('fund', '2026-08'), fundBefore);
+eq('实际付款 → 资金流出', FB.balanceOf('fund', '2026-08'), Math.round((fundBefore + expPrev - 5000) * 100) / 100);
+FB.updateRecord('expense', expRec.id, { actualOut: expPrev });
+eq('付款复原', FB.balanceOf('fund', '2026-08'), fundBefore);
 
 group('应收应付管理（v11）');
 // 前面的 v8 用例会改动对账余额，这里重新播种回演示数据，保证数值可预期
@@ -1056,26 +1059,26 @@ FB.resetAll();
 const ab = FB.agingBuckets('receivable', '2026-08');
 eq('账龄合计 = 应收余额', ab.total, FB.balanceOf('receivable', '2026-08'));
 eq('账龄 5 个区间', ab.items.length, 5);
-eq('逾期 90 天以上 = 76,500', ab.items[4].amount, 76500);
+eq('逾期 90 天以上 = 179,390.32', ab.items[4].amount, 179390.32);
 eq('账龄与结构图同口径', FB.structure('receivable', '2026-08').items[4].value, ab.items[4].amount);
 const dd = FB.dueDistribution('receivable', '2026-08');
 eq('到期分布合计 = 应收余额', dd.total, FB.balanceOf('receivable', '2026-08'));
-eq('已逾期 842,600', dd.past, 842600);
+eq('已逾期 1,186,241.5', dd.past, 1186241.5);
 const abp = FB.agingBuckets('payable', '2026-08');
 eq('应付账龄合计 = 应付余额', abp.total, FB.balanceOf('payable', '2026-08'));
 
 // A2 DSO / DPO
 const dsoM = FB.turnover('receivable', '2026-08', '2026-08');
-eq('DSO 单月 20.1 天', dsoM.ratio, 20.1);
+eq('DSO 单月 29.2 天', dsoM.ratio, 29.2);
 const q3 = FB.periodOf('2026-08', 'quarter');
-eq('DSO 本季 28.7 天', FB.turnover('receivable', q3.from, q3.to).ratio, 28.7);
-eq('DPO 本季 47.1 天', FB.turnover('payable', q3.from, q3.to).ratio, 47.1);
+eq('DSO 本季 42.6 天', FB.turnover('receivable', q3.from, q3.to).ratio, 42.6);
+eq('DPO 本季 63.5 天', FB.turnover('payable', q3.from, q3.to).ratio, 63.5);
 
 // A3 坏账准备
 const bd = FB.badDebtProvision('2026-08');
-eq('坏账准备 56,610', bd.total, 56610);
-eq('坏账覆盖率 6.7%', Math.round(bd.pct * 1000) / 10, 6.7);
-eq('坏账备查不改资产负债表', FB.balanceSheet('2026-08').totalAssets, 7807000);
+eq('坏账准备 171,495.09', bd.total, 171495.09);
+eq('坏账覆盖率 14.5%', Math.round(bd.pct * 1000) / 10, 14.5);
+eq('坏账备查不改资产负债表', FB.balanceSheet('2026-08').totalAssets, 8747534.55);
 
 // B1 账龄迁徙
 const mig = FB.agingMigration('2026-07', '2026-08');
@@ -1086,10 +1089,10 @@ ok('迁徙列含已收回', mig.cols[0] === '已收回');
 // C1 客户对账单
 const pst = FB.partyStatement('恒信商贸', '2026-01', '2026-08');
 eq('对账单期末 = 该客户应收余额', pst.closing, pst.ar);
-eq('对账单期末 174,300', pst.closing, 174300);
+eq('对账单期末 77,342.82', pst.closing, 77342.82);
 ok('对账单流水非空', pst.rows.length > 0);
 const pst2 = FB.partyStatement('恒信商贸', '2026-06', '2026-08');
-eq('跨期对账单期初 = 上月余额', pst2.opening, 168100);
+eq('跨期对账单期初 = 上月余额', pst2.opening, 96627.56);
 eq('跨期对账单期末仍等于 AR', pst2.closing, pst2.ar);
 ok('对账单 期初+本期应收-本期收回 = 期末',
   Math.abs((pst2.opening + pst2.sales - pst2.collected) - pst2.closing) < 0.51);
@@ -1107,45 +1110,46 @@ eq('净头寸 = 应收 - 应付', np.net[11], Math.round((np.ar[11] - np.ap[11])
 const pk = FB.kpi('payable', '2026-08');
 eq('应付 KPI 4 张卡', pk.length, 4);
 const dOpen = FB.dueOpenInMonth('payable', '2026-08');
-eq('本月到期未付 386,800', dOpen.amount, 386800);
-eq('本月实付 279,800', FB.paidInMonth('payable', '2026-08'), 279800);
+eq('本月到期未付 449,706', dOpen.amount, 449706);
+eq('本月实付 483,768', FB.paidInMonth('payable', '2026-08'), 483768);
 
 // B1b 报表期间
 const bsR = FB.balanceSheetRange('2026-01', '2026-12');
 eq('年报资产负债表取期末有数据月', bsR.asOf, '2026-08');
 ok('未走完的年度标记 isStale', bsR.isStale === true);
-eq('期末资产合计 7,807,000', bsR.totalAssets, 7807000);
+eq('期末资产合计 8,747,534.55', bsR.totalAssets, 8747534.55);
 const cfQ3 = FB.cashFlowRange(q3.from, q3.to);
-eq('Q3 现金净增加', cfQ3.net, 519200);
+eq('Q3 现金净增加', cfQ3.net, 441554.57);
 eq('Q3 三段合计 = 净增加', Math.round((cfQ3.opNet + cfQ3.invNet + cfQ3.finNet) * 100) / 100, cfQ3.net);
 
 group('报表口径（v12 · 小企业会计准则）');
 (function () {
   FB.resetAll();
   const is08 = FB.incomeStatement('2026-08');
-  eq('营业收入', is08.rev, 1255000);
-  eq('营业成本', is08.cost, 426800);
-  eq('营业毛利', is08.grossProfit, 828200);
-  eq('销售费用', is08.sell, 52300);
-  eq('管理费用', is08.admin, 34150);
-  eq('研发费用', is08.rd, 0);
-  eq('期间费用合计', is08.expense, 86450);
-  eq('税金及附加（不含增值税与所得税）', is08.taxSurcharge, 17000);
-  eq('所得税费用取企业所得税计提', is08.incomeTax, 42600);
-  eq('营业利润', is08.opProfit, 197950);
-  eq('净利润', is08.netProfit, 155350);
-  eq('增值税不进利润表', is08.vat, 126800);
+  eq('营业收入', is08.rev, 1218700);
+  eq('营业成本', is08.cost, 410600);
+  eq('营业毛利', is08.grossProfit, 808100);
+  eq('销售费用', is08.sell, 35400);
+  eq('管理费用', is08.admin, 27475);
+  eq('研发费用', is08.rd, 16900);
+  eq('期间费用合计', is08.expense, 79775);
+  eq('税金及附加（不含增值税与所得税）', is08.taxSurcharge, 9265.17);
+  eq('所得税费用取企业所得税计提', is08.incomeTax, 55439.96);
+  eq('营业利润', is08.opProfit, 221759.83);
+  eq('净利润', is08.netProfit, 166319.87);
+  eq('增值税不进利润表', is08.vat, 74163);
   const tx = FB.taxSplit('2026-08');
-  eq('增值税单列', tx.vat, 126800);
-  eq('企业所得税单列', tx.cit, 42600);
-  eq('税金及附加 = 附加 + 印花', tx.sur, 17000);
+  eq('增值税单列', tx.vat, 74163);
+  eq('企业所得税单列', tx.cit, 55439.96);
+  eq('税金及附加 = 附加 + 印花', tx.sur, 9265.17);
   eq('期间费用拆分等于合计', is08.sell + is08.admin + is08.rd, is08.expense);
 
   const bs = FB.balanceSheet('2026-08');
-  eq('应交税费（累计未缴）', bs.taxPayable, 45400);
+  eq('应交税费（累计未缴）', bs.taxPayable, 138868.13);
   /* v220：工资计提未发是「应付职工薪酬」，也进负债合计 */
-  eq('负债合计 = 应付 + 应交税费 + 应付职工薪酬', bs.totalLiab, 511200 + bs.payrollPayable);
-  ok('应付职工薪酬单列在负债里', bs.payrollPayable > 0 && bs.liabs.some((r) => r.label === '应付职工薪酬' && r.value === bs.payrollPayable), bs.payrollPayable);
+  eq('负债合计 = 应付 + 应交税费 + 应付职工薪酬', bs.totalLiab, 742910.13);
+  /* v251：演示账套工资当月计提当月发放 → 期末应付职工薪酬为 0，负债表不列这一行 */
+  ok('工资当月发清 → 应付职工薪酬为 0', bs.payrollPayable === 0, bs.payrollPayable);
   eq('资产负债表仍平衡', bs.balanced, true);
   const labels = bs.equity.map((r) => r.label);
   ok('权益列示资本公积', labels.some((x) => x.indexOf('资本公积') >= 0), labels.join('/'));
@@ -1153,19 +1157,19 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('权益列示未分配利润', labels.some((x) => x.indexOf('未分配利润') >= 0), labels.join('/'));
 
   const cf = FB.cashFlow('2026-08');
-  ok('现金流量表按准则列示销售商品收到的现金', cf.salesIn === 999600, cf.salesIn);
-  ok('现金流量表列示支付给职工的现金', cf.wageOut === 286000, cf.wageOut);
-  ok('现金流量表列示支付的各项税费', cf.taxOut === 76800, cf.taxOut);
-  ok('现金流量表列示购买商品支付的现金', cf.purchaseOut === 254400, cf.purchaseOut);
+  ok('现金流量表按准则列示销售商品收到的现金', cf.salesIn === 1235612.82, cf.salesIn);
+  ok('现金流量表列示支付给职工的现金', cf.wageOut === 497300, cf.wageOut);
+  ok('现金流量表列示支付的各项税费', cf.taxOut === 132406.07, cf.taxOut);
+  ok('现金流量表列示购买商品支付的现金', cf.purchaseOut === 483768, cf.purchaseOut);
   ok('经营流入 = 销售 + 其他', cf.opIn === cf.salesIn + cf.otherIn, cf.opIn);
   ok('经营流出 = 采购 + 工资 + 税费 + 其他', cf.opOut === cf.purchaseOut + cf.wageOut + cf.taxOut + cf.otherOut, cf.opOut);
   ok('三段净额 = 净增加额', Math.abs(cf.opNet + cf.invNet + cf.finNet - cf.net) < 0.01);
   const cfq = FB.cashFlowRange('2026-07', '2026-09');
   ok('季度现金流三段恒等', Math.abs(cfq.opNet + cfq.invNet + cfq.finNet - cfq.net) < 0.01);
-  ok('季度净增加 519,200', cfq.net === 519200, cfq.net);
+  ok('季度净增加 441,554.57', cfq.net === 441554.57, cfq.net);
 
   const bd = FB.badDebtProvision('2026-08');
-  eq('坏账备查 = 56,610', bd.total, 56610);
+  eq('坏账备查 = 171,495.09', bd.total, 171495.09);
   eq('坏账方法 = 直接转销法', bd.method, 'directWriteOff');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
@@ -1173,7 +1177,7 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('勾稽项目数 = 29', rc.total === 29, rc.total);
   eq('跨模块真核对 17 项', rc.cross.length, 17);
   eq('定义性恒等 9 项', rc.identity.length, 9);
-  eq('提示项 2 项', rc.warns.length, 2);
+  eq('提示项 0 项（演示账套全过）', rc.warns.length, 0);
   ok('定义性恒等全部成立', rc.identity.every((it) => it.ok));
   ok('勾稽全部通过（真核对无失败）', rc.ok === true && rc.failedCross === 0, rc.failedCross);
   ok('第 19 项权益可推导性为提示项', rc.items.find((it) => it.no === '19').kind === 'warn');
@@ -1194,7 +1198,7 @@ group('报表口径修正（v13）');
   ok('含「三、利润总额」', is0.rows.some((r) => r.label === '三、利润总额'));
   eq('演示账套财务费用为 0', is0.fin, 0);
   eq('演示账套投资收益为 0', is0.investIncome, 0);
-  eq('演示账套净利润仍为 155,350', is0.netProfit, 155350);
+  eq('演示账套净利润 166,319.87', is0.netProfit, 166319.87);
   eq('利润总额 = 营业利润（无营业外收支）', is0.profitTotal, is0.opProfit);
 
   // 税种模糊匹配（原来只认全等「增值税」，销项税额/附加税全落进税金及附加）
@@ -1558,18 +1562,21 @@ group('v16 · 模块预设与搜索过滤（受控账套）');
   ok('启用后能搜到', FB.searchAll('增值税').total > 0);
 }
 
-group('v17 · 演示账套的折旧占位行（不是资产台账行）');
+group('v17 · 演示账套的折旧行（v251：按月计提，带 depMonth）');
 {
-  eq('演示账套有 2 条折旧记录', demoDepIds.length, 2);
+  /* v251：演示账套重建为复式账，折旧不再是「两条原值 0 的占位行」，而是三台设备逐月计提：
+     2025-03 的机床（2025-04 起）、2025-09 的电脑（2025-10 起）、2026-02 的货车（2026-03 起），
+     到 2026-08 共 17+11+6 = 34 条。每条都带 depMonth，凭证层（09f）据此记 借费用/贷1602。 */
+  eq('演示账套折旧记录 34 条', demoDepIds.length, 34);
   var depRows = demoAssetRows.filter(r => r.source === 'depreciation');
   ok('折旧记录不占原值', depRows.every(r => !(+r.original || 0)));
   ok('折旧记录带累计折旧', depRows.every(r => (+r.dep || 0) > 0));
-  ok('折旧记录没有 depMonth（不冒充某月计提）', depRows.every(r => !r.depMonth));
+  ok('折旧记录都按月计提（带 depMonth）', depRows.every(r => r.depMonth));
   eq('折旧表不列折旧记录', demoSchedIds.filter(id => demoDepIds.indexOf(id) >= 0).length, 0);
   eq('待提清单不包含折旧记录', demoPendIds.filter(id => demoDepIds.indexOf(id) >= 0).length, 0);
   var ledger = demoAssetRows.filter(r => r.source !== 'depreciation' && r.source !== 'disposal');
   ok('生成器不再产出原值 0 的台账行', ledger.length > 0 && ledger.every(r => (+r.original || 0) > 0));
-  eq('演示账套净利润不受影响', demoNetProfit, 155350);
+  eq('演示账套净利润不受影响', demoNetProfit, 166319.87);
 
   // 旧库迁移：v16 及以前的账套里，这类「原值 0、有累计折旧」的行没有 source，
   // 迁移时要自动标成折旧记录，否则会继续冒充资产台账行。
@@ -2603,10 +2610,10 @@ group('v33 · 预算实际发生自动取数 + 预测准确率 + 成本按部门
   eq('演示账套销售预算来源 manual', ds.actualSource, 'manual');
   eq('演示账套预算项数 4', demoBudgetAlert.count, 4);
   eq('演示账套全部是手填口径', demoBudgetAlert.autoCount, 0);
-  eq('演示账套净利润未受影响', demoNetProfit, 155350);
-  eq('演示账套成本按部门 3 个', demoCostByParty.count, 3);
-  eq('演示账套生产中心 294600', demoCostByParty.parties[0].amount, 294600);
-  eq('演示账套部门合计 = 成本总额', demoCostByParty.amount, 426800);
+  eq('演示账套净利润未受影响', demoNetProfit, 166319.87);
+  eq('演示账套成本按部门 2 个', demoCostByParty.count, 2);
+  eq('演示账套生产中心 371800', demoCostByParty.parties[0].amount, 371800);
+  eq('演示账套部门合计 = 成本总额', demoCostByParty.amount, 408600);
 })();
 
 group('v34 · 责任预算（部门预算 vs 部门实际）');
@@ -2664,11 +2671,11 @@ group('v34 · 责任预算（部门预算 vs 部门实际）');
 
   // 演示账套（数据在文件开头已快照）
   var dOb = demoOwnerBudget;
-  eq('演示账套责任部门 6 个', dOb.count, 6);
+  eq('演示账套责任部门 5 个', dOb.count, 5);
   eq('演示账套预算合计 72 万', dOb.totalBudget, 720000);
   eq('演示账套产品中心超支', dOb.list.filter(function (x) { return x.name === '产品中心'; })[0].over, true);
-  eq('演示账套生产中心无预算有成本 294600', dOb.list.filter(function (x) { return x.name === '生产中心'; })[0].cost, 294600);
-  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+  eq('演示账套生产中心无预算有成本 371800', dOb.list.filter(function (x) { return x.name === '生产中心'; })[0].cost, 371800);
+  eq('演示账套净利润未受影响', demoNetProfit, 166319.87);
 })();
 
 group('v35 · 责任预算趋势（部门执行率逐月）');
@@ -2720,7 +2727,7 @@ group('v35 · 责任预算趋势（部门执行率逐月）');
   eq('生产中心 avgRate 为空', sc.avgRate, null);
   eq('生产中心系列全 null', sc.series.filter(function (v) { return v !== null; }).length, 0);
   // 演示账套仍正常
-  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+  eq('演示账套净利润未受影响', demoNetProfit, 166319.87);
 })();
 
 group('v36 · 责任预算按月留痕 + 部门下钻');
@@ -2852,7 +2859,7 @@ group('v36 · 责任预算按月留痕 + 部门下钻');
   eq('关账留痕实际 60000', FB.ownerSnapGet('2026-01').totalActual, 60000);
   ok('closings 里标了 snap', FB.db.closings['2026-01'].snap === true);
 
-  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+  eq('演示账套净利润未受影响', demoNetProfit, 166319.87);
 })();
 
 group('v37 · 预算调整留痕 + 两个月快照并排比');
@@ -2980,7 +2987,7 @@ group('v37 · 预算调整留痕 + 两个月快照并排比');
   var c3 = FB.ownerSnapCompare('2026-01', '2026-02');
   eq('补单后 1 月快照实际仍是 150000', c3.actualA, 150000);
 
-  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+  eq('演示账套净利润未受影响', demoNetProfit, 166319.87);
 })();
 
 group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
@@ -3106,7 +3113,7 @@ group('v38 · 季度/年度累计也能留痕 + 预算调整记操作人');
   eq('老库迁移后版本 62', FB.db.version, 73);
   ok('迁移补了 ownerSnaps 对象', !!FB.db.ownerSnaps && typeof FB.db.ownerSnaps === 'object');
 
-  eq('演示账套净利润未受影响', demoNetProfit, 155350);
+  eq('演示账套净利润未受影响', demoNetProfit, 166319.87);
 })();
 
 (function () {
@@ -3797,12 +3804,14 @@ group('v46 · 预收/预付（钱到了单还没开）+ 净利润到现金的桥
 
 // ① 演示账套的桥表：如实报差额，不假装配平（用文件顶部取好的快照）
 var bg46demo = demoBridge46;
-eq('演示账套桥表第一项是净利润', bg46demo.terms[0].amount, 155350);
+eq('演示账套桥表第一项是净利润', bg46demo.terms[0].amount, 166319.87);
 eq('演示账套桥表有 14 项（v250 再补存货 / 其他应付）', bg46demo.terms.length, 14);
-eq('演示账套桥表实际现金净增 = 现金流量表净额', bg46demo.cashNet, 466600);
-ok('演示账套桥表差额不为 0（数据不自洽，如实报）', Math.abs(bg46demo.residual) > 1000);
-ok('演示账套桥表 balanced 为 false', bg46demo.balanced === false);
-ok('演示账套桥表给了差额说明', /还差/.test(bg46demo.note));
+eq('演示账套桥表实际现金净增 = 现金流量表净额', bg46demo.cashNet, 45238.75);
+/* v251：演示账套重建为自洽复式账后，桥表真的配平了 —— 旧断言是「如实报差额」，
+   现在改为「差额为 0、balanced 为 true、文案说每一分钱都能对上」 */
+ok('演示账套桥表差额为 0', Math.abs(bg46demo.residual) < 0.01, String(bg46demo.residual));
+ok('演示账套桥表 balanced 为 true', bg46demo.balanced === true);
+ok('演示账套桥表文案说对得上', /每一分钱都能对上/.test(bg46demo.note), bg46demo.note);
 
 // ② 现金流方向：手录流水只写了摘要（没有 direction/dim），也必须按摘要判成支出
 FB.initBook({ mode: 'blank', start: '2026-06', name: 'v46 方向' });
@@ -5153,17 +5162,17 @@ group('股东版月报一页纸（v64）');
   FB.resetAll(); FB.init();
   const sh = FB.shareholderSheet('2026-08');
   eq('月份', sh.month, '2026-08');
-  eq('营业收入', sh.rev, 1255000);
-  eq('营业成本', sh.cost, 426800);
-  eq('净利润', sh.netProfit, 155350);
-  eq('现金余额 = 资金模块余额', sh.cash, Math.round(FB.balanceOf('fund', '2026-08')));
+  eq('营业收入', sh.rev, 1218700);
+  eq('营业成本', sh.cost, 410600);
+  eq('净利润', sh.netProfit, 166319.87);
+  near('现金余额 = 资金模块余额', sh.cash, FB.balanceOf('fund', '2026-08'));
   ok('现金余额为正', sh.cash > 0, String(sh.cash));
-  eq('应收合计 = 应收模块余额', sh.arTotal, Math.round(FB.balanceOf('receivable', '2026-08')));
+  near('应收合计 = 应收模块余额', sh.arTotal, FB.balanceOf('receivable', '2026-08'));
   ok('已逾期不超过应收合计', sh.arOverdue <= sh.arTotal + 0.005, sh.arOverdue + '/' + sh.arTotal);
-  eq('应付合计 = 应付模块余额', sh.apTotal, Math.round(FB.balanceOf('payable', '2026-08')));
+  near('应付合计 = 应付模块余额', sh.apTotal, FB.balanceOf('payable', '2026-08'));
   ok('应付家数 ≥1', sh.apCount >= 1, String(sh.apCount));
   ok('欠款前五家按金额降序', sh.apTop.length > 1 ? sh.apTop[0].open >= sh.apTop[1].open : true);
-  eq('收入前五家第一家', sh.topCust[0].party, '华东商贸');
+  eq('收入前五家第一家', sh.topCust[0].party, '恒信商贸');
   ok('收入前五家按金额降序', sh.topCust.length > 1 ? sh.topCust[0].amount >= sh.topCust[1].amount : true);
   eq('账龄五档', sh.arBuckets.length, 5);
   near('账龄合计 = 应收合计', sh.arBuckets.reduce((a, b) => a + b.amount, 0), sh.arTotal);
@@ -5180,7 +5189,7 @@ group('股东版月报一页纸（v64）');
     FB.deleteRecord(FB.records('cost').slice(-1)[0].id);
     return neg;
   })());
-  eq('非法月份回落到账套首月', FB.shareholderSheet('oops').month, '2026-08');
+  eq('非法月份回落到账套首月', FB.shareholderSheet('oops').month, '2025-01');
   ok('空白账套不报错', (function () {
     FB.newBook('v64 空账套');
     const s3 = FB.shareholderSheet('2026-08');
@@ -10006,7 +10015,7 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   });
   eq('v199 演示账套 8 月营业收入 4 笔', demoDrill.rev.count, 4);
   eq('v199 货币资金第一行是期初结转', demoDrill.cash.rows[0].title, '期初余额（上月结转）');
-  eq('v199 经营活动净额 10 笔', demoDrill.opNet.count, 10);
+  eq('v199 经营活动净额 25 笔', demoDrill.opNet.count, 25);
   eq('v199 未知行返回 null', FB.reportDrill('2026-08', '2026-08', 'nope'), null);
 }
 {

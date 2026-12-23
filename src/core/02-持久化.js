@@ -197,227 +197,345 @@
   }
 
   function seedInto(d) {
-    // 先生成所有月份记录
+    /* ===== v251：演示账套重建为自洽的复式账 =====
+       v250 起凭证层是唯一账本（09f vlActive 恒真），演示账套不再例外走单式。
+       不能再照旧用 generateMonth 随机拼单式记录：那样期初 76 万应收没有一张单、
+       收款与收入各记一份、税单与应交税费各自为政，凭证勾稽一项都过不了。
+       现在改成：收入 ↔ 应收 ↔ 收款单 ↔ 实收流水 一套；成本 ↔ 应付 ↔ 付款流水 一套；
+       费用 ↔ 实付流水；工资 ↔ 发放流水；资产购置 ↔ 付款流水；税计提 ↔ 次月上缴流水。
+       期初只留「本来就有凭证的」现金/固定资产/实收资本，往来期初清零，
+       应收、应付、应交税费、货币资金的月末余额全部由单据自己滚出来。 */
+    var VOUCHER_MODS = { income: 1, receivable: 1, collect: 1, payable: 1, expense: 1, fund: 1, cost: 1, payroll: 1, tax: 1, asset: 1 };
+    var CUST = ['华东商贸', '新锐科技', '恒信商贸', '城市服务', '智运集团', '智造集团'];
+    var SDIM = ['产品销售', '加工服务', '项目服务', '其他业务'];
+    var SRATE = { '产品销售': 0.13, '加工服务': 0.13, '项目服务': 0.06, '其他业务': 0.06 };
+    var SEASON = [0.94, 0.90, 1.00, 1.01, 1.00, 1.02, 1.02, 1.01, 1.00, 1.02, 1.01, 1.02];
+    var SPOOL = [
+      { name: '直接材料', party: '优采供应链', dept: '生产中心', rate: 0.13, share: 0.58, title: '原材料采购', unit: 4200 },
+      { name: '直接人工', party: '恒泰劳务', dept: '生产中心', rate: 0.06, share: 0.18, title: '外协人工', unit: 85 },
+      { name: '制造费用', party: '科创建工', dept: '生产中心', rate: 0.06, share: 0.15, title: '设备维保', unit: 120 },
+      { name: '共享成本', party: '恒达服务', dept: '运营中心', rate: 0.06, share: 0.09, title: '共享服务', unit: 80 }
+    ];
+    var ETYPE = [
+      { bi: '销售费用', dim: '差旅费', dept: '市场中心', party: '速达商旅', share: 0.30, day: 6, who: '李文涛' },
+      { bi: '销售费用', dim: '业务招待费', dept: '市场中心', party: '悦程会务', share: 0.16, day: 9, who: '张明' },
+      { bi: '管理费用', dim: '办公费', dept: '职能中心', party: '城运物流', share: 0.20, day: 12, who: '王倩' },
+      { bi: '管理费用', dim: '交通通讯费', dept: '职能中心', party: '云讯通信', share: 0.12, day: 15, who: '陈蓉' },
+      { bi: '研发费用', dim: '其他', dept: '产品中心', party: '创新材料', share: 0.22, day: 18, who: '刘洋' }
+    ];
+    var DEPTS = [
+      { name: '市场中心', share: 0.24, head: 28 },
+      { name: '产品中心', share: 0.35, head: 42 },
+      { name: '运营中心', share: 0.27, head: 36 },
+      { name: '职能中心', share: 0.14, head: 20 }
+    ];
+    var ASSETS = [
+      { month: '2025-03', day: 12, name: '数控车床', cat: '机器设备', orig: 240000, life: 10, bi: '制造费用', party: '科创建工' },
+      { month: '2025-09', day: 18, name: '办公电脑', cat: '电子设备', orig: 60000, life: 5, bi: '管理费用', party: '新锐科技' },
+      { month: '2026-02', day: 9, name: '厢式货车', cat: '运输工具', orig: 180000, life: 8, bi: '管理费用', party: '迅捷物流' }
+    ];
+    var MATS = [
+      { name: '镀锌钢板', unit: '吨', stdPrice: 4200 },
+      { name: '铝型材', unit: '吨', stdPrice: 8600 },
+      { name: '注塑粒子', unit: '吨', stdPrice: 9800 },
+      { name: '包装纸箱', unit: '个', stdPrice: 3.6 }
+    ];
+    var BASE_MI = mIdx('2025-01');
+
+    function put(k, r) { (d.records[k] = d.records[k] || []).push(r); }
+
+    function buildVoucherMonth(month, prevTax) {
+      var mi = mIdx(month) - BASE_MI;
+      var rnd = rng(hash('v251:' + month));
+
+      /* ---------- 1) 收入：4 笔，含税记应收（linkedDoc），当月收回 80%，余下 20% 次月收回 ---------- */
+      var rev = round100((980000 + mi * 13500) * SEASON[mMonth(month) - 1] * (0.96 + rnd() * 0.08));
+      var w = [0.36, 0.28, 0.21, 0.15].map(function (x) { return x * (0.9 + rnd() * 0.2); });
+      var wsum = w.reduce(function (a, b) { return a + b; }, 0);
+      var revAcc = 0, vatOut = 0;
+      for (var j = 0; j < 4; j++) {
+        var share = w[j] / wsum;
+        var amt = (j === 3) ? round2(rev - revAcc) : round100(rev * share);
+        revAcc = round2(revAcc + amt);
+        var cust = CUST[(mi * 2 + j) % CUST.length];
+        var dim = SDIM[(mi + j) % SDIM.length];
+        var day = 4 + j * 4;
+        var incId = 'inc-' + month + '-' + j;
+        var arId = 'ar-' + month + '-' + j;
+        var vat = round2(amt * (SRATE[dim] || 0.13));
+        var gross = round2(amt + vat);
+        vatOut = round2(vatOut + vat);
+        put('income', {
+          id: incId, date: month + '-' + pad2(day), title: dim + ' · ' + cust, party: cust, dim: dim,
+          amount: amt, taxAmt: vat, status: '已完成', invoiced: amt, collected: 0,
+          contract: 'HT-' + month.replace('-', '') + '-' + pad2(j + 1), linkedDoc: arId,
+          owner: '市场中心'
+        });
+        var ar = {
+          id: arId, date: month + '-' + pad2(day + 2), title: cust + ' / ' + dim + '款', party: cust, dim: dim,
+          amount: gross, taxAmt: vat, netAmount: amt, openAmt: gross, status: '处理中',
+          customer: cust, dueDate: month + '-' + pad2(Math.min(28, day + 14)), ageDays: 6 + j * 4,
+          settledBy: []
+        };
+        /* 回款节奏：正常客户当月收回 80%、余款次月收清；
+           城市服务 / 智运集团 是两家慢客户，当月只收一半 / 三成，余款拖到 3 / 4 个月后才回（账龄结构才不是一片 0 天） */
+        var SP2 = { '城市服务': { same: 0.5, lag: 3 }, '智运集团': { same: 0.3, lag: 4 } };
+        var sp2 = SP2[cust] || null;
+        var r1 = sp2 ? round2(gross * sp2.same * (0.96 + rnd() * 0.06)) : round2(gross * (0.78 + rnd() * 0.06));
+        if (r1 > 0.005) {
+          var c1 = {
+            id: 'col-' + month + '-' + j, date: month + '-' + pad2(19 + j), title: cust + ' / ' + dim + '回款',
+            party: cust, dim: dim, amount: r1, recovered: r1, status: '已完成', src: 'statement',
+            round: '第1轮', ageDays: 8 + j * 3, promiseDate: month + '-' + pad2(20 + j)
+          };
+          put('collect', c1);
+          put('fund', {
+            id: 'fv-' + month + '-' + j, date: c1.date, title: '实收 · ' + cust + ' ' + dim + '回款', party: cust,
+            dim: '流入', direction: '流入', amount: r1, status: '已完成', account: '基本户', src: 'statement'
+          });
+          ar.settledBy.push({ collect: c1.id, at: month, amt: r1 });
+        }
+        /* 余款：正常客户次月收，慢客户 3 / 4 个月后收（超出演示期末的就不补，留在账上挂账龄） */
+        var lag = sp2 ? sp2.lag : 1;
+        var nm = mShift(month, lag);
+        if (nm <= DATA_END) {
+          var rest = round2(gross - r1);
+          if (rest > 0.005) {
+            var hid = sp2 ? ('col-' + nm + '-L-' + month + '-' + j) : ('col-' + nm + '-' + (20 + j));
+            var fid = sp2 ? ('fv-' + nm + '-L-' + month + '-' + j) : ('fv-' + nm + '-' + (20 + j));
+            var c2 = {
+              id: hid, date: nm + '-' + pad2(8 + j), title: cust + ' / ' + dim + '回款（余款）',
+              party: cust, dim: dim, amount: rest, recovered: rest, status: '已完成', src: 'statement',
+              round: '第2轮', ageDays: 30 * lag + j * 4, promiseDate: month + '-' + pad2(26)
+            };
+            put('collect', c2);
+            put('fund', {
+              id: fid, date: c2.date, title: '实收 · ' + cust + ' ' + dim + '回款', party: cust,
+              dim: '流入', direction: '流入', amount: rest, status: '已完成', account: '基本户', src: 'statement'
+            });
+            ar.settledBy.push({ collect: c2.id, at: nm, amt: rest });
+          }
+        }
+        ar.openAmt = round2(gross - (ar.settledBy[0] ? ar.settledBy[0].amt : 0));
+        ar.status = ar.openAmt > 0.005 ? '处理中' : '已完成';
+        put('receivable', ar);
+      }
+
+      /* ---------- 2) 成本：4 个成本池，每个池同月同额配一张应付，次月付清（走流水认领） ---------- */
+      var costTotal = round100(rev * 0.34 * (0.98 + rnd() * 0.04));
+      var cAcc = 0, vatIn = 0;
+      for (var k = 0; k < SPOOL.length; k++) {
+        var sp = SPOOL[k];
+        var net = (k === SPOOL.length - 1) ? round2(costTotal - cAcc) : round100(costTotal * sp.share);
+        cAcc = round2(cAcc + net);
+        var cd = 3 + k * 2;
+        var cid = 'cst-' + month + '-' + k;
+        var pid = 'pay-' + month + '-' + k;
+        var pvat = round2(net * sp.rate);
+        var grossP = round2(net + pvat);
+        vatIn = round2(vatIn + pvat);
+        /* 直接材料按月轮一种主料（物料标准表里的 4 种），标题带物料名 → 成本按物料能归到「镀锌钢板」等组 */
+        var cMat = (k === 0) ? MATS[(mi + 1) % MATS.length] : null;
+        var cQty = Math.max(1, Math.round(net / (cMat ? cMat.stdPrice * 1.04 : sp.unit) * 100) / 100);
+        put('cost', {
+          id: cid, date: month + '-' + pad2(cd), title: sp.title + ' · ' + (cMat ? cMat.name : sp.name), party: sp.party, dim: sp.name,
+          owner: sp.dept, amount: net, status: '已完成', pool: sp.name, allocated: net,
+          qty: cQty, stdQty: cMat ? Math.round(cQty * 0.97 * 100) / 100 : 0, stdPrice: cMat ? cMat.stdPrice : 0
+        });
+        var payr = {
+          id: pid, date: month + '-' + pad2(cd + 1), title: sp.party + ' · ' + sp.name + '款', party: sp.party,
+          dim: '采购货款', amount: grossP, taxAmt: pvat, netAmount: net, openAmt: grossP, status: '处理中',
+          supplier: sp.party, dueDate: month + '-' + pad2(Math.min(28, cd + 20)), settledBy: []
+        };
+        /* 付款节奏：材料/人工次月付清，制造费用 2 个月、共享服务 3 个月后付（留出应付账龄） */
+        var PLAG = [1, 1, 2, 3];
+        var pm = mShift(month, PLAG[k] || 1);
+        if (pm <= DATA_END) {
+          var paidId = 'fpay-' + month + '-' + k;
+          put('fund', {
+            id: paidId, date: pm + '-' + pad2(8 + k * 2), title: '付款 · ' + sp.party, party: sp.party,
+            dim: '流出', direction: '流出', amount: grossP, status: '已完成', account: '基本户'
+          });
+          payr.settledBy.push({ fund: paidId, at: pm, amt: grossP });
+          payr.openAmt = 0;
+          payr.status = '已完成';
+        }
+        put('payable', payr);
+      }
+
+      /* ---------- 3) 期间费用：5 笔，当月实付（source:'expense' 直接对应单据） ---------- */
+      var expTotal = round100(rev * 0.062 * (0.97 + rnd() * 0.06));
+      var eAcc = 0;
+      for (var e = 0; e < ETYPE.length; e++) {
+        var et = ETYPE[e];
+        var amtE = (e === ETYPE.length - 1) ? round2(expTotal - eAcc) : round100(expTotal * et.share);
+        eAcc = round2(eAcc + amtE);
+        var eid = 'exp-' + month + '-' + e;
+        put('expense', {
+          id: eid, date: month + '-' + pad2(et.day), title: et.dim + ' · ' + et.dept, party: et.party, dim: et.dim,
+          owner: et.dept, amount: amtE, status: '已完成', applicant: et.who, budgetItem: et.bi, actualOut: amtE, invoiceNo: e + 1
+        });
+        put('fund', {
+          id: 'fex-' + month + '-' + e, date: month + '-' + pad2(et.day), title: '实付 · ' + et.dim + ' · ' + et.dept,
+          party: et.party, dim: '流出', direction: '流出', amount: amtE, status: '已完成', account: '基本户',
+          source: 'expense', sourceId: eid
+        });
+      }
+
+      /* ---------- 4) 工资：4 个部门，当月计提当月发放（source:'payroll'） ---------- */
+      var payTotal = round100(rev * 0.40 * (0.97 + rnd() * 0.06));
+      var pAcc = 0;
+      for (var q = 0; q < DEPTS.length; q++) {
+        var dp = DEPTS[q];
+        var amtP = (q === DEPTS.length - 1) ? round2(payTotal - pAcc) : round100(payTotal * dp.share);
+        pAcc = round2(pAcc + amtP);
+        var pyid = 'payr-' + month + '-' + q;
+        put('payroll', {
+          id: pyid, date: month + '-05', title: dp.name + '薪资', party: dp.name, dim: dp.name, amount: amtP,
+          status: '已完成', headcount: dp.head, paidAmt: amtP
+        });
+        put('fund', {
+          id: 'fpy-' + month + '-' + q, date: month + '-05', title: '工资发放 · ' + dp.name + '薪资', party: dp.name,
+          dim: '流出', direction: '流出', amount: amtP, status: '已完成', account: '基本户',
+          source: 'payroll', sourceId: pyid
+        });
+      }
+
+      /* ---------- 5) 固定资产：购置（配同额付款流水）+ 次月起按月折旧 ---------- */
+      var depTotal = 0;
+      for (var a = 0; a < ASSETS.length; a++) {
+        var as = ASSETS[a];
+        var aid = 'ast-' + as.month + '-' + a;
+        if (as.month === month) {
+          put('asset', {
+            id: aid, date: month + '-' + pad2(as.day), title: '购置' + as.name, party: as.party, dim: as.cat,
+            amount: as.orig, status: '已完成', category: as.cat, assetName: as.name, original: as.orig, dep: 0,
+            life: as.life, assetState: '正常', budgetItem: as.bi
+          });
+          put('fund', {
+            id: 'fast-' + month + '-' + a, date: month + '-' + pad2(as.day), title: '购置 · ' + as.name, party: as.party,
+            dim: '流出', direction: '流出', amount: as.orig, status: '已完成', account: '基本户'
+          });
+        }
+        if (monthAbs(month) > monthAbs(as.month)) {
+          var depAmt = round2(as.orig / (as.life * 12));
+          if (depAmt > 0.005) {
+            depTotal = round2(depTotal + depAmt);
+            put('asset', {
+              id: 'dep-' + month + '-' + a, date: month + '-28', title: '折旧 · ' + as.name,
+              category: as.cat, dep: depAmt, source: 'depreciation', assetId: aid, depMonth: month,
+              status: '已完成', budgetItem: as.bi
+            });
+          }
+        }
+      }
+
+      /* ---------- 6) 税费：计提（当月）+ 次月上缴（配缴税流水） ---------- */
+      var vatDue = round2(Math.max(0, vatOut - vatIn));
+      var sur = round2(vatDue * 0.12);
+      var stamp = round2(rev * 0.0003);
+      var preTax = round2(rev - costTotal - expTotal - payTotal - depTotal - sur - stamp);
+      var cit = round2(Math.max(0, preTax * 0.25));
+      put('tax', {
+        id: 'tax-' + month + '-0', date: month + '-15', title: '增值税申报', party: '税务局', dim: '增值税',
+        amount: vatDue, taxAmt: vatDue, taxType: '增值税', taxRate: 0.13, status: '已完成', src: 'statement'
+      });
+      put('tax', {
+        id: 'tax-' + month + '-1', date: month + '-15', title: '附加税费计提', party: '税务局', dim: '附加税费',
+        amount: sur, taxAmt: sur, taxType: '附加税费', taxRate: 0.12, status: '已完成'
+      });
+      put('tax', {
+        id: 'tax-' + month + '-2', date: month + '-15', title: '印花税计提', party: '税务局', dim: '印花税',
+        amount: stamp, taxAmt: stamp, taxType: '印花税', taxRate: 0.0003, status: '已完成'
+      });
+      put('tax', {
+        id: 'tax-' + month + '-3', date: month + '-28', title: '企业所得税计提', party: '税务局', dim: '企业所得税',
+        amount: cit, taxAmt: cit, taxType: '企业所得税', taxRate: 0.25, status: '已完成'
+      });
+      if (prevTax) {
+        var ups = [
+          { tax: '增值税', amt: prevTax.vat, day: 12 },
+          { tax: '附加税费', amt: prevTax.sur, day: 12 },
+          { tax: '印花税', amt: prevTax.stamp, day: 12 },
+          { tax: '企业所得税', amt: prevTax.cit, day: 20 }
+        ];
+        for (var u = 0; u < ups.length; u++) {
+          if (!(ups[u].amt > 0.005)) continue;
+          var upid = 'taxup-' + month + '-' + u;
+          put('tax', {
+            id: upid, date: month + '-' + pad2(ups[u].day), title: '上缴' + ups[u].tax, party: '税务局',
+            dim: ups[u].tax, amount: ups[u].amt, taxAmt: ups[u].amt, taxType: ups[u].tax, isRemit: '上缴', status: '已完成'
+          });
+          put('fund', {
+            id: 'ftax-' + month + '-' + u, date: month + '-' + pad2(ups[u].day), title: '缴税 · ' + ups[u].tax,
+            party: '税务局', dim: '流出', direction: '流出', amount: ups[u].amt, status: '已完成',
+            account: '基本户', source: 'tax', sourceId: upid
+          });
+        }
+      }
+      return { vat: vatDue, sur: sur, stamp: stamp, cit: cit };
+    }
+
+    /* 逐月造数：凭证模块走 buildVoucherMonth，其余（预算/预测/发票/核验/对账）仍用 generateMonth */
+    var prevTax = null;
     MONTHS.forEach(function (month) {
-      var hasData = mIdx(month) <= mIdx(DATA_END);
+      if (mIdx(month) > mIdx(DATA_END)) return;
       Object.keys(SEED).forEach(function (mk) {
-        if (!hasData) return;
+        if (VOUCHER_MODS[mk]) return;
         if (month === DATA_END && AUG[mk]) {
-          d.records[mk] = d.records[mk].concat(AUG[mk].map(function (r, i) {
-            return Object.assign({ id: mk + '-' + month + '-' + i }, r);
-          }));
+          AUG[mk].forEach(function (r, i) {
+            put(mk, Object.assign({ id: mk + '-' + month + '-' + i }, r));
+          });
         } else {
-          d.records[mk] = d.records[mk].concat(generateMonth(mk, month));
+          generateMonth(mk, month).forEach(function (r) { put(mk, r); });
         }
       });
+      prevTax = buildVoucherMonth(month, prevTax);
     });
 
-    // —— 演示数据的成本结构对齐 ——
-    // 之前每个月的人工/成本/税金都是各自独立随机生成的，与当月收入不挂钩：
-    // 薪酬按固定人数算（每月 50 万上下），收入却在 64~97 万之间浮动，
-    // 结果 24 个月里 23 个月亏损，只有 8 月（截图那个月）是赚的。
-    // 一做「本年累计」就露馅，年度报表也是个大负数。
-    // 现在改成：以当月薪酬为锚（人均产值恒定），反推当月收入，
-    // 再把成本/期间费用/税金及附加按 8 月的结构比例重算 —— 8 月的数字一位不动。
-    (function alignStructure() {
-      var RATIO = { cost: 0.3401, expense: 0.0689, tax: 0.1485, payroll: 0.4198 };
-      var COUPLED = ['allocated', 'taxAmt', 'paid', 'paidAmt', 'collected', 'invoiced', 'openAmt', 'recovered', 'verified', 'deductible'];
-      function rowsOf(d, mk, month) {
-        return (d.records[mk] || []).filter(function (r) { return String(r.date || '').slice(0, 7) === month; });
-      }
-      function scaleTo(rows, target) {
-        var cur = 0;
-        rows.forEach(function (r) { cur += +r.amount || 0; });
-        if (cur <= 0 || target <= 0) return;
-        var k = target / cur, acc = 0;
-        rows.forEach(function (r, i) {
-          var nv = (i === rows.length - 1) ? Math.max(0, target - acc) : Math.round((+r.amount || 0) * k / 100) * 100;
-          acc += nv;
-          COUPLED.forEach(function (f) {
-            if (typeof r[f] !== 'number') return;
-            r[f] = Math.round(r[f] * k / 100) * 100;
-          });
-          r.amount = nv;
-        });
-      }
-      MONTHS.forEach(function (month) {
-        if (mIdx(month) > mIdx(DATA_END) || month === DATA_END) return;   // 8 月是定版数据，不动
-        var pay = rowsOf(d, 'payroll', month);
-        var paySum = 0;
-        pay.forEach(function (r) { paySum += +r.amount || 0; });
-        if (paySum <= 0) return;
-        var jitter = 0.98 + rng(hash('align' + month))() * 0.04;
-        var revTarget = Math.round(paySum / RATIO.payroll * jitter / 100) * 100;
-        var inc = rowsOf(d, 'income', month);
-        if (!inc.length) return;
-        var incNow = 0;
-        inc.forEach(function (r) { incNow += +r.amount || 0; });
-        var kRev = incNow > 0 ? revTarget / incNow : 1;
-        scaleTo(inc, revTarget);
-        // 收款单跟着收入同比例放大，回款率不变（否则收入涨了、回款没涨，回款率凭空掉一半）
-        scaleTo(rowsOf(d, 'collect', month), Math.round(revTarget * 0.62 / 100) * 100 * (incNow > 0 ? 1 : 1));
-        scaleTo(rowsOf(d, 'cost', month), Math.round(revTarget * RATIO.cost / 100) * 100);
-        scaleTo(rowsOf(d, 'expense', month), Math.round(revTarget * RATIO.expense / 100) * 100);
-        scaleTo(rowsOf(d, 'tax', month), Math.round(revTarget * RATIO.tax / 100) * 100);
-        void kRev;
-      });
-    })();
+    /* 期初：往来清零（不再有「没有单据的 76 万应收 / 41.2 万应付」），只留真金白银与实收资本 */
+    d.opening.receivable = 0;
+    d.opening.payable = 0;
+    d.opening.cash = 1180000;
+    d.opening.bank = 1180000;
 
-    // —— 演示数据的损益比例校准 ——
-    // 8 月是「定版」月份（数字来自交付截图），其余月份原先按固定人数算薪酬、
-    // 按固定额度算税金，而收入随季节浮动，结果 12 个月里有 11 个月是亏损的，
-    // 一打开「本年累计」就像在报错。这里按 8 月的成本结构重算其余月份的
-    // 成本 / 费用 / 薪酬 / 税金及附加（各自 ±3% 抖动，保留月度差异），
-    // 8 月一个数字都不动。
-    (function calibrate() {
-      var RATIO = { cost: 0.3401, expense: 0.0689, payroll: 0.4198, tax: 0.1485 };
-      MONTHS.forEach(function (month) {
-        if (month === DATA_END) return;                    // 定版月份原样保留
-        var rev = 0;
-        (d.records.income || []).forEach(function (r) {
-          if (String(r.date || '').slice(0, 7) === month) rev += +r.amount || 0;
-        });
-        if (rev <= 0) return;
-        Object.keys(RATIO).forEach(function (k) {
-          var rows = (d.records[k] || []).filter(function (r) {
-            return String(r.date || '').slice(0, 7) === month;
-          });
-          if (!rows.length) return;
-          var cur = rows.reduce(function (a, r) { return a + (+r.amount || 0); }, 0);
-          if (cur <= 0) return;
-          var jit = 0.97 + rng(hash('cal' + k + month))() * 0.06;
-          var target = Math.round(rev * RATIO[k] * jit);
-          var factor = target / cur, acc = 0;
-          rows.forEach(function (r, i) {
-            var v = (i === rows.length - 1) ? Math.max(0, target - acc) : Math.round((+r.amount || 0) * factor);
-            r.amount = v; acc += v;
-            // 派生字段同步，否则明细表会出现「金额 5 万、已缴 8 万」这种自相矛盾
-            if (k === 'tax' && r.taxAmt != null) { r.taxAmt = v; r.paid = v; }
-            if (k === 'cost' && r.allocated != null) r.allocated = Math.round(v * 0.667);
-          });
-        });
-      });
-    })();
-
-    // Q-1 口径统一：收款单（collect）是唯一回款数据源。
-    // 凡是收入单上已有「回款金额」，就生成一张对应的收款单；随后再把分配结果写回收入单的 collected，
-    // 这样「收入·回款到账」和「催收·已催回」永远读的是同一份数据。
-    d.records.income.forEach(function (r) {
-      var amt = +r.collected || 0;
-      if (amt <= 0.005) return;
-      if (d.records.collect.some(function (c) { return c.linkId === r.id; })) return;
-      d.records.collect.push({
-        id: 'collect-link-' + r.id,
-        date: r.date,
-        title: r.title + ' · 回款',
-        party: r.party,
-        dim: r.dim,
-        amount: amt,
-        recovered: amt,
-        status: '已完成',
-        round: '第1轮',
-        linkId: r.id,
-        fromIncome: true
-      });
-    });
-    (function syncSeedCollected() {
-      var seen = {};
-      d.records.income.forEach(function (r) {
-        var mk = String(r.date || '').slice(0, 7);
-        if (!seen[mk]) { seen[mk] = true; }
-      });
-      Object.keys(seen).forEach(function (mk) { allocateCollected(d, mk); });
-    })();
-
-    // 演示账套按「账期约 30 天」把上月及更早的应收/应付结清：
-    // 应收用当月收款单冲销（写 settledBy，单据追溯里能看到是哪张收款单冲的），
-    // 应付直接置为按账期付清。当月的单据保持未结，所以 2026-08 的应收余额仍是 842,600、
-    // 应付仍是 465,800，而更早月份的余额也不会越滚越大。
-    (function seedSettleDocs() {
-      var cBy = {};
-      (d.records.collect || []).forEach(function (c) {
-        var mk = String(c.date || '').slice(0, 7);
-        if (!/^\d{4}-\d{2}$/.test(mk)) return;
-        (cBy[mk] = cBy[mk] || []).push(c);
-      });
-      Object.keys(cBy).sort().forEach(function (mk) {
-        var left = cBy[mk].reduce(function (a, c) { return a + (+(c.recovered != null ? c.recovered : c.amount) || 0); }, 0);
-        if (left <= 0.005) return;
-        var pool = (d.records.receivable || []).filter(function (r) {
-          return r.status !== '已作废' && (+r.openAmt || 0) > 0.005 && String(r.date || '').slice(0, 7) < mk;
-        }).sort(function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); });
-        pool.forEach(function (r) {
-          if (left <= 0.005) return;
-          var open = +r.openAmt || 0;
-          var take = Math.min(open, left);
-          if (take <= 0.005) return;
-          r.openAmt = round2(open - take);
-          if (r.openAmt <= 0.005) { r.openAmt = 0; r.status = '已完成'; }
-          left = round2(left - take);
-          var c = cBy[mk][0];
-          r.settledBy = r.settledBy || [];
-          r.settledBy.push({ collect: c.id, amt: round2(take) });
-          c.applied = c.applied || [];
-          c.applied.push({ id: r.id, amt: round2(take), date: r.date, title: r.title, party: r.party });
-          c.settled = round2((+c.settled || 0) + take);
-        });
-      });
-      (d.records.payable || []).forEach(function (r) {
-        var mk = String(r.date || '').slice(0, 7);
-        if (!mk || mk >= DATA_END) return;
-        var open = +r.openAmt || 0;
-        if (open <= 0.005) return;
-        r.paid = round2((+r.paid || 0) + open);
-        r.openAmt = 0;
-        r.status = '已完成';
-        // 记一笔「下月付清」，这样历史月份的应付余额也有 1 个月挂账，不会全是 0
-        r.settledBy = [{ at: monthStr(monthAbs(mk) + 1), amt: open, seed: true }];
-      });
-    })();
-
-    // 余额序列：全部由明细记录推导，保证与各模块勾稽（P1-5 / v7 累计口径）
-    // 应收/应付余额 = 截至该月末所有未结清单据之和（见 computeRecvPaySeries）
-    // 资金余额 = 期初货币资金 + 逐月资金净流量累计，期初取 270400 使 2026-08 精确落在 1,414,200
+    /* 派生镜像：未收余额 / 收款单分摊 / 流水认领 / 实收实付 / 核销关系，全部按链接重算一遍 */
+    try { refreshOpenAmts(d); } catch (e) { }
+    try { refreshAppliedMirrors(d); } catch (e) { }
+    try { refreshClaims(d); } catch (e) { }
+    try { refreshActualMirrors(d); } catch (e) { }
     var datMonths = MONTHS.slice(0, MONTHS.indexOf(DATA_END) + 1);
-    var cash = {};
-    var runCash = 270400;
-    datMonths.forEach(function (month) {
-      var fm = d.records.fund.filter(function (r) { return String(r.date || '').slice(0, 7) === month; });
-      var net = fm.reduce(function (a, r) { var x = Math.abs(+r.amount || 0); return a + (flowDirOf(r) === 'out' ? -x : x); }, 0);
-      runCash += net;
-      cash[month] = round2(runCash);
-    });
+    datMonths.forEach(function (month) { allocateCollected(d, month); });
+    try { settlesRebuild(d); } catch (e) { }
+    try { settleHeal(d); } catch (e) { }
+
+    /* 余额序列（应收/应付来自未结清单据、资金来自期初 + 逐月净流量） */
     var ser = computeRecvPaySeries(d);
     d.series.receivable = ser.recv;
     d.series.payable = ser.pay;
+    var cash = computeCashSeries(d);
     d.series.fund = cash;
     d.series.bank = Object.assign({}, cash);
-    d.opening.cash = 270400;
-    d.opening.bank = 270400;
+
     d.reconcileStamp = { builtAt: new Date().toISOString(), months: datMonths.length };
-    // 留一条初始化痕迹，让「操作日志」第一次打开就有内容可看（不是伪造用户操作）
     var recN = 0;
     Object.keys(d.records).forEach(function (k) { recN += (d.records[k] || []).length; });
     d.audit = [{
       t: new Date().toISOString(), action: 'seed', mod: '', id: '', title: '',
       note: '载入演示账套 ' + datMonths[0] + ' ～ ' + datMonths[datMonths.length - 1] + '，共 ' + recN + ' 条记录'
     }];
-    // —— v29：给演示账套补上「单位标准成本」——
-    // 演示数据以前只有实际成本、没有标准，所以差异分析一打开就是空的（只能看到实际）。
-    // 这里按「标准 ≈ 实际 × 0.94~1.12」的确定性抖动回填 stdUnit（用自建 rng，不动 Math.random，
-    // 保证其余模块的随机序列一位不变、8 月定版数字一位不差），这样开箱就能看到有利/不利差异。
+
+    /* 单位标准成本：标准 ≈ 实际 × 0.94~1.12 的确定性抖动，开箱能看到有利/不利差异 */
     (function seedStdCost() {
       (d.records.cost || []).forEach(function (r) {
         if (+r.stdUnit > 0) return;
-        if (+r.stdPrice > 0 && +r.stdQty > 0) return;   // v32：已经有标准单价/用量的不再合成 stdUnit
+        if (+r.stdPrice > 0 && +r.stdQty > 0) return;
         var q = +r.qty || 0, amt = +r.amount || 0;
         if (!q || !amt) return;
-        var f = 0.94 + rng(hash('std' + r.id))() * 0.18;   // 0.94 ~ 1.12
+        var f = 0.94 + rng(hash('std' + r.id))() * 0.18;
         r.stdUnit = Math.round(amt / q * f * 100) / 100;
       });
     })();
-    // v31：演示账套预置一张物料标准表，打开「物料标准表」就能看到长什么样。
-    // 只给标准单价（不给标准用量），避免给演示数据编出假的耗用量；不影响任何既有数字。
     (function seedMaterials() {
       if (Array.isArray(d.materials) && d.materials.length) return;
       d.materials = [

@@ -1078,7 +1078,8 @@
     var rows = _cmSegRows(getRecs());
     var map = {}, order = [];
     rows.forEach(function (x) {
-      var name = String(x.rec.party || x.rec.dim || '未指定部门');
+      // v251：成本按「承担部门」归集：有 owner 用 owner，否则退回 party（与 11-部门下钻 ownerKeyOf 同口径）
+      var name = String(x.rec.owner || x.rec.party || x.rec.dim || '未指定部门');
       if (!(name in map)) {
         map[name] = { name: name, amount: 0, qty: 0, std: 0, variance: 0, priceVar: 0, qtyVar: 0,
           hasStd: false, canSplit: false, count: 0, pools: {}, ids: [] };
@@ -1465,7 +1466,10 @@
           push('expense', r, a, k3 + (b ? '（' + b + '）' : '（未填预算科目 → 管理费用）'));
         });
         var dbk3 = depreciationBreak(m);
-        var dp = r2(dbk3.sell + dbk3.admin + dbk3.rd + dbk3.fin);
+        /* v251：depreciationBreak 只返 sell/admin/rd/cost，没有 fin —— 以前写 +dbk3.fin 得 NaN，
+           Math.abs(NaN) > 0.005 是 false，折旧行永远不出现（演示账套老数据没有折旧单，没人发现）。
+           演示账套按月计提折旧后，这里必须补上，否则「报表 79,775 / 明细 76,900」对不上。 */
+        var dp = r2(dbk3.sell + dbk3.admin + dbk3.rd);
         if (Math.abs(dp) > 0.005) synth('asset', '折旧（计入期间费用）', dp, '固定资产按月计提');
       });
     } else if (key === 'payroll') {

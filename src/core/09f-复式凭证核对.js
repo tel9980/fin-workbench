@@ -961,9 +961,8 @@
      只用于迁移期对照与单测，不再是报表取数的开关。 */
   function vlActive(month) {
     if (vlInCheck) return false;
-    /* 演示账套是各模块独立造的随机数据（流水与单据没有对应关系，见 09c newLoopBook 注释），
-       过不了复式 —— 它保留旧口径只为展示。真实账套（含「闭环示例账套」）一律走凭证。 */
-    if (db.meta && db.meta.demo) return false;
+    /* v250：演示账套与真实账套同口径 —— 都走复式凭证，不再有「演示走单式」的例外。
+       演示数据本身要能过凭证（见 02-持久化 seedInto 的演示造数）。 */
     return true;
   }
   function vlMonthSum(ledger, month, tag, acct) {
