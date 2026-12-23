@@ -1447,7 +1447,7 @@
       cmp30('应收账款', vc30.gl.ar - aside30.ar, recvBal);
       cmp30('应付账款', vc30.gl.ap - aside30.ap, payBal);
       cmp30('货币资金', vc30.gl.cash, fundBal);
-      cmp30('应交税费', vc30.gl.tax, taxPayableOf(month));
+      cmp30('应交税费', (vc30.gl.taxSigned != null ? vc30.gl.taxSigned : vc30.gl.tax), taxSignedOf(month));
     }
     /* v252：这一项只「报差」不判红。原因：单式台账允许单据不闭环（收款单没配流水、
        费用没挂应付、只登记应收没开票……），这些在凭证口径下必然有「单式差」，

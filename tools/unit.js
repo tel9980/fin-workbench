@@ -1366,7 +1366,7 @@ FB.initBook({ mode: 'blank', start: '2026-01', name: 'E9折旧',
   eq('母资产 dep 不被回写', FB.db.records.asset.find((x) => x.id === asset.id).dep, 0);
   const bs1 = FB.balanceSheet(m), is1 = FB.incomeStatement(m);
   eq('计提后净值减少', bs1.assets.find((x) => x.label === '固定资产净值').value, 119000);
-  eq('累计折旧入表', bs1.assets.find((x) => x.label.includes('累计折旧')).value, '-1,000');
+  eq('累计折旧入表', bs1.assets.find((x) => x.label.includes('累计折旧')).value, -1000);
   eq('折旧进管理费用', is1.admin, 1000);
   eq('折旧拉低净利润', is1.netProfit, -1000);
   ok('折旧函数已导出', typeof FB.depreciationBreak === 'function');
@@ -1408,7 +1408,7 @@ FB.initBook({ mode: 'blank', start: '2026-01', name: 'v15生命周期',
   eq('补提 2 个月', run.total, 2);
   eq('其中往月 1 个月', run.backfilled, 1);
   eq('补提合计 2000', run.amount, 2000);
-  eq('累计折旧 -2000', FB.balanceSheet('2026-08').assets.find(x => x.label.includes('累计折旧')).value, '-2,000');
+  eq('累计折旧 -2000', FB.balanceSheet('2026-08').assets.find(x => x.label.includes('累计折旧')).value, -2000);
   eq('8 月管理费用含当月折旧 1000', FB.incomeStatement('2026-08').admin, 1000);
   eq('7 月管理费用含补提折旧 1000', FB.incomeStatement('2026-07').admin, 1000);
   eq('按批次撤销（含往月）', FB.undoDepreciation('2026-08').removed, 2);
@@ -10401,7 +10401,7 @@ ok('v212 凭证借贷全平', vc212.trial.balanced && !vc212.trial.errors, JSON.
 ok('v212 资产 = 负债 + 权益', vc212.identity.ok, JSON.stringify(vc212.identity));
 eq('v212 干净账套与现行报表 0 差异', vc212.diffCount, 0);
 eq('v212 凭证 4 张', vc212.trial.vouchers, 4);
-eq('v212 资产负债表对比 16 行 / 利润表 12 行', vc212.balance.length + '/' + vc212.income.length, '16/12');
+eq('v212 资产负债表对比 18 行 / 利润表 12 行', vc212.balance.length + '/' + vc212.income.length, '18/12');
 ok('v212 voucherList 给出凭证明细', FB.voucherList('2026-01').length === 4, String(FB.voucherList('2026-01').length));
 
 group('v213 · 复式凭证覆盖补齐（借支 / 押金 / 待摊 / 预收预付 / 年结转）');
@@ -11254,6 +11254,37 @@ group('v253 · 处置收款进资金台账 / 供应商应付与成本跨月配�
   var bs253c = FB.balanceSheet('2026-08');
   near('v253 发票后到：其他应付款冲平', bs253c.otherPayable, 0);
   near('v253 发票后到：应付 8,000', bs253c.payable, 8000);
+})();
+
+group('v254 · 两口径对平：进项留抵 / 其他应付款计提');
+(function () {
+  var O254 = { cash: 500000, bank: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 };
+
+  // ① 留抵月：进项税 > 销项税 —— 凭证 2221 借方余额搬到资产「其他流动资产」，单式也这么算
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v254-a', start: '2026-01', mode: 'blank', opening: O254, equity: 500000, taxRate: 0 });
+  FB.setAutoSettle(false);
+  FB.addRecord('cost', { id: 'c1', date: '2026-01-12', title: '采购成本', party: '甲供货', dim: '采购', amount: 100000, status: '已完成', pool: '直接材料', allocated: 100000 });
+  FB.addRecord('payable', { id: 'p1', date: '2026-01-13', title: '采购甲供货', party: '甲供货', supplier: '甲供货', amount: 113000, taxAmt: 13000, netAmount: 100000, openAmt: 113000, status: '处理中', settledBy: [] });
+  FB.addRecord('fund', { id: 'f1', date: '2026-01-13', title: '付款 · 甲供货', party: '甲供货', dim: '流出', direction: '流出', amount: 113000, status: '已完成', account: '基本户' });
+  FB.updateRecord('payable', 'p1', { settledBy: [{ fund: 'f1', at: '2026-01', amt: 113000 }] });
+  var vc254 = FB.voucherCheck('2026-01');
+  eq('v254 留抵月凭证核对无错', vc254.errors.length, 0);
+  eq('v254 留抵月凭证核对 0 差', vc254.diffCount, 0);
+  var bs254 = FB.balanceSheet('2026-01');
+  near('v254 单式留抵挂到资产侧 13,000', (bs254.assets.filter(function (r) { return /其他流动资产/.test(r.label); })[0] || {}).value, 13000);
+  near('v254 单式应交税费不为负', (bs254.liabs.filter(function (r) { return r.label === '应交税费'; })[0] || {}).value, 0);
+
+  // ② 费用计提未付 → 凭证侧 2241 余额；单式没有这个科目 —— 按「口径差」剔除，不算差异
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v254-b', start: '2026-01', mode: 'blank', opening: O254, equity: 500000, taxRate: 0 });
+  FB.setAutoSettle(false);
+  FB.addRecord('expense', { date: '2026-01-10', title: '咨询服务费', dim: '管理费用', amount: 20000, actualOut: 12000, status: '已完成' });
+  var vc254b = FB.voucherCheck('2026-01');
+  eq('v254 计提未付：凭证核对 0 差', vc254b.diffCount, 0);
+  var gapRow = (vc254b.balance || []).filter(function (r) { return /口径差/.test(r.label); })[0] || {};
+  near('v254 计提未付：口径差 8,000', gapRow.gl, 8000);
+  near('v254 计提未付：凭证侧其他应付款 8,000', FB.balanceSheet('2026-01').otherPayable, 8000);
 })();
 
 (async function () {

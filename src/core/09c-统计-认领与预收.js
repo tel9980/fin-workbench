@@ -1100,7 +1100,8 @@
     var dPfd = r2(pp.pfd - ppB.pfd);
     /* v249：首月没有上月，基线用「期初应交税费」—— taxPayableOf 现在把期初算进余额了，
        直接减 0 会把期初那笔当成「本月新增欠税」，桥表多出一截。 */
-    var dTax = r2(taxPayableOf(month) - (pm ? taxPayableOf(pm) : (+((db.opening || {}).taxPayable) || 0)));
+    /* v254：按带符号余额算（留抵月为负），夹到 0 会把留抵当成「没变化」→ 桥表差一笔 */
+    var dTax = r2(taxSignedOf(month) - (pm ? taxSignedOf(pm) : (+((db.opening || {}).taxPayable) || 0)));
     /* v234：押金 / 长期待摊 / 员工借支 / 应付职工薪酬 —— 这四项以前只进了资产负债表，
        没进桥表，于是一份完全正确的账（付押金、借支、待摊、计提工资没发）桥表也会差出
        这几笔的金额，报表可信度跟着一直报「对不上」。现在补进桥里。
@@ -1134,15 +1135,17 @@
           stf: ov('advLoan', 0), pay: ov('payrollPayable', 0), tax: ov('taxPayable', 0),
           inv: 0, opay: ov('otherPayable', 0)
         };
+        /* v254：凭证口径的应交税费按带符号余额取（留抵为负），否则 0 会吃掉留抵那一笔 */
+        var taxOf = function (b) { return (b && b.taxSigned != null) ? b.taxSigned : (b ? b.taxPayable : 0); };
         var vPrev = vp ? {
           recv: vp.recv, ap: vp.payable, adv: vp.adv, pfd: vp.prepaidPfd,
           pre: vp.deposit + vp.amort, stf: vp.advLoan,
-          pay: vp.payrollPayable, tax: vp.taxPayable, inv: vp.inv, opay: vp.otherPayable
+          pay: vp.payrollPayable, tax: taxOf(vp), inv: vp.inv, opay: vp.otherPayable
         } : vOpen;
         var vCur = {
           recv: vb.recv, ap: vb.payable, adv: vb.adv, pfd: vb.prepaidPfd,
           pre: vb.deposit + vb.amort, stf: vb.advLoan,
-          pay: vb.payrollPayable, tax: vb.taxPayable, inv: vb.inv, opay: vb.otherPayable
+          pay: vb.payrollPayable, tax: taxOf(vb), inv: vb.inv, opay: vb.otherPayable
         };
         dAr = r2(vCur.recv - vPrev.recv);
         dAp = r2(vCur.ap - vPrev.ap);

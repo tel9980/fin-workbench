@@ -327,27 +327,47 @@
   // v206：抽出来给勾稽第 21 项复用 —— 那边原来用 balanceOf('tax') 取余额，
   // 但 'tax' 没有余额序列，恒返回 0，间接法里的「应交税费增加」等于没算。
   function taxPayableOf(month) {
+    return r2(Math.max(0, taxSignedOf(month)));
+  }
+  /* v254：应交税费的「带符号」余额（负 = 进项留抵，是资产不是负债）。
+     提单式报表时以前用 Math.max(0, …) 把留抵直接丢掉 → 资产负债表少一块资产，
+     凭证核对（凭证口径有「其他流动资产（留抵/预付）」）每天报一条假差异。 */
+  function taxSignedOf(month) {
     month = monthKey(month);
-    // v249：期初「应交税费」必须进余额本身 —— 以前只在资产负债表里 `+ opTax` 挂着，
-    //       缴税单（isRemit）把钱付掉后，余额被夹到 0，期初那笔欠税却永远挂着 → 越缴越欠。
     var bm = String((db.meta && db.meta.bookStart) || '').slice(0, 7);
     var sum = (bm && month >= bm) ? (+((db.opening || {}).taxPayable) || 0) : 0;
     records('tax').forEach(function (r) {
       if (!live(r)) return;
       if (String(r.date || '').slice(0, 7) > month) return;
-      // v207：上缴税单（isRemit=上缴）是「把欠的税付掉」——借：应交税费，贷：现金/银行。
-      // 以前把它当成又一张计提单（+amount）→ 缴完税反而欠税变两倍。
-      // 实测：1 月销项-进项=26,000，计提+26,000；2 月上缴 26,000 后应交税费变成 52,000。
       if (String(r.isRemit || '') === '上缴') {
         var payA = (r.taxAmt != null && r.taxAmt !== '') ? +r.taxAmt : +r.amount;
         if (isFinite(payA)) sum -= Math.abs(payA);
         return;
       }
-      // v70：按带符号累加。价税分离后，进项税记成负数（待抵扣/冲减应交），
-      // 原来取绝对值会把「进项 13,000」也算成「欠 13,000」。
+      var tt = String(r.taxType || r.title || '');
+      /* v254：增值税 = 收入单销项 − 应付单进项（凭证口径就是这么记 2221 的），
+         税单里的「增值税申报」只是汇总，再计一遍就双份；留抵月它又是 0，
+         旧写法会把留抵整块丢掉（凭证 -13,000 vs 单式 0）。这里跳过，下面按发票税额补。 */
+      if (/增值税/.test(tt) && !/附加/.test(tt)) return;
       sum += (+r.amount || 0) - (+r.paid || 0);
     });
-    return r2(Math.max(0, sum));
+    var recs = db.records || {};
+    (recs.income || []).forEach(function (r) {
+      if (!live(r) || r.init) return;
+      if (String(r.date || '').slice(0, 7) > month) return;
+      /* 收入单挂了应收/对账单时，凭证层面按那张单的税额过账（收入单自己不过账） */
+      var linked = null;
+      if (r.linkedDoc) {
+        (recs.receivable || []).forEach(function (x) { if (x.id === r.linkedDoc) linked = x; });
+      }
+      sum += (+((linked || r).taxAmt) || 0);
+    });
+    (recs.payable || []).forEach(function (r) {
+      if (!live(r) || r.init) return;
+      if (String(r.date || '').slice(0, 7) > month) return;
+      sum -= (+r.taxAmt || 0);
+    });
+    return r2(sum);
   }
 
   function balanceSheet(month) {
@@ -389,13 +409,15 @@
     /* v213：员工借支未还也是资产（与复式凭证同口径；以前只挂在凭证外，报表会少一块）。 */
     var advLoan = 0;
     try { advLoan = r2((typeof staffAdvance === 'function' ? staffAdvance(month).left : 0) || 0); } catch (e) { advLoan = 0; }
+    var taxSigned = taxSignedOf(month);
+    var taxDebit = r2(Math.max(0, -taxSigned));
     var totalAssets = r2(cash + recv + assetNet + prepaid.total + ppBook.pfd + advLoan +
-      opDeposit + opLoan + opPrepaid);
+      opDeposit + opLoan + opPrepaid + taxDebit);
     var payable = balanceOf('payable', month);
     // 应交税费：截至本月「税额 − 已缴」的累计未缴额（增值税、企业所得税、个税都算在内）。
     // 《小企业会计准则》第八十条要求负债类单列「应交税费」，以前只有应付账款一项，
     // 导致「税还没交」这件事在资产负债表上完全看不见。
-    var taxPayable = taxPayableOf(month);
+    var taxPayable = r2(Math.max(0, taxSigned));
     // v46：预收款项（先收钱、单还没开）是负债 —— 钱收了，货/服务还欠着客户。
     /* v220：应付职工薪酬 = 截至本月「已计提、已填已发放、还没发完」的工资。
        以前只在财务分析里单列一句，资产负债表上没有这一行 —— 计提了工资没发，
@@ -448,11 +470,12 @@
         { label: '货币资金', value: r2(cash), drill: 'cash' },
         { label: '应收账款', value: r2(recv), drill: 'ar' },
         { label: '固定资产原值', value: assetOrig },
-        { label: '减：累计折旧', value: '-' + num(assetDep) },
+        { label: '减：累计折旧', value: -r2(assetDep) },
         { label: '固定资产净值', value: assetNet, strong: true },
         { label: '其他应收款（押金）', value: r2(prepaid.deposit + opDeposit) },
         { label: '其他应收款（借支）', value: r2(advLoan + opLoan) },
         { label: '预付账款', value: r2(ppBook.pfd + opPrepaid) },
+        { label: '其他流动资产（留抵/预付）', value: taxDebit },
         { label: '长期待摊费用', value: prepaid.amort },
         { label: '资产合计', value: totalAssets, strong: true, total: true }
       ],
@@ -476,7 +499,7 @@
         { label: '所有者权益合计', value: equity, strong: true, total: true }
       ],
       paidIn: r2(paidIn), capReserve: capReserve, surplusReserve: surplusReserve,
-      taxPayable: r2(taxPayable), taxUnbooked: taxUnbooked,
+      taxPayable: r2(taxPayable), taxSigned: taxSigned, taxUnbooked: taxUnbooked,
       payrollPayable: r2(payrollPay + opPayroll),
       otherPayable: opOtherPay, shortLoan: opShortLoan,
       prepaidAdv: r2(ppBook.adv + opAdv), prepaidPfd: r2(ppBook.pfd + opPrepaid),

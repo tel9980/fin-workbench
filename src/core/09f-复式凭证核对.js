@@ -885,8 +885,16 @@
       capital: r2(-s.balance('4001')), retained: r2(-s.balance('4104')),
       profit: s.profitAll
     };
+    /* v254：负债科目出现借方余额（进项留抵、预付供应商、退预收）→ 挪资产侧「其他流动资产」，
+       与 vlBalanceSheet / 单式 balanceSheet 同口径；否则 gl.负债合计 变负、应交税费 与单式 0 比出假差异。 */
+    gl.taxSigned = gl.tax;
+    var _debitLiab = 0;
+    ['ap', 'adv', 'wage', 'tax', 'ol', 'loan'].forEach(function (k) {
+      if (gl[k] < 0) { _debitLiab = r2(_debitLiab - gl[k]); gl[k] = 0; }
+    });
+    gl.debitLiab = _debitLiab;
     gl.faNet = r2(gl.faOrig - gl.dep);
-    gl.totalAssets = r2(gl.cash + gl.ar + gl.inv + gl.oar + gl.faNet + gl.pfd + gl.amort);
+    gl.totalAssets = r2(gl.cash + gl.ar + gl.inv + gl.oar + gl.faNet + gl.pfd + gl.amort + gl.debitLiab);
     gl.totalLiab = r2(gl.ap + gl.adv + gl.wage + gl.tax + gl.ol + gl.loan);
     gl.totalEquity = r2(gl.capital + gl.retained + gl.profit);
     gl.eqDiff = r2(gl.totalAssets - gl.totalLiab - gl.totalEquity);
@@ -926,6 +934,7 @@
     cmpB('其他应收款（押金+借支）', gl.oar, r2((vlLineVal(a, '其他应收款（押金）') || 0) + appAdvLoan),
       '影子：押金+借支，现行：押金 ' + (vlLineVal(a, '其他应收款（押金）') || 0) + ' + 借支未还 ' + appAdvLoan);
     cmpB('预付账款', gl.pfd, vlLineVal(a, '预付账款'));
+    cmpB('其他流动资产（留抵/预付）', gl.debitLiab, vlLineVal(a, '其他流动资产（留抵/预付）'));
     cmpB('长期待摊费用', gl.amort, vlLineVal(a, '长期待摊费用'));
     cmpB('固定资产原值', gl.faOrig, vlLineVal(a, '固定资产原值'));
     var appDep = vlLineVal(a, '减：累计折旧');
@@ -933,7 +942,15 @@
     cmpB('应付账款', gl.ap, vlLineVal(l, '应付账款'));
     cmpB('预收款项', gl.adv, vlLineVal(l, '预收款项'));
     cmpB('应交税费', gl.tax, vlLineVal(l, '应交税费'));
-    cmpB('负债合计', gl.totalLiab, appBs.totalLiab, '影子其他应付/工资/借款 ' + r2(gl.ol + gl.wage + gl.loan).toFixed(2));
+    /* v254：单式口径没有「其他应付款（费用/成本计提未付）」这个科目 —— 凭证侧 2241 余额里
+       除了期初（单式 otherPayable）之外的部分，单式全落在自己的「平衡差额」里。
+       这块是两套口径的结构差、不是错账：比较负债/权益合计时按它剔除（合计不对口径差扣减，
+       会永远红）。金额写在 hint 里，看得见、扣得清。 */
+    var accrualOl = r2(gl.ol - (appBs.otherPayable || 0));
+    cmpB('负债合计', r2(gl.totalLiab - accrualOl), appBs.totalLiab,
+      '口径差：其他应付款（费用/成本计提未付）' + accrualOl.toFixed(2) + ' 单式无此科目，比较时已剔除');
+    bsRows.push({ label: '口径差 · 其他应付款（费用/成本计提未付）', gl: accrualOl, app: 0, diff: accrualOl, ok: true,
+      hint: '单式口径没有该科目；仅作说明，凭证侧已计入负债合计，合计比较时已剔除' });
     cmpB('资产合计', gl.totalAssets, appBs.totalAssets);
     /* v215：权益明细三行也比 —— 年结后单据再改、或上一年没结转时，两口径的
        「本年利润 / 未分配利润 / 平衡差额」会不同，这几行是把关的关键，缺了闸门会误开。 */
@@ -948,8 +965,10 @@
     var _priorUnclosed = r2(s.profitAll - (_closedAtEnd ? 0 : s.yearProfit));
     cmpB('未分配利润（以前年度）', r2(gl.retained + _priorUnclosed - (appBs.capReserve || 0) - (appBs.surplusReserve || 0)),
       vlLineVal(eqRows, '未分配利润（以前年度）'));
-    cmpB('平衡差额（未联动损益）', r2(gl.totalEquity - gl.totalAssets + gl.totalLiab), appBs.equityAdjust);
-    cmpB('所有者权益合计', gl.totalEquity, appBs.totalEquity,
+    cmpB('平衡差额（未联动损益）', r2(gl.totalEquity - gl.totalAssets + gl.totalLiab),
+      r2((appBs.equityAdjust || 0) - accrualOl),
+      '单式侧差额已剔除口径差 ' + accrualOl.toFixed(2));
+    cmpB('所有者权益合计', r2(gl.totalEquity + accrualOl), appBs.totalEquity,
       '影子未分配利润 ' + gl.retained.toFixed(2) + '，累计利润 ' + gl.profit.toFixed(2) + '，实收资本 ' + gl.capital.toFixed(2));
 
     function cmpI(label, glv, appv, note) {
@@ -1189,6 +1208,7 @@
     var payable = r2(-s.balance('2202'));
     var adv = r2(-s.balance('2203'));
     var taxPayable = r2(-s.balance('2221'));
+    var taxSigned = taxPayable;   // v254：带符号（负=留抵），现金桥表要按它算变动
     var wage = r2(-s.balance('2211'));
     var ol = r2(-s.balance('2241'));
     var loan = r2(-s.balance('2501'));
@@ -1234,7 +1254,7 @@
         { label: '应收账款', value: r2(recv), drill: 'ar' },
         { label: '存货', value: inv, drill: 'inv' },
         { label: '固定资产原值', value: assetOrig },
-        { label: '减：累计折旧', value: '-' + num(assetDep) },
+        { label: '减：累计折旧', value: -r2(assetDep) },
         { label: '固定资产净值', value: assetNet, strong: true },
         { label: '其他应收款（押金）', value: deposit },
         { label: '其他应收款（借支）', value: advLoan },
@@ -1263,7 +1283,7 @@
         { label: '所有者权益合计', value: equity, strong: true, total: true }
       ],
       paidIn: r2(paidIn), capReserve: capReserve, surplusReserve: surplusReserve,
-      taxPayable: taxPayable, taxUnbooked: taxUnbooked,
+      taxPayable: taxPayable, taxSigned: taxSigned, taxUnbooked: taxUnbooked,
       /* v230：单式口径的 balanceSheet 有 payrollPayable / otherPayable / shortLoan 三个平铺字段，
          凭证口径以前漏了 —— 一旦某月凭证核对通过、报表切到凭证口径，读 bs.payrollPayable 的地方
          （财务分析「欠员工多少」、勾稽）会突然拿到 undefined。补齐，两个口径字段对齐。 */
@@ -1532,7 +1552,7 @@
     var origNew = v(A, '固定资产原值') + origD;
     var depNew = -v(A, '减：累计折旧') + depD;
     var rDep = find(A, '减：累计折旧');
-    if (rDep) rDep.value = '-' + num(Math.max(0, depNew));
+    if (rDep) rDep.value = -r2(Math.max(0, depNew));
     setv(A, '固定资产原值', origNew);
     setv(A, '固定资产净值', origNew - depNew);
 
