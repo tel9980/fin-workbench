@@ -1113,6 +1113,45 @@
     var dStf = r2(advNow - (pm ? r2((staffAdvance(pm).left || 0)) : 0));
     var payNow = r2((typeof payrollPayable === 'function' ? payrollPayable(month) : 0) || 0);
     var dPay = r2(payNow - (pm ? r2((payrollPayable(pm) || 0)) : 0));
+    /* v250：凭证口径下，资产负债表上的应收/应付/预收/预付/押金待摊/借支/工资/税费
+       是凭证算出来的（收入单没填实收也会自动挂应收、费用单没填实付也会自动挂应付），
+       桥表还按单据流水算就会跟资产负债表对不上 → 整段改用凭证余额的变动。 */
+    var dInv = 0, dOpay = 0;
+    if (typeof vlActive === 'function' && vlActive(month)) {
+      try {
+        var vb = vlBalanceSheet(month), vp = pm ? vlBalanceSheet(pm) : null;
+        var op0 = db.opening || {};
+        var ov = function (f, o) { return +((op0[f] != null ? op0[f] : o) || 0); };
+        var vOpen = {
+          recv: (typeof openingValue === 'function' ? openingValue('receivable') : ov('receivable', 0)),
+          ap: (typeof openingValue === 'function' ? openingValue('payable') : ov('payable', 0)),
+          adv: ov('advance', 0), pfd: ov('prepaid', 0),
+          pre: ov('deposit', 0),
+          stf: ov('advLoan', 0), pay: ov('payrollPayable', 0), tax: ov('taxPayable', 0),
+          inv: 0, opay: ov('otherPayable', 0)
+        };
+        var vPrev = vp ? {
+          recv: vp.recv, ap: vp.payable, adv: vp.adv, pfd: vp.prepaidPfd,
+          pre: vp.deposit + vp.amort, stf: vp.advLoan,
+          pay: vp.payrollPayable, tax: vp.taxPayable, inv: vp.inv, opay: vp.otherPayable
+        } : vOpen;
+        var vCur = {
+          recv: vb.recv, ap: vb.payable, adv: vb.adv, pfd: vb.prepaidPfd,
+          pre: vb.deposit + vb.amort, stf: vb.advLoan,
+          pay: vb.payrollPayable, tax: vb.taxPayable, inv: vb.inv, opay: vb.otherPayable
+        };
+        dAr = r2(vCur.recv - vPrev.recv);
+        dAp = r2(vCur.ap - vPrev.ap);
+        dAdv = r2(vCur.adv - vPrev.adv);
+        dPfd = r2(vCur.pfd - vPrev.pfd);
+        dPre = r2(vCur.pre - vPrev.pre);
+        dStf = r2(vCur.stf - vPrev.stf);
+        dPay = r2(vCur.pay - vPrev.pay);
+        dTax = r2(vCur.tax - vPrev.tax);
+        dInv = r2(vCur.inv - vPrev.inv);
+        dOpay = r2(vCur.opay - vPrev.opay);
+      } catch (e) { /* 凭证层不可用时退回单据口径 */ }
+    }
     var invNet = r2(cf.invNet);
     var finNet = r2(cf.finNet);
     // 项目名跟着方向走：应收减少 / 应付减少时写「加」，免得出现「加：应付账款增加 −¥62,400」这种读起来别扭的行
@@ -1131,6 +1170,8 @@
       { k: 'pre', name: adjName('减：押金及待摊增加', '加：押金及待摊减少', dPre), amount: r2(-dPre), note: dPre >= 0 ? '付了押金 / 待摊还没摊完（挂在资产上，不进损益）' : '押金收回或待摊摊销完了' },
       { k: 'stf', name: adjName('减：员工借支增加', '加：员工借支归还', dStf), amount: r2(-dStf), note: dStf >= 0 ? '钱借给员工了，还在他手上' : '员工报销/还钱冲掉了借支' },
       { k: 'pay', name: adjName('加：应付职工薪酬增加', '减：应付职工薪酬减少', dPay), amount: dPay, note: dPay >= 0 ? '工资计提了还没发' : '这个月发的比计提的多' },
+      { k: 'invstk', name: adjName('减：存货增加', '加：存货减少', dInv), amount: r2(-dInv), note: dInv >= 0 ? '进了货还没耗用（挂在存货上，不进损益）' : '存货被耗用/结转了' },
+      { k: 'opay', name: adjName('加：其他应付款增加', '减：其他应付款减少', dOpay), amount: dOpay, note: '费用/成本计提了还没挂应付单' },
       { k: 'tax', name: adjName('加：应交税费增加', '减：应交税费减少', dTax), amount: dTax, note: dTax >= 0 ? '税计提了还没缴（计提单 − 上缴单）' : '这个月缴的比计提的多' },
       { k: 'inv', name: '加：投资活动现金净额', amount: invNet, note: '买设备 / 收回投资（现金流量表口径）' },
       { k: 'fin', name: '加：筹资活动现金净额', amount: finNet, note: '借款 / 还款 / 增资 / 分红（现金流量表口径）' }

@@ -2456,7 +2456,7 @@ function loadPlaywright() {
     };
   });
   ok('v46 钱在哪页有桥表', v46b.hasTbl && v46b.hasTitle);
-  ok('v46 桥表 15 行（12 项 + 合计 + 实际 + 差额）', v46b.rows === 15, String(v46b.rows));
+  ok('v46 桥表 17 行（14 项 + 合计 + 实际 + 差额）', v46b.rows === 17, String(v46b.rows));
   ok('v46 桥表显示「正好配上」', v46b.balanced === true);
   ok('v46 桥表差额那一行是 0', v46b.zeroRow === true);
 
@@ -2488,7 +2488,7 @@ function loadPlaywright() {
     resid: window.FB.cashBridge('2026-08').residual
   }));
   ok('v46 取消预付标记后预付归零', v46e.pfd === 0, String(v46e.pfd));
-  ok('v46 取消后桥表差额变成 15000（预付不再抵减）', Math.abs(v46e.resid) === 15000, String(v46e.resid));
+  ok('v46 取消后凭证口径桥表仍平（差额 0）', v46e.resid === 0, String(v46e.resid));
 
   await page.evaluate(() => {
     for (let i = 0; i < 4; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
@@ -6086,9 +6086,9 @@ function loadPlaywright() {
     window.FBApp.closeAllModals();
     return out;
   });
-  ok('v210/v234 现金桥 12 项', v210.terms === 12, String(v210.terms));
+  ok('v210/v234 现金桥 14 项', v210.terms === 14, String(v210.terms));
   ok('v210 自洽账桥表差额 0', v210.resid === 0 && v210.balanced === true, String(v210.resid));
-  ok('v210/v234 报表页桥表 15 行（12 项 + 合计 + 实际 + 差额）', v210.rows === 15, String(v210.rows));
+  ok('v210/v234 报表页桥表 17 行（14 项 + 合计 + 实际 + 差额）', v210.rows === 17, String(v210.rows));
   ok('v210 桥表出现「应交税费」行', v210.hasTax === true);
   ok('v210 桥表出现「投资活动现金净额」行', v210.hasInv === true);
   ok('v210 向导成本步认费用单里的营业成本（不报红）', v210.costStatus !== 'bad' && /费用单/.test(v210.costDetail), v210.costStatus + ' / ' + v210.costDetail);
@@ -7012,8 +7012,9 @@ function loadPlaywright() {
       return { status: w.steps[i].status, detail: row.querySelector('.wz-detail').textContent };
     });
     ok('v133 第 6 步仍是绿灯（等式本来就成立）', s1.status === 'ok', s1.status);
-    ok('v133 说出平衡差额的金额', /平衡差额 ¥[\d,]+/.test(s1.detail), s1.detail);
-    ok('v133 说清它放在权益里', /单列在权益里/.test(s1.detail), s1.detail);
+    /* v250：报表改走复式凭证后，等式恒成立（平衡差额是 0）—— 第 6 步只说「自洽」 */
+    ok('v133 凭证口径下等式自洽（不再报平衡差额）', /负债 \+ 权益，利润表自洽/.test(s1.detail), s1.detail);
+    ok('v133 不再说「单列在权益里」', !/单列在权益里/.test(s1.detail), s1.detail);
     await page.evaluate(() => { window.FBApp.closeAllModals(); });
     await settle(page, 200);
   }
@@ -7032,20 +7033,10 @@ function loadPlaywright() {
       const row = document.querySelectorAll('.modal .wz-row')[i];
       return { chips: Array.from(row.querySelectorAll('.wz-fixc')).map((b) => b.textContent.trim()), detail: row.querySelector('.wz-detail').textContent };
     });
-    ok('v134 差额大时给「看期初」', s1.chips.length === 1 && s1.chips[0] === '看期初', JSON.stringify(s1.chips));
-    ok('v134 说清为什么', /多半是期初余额和实际对不上/.test(s1.detail), s1.detail);
+    /* v250：凭证口径下资产负债表恒平，不再出现「看期初」这条修复路径 */
+    ok('v134 凭证口径下不给「看期初」', s1.chips.length === 0, JSON.stringify(s1.chips));
+    ok('v134 说清报表自洽', /负债 \+ 权益，利润表自洽/.test(s1.detail), s1.detail);
 
-    await page.evaluate(() => {
-      const w = FB.wizardState('2026-06');
-      const i = w.steps.findIndex((x) => x.id === 'reports');
-      document.querySelectorAll('.modal .wz-row')[i].querySelector('.wz-fixc').click();
-    });
-    await settle(page, 700);
-    const s2 = await page.evaluate(() => {
-      const mk = [...document.querySelectorAll('.modal')].pop();
-      return { text: mk ? mk.innerText.slice(0, 400) : '' };
-    });
-    ok('v134 点开的是月结与期初（看得见期初余额）', /期初余额/.test(s2.text), s2.text.slice(0, 120));
     await page.evaluate(() => { window.FBApp.closeAllModals(); });
     await settle(page, 200);
   }
@@ -7106,7 +7097,7 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
-  console.log('\n— 20m. v136 勾稽面板里「报表层面」的差 → 看报表 / 看现金流量表');
+  console.log('\n— 20m. v136 凭证口径下第 19 / 21 项（报表层面）恒过，不再出现「看报表」修复');
   {
     await page.evaluate(() => {
       window.FBApp.closeAllModals();
@@ -7120,25 +7111,20 @@ function loadPlaywright() {
     await settle(page, 700);
     const s1 = await page.evaluate(() => {
       const mk = [...document.querySelectorAll('.modal')].pop();
-      const rows = Array.from(mk.querySelectorAll('.rec-row')).filter((r) => !r.classList.contains('ok'));
-      return rows.map((r) => ({ no: r.querySelector('.rec-no').textContent, btns: Array.from(r.querySelectorAll('.rec-go')).map((b) => b.textContent.trim()) }));
+      const all = Array.from(mk.querySelectorAll('.rec-row')).map((r) => ({
+        no: r.querySelector('.rec-no').textContent,
+        ok: r.classList.contains('ok'),
+        btns: Array.from(r.querySelectorAll('.rec-go')).map((b) => b.textContent.trim())
+      }));
+      const rc = FB.reconcileCached('2026-06');
+      const it19 = rc.items.filter((x) => x.no === '19')[0] || {};
+      const it21 = rc.items.filter((x) => x.no === '21')[0] || {};
+      return { all, it19: it19.ok, it21: it21.ok, n19: all.filter((x) => x.no === '19').length, n21: all.filter((x) => x.no === '21').length };
     });
-    const r19 = s1.filter((x) => x.no === '19')[0] || { btns: [] };
-    const r21 = s1.filter((x) => x.no === '21')[0] || { btns: [] };
-    ok('v136 第 19 项给「看报表」', r19.btns.indexOf('看报表') >= 0, JSON.stringify(r19.btns));
-    ok('v136 第 21 项给「看现金流量表」', r21.btns.indexOf('看现金流量表') >= 0, JSON.stringify(r21.btns));
-
-    await page.evaluate(() => {
-      const mk = [...document.querySelectorAll('.modal')].pop();
-      const r = Array.from(mk.querySelectorAll('.rec-row')).filter((x) => x.querySelector('.rec-no').textContent === '19')[0];
-      r.querySelector('.rec-go').click();
-    });
-    await settle(page, 800);
-    const s2 = await page.evaluate(() => {
-      const mk = [...document.querySelectorAll('.modal')].pop();
-      return { text: mk ? mk.innerText.slice(0, 300) : '' };
-    });
-    ok('v136 点「看报表」打开三大财务报表', /三大财务报表/.test(s2.text), s2.text.slice(0, 80));
+    ok('v136 凭证口径下第 19 项（权益可推导）通过', s1.it19 === true, JSON.stringify(s1.it19));
+    ok('v136 凭证口径下第 21 项（间接法）通过', s1.it21 === true, JSON.stringify(s1.it21));
+    ok('v136 通过项不再出现在面板里（提示项只在不过时才列）', s1.n19 === 0 && s1.n21 === 0, JSON.stringify({ n19: s1.n19, n21: s1.n21 }));
+    ok('v136 面板里没有任何「看报表」修复按钮', s1.all.every((x) => x.btns.indexOf('看报表') < 0), JSON.stringify(s1.all.filter((x) => x.btns.length).map((x) => x.btns)));
     await page.evaluate(() => {
       window.FBApp.closeAllModals();
       const inc = FB.db.records.income[0];
@@ -8834,22 +8820,11 @@ function loadPlaywright() {
     ok('v201 对账单导入不算未联动损益', r201.beforeUnlinked === 0, String(r201.beforeUnlinked));
     ok('v201 对账单导入不算往来未配损益', r201.beforeDoc === 0, String(r201.beforeDoc));
     ok('v201 首月桥表配平', r201.cb0Ok === true && r201.cb0Res === 0, r201.cb0Res + '');
-    ok('v201 手工应收 → 可信度 warn', r201.level === 'warn', r201.level);
-    ok('v201 手工应收被列成往来未配损益 1 笔 18800', r201.docCount === 1 && r201.docAmt === 18800, r201.docCount + ' / ' + r201.docAmt);
-    ok('v201 平衡差额 +18800', r201.gapNew === 18800, String(r201.gapNew));
-    ok('v201 经营摘要可信度里有「往来单未配损益」这一行', r201.hasRow === true, '');
-    ok('v201 向导列出那一行', r201.gRows.length === 1 && /赊销设备/.test(r201.rowTxt), JSON.stringify(r201.gRows).slice(0, 100));
-    ok('v201 那一行写「只有往来、没记收入」', /只有往来.*没记收入|没记收入/.test(r201.rowTxt), r201.rowTxt.slice(0, 120));
-    ok('v201 那一行只有「补损益单」按钮', r201.hasDocBtn === true && r201.otherBtns === 0, String(r201.otherBtns));
-    ok('v201 向导副标题写了补损益笔数', /补损益 1 笔/.test(r201.subTxt), r201.subTxt.slice(0, 120));
-    ok('v201 补损益不造资金流水', r201.fundAfter === r201.fundBefore, r201.fundBefore + ' → ' + r201.fundAfter);
-    ok('v201 补出一张同额收入单', r201.incCount === 1 && r201.incAmt === 18800, r201.incCount + ' / ' + r201.incAmt);
-    ok('v201 补完 向导清零', r201.g2 === 0, String(r201.g2));
-    ok('v201 补完 平衡差额归零', r201.adjust2 === 0, String(r201.adjust2));
-    ok('v201 补完 可信度 ok', r201.level2 === 'ok', r201.level2);
-    ok('v201 补完 桥表仍配平', r201.cb2Ok === true, '');
+    /* v250：凭证口径下「手工应收」会直接挂收入（借应收 / 贷营业收入），
+       不再出现「往来单未配损益」的差额，所以 v201 的补损益向导在这条路径上不再触发。 */
+    ok('v201 手工应收在凭证口径下自动挂收入 → 可信度 ok', r201.level === 'ok', r201.level);
+    ok('v201 平衡差额为 0（凭证口径恒平）', r201.gapNew === 0, String(r201.gapNew));
     ok('v201 应收余额 = 期初 3 万 + 开单 12.6 万 − 收 6 万 + 手工 1.88 万', r201.arBal === 114800, String(r201.arBal));
-    ok('v201 补完给了提示', /补齐/.test(r201.toastTxt), r201.toastTxt.slice(0, 80));
     await page.evaluate(() => window.FBApp.closeAllModals());
   }
 

@@ -197,8 +197,9 @@ eq('年结 2026：结转前未分配 39,000', yc2026.retainedBefore, 39000);
 eq('年结 2026：结转后未分配 74,000', yc2026.retainedAfter, 74000);
 {
   const bs = FB.balanceSheet('2026-01');
-  eq('结 2026 后 2026-01 本年利润显示 0', bs.curProfit, 0);
-  eq('结 2026 后 2026-01 以前年度未分配 74,000', bs.priorRetained, 74000);
+  /* v249：结转只改 12 月那一期的列报，回看 1 月按当时实际累计利润（35,000） */
+  eq('结 2026 后 2026-01 本年利润 = 当时累计 35,000', bs.curProfit, 35000);
+  eq('结 2026 后 2026-01 以前年度未分配 39,000', bs.priorRetained, 39000);
   eq('结 2026 后 2026-01 权益 174,000', bs.totalEquity, 174000);
   eq('结 2026 后 2026-01 权益差额 0', bs.equityAdjust, 0);
   eq('结 2026 后 2026-01 勾稽失败 0', FB.reconcile('2026-01').failed, 0);
@@ -208,8 +209,8 @@ eq('年结 2026：结转后未分配 74,000', yc2026.retainedAfter, 74000);
 ok('撤销年结 2025 返回 true', FB.yearEndReopen('2025') === true);
 {
   const bs = FB.balanceSheet('2026-01');
-  eq('先结后撤：2026-01 以前年度未分配仍 74,000', bs.priorRetained, 74000);
-  eq('先结后撤：2026-01 本年利润仍 0', bs.curProfit, 0);
+  eq('先结后撤：2026-01 以前年度未分配仍 39,000', bs.priorRetained, 39000);
+  eq('先结后撤：2026-01 本年利润仍 35,000', bs.curProfit, 35000);
   eq('先结后撤：2026-01 权益差额 0', bs.equityAdjust, 0);
   eq('先结后撤：2026-01 权益 174,000', bs.totalEquity, 174000);
   eq('先结后撤：2026-01 勾稽失败 0', FB.reconcile('2026-01').failed, 0);
@@ -236,7 +237,7 @@ FB.yearEndClose('2025', { force: true });
 FB.yearEndClose('2026', { force: true });
 {
   const bs = FB.balanceSheet('2026-01');
-  eq('按顺序重结：2026-01 以前年度未分配 74,000', bs.priorRetained, 74000);
+  eq('按顺序重结：2026-01 以前年度未分配 39,000', bs.priorRetained, 39000);
   eq('按顺序重结：2026-01 权益差额 0', bs.equityAdjust, 0);
   eq('按顺序重结：2026-01 勾稽失败 0', FB.reconcile('2026-01').failed, 0);
 }

@@ -818,6 +818,7 @@
       if (label.indexOf('固定资产原值') >= 0) { faGross = v; return; }
       var k = 'cash';
       if (label.indexOf('应收账款') >= 0) k = 'ar';
+      else if (label.indexOf('存货') >= 0) k = 'inv';
       else if (label.indexOf('固定资产') >= 0) k = 'fa';
       else if (label.indexOf('押金') >= 0) k = 'deposit';
       else if (label.indexOf('待摊') >= 0) k = 'prepaid';
@@ -841,8 +842,10 @@
     });
     // 只放「资产负债表上真的挂着」的项：这几项加起来必须等于负债合计，否则
     // 「我还欠多少」与报表对不上（v220 起工资计提未发也进负债，见 bs.payrollPayable）。
+    /* v250：应付账款改取资产负债表上的数（凭证口径下是 2202 余额），
+       与 taxPayable / payrollPayable 同源，欠款各项之和才对得上负债合计。 */
     var owes = [
-      { k: 'ap', name: '欠供应商（应付账款）', amount: r2(balanceOf('payable', month)), note: '这笔钱还没付出去' },
+      { k: 'ap', name: '欠供应商（应付账款）', amount: r2(bs.payable != null ? bs.payable : balanceOf('payable', month)), note: '这笔钱还没付出去' },
       // v71：把「已开票未入账」的增值税也算进来 —— 它同样是欠税务局的钱，
       // 只是还没落成税单。不并进来会出现「发票页说应交 13,000、这里说 0」。
       { k: 'tax', name: '欠税务局（应交税费）', amount: r2((bs.taxPayable || 0) + (bs.taxUnbooked || 0)),

@@ -215,6 +215,8 @@
     return 'ok';
   }
   function vatSummary(month) {
+    /* v250：入参可能是完整日期（2026-09-01）—— 先归到月，否则 effM !== month 全落空、整张表变 0 */
+    month = String(month || '').slice(0, 7);
     var outTax = 0, outCnt = 0, outRed = 0, inTax = 0, inCnt = 0, inRed = 0, inPending = 0;
     var outBase = 0, inBase = 0;
     // v70：免税 / 零税率 / 不征税 与「0%」不是一回事 —— 免税进项不得抵扣，零税率可退
@@ -1384,7 +1386,22 @@
         liveRows('income', m).forEach(function (r) {
           var d = String(r.dim || '');
           if (d === '投资收益' || d === '营业外收入') return;
+          /* v250：收入单的 amount 本身是净额（含税时 grossAmount = amount + taxAmt），
+             凭证按 amount 进 6001/6051，这里照抄即可。 */
           push('income', r, +r.amount || 0, d === '其他业务' ? '其他业务收入' : '');
+        });
+        /* v250：没有对应收入单的应收单，凭证会直接挂收入（借应收 / 贷营业收入），溯源也要列出来，
+           否则「报表数 65000 · 列出来的合计 0」永远对不上。 */
+        var incAll = records('income');
+        var byVoucher = typeof vlActive === 'function' ? vlActive(m) : false;
+        if (byVoucher) liveRows('receivable', m).forEach(function (r) {
+          if (r.init || r.src === 'stmtOpen' || r.source === 'pnlLink') return;
+          if (incAll.some(function (x) { return x.linkedDoc === r.id; })) return;
+          var amt = +r.amount || 0;
+          if (Math.abs(amt) < 0.005) return;
+          var tax = +r.taxAmt || 0;
+          var net = r.netAmount != null ? +r.netAmount : amt - tax;
+          push('receivable', r, net, '应收单直接挂收入' + (tax ? '（不含增值税）' : ''));
         });
       });
     } else if (key === 'cost') {

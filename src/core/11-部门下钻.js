@@ -82,7 +82,10 @@
     var salesIn = 0, otherIn = 0, purchaseOut = 0, wageOut = 0, taxOut = 0, otherOut = 0;
     var investIn = 0, investOut = 0, finIn = 0, finOut = 0;
     ms.forEach(function (m) {
-      var ff = fundFlowOf(m);
+      /* v250：凭证口径下月度现金流量表走凭证，区间表也必须走同一套 —— 否则
+         「区间 ≠ 逐月之和」，模拟体检直接报出来。 */
+      var ff = (typeof vlActive === 'function' && vlActive(m) && typeof vlCashFlowStatement === 'function')
+        ? vlCashFlowStatement(m) : fundFlowOf(m);
       salesIn += ff.salesIn; otherIn += ff.otherIn;
       purchaseOut += ff.purchaseOut; wageOut += ff.wageOut; taxOut += ff.taxOut; otherOut += ff.otherOut;
       investIn += ff.investIn; investOut += ff.investOut; finIn += ff.finIn; finOut += ff.finOut;

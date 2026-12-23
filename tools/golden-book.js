@@ -192,8 +192,9 @@ ok('v215 年结后试算平衡', vcC.trial.balanced === true && !vcC.trial.error
 ok('v215 年结后闸门仍开（走凭证口径）', FB.voucherActive('2026-03') === true, '');
 const bsC = FB.balanceSheet('2026-03');
 const eqValC = function (label) { const r = (bsC.equity || []).filter(function (x) { return x.label === label; })[0]; return r ? r.value : null; };
-eq('v215 年结后 本年利润（已结转）= 0', eqValC('本年利润（已结转）'), 0);
-eq('v215 年结后 未分配利润 = 106,600', eqValC('未分配利润（以前年度）'), 106600);
+/* v249：年结只改 12 月那一期的列报；回看 3 月按当时累计利润列报 */
+  eq('v215 年结后 3 月本年利润 = 当时累计 106,600', eqValC('本年利润'), 106600);
+eq('v215 年结后 3 月以前年度未分配 = 0', eqValC('未分配利润（以前年度）'), 0);
 eq('v215 年结后 平衡差额 0', bsC.equityAdjust, 0);
 eq('v215 年结后 所有者权益 526,600', bsC.totalEquity, 526600);
 eq('v215 年结不影响利润表（3 月净利 53,480）', FB.incomeStatement('2026-03').netProfit, 53480);

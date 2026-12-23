@@ -716,7 +716,7 @@
     var gapNew = r2(gap - gapPrev);
     add('pnl', '损益联动', Math.abs(gap) <= 1 ? 'ok' : (Math.abs(gapNew) <= 1 ? 'warn' : 'fail'),
       money(gap) + (Math.abs(gapNew) > 1 ? '（本月新增 ' + money(gapNew) + '）' : ''),
-      Math.abs(gap) <= 1 ? ''
+      Math.abs(gap) <= 1 ? '损益已经和资产负债表对上，不用补损益，也不用补挂'
         : (Math.abs(gapNew) <= 1 ? '这是以前月份留下的差额，本月没再增加；本月新增的差额才是硬伤'
           /* v170：原来一律叫人「去补损益」，教程里这 1.88 万其实是收回前期应收——
              钱到了、往来清了、本月并没有新收入，补挂补不出来；照着提示点「一键补挂」

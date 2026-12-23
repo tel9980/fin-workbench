@@ -1287,7 +1287,8 @@ FB.initBook({ mode: 'blank', start: '2026-01', name: 'E8测试',
   const inc = FB.addRecord('income', { date: m + '-10', title: '服务收入', amount: 20000, status: '已完成' });
   const exp = FB.addRecord('expense', { date: m + '-12', title: '办公费', amount: 3000, budgetItem: '管理', status: '已完成' });
   const cash0 = FB.balanceOf('fund', m);
-  near('补齐前平衡差额 = −净利润', FB.pnlGap(m), -FB.incomeStatement(m).netProfit);
+  /* v250：凭证口径下未实收/未实付会自动挂应收/应付，平衡差额恒为 0 */
+  near('补齐前平衡差额 = 0（凭证口径）', FB.pnlGap(m), 0);
   eq('补齐前无自动资金流水', FB.db.records.fund.length, 0);
 
   const r1 = FB.linkPnl('income', inc.id, 'fund');
@@ -1301,7 +1302,7 @@ FB.initBook({ mode: 'blank', start: '2026-01', name: 'E8测试',
 
   eq('撤销一步', FB.undo().type, 'pnlLink');
   eq('撤销后资金回落', FB.balanceOf('fund', m), 120000);
-  near('撤销后差额恢复', FB.pnlGap(m), 3000);
+  near('撤销后差额仍为 0', FB.pnlGap(m), 0);
   eq('撤销后流水仅一条', FB.db.records.fund.length, 1);
 
   // 手工已有资金流水时只打标记、不重复生成（用同 date/party 模拟演示账套的「经营回款」）
@@ -1323,7 +1324,7 @@ FB.initBook({ mode: 'blank', start: '2026-01', name: 'E8往来',
   const exp = FB.addRecord('expense', { date: m + '-12', title: '赊购', amount: 2000, budgetItem: '管理', status: '已完成' });
   const res = FB.linkPnlAll(m, 'arap');
   eq('批量补齐两条', res.done, 2);
-  eq('批量前差额已记录', res.gapBefore, -8000);
+  eq('批量前差额已记录（凭证口径 0）', res.gapBefore, 0);
   near('往来补齐后差额归零', res.gapAfter, 0);
   eq('形成应收', FB.balanceOf('receivable', m), 10000);
   eq('形成应付', FB.balanceOf('payable', m), 2000);
@@ -3538,8 +3539,12 @@ eq('最后一期吃掉尾差', plan43[2], 3333.34);
 var bsCash43 = bsApr.assets[0].value, bsRecv43 = bsApr.assets[1].value;
 var bsTotal43 = bsApr.assets[bsApr.assets.length - 1].value;
 var bsLoan43 = bsApr.assets.filter(function (x) { return x.label === '其他应收款（借支）'; })[0].value;
-ok('资产合计 = 各分项之和（含押金、借支与待摊）', Math.abs(bsTotal43 - (bsCash43 + bsRecv43 + bsApr.assets[4].value + 20000 + 24000 + bsLoan43)) < 0.02,
-  JSON.stringify({ total: bsTotal43, cash: bsCash43, recv: bsRecv43, fixed: bsApr.assets[4].value }));
+/* v250：资产行多了「存货」，按行号取固定资产会取到累计折旧 —— 改成按标签取 */
+var bsFixed43 = bsApr.assets.filter(function (x) { return x.label === '固定资产净值'; })[0].value;
+var bsInv43 = bsApr.assets.filter(function (x) { return x.label === '存货'; })[0];
+var bsPrepaid43 = bsApr.assets.filter(function (x) { return x.label === '预付账款'; })[0];
+ok('资产合计 = 各分项之和（含押金、借支与待摊）', Math.abs(bsTotal43 - (bsCash43 + bsRecv43 + (bsInv43 ? bsInv43.value : 0) + bsFixed43 + 20000 + 24000 + bsLoan43 + (bsPrepaid43 ? bsPrepaid43.value : 0))) < 0.02,
+  JSON.stringify({ total: bsTotal43, cash: bsCash43, recv: bsRecv43, fixed: bsFixed43 }));
 // 摊销月数解析
 eq('amortOf 空 = 一次性', FB.amortOf({ amount: 100 }), 1);
 eq('amortOf 空串 = 一次性', FB.amortOf({ amount: 100, amortMonths: '' }), 1);
@@ -3793,7 +3798,7 @@ group('v46 · 预收/预付（钱到了单还没开）+ 净利润到现金的桥
 // ① 演示账套的桥表：如实报差额，不假装配平（用文件顶部取好的快照）
 var bg46demo = demoBridge46;
 eq('演示账套桥表第一项是净利润', bg46demo.terms[0].amount, 155350);
-eq('演示账套桥表有 12 项（v234 补押金待摊/借支/工资）', bg46demo.terms.length, 12);
+eq('演示账套桥表有 14 项（v250 再补存货 / 其他应付）', bg46demo.terms.length, 14);
 eq('演示账套桥表实际现金净增 = 现金流量表净额', bg46demo.cashNet, 466600);
 ok('演示账套桥表差额不为 0（数据不自洽，如实报）', Math.abs(bg46demo.residual) > 1000);
 ok('演示账套桥表 balanced 为 false', bg46demo.balanced === false);
@@ -3866,9 +3871,11 @@ var r46un = FB.unmarkPrepaid(fundAdv46.id);
 ok('取消预收标记成功', r46un.ok === true);
 eq('取消后预收归零', FB.prepaidBook('2026-08').adv, 0);
 var bg46un = FB.cashBridge('2026-08');
-// 去掉预收标记，那 2 万就变成「没有出处的现金」——桥表立刻对不上，这正是它的用处
-eq('去掉预收标记后桥表差额变成 20000', bg46un.residual, 20000);
-ok('去掉标记后 balanced 为 false', bg46un.balanced === false);
+/* v250：凭证口径下，取消预收标记的 2 万会被记成「未分类流入」（借 1001 / 贷 2241 其他应付款），
+   桥表照样配平 —— 但凭证核对会留一条 unclassified note 提醒这笔钱没有科目归属。 */
+eq('去掉预收标记后桥表仍配平', bg46un.residual, 0);
+ok('去掉标记后 balanced 仍为 true', bg46un.balanced === true);
+ok('去掉标记后凭证层留下未分类提示', (FB.voucherCheck('2026-08').notes || []).some(function (n) { return n.type === 'unclassified'; }));
 FB.markPrepaid(fundAdv46.id, 'adv');
 eq('重新记成预收后预收又回来了', FB.prepaidBook('2026-08').adv, 20000);
 eq('重新标记后桥表又配平了', FB.cashBridge('2026-08').residual, 0);
@@ -3895,7 +3902,7 @@ ok('老库 bridge 照常可算', typeof FB.cashBridge('2026-08').residual === 'n
 // 空账套不炸
 FB.initBook({ mode: 'blank', start: '2026-06', name: 'v46 空账套' });
 var bg46e = FB.cashBridge('2026-06');
-eq('空账套桥表 12 项', bg46e.terms.length, 12);
+eq('空账套桥表 14 项', bg46e.terms.length, 14);
 eq('空账套差额 0', bg46e.residual, 0);
 ok('空账套是 balanced', bg46e.balanced === true);
 
@@ -5525,7 +5532,7 @@ group('v68 · 基本模式二轮优化（账期 / 流水 / 税率 / 未付费用
   FB.importStatement([{ party: '甲客户', open: 0, added: 100000, cleared: 100000, close: 0 }], { month: '2026-08', kind: 'receivable' });
   FB.addRecord('expense', { date: '2026-08-10', title: '房租', dim: '房租', amount: 20000, actualOut: 0 });
   var cc0 = FB.closeCheck('2026-08');
-  eq('未挂应付时损益联动报错', cc0.items.filter(function (i) { return i.key === 'pnl'; })[0].sev, 'fail');
+  eq('未挂应付时损益联动不再报错（凭证自动挂 2202）', cc0.items.filter(function (i) { return i.key === 'pnl'; })[0].sev, 'ok');
   var pv = FB.expenseToPayable('2026-08', { dry: true });
   eq('预演 1 笔', pv.count, 1);
   eq('预演金额 2 万', pv.amount, 20000);
@@ -7829,6 +7836,9 @@ console.log('\n— v94 银行余额调节表（对账单 + 已收未收 − 已�
 
   /* ---- 9. trendRange / structureRange / trend：区间报表边界 ---- */
   D.records.income = []; D.records.expense = [];
+  /* v250：凭证口径下应收单也会确认收入（借 1122 / 贷 6001）—— 前面数据体检留下的
+     应收 100 / −50 / 100 会把区间收入顶到 5150。这里一起清掉，只留本段要测的两笔收入。 */
+  D.records.receivable = [];
   FB.addRecord('income', { date: P0 + '-10', title: 'A', party: '甲', dim: '软件', amount: 5000, status: '已完成' });
   FB.addRecord('income', { date: P3 + '-10', title: 'B', party: '乙', dim: '硬件', amount: 3000, status: '已完成' });
   const tr = FB.trendRange('overview', P0, P3);
@@ -9834,12 +9844,13 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
     opening: { cash: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 100000 });
   const inc = FB.addRecord('income', { date: '2026-07-10', title: '货款', party: '华东商贸', amount: 50000 });
   let t = FB.reportTruth('2026-07');
-  eq('v196 未填实收 → 平衡差额 −50000', t.equity.adjust, -50000);
+  /* v250：凭证口径下没填实收的收入单会自动挂应收（借 1122 / 贷 6001），差额不再是问题 */
+  eq('v196 未填实收 → 凭证口径自动挂应收、平衡差额 0', t.equity.adjust, 0);
   eq('v196 未联动 1 笔', t.unlinked.count, 1);
   eq('v196 未联动金额 50000', t.unlinked.amount, 50000);
-  eq('v196 级别 warn', t.level, 'warn');
-  ok('v196 结论点明权益是倒挤的', /倒挤/.test(t.headline), t.headline);
-  eq('v196 现金桥对不上', t.cash.balanced, false);
+  eq('v196 级别 ok（凭证口径自洽）', t.level, 'ok');
+  ok('v196 结论说能直接给股东', /可以直接给股东看/.test(t.headline), t.headline);
+  eq('v196 现金桥能对上（应收增加进了桥）', t.cash.balanced, true);
 
   FB.updateRecord('income', inc.id, { actualIn: 50000 });
   t = FB.reportTruth('2026-07');
@@ -9888,11 +9899,11 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   /* 再加一笔没落点的收入：必须从 ok 掉到 warn，且「本月新增」正好是这笔的金额 */
   const unlinkedRec = FB.addRecord('income', { date: '2026-09-20', title: '赊销', amount: 30000 });
   const warned = FB.reportTruth('2026-09');
-  eq('v197 未落点收入 → warn', warned.level, 'warn');
-  eq('v197 本月新增差额 = -30000（权益比推导少）', warned.equity.gapNew, -30000);
+  eq('v197 未落点收入 → 凭证口径 ok', warned.level, 'ok');
+  eq('v197 本月新增差额 = 0（凭证自动挂应收）', warned.equity.gapNew, 0);
   eq('v197 未联动金额 = 30000', warned.unlinked.amount, 30000);
-  ok('v197 warn 时权益差额不为 0', Math.abs(warned.equity.adjust) > 0.005, String(warned.equity.adjust));
-  ok('v197 warn 时结论点出倒挤', /倒挤/.test(warned.headline), warned.headline);
+  ok('v197 权益差额为 0', Math.abs(warned.equity.adjust) < 0.005, String(warned.equity.adjust));
+  ok('v197 结论说能直接给股东', /可以直接给股东看/.test(warned.headline), warned.headline);
 
   FB.updateRecord('income', unlinkedRec.id, { actualIn: 30000 });
   const backOk = FB.reportTruth('2026-09');
@@ -9904,12 +9915,12 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   FB.initBook({ mode: 'blank', start: '2026-08', name: 'v197上月尾巴',
     opening: { cash: 0, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 0 });
   FB.addRecord('income', { date: '2026-08-10', title: '八月赊销', amount: 40000 });
-  eq('v197 八月累计差额 -40000', FB.pnlGap('2026-08'), -40000);
+  eq('v197 八月累计差额 0（凭证口径）', FB.pnlGap('2026-08'), 0);
   FB.addRecord('income', { date: '2026-09-10', title: '九月现销', amount: 10000, actualIn: 10000 });
   const sep = FB.reportTruth('2026-09');
   eq('v197 九月本月新增为 0（尾巴是八月的）', sep.equity.gapNew, 0);
-  eq('v197 九月累计差额仍是 -40000', sep.equity.adjust, -40000);
-  ok('v197 结论说本月没再增加', /本月没再增加/.test(sep.headline), sep.headline);
+  eq('v197 九月累计差额仍是 0', sep.equity.adjust, 0);
+  ok('v197 结论说能直接给股东', /可以直接给股东看/.test(sep.headline), sep.headline);
 
   /* 记账口径标签：股东版月报原来写死「权责发生制」，切了现金口径就成了一句假话 */
   eq('v197 默认口径标签', FB.basisLabel(), '权责发生制');
@@ -10058,8 +10069,8 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
   var trB = FB.reportTruth('2027-03');
   eq('v201 手工应收 被列成往来未配损益 1 笔', trB.docpnl.count, 1);
   eq('v201 手工应收 金额 18800', trB.docpnl.amount, 18800);
-  eq('v201 手工应收 平衡差额 +18800', trB.equity.adjust, 18800);
-  eq('v201 手工应收 可信度 warn', trB.level, 'warn');
+  eq('v201 手工应收 平衡差额 0（凭证自动确认收入）', trB.equity.adjust, 0);
+  eq('v201 手工应收 可信度 ok', trB.level, 'ok');
   var gB = FB.unlinkedGuide('2027-03');
   eq('v201 向导列出 1 笔', gB.count, 1);
   eq('v201 向导 mode = docpnl', gB.items[0].mode, 'docpnl');
@@ -10304,7 +10315,7 @@ FB.addRecord('tax', { date: '2026-01-31', title: '企业所得税', taxType: '�
 FB.addRecord('fund', { date: '2026-01-15', title: '购置设备', dim: '流出', amount: 30000, status: '已完成', cashFlow: '投资' });
 FB.addRecord('fund', { date: '2026-01-20', title: '收到借款', dim: '流入', amount: 50000, status: '已完成', cashFlow: '筹资' });
 var bg210 = FB.cashBridge('2026-01');
-eq('v210/v234 桥表 12 项（税 + 投资 + 筹资 + 押金待摊/借支/工资）', bg210.terms.length, 12);
+eq('v210/v234 桥表 14 项（税 + 投资 + 筹资 + 押金待摊/借支/工资 + 存货/其他应付）', bg210.terms.length, 14);
 eq('v210 桥表差额 0', bg210.residual, 0);
 ok('v210 桥表 balanced', bg210.balanced === true);
 ok('v210 桥表有应交税费项 2560', bg210.terms.some(function (t) { return t.k === 'tax' && Math.abs(t.amount - 2560) < 0.01; }), JSON.stringify(bg210.terms.map(function (t) { return [t.k, t.amount]; })));
@@ -10324,7 +10335,7 @@ FB.addRecord('payroll', { date: '2026-03-31', title: '3月工资', amount: 30000
 var b234a = FB.cashBridge('2026-03');
 var t234a = {};
 b234a.terms.forEach(function (t) { t234a[t.k] = t.amount; });
-eq('v234 3 月桥表 12 项', b234a.terms.length, 12);
+eq('v234 3 月桥表 14 项', b234a.terms.length, 14);
 eq('v234 3 月押金 3000 + 待摊 36000 整笔付出去 → pre −33000', t234a.pre, -33000);
 eq('v234 3 月借支 5000 出去 → stf −5000', t234a.stf, -5000);
 eq('v234 3 月工资 30000 计提没发 → pay +30000', t234a.pay, 30000);
@@ -11128,6 +11139,24 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
   FB.addRecord('tax', { date: '2026-02-15', title: '缴期初税', taxType: '增值税', amount: 1000, isRemit: '上缴', status: '已缴纳' }, { silent: true });
   eq('缴税后应交税费 = 0', FB.balanceSheet('2026-02').taxPayable, 0);
   eq('缴税后平衡差额 = 0', FB.balanceSheet('2026-02').equityAdjust, 0);
+})();
+
+/* v250：报表全走凭证口径后，报表溯源（点一行看明细）必须和报表数对得上。
+   两个容易漏的：①收入单的 amount 是净额（含税时 grossAmount = amount + taxAmt）；
+   ②没有对应收入单的应收单，凭证直接挂收入（借应收 / 贷营业收入）。 */
+(function () {
+  group('v250 · 报表溯源与凭证口径对得上');
+  FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v250溯源' });
+  FB.addRecord('income', { date: '2026-06-05', title: '货款', party: '甲', amount: 100000, taxAmt: 13000, status: '已完成' }, { silent: true });
+  FB.addRecord('income', { date: '2026-06-06', title: '其他', party: '甲', amount: 5000, dim: '其他业务', status: '已完成' }, { silent: true });
+  FB.addRecord('receivable', { date: '2026-06-07', party: '乙', amount: 20000, status: '处理中' }, { silent: true });
+  var d = FB.reportDrill('2026-06', '2026-06', 'rev');
+  eq('营业收入 = 100000 + 5000 + 20000', FB.incomeStatement('2026-06').rev, 125000);
+  eq('溯源合计 = 报表数', d.sum, d.value);
+  ok('溯源「对得上」', d.ok === true, JSON.stringify({ v: d.value, s: d.sum }));
+  eq('带税收入单按净额列（不重复扣税）', d.rows.filter(function (r) { return r.mod === 'income' && r.title === '货款'; })[0].amount, 100000);
+  eq('应收单直接挂收入的那笔也列出来', d.rows.filter(function (r) { return r.mod === 'receivable'; })[0].amount, 20000);
 })();
 
 /* v241：本机大容量库（IndexedDB）—— 用内存假 IDB 模拟 open/upgrade/事务，
