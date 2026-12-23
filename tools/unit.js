@@ -11219,6 +11219,43 @@ group('v252 · 收款/付款/流水认领 ⇒ 凭证与模块同口径（v250 �
   near('v252 其他应付款没被收款冲成负数', bs3.otherPayable, 0);
 })();
 
+group('v253 · 处置收款进资金台账 / 供应商应付与成本跨月配对');
+(function () {
+  var O253 = { cash: 200000, bank: 200000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 };
+
+  // ① 处置：净收款自动记一条资金流水（source='disposal'），凭证层不再重复记现金
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v253-a', start: '2026-07', mode: 'blank', opening: O253, equity: 200000, taxRate: 0 });
+  var a253 = FB.addRecord('asset', { date: '2026-07-02', title: '设备', assetName: '数控车床', original: 100000, dep: 0, life: 10, category: '机器设备', status: '已完成', budgetItem: '营业成本' });
+  FB.disposeAsset(a253.id, { date: '2026-07-15', income: 60000, fee: 1000 });
+  eq('v253 处置自动带一条收款流水', FB.records('fund', '2026-07').filter(function (f) { return f.source === 'disposal'; }).length, 1);
+  near('v253 处置后现金 259,000', FB.balanceSheet('2026-07').cash, 259000);
+  near('v253 处置：现金 凭证 ↔ 资金模块', FB.balanceSheet('2026-07').cash, FB.balanceOf('fund', '2026-07'));
+  eq('v253 处置后勾稽无失败项', FB.reconcile('2026-07').items.filter(function (i) { return i.kind === 'fail' && !i.ok; }).length, 0);
+  FB.undispose(a253.id);
+  eq('v253 撤销处置后收款流水一并撤掉', FB.records('fund', '2026-07').filter(function (f) { return f.source === 'disposal'; }).length, 0);
+
+  // ② 应付先记、成本后记（跨月同额同单位）→ 不再白挂存货 + 其他应付款
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v253-b', start: '2026-07', mode: 'blank', opening: O253, equity: 200000, taxRate: 0 });
+  FB.addRecord('payable', { date: '2026-07-20', title: '材料款', party: '甲供货', amount: 8000 });
+  FB.addRecord('cost', { date: '2026-08-05', title: '材料成本', party: '甲供货', amount: 8000, pool: '直接材料' });
+  var bs253b = FB.balanceSheet('2026-08');
+  near('v253 跨月配对后应付 8,000', bs253b.payable, 8000);
+  near('v253 跨月配对后不挂存货', bs253b.inv, 0);
+  near('v253 跨月配对后不挂其他应付款', bs253b.otherPayable, 0);
+
+  // ③ 成本先记、发票后到（跨月）→ 其他应付款被冲平
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v253-c', start: '2026-07', mode: 'blank', opening: O253, equity: 200000, taxRate: 0 });
+  FB.addRecord('cost', { date: '2026-07-05', title: '材料成本', party: '甲供货', amount: 8000, pool: '直接材料' });
+  near('v253 成本先记：7 月挂其他应付款 8,000', FB.balanceSheet('2026-07').otherPayable, 8000);
+  FB.addRecord('payable', { date: '2026-08-20', title: '材料款', party: '甲供货', amount: 8000 });
+  var bs253c = FB.balanceSheet('2026-08');
+  near('v253 发票后到：其他应付款冲平', bs253c.otherPayable, 0);
+  near('v253 发票后到：应付 8,000', bs253c.payable, 8000);
+})();
+
 (async function () {
   group('v241 · 大容量库（IndexedDB）扩容 + 配额满兜底');
   const rows = Object.create(null);

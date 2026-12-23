@@ -861,15 +861,29 @@
       disposalIncome: income, disposalFee: fee, disposalNet: net, disposalGain: gain,
       remark: opt.remark || ''
     }, { batch: true });
+    /* v253：处置收到的净现金要进资金台账 —— 凭证层处置分录已经借了 1001（netCash），
+       以前这里不建流水：资金模块看不到这笔钱，两边余额差一截；用户再手工补一笔又会被记两遍。
+       用 source='disposal' 标记，凭证层见到就跳过（现金已在处置凭证里，不再重复记）。 */
+    var cashNet = round2(income - fee);
+    var fundRec = null;
+    if (Math.abs(cashNet) > 0.005) {
+      fundRec = addRecord('fund', {
+        date: date, title: '处置收款 · ' + assetLabel(a), party: opt.party || a.party || '',
+        dim: cashNet > 0 ? '流入' : '流出', amount: Math.abs(cashNet), status: '已完成', account: '基本户',
+        cashFlow: '投资', source: 'disposal', sourceId: rec.id
+      }, { batch: true });
+    }
     updateRecordRaw('asset', assetId, Object.assign({}, a, { assetState: '已处置', disposedAt: date }));
     rebuildMonths(); rebuildAllSeries(); save(true);
     logAudit('dispose', 'asset', assetId, { net: net, gain: gain });
-    return { rec: rec, net: net, acc: acc, income: income, fee: fee, gain: gain, date: date };
+    return { rec: rec, net: net, acc: acc, income: income, fee: fee, gain: gain, date: date, fund: fundRec };
   }
   function undispose(assetId) {
     var d = disposalOf(assetId);
     if (!d) return null;
     db.records.asset = (db.records.asset || []).filter(function (r) { return r.id !== d.id; });
+    /* v253：处置时自动生成的收款流水（source='disposal'、sourceId=处置记录）一并撤掉 */
+    db.records.fund = (db.records.fund || []).filter(function (r) { return !(r.source === 'disposal' && r.sourceId === d.id); });
     var a = (db.records.asset || []).filter(function (r) { return r.id === assetId; })[0];
     if (a) updateRecordRaw('asset', assetId, Object.assign({}, a, { assetState: '正常', disposedAt: '' }));
     rebuildMonths(); rebuildAllSeries(); save(true);

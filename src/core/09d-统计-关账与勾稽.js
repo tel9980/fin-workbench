@@ -1166,7 +1166,14 @@
     var indTerms = cb21.terms.filter(function (t) { return t.k !== 'inv' && t.k !== 'fin'; });
     var indirect = 0;
     indTerms.forEach(function (t) { indirect += t.amount; });
-    indirect = r2(indirect);
+    /* v253：处置固定资产的收益/损失属于投资活动，净利润里含着它但不能算经营。
+       间接法本来就要「减：处置收益 / 加：处置损失」，以前没做 →
+       当月有处置时这项永远差一个处置损益（实测：净利 11,000+折旧 1,000=12,000，经营现金 0）。 */
+    var dispGain = 0;
+    (db.records.asset || []).forEach(function (r) {
+      if (r.source === 'disposal' && String(r.date || '').slice(0, 7) === month) dispGain += (+r.disposalGain || 0);
+    });
+    indirect = r2(indirect - r2(dispGain));
     var bridgeText = indTerms.map(function (t) { return t.name + ' ' + num(t.amount); }).join('，');
     add('21', '间接法核对：经营现金净额 ↔ 净利润 + 折旧 − 应收增加 + 应付增加 + 应交税费增加 + 预收增加 − 预付增加 − 押金待摊增加 − 借支增加 + 应付职工薪酬增加',
       indirect, cf.opNet, 0.01,
@@ -1189,6 +1196,16 @@
         if (!r.sourceId) return;
         var hit2 = (db.records[r.source] || []).some(function (x) { return x.id === r.sourceId; });
         if (!hit2) orphan.push(r.id);
+        return;
+      }
+      /* v253：资产处置自动带的收款流水（source='disposal'，sourceId 指向处置记录 ——
+         处置记录存在 db.records.asset 里、source='disposal'，不是单独的 records.disposal 池）。
+         金额 = 处置收入 − 处置费，金额被改了就说明单据和流水对不上 */
+      if (r.source === 'disposal') {
+        var dp = (db.records.asset || []).filter(function (x) { return x.id === r.sourceId && x.source === 'disposal'; })[0];
+        if (!dp) { orphan.push(r.id); return; }
+        var wantDisp = r2((+(dp.disposalIncome != null ? dp.disposalIncome : dp.amount) || 0) - (+dp.disposalFee || 0));
+        if (Math.abs(r2(r.amount) - wantDisp) > 0.01) mismatch.push(r.id);
         return;
       }
       var pool = db.records[r.source] || [];

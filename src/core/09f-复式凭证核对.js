@@ -177,6 +177,7 @@
     var assetAll = liveOf('asset');
     var costAll = liveOf('cost');
     var costUsed = {};
+    var invPayables = [];   /* v253：没配上成本单、先挂了 1405 存货的应付 —— 留给后面月份的成本单认领 */
 
     var recvIds = {};
     receivableAll.forEach(function (r) { recvIds[r.id] = 1; });
@@ -262,6 +263,9 @@
       var pay = r2(Math.abs(+f.amount || 0));
       if (pay < 0.005) return;
       var inFlow = vlSideOf(f) === 'in';
+      /* v253：处置收款流水只作资金台账登记 —— 现金已在处置凭证里借了 1001（netCash），
+         这里再记一次就把现金算两遍。 */
+      if (src === 'disposal') return;
       var cp = '';
       var fclaims = (f.claims && f.claims.length) ? f.claims : null;
       var fpre = String(f.prepaid || '');
@@ -389,15 +393,23 @@
         /* v250：没有对应费用/成本单的「独立应付」（直接记的进货款）以前也借 2241 ——
            2241 没有对应的贷方，会把「其他应付款」借成负数，负债合计凭空少一块。
            这类应付视同赊购，借 1405 存货。同月同额同单位有成本归集单的，视作已被覆盖，仍借 2241。 */
-        var covered = costAll.some(function (c) {
-          if (costUsed[c.id]) return false;
-          if (String(c.date || '').slice(0, 7) !== String(d).slice(0, 7)) return false;
-          if (Math.abs(r2(+c.amount || 0) - r2(amt - tax)) > 0.01) return false;
-          if (r.party && c.party && String(r.party) !== String(c.party)) return false;
-          costUsed[c.id] = 1;
-          return true;
+        /* v253：供应商「对账单/发票月」和「成本归集月」经常错开一两个月。
+           以前只认同月同额同单位的成本单 —— 错开时应付挂 1405 存货、成本另一头挂 2241，
+           账上平白多出一笔存货 + 一笔其他应付款（两边都虚增）。
+           现在跨月也配：同月优先，其次更早的成本单（发票晚到），再次更晚的（成本先记）。
+           配上的仍借 2241（由成本单的 2241 贷方对冲）；配不上的才挂 1405 存货。 */
+        var pick = null, pickScore = 9;
+        costAll.forEach(function (c) {
+          if (costUsed[c.id]) return;
+          if (Math.abs(r2(+c.amount || 0) - r2(amt - tax)) > 0.01) return;
+          if (r.party && c.party && String(r.party) !== String(c.party)) return;
+          var cm = String(c.date || '').slice(0, 7), mm = String(d).slice(0, 7);
+          var score = cm === mm ? 0 : (cm < mm ? 1 : 2);
+          if (score < pickScore) { pickScore = score; pick = c; }
         });
-        var debitAcct = covered ? '2241' : '1405';
+        if (pick) costUsed[pick.id] = 1;
+        var debitAcct = pick ? '2241' : '1405';
+        if (!pick) invPayables.push({ id: r.id, date: d, party: String(r.party || ''), amount: r2(amt - tax), used: false });
         post(d, '应付 · ' + (r.title || r.party || ''), 'payable', r.id,
           [[debitAcct, r2(amt - tax), 0], tax ? ['2221', tax, 0] : null, ['2202', 0, amt]]);
         return;
@@ -486,7 +498,20 @@
       var d = rDate(r);
       var amt = r2(+r.amount || 0);
       if (!d || amt < 0.005) return;
-      post(d, '成本归集 · ' + (r.title || r.pool || ''), 'cost', r.id, [['6401', amt, 0], ['2241', 0, amt]], 'cost');
+      /* v253：没被应付单配上的成本 —— 如果之前有同额同单位的应付单挂了 1405 存货（发票先到、成本后记），
+         这笔成本就是把存货转进成本：借 6401 贷 1405。否则照旧贷 2241（视同成本已挂账待付）。 */
+      var inv = null;
+      if (!costUsed[r.id]) {
+        for (var k2 = 0; k2 < invPayables.length; k2++) {
+          var iv = invPayables[k2];
+          if (iv.used) continue;
+          if (Math.abs(iv.amount - amt) > 0.01) continue;
+          if (iv.party && r.party && iv.party !== String(r.party)) continue;
+          inv = iv; iv.used = true; break;
+        }
+      }
+      if (inv) post(d, '成本归集 · ' + (r.title || r.pool || ''), 'cost', r.id, [['6401', amt, 0], ['1405', 0, amt]], 'cost');
+      else post(d, '成本归集 · ' + (r.title || r.pool || ''), 'cost', r.id, [['6401', amt, 0], ['2241', 0, amt]], 'cost');
     });
 
     /* ---- 5b. 应收应付：互抵与核销（v213） ---- */
@@ -1262,20 +1287,29 @@
     var invIn = 0, invOut = 0, finIn = 0, finOut = 0;
     led.vouchers.forEach(function (v) {
       if (v.month !== month || v.kind === 'opening') return;
-      var cash = 0, cp = '';
+      /* v253：一张凭证可能有多个对侧科目（处置：1001/1602/1601/6301）。
+         原来是取「最后一个非 1001 科目」当 cp —— 处置凭证落到 6301，129,000 被当成经营流入。
+         改成「看整张凭证有没有投资/筹资科目」+ 经营分项按出现过的科目判，与 vlCashFlow 同一判法。 */
+      var cash = 0, hasInv = false, hasFin = false, hasAr = false, hasAp = false, hasWage = false, hasTax = false;
       v.lines.forEach(function (l) {
-        if (l.acct === '1001') cash += (l.dr - l.cr);
-        else if (l.dr || l.cr) cp = l.acct;
+        if (l.acct === '1001') { cash += (l.dr - l.cr); return; }
+        if (!(l.dr || l.cr)) return;
+        if (l.acct === '1601' || l.acct === '1602') hasInv = true;
+        if (l.acct === '2501' || l.acct === '4001' || l.acct === '4104') hasFin = true;
+        if (l.acct === '1122' || l.acct === '2203') hasAr = true;
+        if (l.acct === '2202') hasAp = true;
+        if (l.acct === '2211') hasWage = true;
+        if (l.acct === '2221') hasTax = true;
       });
       if (Math.abs(cash) < 0.005) return;
-      if (cp === '1601' || cp === '1602') { if (cash > 0) invIn += cash; else invOut -= cash; return; }
-      if (cp === '2501' || cp === '4001' || cp === '4104') { if (cash > 0) finIn += cash; else finOut -= cash; return; }
-      if (cash > 0) { if (cp === '1122' || cp === '2203') salesIn += cash; else otherIn += cash; }
+      if (hasInv) { if (cash > 0) invIn += cash; else invOut -= cash; return; }
+      if (hasFin) { if (cash > 0) finIn += cash; else finOut -= cash; return; }
+      if (cash > 0) { if (hasAr) salesIn += cash; else otherIn += cash; }
       else {
         var out = -cash;
-        if (cp === '2202') purchaseOut += out;
-        else if (cp === '2211') wageOut += out;
-        else if (cp === '2221') taxOut += out;
+        if (hasAp) purchaseOut += out;
+        else if (hasWage) wageOut += out;
+        else if (hasTax) taxOut += out;
         else otherOut += out;
       }
     });
