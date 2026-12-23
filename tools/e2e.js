@@ -3511,8 +3511,8 @@ function loadPlaywright() {
     fund: FB.monthly('fund', '2026-08').length,
     toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')
   }));
-  ok('v60 导入后生成收入单', v60d.income - inc0 === 2, (v60d.income - inc0) + ' 笔');
-  ok('v60 导入后生成支出单', v60d.expense - exp0 === 3, (v60d.expense - exp0) + ' 笔');
+  ok('v60 导入后生成收入单（带「冲减往来」的那行落结算单，不重复造收入）', v60d.income - inc0 === 1, (v60d.income - inc0) + ' 笔');
+  ok('v60 导入后生成支出单（同上）', v60d.expense - exp0 === 2, (v60d.expense - exp0) + ' 笔');
   ok('v60 同步生成资金流水', v60d.fund >= 5, String(v60d.fund));
   ok('v60 导入完成有汇总提示', v60d.toasts.indexOf('导入完成') >= 0, v60d.toasts.slice(0, 80));
 

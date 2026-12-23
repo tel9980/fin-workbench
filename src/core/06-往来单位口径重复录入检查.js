@@ -1918,11 +1918,23 @@
     rebuildRecvPaySeries();
     return round2(back);
   }
-  function doPay(amount, party, month) {
+  function doPay(amount, party, month, opt) {
+    opt = opt || {};
     var res = payInMonth(amount, month || '', party, false);
     if (res.applied.length) {
       rebuildRecvPaySeries();
-      pushUndo({ type: 'pay', label: '付款 ' + money(res.total, 0), items: res.applied, month: month || '' });
+      /* v252：付款冲销也是真把钱付出去了，要有资金流水 ——
+         以前只减应付、不动钱（凭证层只认资金流水），资产负债表上的应付跟着不降。
+         实测：应付模块 604,042，报表仍 604,042；点完「付款 10,000」模块 594,042、报表不动。 */
+      var funds = [];
+      var f = addRecord('fund', {
+        date: (month || latestMonth() || DATA_END) + '-28',
+        title: '付款 · ' + (party || '未指定'), party: party || '', dim: '流出',
+        amount: res.total, status: '已完成', account: opt.account || '基本户', cashFlow: '经营',
+        source: 'payable'
+      }, { batch: true, silent: true, noUndo: true });
+      if (f) { funds.push(f.id); rebaseCashSeries(); rebuildMonths(); }
+      pushUndo({ type: 'pay', label: '付款 ' + money(res.total, 0), items: res.applied, month: month || '', funds: funds });
       logAudit('pay', 'payable', { id: '', title: '付款冲销', date: new Date().toISOString().slice(0, 10) },
         { note: '冲销 ' + res.applied.length + ' 笔应付，共 ' + money(res.total, 0) + (party ? '（' + party + ' 优先）' : '') });
       save(true);
@@ -1948,7 +1960,8 @@
       var f = addRecord('fund', {
         date: (month || latestMonth() || DATA_END) + '-28',
         title: '付款 · ' + (party || '未指定'), party: party, dim: '流出',
-        amount: r.total, status: '已完成', account: opt.account || '基本户', cashFlow: '经营'
+        amount: r.total, status: '已完成', account: opt.account || '基本户', cashFlow: '经营',
+        source: 'payable'
       }, { batch: true, silent: true, noUndo: true });
       if (f) funds.push(f.id);
     });

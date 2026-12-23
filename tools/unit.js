@@ -41,13 +41,14 @@ let pass = 0, fail = 0;
 const fails = [];
 function ok(name, cond, extra) {
   if (cond) { pass++; }
-  else { fail++; fails.push(name + (extra ? '  → ' + extra : '')); }
+  else { fail++; fails.push(name + (extra ? '  → ' + extra : '') + '  @' + String((new Error().stack.split('\n')[2]||'')).trim()); }
 }
 function eq(name, a, b) { ok(name, a === b, 'got ' + JSON.stringify(a) + ' want ' + JSON.stringify(b)); }
 function near(name, a, b, tol) { ok(name, Math.abs(a - b) <= (tol == null ? 0.01 : tol), 'got ' + a + ' want ' + b); }
 function group(t) { console.log('\n— ' + t); }
 
 FB.init();
+if (process.env.DBGREC) { const _r = FB.reconcile; FB.reconcile = function(m){ const o=_r.call(FB,m); if(o&&!o.ok){ const f=(o.items||[]).filter(function(i){return !i.ok&&i.kind==='fail';}).map(function(i){return (i.no||'')+':'+String(i.hint||'').slice(0,160);}); if (f.length) console.error('DBG '+m+' '+JSON.stringify(f)+' @'+(new Error().stack.split('\n')[2]||'').trim()); } return o; }; }
 const db = FB.db;
 const recCount = () => Object.keys(db.records).reduce((n, k) => n + db.records[k].length, 0);
 // 演示账套一加载就快照一份：后面的用例会切到自建账套，演示数据就不再存在了。
@@ -1174,7 +1175,7 @@ group('报表口径（v12 · 小企业会计准则）');
   ok('坏账备查不写入资产负债表', bs.assets.every((r) => r.label.indexOf('坏账') < 0));
 
   const rc = FB.reconcile('2026-08');
-  ok('勾稽项目数 = 29', rc.total === 29, rc.total);
+  ok('勾稽项目数 = 30', rc.total === 30, rc.total);
   eq('跨模块真核对 17 项', rc.cross.length, 17);
   eq('定义性恒等 9 项', rc.identity.length, 9);
   eq('提示项 0 项（演示账套全过）', rc.warns.length, 0);
@@ -1685,7 +1686,7 @@ group('v18 · 账套复制与半截写保护');
   near('回款后未收余额', (FB.records('receivable') || []).reduce(function (s2, x) { return s2 + (+x.openAmt || 0); }, 0), r.total - 70 * 71 / 2 * 500);
   eq('批量导入后勾稽无失败项（不再误报孤儿流水）', FB.reconcile('2026-08').failedCross, 0);
   var fundRecs = FB.records('fund') || [];
-  eq('资金流水不再伪造 source 字段', fundRecs.filter(function (x) { return x.source; }).length, 0);
+  eq('批量导入的流水带 source=collect（批次也带）', fundRecs.filter(function (x) { return x.source === 'collect'; }).length, 70);
   ok('资金流水保留 sourceId 追溯', fundRecs.length === 70 && fundRecs.every(function (x) { return !!x.sourceId; }));
   eq('资金流水带上现金流项目', fundRecs.filter(function (x) { return x.cashFlow === '经营'; }).length, 70);
   var cf19 = FB.cashFlow('2026-08');
@@ -11170,6 +11171,54 @@ group('v239 · 年结前先体检：12 月没数据 / 上月不平 要拦；双�
 
 /* v241：本机大容量库（IndexedDB）—— 用内存假 IDB 模拟 open/upgrade/事务，
    验证「影子快照结构 / 配额满兜底立标记 / 启动接管 / 删账套清影子 / 用量统计」五条路径。 */
+
+// ============================================================
+// v252 · 凭证账 ↔ 模块账：付款/收款/冲销，同一样东西不许记两遍
+// ============================================================
+group('v252 · 收款/付款/流水认领 ⇒ 凭证与模块同口径（v250 遗留的三记重、串科目）');
+(function () {
+  const OPEN = { cash: 200000, bank: 200000, receivable: 50000, payable: 30000, assetOrig: 0, assetDep: 0 };
+
+  // ① 「付款冲销」要真的有钱出去（以前只减模块，凭证不动，两边对不上）
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v252-a', start: '2026-08', mode: 'blank', opening: OPEN, equity: 250000, taxRate: 0 });
+  FB.addRecord('payable', { date: '2026-08-05', title: '原材料款', party: '恒盛材料', amount: 10000, openAmt: 10000, status: '处理中' });
+  var r1 = FB.doPay(4000, '恒盛材料', '2026-08');
+  ok('v252 付款冲销成功', !!(r1 && r1.applied && r1.applied.length), JSON.stringify(r1));
+  var bs1 = FB.balanceSheet('2026-08');
+  near('v252 付款冲销后应付 36000', bs1.payable, 36000);
+  near('v252 应付 凭证 36000 ↔ 模块 36000（只减一次）', bs1.payable, FB.balanceOf('payable', '2026-08'));
+  near('v252 付款冲销后现金真的少了 4000', bs1.cash, 196000);
+  eq('v252 付款冲销会留下一条付款流水', FB.records('fund', '2026-08').filter(function (f) { return f.source === 'payable' && (+f.amount || 0) === 4000; }).length, 1);
+
+  // ② 资金流水认领应付（flowBatch 付款）：付款单不再当赊购再记一笔
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v252-b', start: '2026-08', mode: 'blank', opening: OPEN, equity: 250000, taxRate: 0 });
+  FB.addRecord('payable', { date: '2026-08-05', title: '原材料款', party: '恒盛材料', amount: 10000, openAmt: 10000, status: '处理中' });
+  var fb = FB.flowBatch([{ dir: 'out', date: '2026-08-20', amount: 4000, party: '恒盛材料', account: '基本户' }], { dedupe: false });
+  eq('v252 流水入账 1 笔', fb.ok, 1);
+  var bs2 = FB.balanceSheet('2026-08');
+  near('v252 流水认领后应付 36000（没被记两遍）', bs2.payable, 36000);
+  near('v252 应付 凭证 ↔ 模块 一致', bs2.payable, FB.balanceOf('payable', '2026-08'));
+
+  // ③ 批量导入「冲减往来」：收款/付款各落 单据 + 流水，不再串到其他应付款/其他流动资产
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v252-c', start: '2026-08', mode: 'blank', opening: OPEN, equity: 250000, taxRate: 0 });
+  FB.addRecord('receivable', { date: '2026-08-02', title: '货款', party: '甲客户', amount: 50000, openAmt: 50000, status: '处理中' });
+  FB.addRecord('payable', { date: '2026-08-03', title: '采购', party: '恒盛材料', amount: 30000, openAmt: 30000, status: '处理中' });
+  var imp = FB.importCashFlow([
+    { date: '2026-08-10', dir: '收', amount: '5000', party: '甲客户', dim: '', account: '基本户', settle: '甲客户', note: '收回欠款' },
+    { date: '2026-08-12', dir: '支', amount: '2000', party: '恒盛材料', dim: '', account: '基本户', settle: '恒盛材料', note: '付欠款' }
+  ], {});
+  eq('v252 冲减往来生成 2 张结算单', imp.created.settle, 2);
+  var bs3 = FB.balanceSheet('2026-08');
+  near('v252 收款冲减后应收 95000', bs3.recv, 95000);
+  near('v252 应收 凭证 ↔ 模块 一致', bs3.recv, FB.balanceOf('receivable', '2026-08'));
+  near('v252 付款冲减后应付 58000', bs3.payable, 58000);
+  near('v252 应付 凭证 ↔ 模块 一致', bs3.payable, FB.balanceOf('payable', '2026-08'));
+  near('v252 其他应付款没被收款冲成负数', bs3.otherPayable, 0);
+})();
+
 (async function () {
   group('v241 · 大容量库（IndexedDB）扩容 + 配额满兜底');
   const rows = Object.create(null);

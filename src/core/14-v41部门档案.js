@@ -1965,17 +1965,49 @@
       seen[sig] = 1;
       var isIn = dir === 'in';
       var title = note || ((isIn ? '收到' : '支付') + (party ? ' · ' + party : '') + ' ' + amt);
-      row.msg = (isIn ? '记收入' : '记支出') + ' ' + amt + '，资金' + (isIn ? '流入' : '流出') + (settle ? '，并冲减「' + settle + '」往来' : '');
+      var isSettle = !!settle;
+      row.msg = isSettle
+        ? (isIn ? '收回应收 ' : '支付应付 ') + amt + '，冲减「' + settle + '」' + (isIn ? '应收' : '应付') + '，资金' + (isIn ? '流入' : '流出')
+        : (isIn ? '记收入' : '记支出') + ' ' + amt + '，资金' + (isIn ? '流入' : '流出');
       // 预览也要汇总：否则界面上收入/支出全是 0，等于没预览
       if (opt.dry) {
-        if (isIn) { res.created.income++; res.created.amountIn = round2(res.created.amountIn + amt); }
-        else { res.created.expense++; res.created.amountOut = round2(res.created.amountOut + amt); }
+        if (isSettle) res.created.settle++;
+        else if (isIn) res.created.income++;
+        else res.created.expense++;
+        if (isIn) res.created.amountIn = round2(res.created.amountIn + amt);
+        else res.created.amountOut = round2(res.created.amountOut + amt);
         res.created.fund++;
-        if (settle) res.created.settle++;
         res.rows.push(row);
         return;
       }
       {
+        if (isSettle) {
+          /* v252：填了「冲减往来」的这一行是「收回旧账 / 还旧账」，不是新收入、新费用。
+             以前既记收入/费用、又记收款单/付款单、又记流水 → 收入多计一笔，
+             应收/应付两头记（实测：收 5 万冲应收 → 其他应付款 −5 万；付 2 万冲应付 → 应付多 2 万）。
+             现在只建「收款单 / 付款单」，再配一笔带 source 的流水；凭证层按单据链接入账（单据+流水只记一次）。 */
+          var docRec = isIn ? addRecord('collect', {
+            date: date, title: title + '（冲应收）', party: settle, dim: '回款',
+            amount: amt, recovered: amt, round: '实收', src: 'cashImport', note: note
+          }, { silent: true, noUndo: true, batch: true }) : addRecord('payable', {
+            date: date, title: title + '（冲应付）', supplier: settle, party: settle, dim: '采购货款',
+            amount: amt, paid: amt, openAmt: 0, src: 'cashImport', note: note
+          }, { silent: true, noUndo: true, batch: true });
+          if (!docRec) { row.status = 'bad'; row.msg = '记账失败（可能该月已关账）'; res.errors.push({ line: line, msg: row.msg }); res.rows.push(row); return; }
+          made.push({ mod: isIn ? 'collect' : 'payable', rec: JSON.parse(JSON.stringify(docRec)) });
+          row.ids.push(docRec.id);
+          res.created.settle++;
+          var fSet = addRecord('fund', {
+            date: date, title: (isIn ? '实收 · ' : '实付 · ') + title, party: party || settle,
+            dim: isIn ? '流入' : '流出', amount: amt, status: '已完成', account: account,
+            cashFlow: '经营', source: isIn ? 'collect' : 'payable', sourceId: docRec.id
+          }, { silent: true, noUndo: true, batch: true });
+          if (fSet) { made.push({ mod: 'fund', rec: JSON.parse(JSON.stringify(fSet)) }); row.ids.push(fSet.id); }
+          if (isIn) res.created.amountIn = round2(res.created.amountIn + amt);
+          else res.created.amountOut = round2(res.created.amountOut + amt);
+          res.rows.push(row);
+          return;
+        }
         var rec = addRecord(isIn ? 'income' : 'expense', {
           date: date, title: title, party: party,
           dim: dim || undefined,
@@ -1993,21 +2025,6 @@
           if (isIn) { res.created.income++; res.created.amountIn = round2(res.created.amountIn + amt); }
           else { res.created.expense++; res.created.amountOut = round2(res.created.amountOut + amt); }
         } else { row.status = 'bad'; row.msg = '记账失败（可能该月已关账）'; res.errors.push({ line: line, msg: row.msg }); res.rows.push(row); return; }
-        if (settle) {
-          if (isIn) {
-            var col = addRecord('collect', {
-              date: date, title: title + '（冲应收）', party: settle, dim: '回款',
-              amount: amt, recovered: amt, round: '实收', src: 'cashImport', note: note
-            }, { silent: true, noUndo: true, batch: true });
-            if (col) { made.push({ mod: 'collect', rec: JSON.parse(JSON.stringify(col)) }); row.ids.push(col.id); res.created.settle++; }
-          } else {
-            var pay = addRecord('payable', {
-              date: date, title: title + '（冲应付）', supplier: settle, party: settle, dim: '采购货款',
-              amount: amt, paid: amt, openAmt: 0, src: 'cashImport', note: note
-            }, { silent: true, noUndo: true, batch: true });
-            if (pay) { made.push({ mod: 'payable', rec: JSON.parse(JSON.stringify(pay)) }); row.ids.push(pay.id); res.created.settle++; }
-          }
-        }
       }
       res.rows.push(row);
     });
@@ -2018,7 +2035,7 @@
         // v78：收入/支出/收款单都走 batch，逐条重算被跳过 —— 这里一次补齐回款/余额/资金/月份/落盘。
         afterBatch();
         logAudit('import', 'cashFlow', null, { count: made.length,
-          note: '收支流水导入：收入 ' + res.created.income + ' 笔 ' + res.created.amountIn + '，支出 ' + res.created.expense + ' 笔 ' + res.created.amountOut + '，冲往来 ' + res.created.settle + ' 笔' });
+          note: '收支流水导入：收入 ' + res.created.income + ' 笔，支出 ' + res.created.expense + ' 笔，冲往来 ' + res.created.settle + ' 笔，资金流入 ' + res.created.amountIn + '，流出 ' + res.created.amountOut });
       }
     }
     return res;
@@ -2102,14 +2119,14 @@
       res.ok++;
       res.byType[type] = (res.byType[type] || 0) + 1;
       if (opt.fund && (k === 'collect' || k === 'payable' || k === 'expense')) {
-        // 不写 source：这条流水是「按单据手工登记」的，不是自动生成，
-        // 写 source 会让勾稽第 22 项把它当成「指向已删除单据的孤儿流水」。
-        // 用 sourceId 留追溯线索，同时把它塞进 made，撤销批量导入时一起退掉。
+        /* v252：补上 source（collect / payable / expense）—— 这条流水跟哪张单是一回事，
+           凭证层要按链接入账（单据 + 流水只记一次）。不写 source 时凭证只能靠标题猜：
+           实测 70 笔「回款」被猜成借 1122 贷 1122、收款单又被当成无流水挂 2241，应收直接少掉一倍。 */
         var fundRec = {
           date: date, title: title, party: party,
           dim: k === 'collect' ? '流入' : '流出', amount: amount,
           status: '已完成', account: String(raw.account == null ? '' : raw.account).trim() || '基本户',
-          sourceId: saved.id
+          source: k, sourceId: saved.id
         };
         if (cashFlow) fundRec.cashFlow = cashFlow;
         var savedFund = addRecord('fund', fundRec, { silent: true, noUndo: true });
@@ -2693,6 +2710,7 @@
           date: date, title: rec.title, party: party, dim: fdir, amount: amt,
           status: '已完成', account: String(raw.account || '').trim() || '基本户',
           cashFlow: /投资/.test(String(raw.cashFlow || '')) ? '投资' : (/筹资/.test(String(raw.cashFlow || '')) ? '筹资' : '经营'),
+          source: kind,   // v252：让凭证层知道这笔钱冲的是哪张收款单/付款单（以前只有 sourceId、没 source，只能靠标题猜）
           sourceId: saved.id
         }, { silent: true, noUndo: true, batch: true });
         if (fr) { madeRecs.push({ mod: 'fund', rec: JSON.parse(JSON.stringify(fr)) }); res.funds++; }

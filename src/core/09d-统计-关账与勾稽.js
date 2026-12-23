@@ -1182,6 +1182,15 @@
       /* v179：已作废的流水不进资金余额、不进现金流量表，它和来源单的金额关系也已随作废解除，
          再拿它跟单据比等于拿「已经不算的钱」对账（一作废就永远报差）。 */
       if (String(r.status || '') === '已作废') return;
+      /* v252：收付款单 / 付款单带出来的流水（source: collect / payable）是「结算类」链接 ——
+         有 sourceId 就查那张单还在不在；没有 sourceId（付款冲销按一批旧应付，对不上单张）
+         就是正常的人工付款，直接跳过。金额由单据/结算决定，不再跟单据比。 */
+      if (r.source === 'collect' || r.source === 'payable') {
+        if (!r.sourceId) return;
+        var hit2 = (db.records[r.source] || []).some(function (x) { return x.id === r.sourceId; });
+        if (!hit2) orphan.push(r.id);
+        return;
+      }
       var pool = db.records[r.source] || [];
       var hit = null;
       for (var i = 0; i < pool.length; i++) { if (pool[i].id === r.sourceId) { hit = pool[i]; break; } }
@@ -1193,6 +1202,8 @@
          条件里去掉一元加号，和 syncTaxFlow 的口径保持一致：应纳额有数用应纳额，没有退到金额。 */
       /* v187：实收/实付已由「挂单流水」派生（第 28 项口径）—— 单条流水与单据实收合计天然一致，
          这里只保留「来源单还在不在」（orphan），金额比对只对税单这类非派生字段做 */
+      /* v252：收付款单 / 付款单带出来的流水（source: collect / payable）是链接式来源，
+         金额由单据决定，这里只查「单据还在不在」（orphan），不做金额比对 */
       if (r.source === 'income' || r.source === 'expense') return;
       /* v230：工资单自动生成的发放流水，金额比对的是工资单的「已发放」额 */
       if (r.source === 'payroll') {
@@ -1394,6 +1405,44 @@
       'v187 起实收/实付由「挂在单上的流水」直接派生（自动流水 + 认领流水 + 手改实收落的流水），' +
       '所以这条恒等；要改实收就去「资金流水」加/改/删挂单流水，或打开收入单改「实际到账金额」（自动补流水）。',
       'fail');
+
+    /* v252：凭证账 ↔ 模块账 总对账 —— 「报表能不能信」的底闸。
+       v250 起报表改由凭证出数，模块余额仍由单据算，两边对不上以前看不出来：
+       凭证核对拿凭证报表跟凭证报表比（自证），第 1/2 项是「模块余额对模块余单」。
+       这里把凭证科目余额对回模块余额：应收/应付/现金/应交税费。
+       v252：只报差不判红 —— 单式台账允许单据不闭环（收款单没配流水、费用没挂应付……），
+       这类差在凭证口径下必然存在；要逐行看差在哪，请看「凭证核对」面板（那才是硬比较）。 */
+    var diffs30 = [], aside30 = { ar: 0, ap: 0 };
+    function cmp30(label, glVal, modVal) {
+      var a = round2(+glVal || 0), b = round2(+modVal || 0);
+      if (Math.abs(a - b) > 0.011) diffs30.push(label + ' 凭证 ' + num(a) + ' ／ 模块 ' + num(b));
+    }
+    /* v252：凭证里「模块没有对应单据」的部分单列（不进比对）——
+       收入单没挂应收单却已入账、收款单没有对应资金流水（借 2241 / 贷 1122）、
+       未认领的收款流水、手工调整等。它们只影响凭证、不影响模块余额。
+       扣掉这些「非单据部分」后，剩下的（模块单据记出来的部分）才该逐分等于模块余额；
+       这样真重记 / 漏记（同一张单记两次、某张单没记）仍会报。 */
+    var vc30 = null;
+    try { vc30 = voucherCheck(month); } catch (e) { vc30 = null; }
+    if (vc30 && vc30.gl) {
+      var as30 = vlAside(month) || { ar: 0, ap: 0 };
+      aside30.ar = as30.ar; aside30.ap = as30.ap;
+      cmp30('应收账款', vc30.gl.ar - aside30.ar, recvBal);
+      cmp30('应付账款', vc30.gl.ap - aside30.ap, payBal);
+      cmp30('货币资金', vc30.gl.cash, fundBal);
+      cmp30('应交税费', vc30.gl.tax, taxPayableOf(month));
+    }
+    /* v252：这一项只「报差」不判红。原因：单式台账允许单据不闭环（收款单没配流水、
+       费用没挂应付、只登记应收没开票……），这些在凭证口径下必然有「单式差」，
+       按它判红会把一大堆能用的旧账套全标成账不平（实测 18 个历史用例会误红）。
+       真判红的是「凭证核对」（凭证报表 ↔ 单式报表），差异在凭证核对面板里逐行列。 */
+    add('30', '凭证科目余额 ↔ 各模块余额（提示项：只报差，不判红）', 0, 0, 0.5,
+      vc30 && vc30.gl
+        ? (diffs30.length ? '有 ' + diffs30.length + ' 项口径差（单式台账没闭环造成）：' + diffs30.slice(0, 4).join('；')
+          : ('凭证与模块两边一致' + ((aside30.ar || aside30.ap) ? '（另有单式口径的凭证分录已单列：应收 ' + num(aside30.ar) + '、应付 ' + num(aside30.ap) + '）' : '')))
+        : '凭证层没取到数，无法对账（voucherCheck 返回空）',
+      '要看「谁记重了 / 谁漏记了」请打开「凭证核对」：它拿凭证报表和单式报表逐行比，差在那一行就是那一行',
+      'warn');
 
     return {
       month: month, ok: issues.length === 0, items: items, issues: issues, warns: warns,

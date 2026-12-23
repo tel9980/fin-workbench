@@ -1251,6 +1251,26 @@
     if (typeof vlActive === 'function' && vlActive(month)) return vlMonthFigures(month);
     return monthFiguresLegacy(month);
   }
+  /* v252：对账差额（应收/应付的 settledBy[].adj）进损益的月份口径 ——
+     与凭证层 09f「adjdiff」凭证同一口径：应收调减 → 营业外支出，应付调减 → 营业外收入。
+     不含 init 期初挂账单（期初余额已在建账日一次性入账，不走损益）。 */
+  function adjSplit(month) {
+    var ar = 0, ap = 0;
+    ['receivable', 'payable'].forEach(function (k) {
+      (db.records[k] || []).forEach(function (r) {
+        if (!r || r.init || !r.settledBy) return;
+        r.settledBy.forEach(function (x) {
+          if (!x || !x.adj) return;
+          if (month && String(x.at || r.date || '').slice(0, 7) !== month) return;
+          var a = r2(+x.amt || 0);
+          if (a < 0.005) return;
+          if (k === 'receivable') ar += a; else ap += a;
+        });
+      });
+    });
+    return { ar: r2(ar), ap: r2(ap), loss: r2(ar), gain: r2(ap) };
+  }
+
   function monthFiguresLegacy(month) {
     // v176：入参可能是完整日期 —— 先归到 YYYY-MM，否则 memo 键多一份、内部按月查表也漏月
     if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
@@ -1293,8 +1313,9 @@
     // v79：差额核销（抹零/取整/现金折扣）也在这里落损益 ——
     // 少收的进营业外支出、多收的进营业外收入；policy='hold' 的单只挂账不上损益。
     var df = diffSplit(month);
-    var nonOpIn = r2(inc.nonOp + dsp.gain + wo.gain + df.income);
-    var nonOpOut = r2(eb.nonOpOut + dsp.loss + wo.loss + df.expense);
+    var adjS = (typeof adjSplit === 'function') ? adjSplit(month) : { loss: 0, gain: 0 };
+    var nonOpIn = r2(inc.nonOp + dsp.gain + wo.gain + df.income + adjS.gain);
+    var nonOpOut = r2(eb.nonOpOut + dsp.loss + wo.loss + df.expense + adjS.loss);
     var profitTotal = r2(opProfit + nonOpIn - nonOpOut);
     var netProfit = r2(profitTotal - incomeTax);
     var rate = (db.reports && db.reports.taxRate) || 0.25;

@@ -854,9 +854,8 @@
         res.dup++;
         res.dupRows.push({ line: ln, name: name, why: '本月已有同额' + (isPay ? '付款' : '回款') });
       } else if (cashAmt > 0) {
+        var cashRec = null;
         if (isPay) {
-          var pr = payPayable(cashAmt, name);
-          if (pr && pr.applied && pr.applied.length) res.pays = res.pays.concat(pr.applied);
           res.cash++; res.cashTotal = round2(res.cashTotal + cashAmt);
         } else {
           var c = addRecord('collect', {
@@ -864,13 +863,35 @@
             amount: round2(cashAmt), recovered: round2(cashAmt), status: '已完成'
           }, { batch: true, silent: true, noUndo: true });
           if (!c) res.errors.push('第 ' + ln + ' 行：' + date.slice(0, 7) + ' 已关账，回款未记');
-          else { res.created.push({ mod: 'collect', rec: JSON.parse(JSON.stringify(c)) }); res.cash++; res.cashTotal = round2(res.cashTotal + cashAmt); }
+          else { cashRec = c; res.created.push({ mod: 'collect', rec: JSON.parse(JSON.stringify(c)) }); res.cash++; res.cashTotal = round2(res.cashTotal + cashAmt); }
         }
+        /* v252：这笔流水跟上面那张收款单是同一件事，带上链接（source + sourceId）。
+           不带链接时：收款单被当成「无对应流水」挂 其他应付款（借2241 贷1122），
+           流动又按标题「回款」贷一次 1122 —— 应收被扣两遍（实测 6 万对账、2.8 万回款 → 应收 6.4 万，应为 3.2 万）。
+           应付侧：payPayable 的链接是 adj，没有付款单，流水只标 source=payable 让凭证按 2202 认。 */
         var f = addRecord('fund', {
           date: date, title: (isPay ? '付款 · ' : '回款 · ') + month + ' · ' + name, party: name,
-          dim: isPay ? '流出' : '流入', amount: round2(cashAmt), status: '已完成', account: '基本户', cashFlow: '经营'
+          dim: isPay ? '流出' : '流入', amount: round2(cashAmt), status: '已完成', account: '基本户', cashFlow: '经营',
+          source: isPay ? 'payable' : 'collect', sourceId: isPay ? undefined : (cashRec ? cashRec.id : undefined)
         }, { batch: true, silent: true, noUndo: true });
-        if (f) res.created.push({ mod: 'fund', rec: JSON.parse(JSON.stringify(f)) });
+        if (f) {
+          res.created.push({ mod: 'fund', rec: JSON.parse(JSON.stringify(f)) });
+          /* v252：付款不再写 adj 链接，而是「流水认领」到应付单（settledBy 记 fund 链接）。
+             模块与凭证都只按这一笔流水算一次；adj 只留给真正的对账差额（对账导入/抹零）。
+             以前 adj+流水同时存在，凭证把同一笔付款记了两遍 2202。 */
+          if (isPay && cashAmt > 0.005) {
+            var left = round2(cashAmt);
+            var pool = (db.records.payable || []).filter(function (r) {
+              return r.status !== '已作废' && (+r.openAmt || 0) > 0.005 && (r.supplier || r.party) === name;
+            }).sort(function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); });
+            for (var pi = 0; pi < pool.length && left > 0.005; pi++) {
+              var take = round2(Math.min(+pool[pi].openAmt || 0, left));
+              if (take <= 0.005) continue;
+              var cl = claimFlow(f.id, 'payable', pool[pi].id, take);
+              if (cl && cl.ok !== false) { res.pays = res.pays.concat([{ id: pool[pi].id, amt: take, date: pool[pi].date, title: pool[pi].title, party: name }]); left = round2(left - take); }
+            }
+          }
+        }
       }
     });
     res.gap = round2(res.arTotal - res.cashTotal);

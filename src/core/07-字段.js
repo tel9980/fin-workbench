@@ -468,6 +468,15 @@
     /* v166：建账月之前的月份是「回看用」的只读区（工具栏最多往前翻 3 个月）。
        真要记那几个月，去「初始化账套」把启用月改到那时候 —— 那才是唯一正确的入口。 */
     var _mk0 = String((rec && rec.date) || '').slice(0, 7);
+    /* v252：批量导入把更早月份的单据带进来时，启用月跟着提前。
+       不提前的话这些单据落在「建账日之前」：凭证层按 opening 口径把它们算进期初、
+       却又单独过了一次账 —— 应收/应付被记两遍（实测月度对账导入 2026-08、启用月 2026-12：
+       应收 32,000 在凭证里变成 92,000）。导入多少，账就建到多少。 */
+    if (opt.batch && /^\d{4}-\d{2}$/.test(_mk0) && _mk0 < bookStartMonth()) {
+      if (!db.meta) db.meta = {};
+      db.meta.bookStart = _mk0;
+      rebuildMonths();
+    }
     if (/^\d{4}-\d{2}$/.test(_mk0) && isPeekMonth(_mk0) && !opt.beforeBook) {
       /* 不用 softFail：那会打 console.error，把「页面无报错」的闸门染红 —— 这是预期内的拒绝，不是故障 */
       if (typeof toast === 'function') toast('这个月在账套启用月（' + bookStartMonth() + '）之前，只能看不能记；要记请先把启用月调前', 'warn');

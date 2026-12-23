@@ -1123,8 +1123,12 @@
         var op0 = db.opening || {};
         var ov = function (f, o) { return +((op0[f] != null ? op0[f] : o) || 0); };
         var vOpen = {
-          recv: (typeof openingValue === 'function' ? openingValue('receivable') : ov('receivable', 0)),
-          ap: (typeof openingValue === 'function' ? openingValue('payable') : ov('payable', 0)),
+          /* v252：基准取「原额」（期初挂账单 + 建账日前单据的 amount），不是当前未结额 ——
+             凭证期初按原额入账，单据后来回款已在当月 贷 1122 里动过；用未结额当基线会把回款那块再减一遍（残差 12,000）。 */
+          recv: (typeof vlOpeningGross === 'function' ? vlOpeningGross('receivable')
+            : (typeof openingValue === 'function' ? openingValue('receivable') : ov('receivable', 0))),
+          ap: (typeof vlOpeningGross === 'function' ? vlOpeningGross('payable')
+            : (typeof openingValue === 'function' ? openingValue('payable') : ov('payable', 0))),
           adv: ov('advance', 0), pfd: ov('prepaid', 0),
           pre: ov('deposit', 0),
           stf: ov('advLoan', 0), pay: ov('payrollPayable', 0), tax: ov('taxPayable', 0),

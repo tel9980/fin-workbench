@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 251;  // v251：演示账套也走复式凭证（seedInto 重建）——演示=真实口径；折旧按月计提进报表；付款单重复记应付待修
+    var VERSION = 252;  // v252：凭证与模块同口径 —— 付款单不再记两遍应付、收款冲减往来落单据+流水、付款冲销要见钱；勾稽新增第 30 项「凭证科目余额 ↔ 模块余额」
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

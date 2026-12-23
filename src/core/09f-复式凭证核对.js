@@ -69,12 +69,33 @@
     var t = Date.parse(String(s || '').slice(0, 10));
     return isNaN(t) ? null : t;
   }
+  /* v252：建账日应收/应付的「原额」（期初挂账单 + 建账日之前的未结清单据，取 amount 不取 openAmt）——
+     凭证期初按原额入账、后续回款再贷 1122；现金流桥表的首月基线也要用它（否则残差多出已回款那块）。 */
+  function vlOpeningGross(kind) {
+    var bs = String((db.meta && db.meta.bookStart) || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(bs)) {
+      var mm = [];
+      Object.keys(db.records || {}).forEach(function (k) {
+        (db.records[k] || []).forEach(function (r) { if (r && r.date) mm.push(String(r.date).slice(0, 7)); });
+      });
+      mm.sort();
+      bs = mm[0] || '1970-01';
+    }
+    var t = 0;
+    (db.records[kind] || []).forEach(function (r) {
+      if (String(r.status || '') === '已作废') return;
+      if (!r.init && String(r.date || '').slice(0, 7) >= bs) return;
+      t += r2(+r.amount || 0);
+    });
+    return r2(t);
+  }
+
   /* v216：凭证类型 → 中文名（界面「看凭证」用） */
   var VL_KIND_LABEL = {
     opening: '期初', fund: '资金流水', receivable: '应收', payable: '应付', collect: '收款单',
     income: '收入', expense: '费用', cost: '成本', contra: '往来互抵', writeoff: '核销',
     payroll: '工资', tax: '税费', asset: '资产购置', disposal: '资产处置', depreciation: '折旧', amort: '待摊摊销',
-    closing: '年结', manual: '手工调整', adjust: '手工调整'
+    closing: '年结', manual: '手工调整', adjust: '手工调整', diff: '差额核销', adjdiff: '对账差额'
   };
   function voucherKindLabel(kind) { return VL_KIND_LABEL[kind] || String(kind || '其他'); }
 
@@ -102,10 +123,12 @@
     var op = db.opening || {};
     var paidIn = r2((db.reports && db.reports.equity) || 0);
     var openCash = r2(op.cash || 0);
-    /* v250：期初应收/应付的真身是「建账日之前的未结清单据」（init 挂账单），
-       不是 db.opening 里那个静态数 —— 用 openingValue 取，否则期初挂账在凭证口径下整块丢掉 */
-    var openRecv = r2(typeof openingValue === 'function' ? openingValue('receivable') : (op.receivable || 0));
-    var openPay = r2(typeof openingValue === 'function' ? openingValue('payable') : (op.payable || 0));
+    /* v250：期初应收/应付的真身是「建账日之前的未结清单据」（init 挂账单）。
+       v252：底数必须取这些单据的原额（amount）——不能再取 openingValue()（它给的是当前未结 openAmt）：
+       单据后来收回多少，openingValue 就跟着掉，而收款流水又贷一次 1122，应收被扣了两遍。
+       实测：期初 3 万、回款 1.7 万 → 模块应收 1.3 万，凭证曾算成 1.3 万 − 1.7 万 = −0.4 万。 */
+    var openRecv = vlOpeningGross('receivable');
+    var openPay = vlOpeningGross('payable');
     var openOrig = r2(op.assetOrig || 0);
     var openDep = r2(op.assetDep || 0);
     /* v220：期初其他科目 —— 建账日就欠着的税、预收、工资、借款，以及先付出去的预付、押金、借支 */
@@ -159,6 +182,20 @@
     receivableAll.forEach(function (r) { recvIds[r.id] = 1; });
     var payIds = {};
     payableAll.forEach(function (r) { payIds[r.id] = 1; });
+    var collectIds = {};
+    collectAll.forEach(function (c) { collectIds[c.id] = 1; });
+    /* v252：付款单不是采购、不是欠款，只是「这笔钱付了哪几张应付」的结算记录。
+       以前它跟普通应付一样过账（借 1405/2241 贷 2202），钱已经由资金流水记了
+       「借 2202 贷 1001」，再记一次就等于应付付了没减、反而又多欠一遍。
+       实测：从流水认领付 4,000 → 应付多出 4,000；批量导入冲应付 20,000 → 应付多 20,000。
+       认定三路：①被别的应付 settledBy 用 pay 指到的；②flowBatch / cashImport 生成的付款单；
+       ③带 applied 的（付款单落账时冲到的应付会写在 applied）。 */
+    var payDocIds = {};
+    payableAll.forEach(function (r) {
+      (r.settledBy || []).forEach(function (x) { if (x && x.pay) payDocIds[x.pay] = 1; });
+      if ((r.src === 'flowBatch' || r.src === 'cashImport') && (+r.paid || 0) > 0.005 && (+r.openAmt || 0) <= 0.005) payDocIds[r.id] = 1;
+      if (r.applied && r.applied.length) payDocIds[r.id] = 1;
+    });
 
     /* ---- 资产购置 ⇄ 资金流水 配对 ---- */
     var acqRecords = assetAll.filter(function (a) { return a.source !== 'depreciation' && (+a.original || +a.amount || 0) > 0; });
@@ -185,6 +222,14 @@
 
     /* ---- 对账单「已收」：collect 单 + 同额「实收」流水只记一次 ---- */
     var collectMatched = {};
+    var fundModule = {};
+    /* v252：收款单与资金流水有直接链接（sourceId），不必再靠「同月同额同单位」猜 */
+    funds.forEach(function (f) {
+      if (vlSideOf(f) !== 'in') return;
+      var cid = (f.sourceId && collectIds[f.sourceId]) ? f.sourceId : '';
+      if (!cid && f.source === 'collect' && f.sourceId) cid = f.sourceId;
+      if (cid) { collectMatched[cid] = 1; fundModule[f.id] = 1; }
+    });
     funds.filter(function (f) { return f.src === 'statement' && /实收/.test(String(f.title || '')) && vlSideOf(f) === 'in'; }).forEach(function (f) {
       var pay = r2(+f.amount || 0);
       var m = String(f.date || '').slice(0, 7);
@@ -193,7 +238,14 @@
           String(c.party || '') === String(f.party || '') && String(c.date || '').slice(0, 7) === m &&
           Math.abs((c.settled != null ? +c.settled : +c.amount || 0) - pay) < 0.01;
       });
-      if (cand) collectMatched[cand.id] = 1;
+      if (cand) { collectMatched[cand.id] = 1; fundModule[f.id] = 1; }
+    });
+    /* v252：这些流水是「模块单据」的钱（认领了应收/应付、挂在收款/付款单上），
+       它们对 1122 / 2202 的改动模块余额里认；其余（未认领、按标题猜的）只算凭证口径差。 */
+    funds.forEach(function (f) {
+      if (fundModule[f.id]) return;
+      if ((f.claims && f.claims.length) || f.source === 'collect' || f.source === 'payable') fundModule[f.id] = 1;
+      else if (f.sourceId && (collectIds[f.sourceId] || payDocIds[f.sourceId])) fundModule[f.id] = 1;
     });
 
     /* ---- 工资发放流水（无 source、标题像工资；v230 起含工资单自动生成的 source:'payroll'） ---- */
@@ -244,6 +296,10 @@
         var k0 = String((fclaims[0] || {}).kind || '');
         cp = k0 === 'payable' ? '2202' : (k0 === 'income' ? '1122' : '1122');
       }
+      /* v252：流水带着「冲哪张收款单 / 付款单」的来源（sourceId），直接落往来科目，
+         不再等标题正则去猜 —— 批量导入的「回款」曾因没写 source 被猜成 2241，其他应付款变 −50,000。 */
+      else if (src === 'collect' || (f.sourceId && collectIds[f.sourceId])) cp = '1122';
+      else if (src === 'payable' || (f.sourceId && payDocIds[f.sourceId])) cp = '2202';
       /* v250：流水上用户已经标了现金流分类（投资/筹资），凭证对侧就按这个落 ——
          以前只看标题猜，标了「投资」的购置设备落成 2241，现金流量表跟着变经营。 */
       else if (String(f.cashFlow || '') === '投资') cp = inFlow ? '1601' : '1601';
@@ -313,6 +369,7 @@
 
     payableAll.forEach(function (r) {
       if (r.init) return;
+      if (payDocIds[r.id]) return;
       var d = rDate(r);
       var amt = r2(+r.amount || 0);
       if (Math.abs(amt) < 0.005) return;
@@ -465,8 +522,23 @@
             [['6711', wo, 0], ['1122', 0, wo]]);
         }
       }
+      /* v252：对账差额（settledBy[].adj，按对账金额导入 / 改单据未结额时落的）也落损益 ——
+         应收调减视同让价/坏账：借 营业外支出 贷 应收账款。以前 adj 被整体跳过：
+         按对账金额导完后模块应收少了、凭证应收不动，第 30 项对不上，报表（走凭证）也漏这笔。 */
+      if (!r.init) {
+        (r.settledBy || []).forEach(function (x) {
+          if (!(x && x.adj)) return;
+          var a = r2(+x.amt || 0);
+          if (a < 0.005) return;
+          post(String(x.at || r.date || '').slice(0, 7) + '-28', '应收对账差额（营业外支出）· ' + (r.title || ''), 'adjdiff', r.id,
+            [['6711', a, 0], ['1122', 0, a]]);
+        });
+      }
     });
     payableAll.forEach(function (r) {
+      /* v252：付款单（paid>0 且未结 0）自己带的 adj 是「自动结平」的账面记号，
+         钱已经在 fund 那笔凭证里走了 2202，这里再按 adj 记一次（借 2202 贷 6301）就把应付减两遍。 */
+      if (payDocIds[r.id]) return;
       /* v243：互抵 / 对冲是「同一件事的两面」（应收减、应付也减，钱不动）。
          凭证只在应收侧出一张（借 2202 / 贷 1122 已把应付、应收同时调减）；
          若应付侧再出一张（借 1122 / 贷 2202），借贷刚好互相抵消、净额为 0，却凭空多出两张凭证 ——
@@ -485,6 +557,16 @@
           post(String(r.writeOffAt || r.date || '').slice(0, 10), '应付核销（收益）· ' + (r.title || ''), 'writeoff', r.id,
             [['2202', wo, 0], ['6301', 0, wo]]);
         }
+      }
+      /* v252：应付对账差额（adj）同理 —— 调减视同供应商让价：借 应付账款 贷 营业外收入 */
+      if (!r.init) {
+        (r.settledBy || []).forEach(function (x) {
+          if (!(x && x.adj)) return;
+          var a = r2(+x.amt || 0);
+          if (a < 0.005) return;
+          post(String(x.at || r.date || '').slice(0, 7) + '-28', '应付对账差额（营业外收入）· ' + (r.title || ''), 'adjdiff', r.id,
+            [['2202', a, 0], ['6301', 0, a]]);
+        });
       }
     });
 
@@ -628,7 +710,30 @@
       v.noText = '记-' + (monSeq[m] < 10 ? '00' : monSeq[m] < 100 ? '0' : '') + monSeq[m];
     });
     notes.forEach(function (n) { n.k = n.type + ':' + n.id; });
-    return { vouchers: vouchers, errors: errors, notes: notes, stats: stats, bookStart: bookStart };
+    /* v252：凭证里「模块没有对应单据」的部分（收入单没挂应收、无流水的收款单、未认领的流水、手工调整）
+       对 1122 / 2202 的影响按月归集 —— 第 30 项对账时把这块先扣掉，剩下的才该逐分等于模块余额。 */
+    var asideByMonth = {};
+    vouchers.forEach(function (v) {
+      var mod = true;
+      if (v.kind === 'income') mod = !!incomeUsed[v.id];   /* 跟应收单配过对的收入单：模块也认（闭环账套）；补录的没挂单才算口径差 */
+      else if (v.kind === 'collect') mod = /期初调整/.test(String(v.memo || ''));
+      else if (v.kind === 'fund') mod = !!fundModule[v.id];
+      else if (v.kind === 'manual' || v.kind === 'adjust') mod = false;
+      if (mod) return;
+      var am = asideByMonth[v.month] || (asideByMonth[v.month] = { ar: 0, ap: 0 });
+      v.lines.forEach(function (l) {
+        if (l.acct === '1122') am.ar = r2(am.ar + l.dr - l.cr);
+        if (l.acct === '2202') am.ap = r2(am.ap + l.dr - l.cr);
+      });
+      /* 收款单：凭证按整张单的金额贷 1122，模块只按「已核销掉的（settled）」减应收；
+         两者差 = 还没冲掉的余款，也算口径差。 */
+      if (v.kind === 'collect') {
+        var cc = null;
+        for (var ci = 0; ci < collectAll.length; ci++) if (collectAll[ci].id === v.id) { cc = collectAll[ci]; break; }
+        if (cc) am.ar = r2(am.ar + (+cc.settled || 0));
+      }
+    });
+    return { vouchers: vouchers, errors: errors, notes: notes, stats: stats, bookStart: bookStart, aside: asideByMonth };
   }
 
   /* 汇总到某月：科目余额、当月/本年损益、累计利润 */
@@ -721,12 +826,29 @@
 
   /* 复式凭证核对：一张表回答「凭证平不平、报表对不对得上、差在哪」。
      ok = 试算平衡 && 凭证全平 && 资产 = 负债 + 权益。 */
+  /* v252：截至 month 的「非模块单据」凭证对 1122 / 2202 的影响（给第 30 项对账用） */
+  function vlAside(month) {
+    month = monthKey(month || DATA_END);
+    var L = vlBuildLedger(), ar = 0, ap = 0;
+    Object.keys(L.aside).forEach(function (m) {
+      if (m && m <= month) { ar = r2(ar + L.aside[m].ar); ap = r2(ap + L.aside[m].ap); }
+    });
+    return { ar: ar, ap: ap };
+  }
+
   function voucherCheck(month) {
     month = monthKey(month || DATA_END);
     var ledger = vlBuildLedger();
     var s = vlSumUp(ledger, month);
-    var appBs = balanceSheet(month) || {};
-    var appIs = incomeStatement(month) || {};
+    /* v252：这张表是「凭证口径 vs 单式口径」的对照 —— 取 app 侧时必须把闸门关掉
+       （vlInCheck 加一），否则 balanceSheet/incomeStatement 自己走 vl 口径，
+       拿同一份数跟自己比，永远 0 差（v250 之后 vlActive 恒真，这里就变成了自证）。 */
+    var appBs = {}, appIs = {};
+    vlInCheck += 1;
+    try {
+      appBs = balanceSheet(month) || {};
+      appIs = incomeStatement(month) || {};
+    } finally { vlInCheck -= 1; }
 
     var gl = {
       cash: r2(s.balance('1001')), ar: r2(s.balance('1122')), pfd: r2(s.balance('1123')),
@@ -794,7 +916,12 @@
     var ycRow = (typeof yearClosed === 'function') && yearClosed(String(month).slice(0, 4));
     var appCur = ycRow ? (vlLineVal(eqRows, '本年利润（已结转）') || 0) : (vlLineVal(eqRows, '本年利润') || 0);
     cmpB('本年利润', ycRow ? 0 : r2(s.yearProfit), appCur);
-    cmpB('未分配利润（以前年度）', r2(gl.retained - (appBs.capReserve || 0) - (appBs.surplusReserve || 0)),
+    /* v252：凭证侧的「以前年度未分配利润」与 vlBalanceSheet 同口径 —— 上一年没点年结时，
+       它的利润还留在损益类科目里（profitAll − yearProfit），要一并算进以前年度，
+       否则永远差一笔「上一年未结转利润」（vlBalanceSheet 已经这么算，这里漏了）。 */
+    var _closedAtEnd = ycRow && month === (String(month).slice(0, 4) + '-12');
+    var _priorUnclosed = r2(s.profitAll - (_closedAtEnd ? 0 : s.yearProfit));
+    cmpB('未分配利润（以前年度）', r2(gl.retained + _priorUnclosed - (appBs.capReserve || 0) - (appBs.surplusReserve || 0)),
       vlLineVal(eqRows, '未分配利润（以前年度）'));
     cmpB('平衡差额（未联动损益）', r2(gl.totalEquity - gl.totalAssets + gl.totalLiab), appBs.equityAdjust);
     cmpB('所有者权益合计', gl.totalEquity, appBs.totalEquity,
@@ -820,7 +947,10 @@
     /* v213：现金流量表（凭证口径 vs 现行按标题关键词口径） */
     var cfRows = [];
     var glCf = vlCashFlow(ledger, month);
-    var appCf = (typeof cashFlow === 'function' ? cashFlow(month) : {}) || {};
+    var appCf = {};
+    vlInCheck += 1;
+    try { appCf = (typeof cashFlow === 'function' ? cashFlow(month) : {}) || {}; }
+    finally { vlInCheck -= 1; }
     function cmpC(label, glv, appv) {
       var diff = r2((glv || 0) - (appv || 0));
       cfRows.push({ label: label, gl: glv, app: appv || 0, diff: diff, ok: Math.abs(diff) < 0.02 });

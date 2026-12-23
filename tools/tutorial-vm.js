@@ -120,13 +120,13 @@ ok('损益差额的提示不再一味叫人去补挂',
   /收回前期应收|不用补损益/.test((chk.items.find(x => x.key === 'pnl') || {}).note || ''),
   (chk.items.find(x => x.key === 'pnl') || {}).note);
 
-head('ch6 三大报表 / ch7 勾稽 29 项');
+head('ch6 三大报表 / ch7 勾稽 30 项');
 const bs = FB.balanceSheet(M);
 ok('资产 = 负债 + 权益',
   Math.abs(n(bs.assets.find(x => x.total).value) - n(bs.liabs.find(x => x.total).value) - n(bs.equity.find(x => x.strong).value)) < 0.005,
   { a: bs.assets.find(x => x.total).value, l: bs.liabs.find(x => x.total).value, e: bs.equity.find(x => x.strong).value });
 const rcAll = FB.reconcile(M);
-ok('勾稽 29 项、无硬伤', rcAll.total === 29 && rcAll.failed === 0,
+ok('勾稽 30 项、无硬伤', rcAll.total === 30 && rcAll.failed === 0,
   { total: rcAll.total, failed: rcAll.failed, bad: (rcAll.items || []).filter(x => x.kind === 'fail' && !x.ok).map(x => x.name) });
 ok('发给老板的一段话可生成', (FB.digestText(M).text || '').length > 50);
 
