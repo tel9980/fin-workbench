@@ -154,7 +154,17 @@
     });
     if (closed) {
       mask.querySelector('#doReopen').addEventListener('click', function () {
-        FB.reopenMonth(ST.month); closeModal(mask); toast(U.mLabel(ST.month) + ' 已重新开启'); render();
+        var rm = FB.reopenMonth(ST.month);
+        var ycr = rm && rm.yearClose;
+        if (ycr && ycr.ok === false) {
+          alert(U.mLabel(ST.month) + ' 已重新开启，但年结没有撤销：\n\n' +
+            ycr.blockers.map(function (s) { return '· ' + s; }).join('\n'));
+          closeModal(mask); render();
+          return;
+        }
+        closeModal(mask);
+        toast(U.mLabel(ST.month) + ' 已重新开启' + (ycr && ycr.reopened ? '；' + ycr.year + ' 年结转已撤销' : ''));
+        render();
       });
     } else {
       mask.querySelector('#doClose').addEventListener('click', function () {
@@ -162,7 +172,16 @@
         if (!c.pass) { toast('还有 ' + c.fail + ' 项不过，不能关账。点「看看哪不过」逐项处理', 'err'); return; }
         var warnTip = c.warn ? '\n\n另有 ' + c.warn + ' 项待确认（关完还能重新开启再改）。' : '';
         if (!window.confirm('关账后 ' + U.mLabel(ST.month) + ' 的数据会被锁定（可随时重新开启）。确定关账？' + warnTip)) return;
-        FB.closeMonth(ST.month); closeModal(mask); toast(U.mLabel(ST.month) + ' 已关账', 'ok'); render();
+        var cm = FB.closeMonth(ST.month);
+        var yc = cm && cm.yearClose;
+        closeModal(mask); render();
+        if (yc && yc.ok === false) {
+          toast(U.mLabel(ST.month) + ' 已关账；' + yc.year + ' 年没自动结转：' + ((yc.blockers || [])[0] || ''), 'warn');
+        } else if (yc && yc.ok && !yc.already) {
+          toast(U.mLabel(ST.month) + ' 已关账，' + yc.year + ' 年已自动结转（本年利润 ' + moneyFmt(yc.netProfit || 0) + '）', 'ok');
+        } else {
+          toast(U.mLabel(ST.month) + ' 已关账', 'ok');
+        }
       });
       var ckb = mask.querySelector('#doCheck');
       if (ckb) ckb.addEventListener('click', function () { closeModal(mask); openCloseCheck(ST.month); });
@@ -283,6 +302,11 @@
       b.addEventListener('click', function () {
         var y = b.getAttribute('data-yc'), mode = b.getAttribute('data-mode');
         if (mode === 'reopen') {
+          var rchk = (typeof FB.yearReopenCheck === 'function') ? FB.yearReopenCheck(y) : { ok: true, blockers: [] };
+          if (!rchk.ok) {
+            alert('现在不能撤销 ' + y + ' 年结转：\n\n' + rchk.blockers.map(function (s) { return '· ' + s; }).join('\n'));
+            return;
+          }
           FB.yearEndReopen(y);
           closeModal(mask); openClosing(); render();
           toast(y + ' 年已撤销结转，本年利润退回');

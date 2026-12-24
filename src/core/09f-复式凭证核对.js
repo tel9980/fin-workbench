@@ -34,6 +34,94 @@
     '6711': { name: '营业外支出', type: 'expense', normal: 'D' },
     '6801': { name: '所得税费用', type: 'expense', normal: 'D' }
   };
+  /* ===== v256：完整科目表（可加子科目）+ 辅助核算 =====
+     - 自定义科目存 db.coa[code] = { name, type, normal, base }：base 必填（归类到的标准科目），
+       报表 / 余额 / 勾稽按 base 聚合；凭证行仍保留原科目 code 与名称。
+     - 调整凭证明细行可带 aux = { party, dept, project }（辅助核算：往来 / 部门 / 项目），
+       不影响金额与账平，只供按辅助项汇总（auxLedger）。 */
+  function vlCoaMap() {
+    if (!db.coa || typeof db.coa !== 'object' || Array.isArray(db.coa)) db.coa = {};
+    return db.coa;
+  }
+  function vlAcctOf(code) {
+    var c = String(code || '');
+    if (VL_ACCT[c]) return VL_ACCT[c];
+    var x = vlCoaMap()[c];
+    return x ? { name: x.name, type: x.type, normal: x.normal, base: x.base, custom: true } : null;
+  }
+  /* 自定义科目 → 报表归类的标准科目；标准科目原样返回 */
+  function vlBaseAcct(code) {
+    code = String(code || '');
+    if (VL_ACCT[code]) return code;
+    var x = vlCoaMap()[code];
+    return (x && VL_ACCT[x.base]) ? x.base : '';
+  }
+  function coaList() {
+    var out = [];
+    Object.keys(VL_ACCT).forEach(function (c) {
+      out.push({ code: c, name: VL_ACCT[c].name, type: VL_ACCT[c].type, normal: VL_ACCT[c].normal, builtin: true });
+    });
+    var m = vlCoaMap();
+    Object.keys(m).sort().forEach(function (c) {
+      out.push({ code: c, name: m[c].name, type: m[c].type, normal: m[c].normal, base: m[c].base, custom: true });
+    });
+    return out;
+  }
+  function coaAdd(rec) {
+    rec = rec || {};
+    var code = String(rec.code || '').trim(), name = String(rec.name || '').trim(), base = String(rec.base || '').trim();
+    if (!/^[0-9]{4}$/.test(code)) return { ok: false, msg: '科目编码要 4 位数字（如 6605）' };
+    if (VL_ACCT[code] || vlCoaMap()[code]) return { ok: false, msg: '科目编码已存在：' + code };
+    if (!name) return { ok: false, msg: '科目名称不能空' };
+    if (!VL_ACCT[base]) return { ok: false, msg: '必须选一个归类到的标准科目（报表按它汇总）' };
+    vlCoaMap()[code] = {
+      name: name, type: VL_ACCT[base].type, normal: VL_ACCT[base].normal, base: base,
+      at: new Date().toISOString(), by: (typeof operatorName === 'function' ? operatorName() : '')
+    };
+    if (typeof dropIndex === 'function') dropIndex();
+    if (typeof logAudit === 'function') logAudit('新增科目', 'coa', { id: code, name: name }, { note: '归类到 ' + base + ' ' + VL_ACCT[base].name });
+    if (typeof save === 'function') save(true);
+    return { ok: true, code: code };
+  }
+  function coaDel(code) {
+    code = String(code || '');
+    if (VL_ACCT[code]) return { ok: false, msg: '内置标准科目不能删' };
+    if (!vlCoaMap()[code]) return { ok: false, msg: '没有这个自定义科目' };
+    var used = [];
+    (db.adjust || []).forEach(function (a) {
+      (a.lines || []).forEach(function (l) { if (l && l.acct === code) used.push(a.id); });
+    });
+    if (used.length) return { ok: false, msg: '还有 ' + used.length + ' 行调整凭证在用这个科目，先改掉再删' };
+    delete vlCoaMap()[code];
+    if (typeof dropIndex === 'function') dropIndex();
+    if (typeof logAudit === 'function') logAudit('删除科目', 'coa', { id: code }, {});
+    if (typeof save === 'function') save(true);
+    return { ok: true };
+  }
+  /* 辅助核算汇总（截至 month）：{ party: {值: {科目: {dr, cr}}}, dept: {...}, project: {...} } */
+  function auxLedger(month) {
+    month = monthKey(month || DATA_END);
+    var led = vlLedgerCached();
+    var out = { party: {}, dept: {}, project: {} };
+    led.vouchers.forEach(function (v) {
+      if (!v.month || v.month > month) return;
+      if (v.kind === 'opening' || v.kind === 'closing') return;
+      v.lines.forEach(function (l) {
+        var a = l.aux;
+        if (!a) return;
+        ['party', 'dept', 'project'].forEach(function (k) {
+          var val = String(a[k] || '').trim();
+          if (!val) return;
+          var by = out[k], rec = by[val] || (by[val] = {});
+          var cc = vlBaseAcct(l.acct) || l.acct;
+          var e = rec[cc] || (rec[cc] = { dr: 0, cr: 0 });
+          e.dr = r2(e.dr + (+l.dr || 0));
+          e.cr = r2(e.cr + (+l.cr || 0));
+        });
+      });
+    });
+    return out;
+  }
   function vlExpAcct(item) {
     var s = String(item || '');
     if (/营业外/.test(s)) return '6711';
@@ -99,6 +187,28 @@
   };
   function voucherKindLabel(kind) { return VL_KIND_LABEL[kind] || String(kind || '其他'); }
 
+  /* v256：业务凭证的辅助核算自动带出 —— 往来单据带 party（客户/供应商/部门名），
+     费用/工资/成本带 dept（责任部门）与 party；没有的业务凭证不带（调整凭证的 aux 由录入行自带）。 */
+  function vlAutoAux(kind, id) {
+    if (kind === 'opening' || kind === 'closing' || kind === 'adjust') return null;
+    var base = String(id || '').split('#')[0];
+    if (!base) return null;
+    var list = (db.records && db.records[kind]) || [];
+    var r = null;
+    for (var i = 0; i < list.length; i++) { if (String(list[i].id) === base) { r = list[i]; break; } }
+    if (!r) return null;
+    var party = '';
+    if (kind === 'receivable' || kind === 'income' || kind === 'collect' || kind === 'fund') party = r.customer || r.party || '';
+    else if (kind === 'payable') party = r.supplier || r.party || '';
+    else party = r.party || '';
+    var dept = '';
+    if (kind === 'expense' || kind === 'payroll' || kind === 'cost' || kind === 'asset' || kind === 'depreciation') dept = r.owner || r.dept || r.belong || '';
+    var o = {};
+    if (party) o.party = String(party);
+    if (dept) o.dept = String(dept);
+    return Object.keys(o).length ? o : null;
+  }
+
   /* 单据 → 凭证。纯函数：每次按当前 db 重算，不落库。 */
   function vlBuildLedger() {
     var vouchers = [], errors = [], notes = [];
@@ -106,9 +216,13 @@
     var seq = 0;
 
     function post(date, memo, kind, id, lines, tag) {
-      var ls = lines.filter(Boolean).map(function (l) { return { acct: l[0], dr: r2(l[1] || 0), cr: r2(l[2] || 0) }; })
+      var ls = lines.filter(Boolean).map(function (l) { return { acct: l[0], dr: r2(l[1] || 0), cr: r2(l[2] || 0), aux: l[3] || null }; })
         .filter(function (l) { return l.dr !== 0 || l.cr !== 0; });
       if (!ls.length) return;
+      if (!ls.some(function (l) { return !!l.aux; })) {
+        var autoAux = vlAutoAux(kind, id);
+        if (autoAux) ls.forEach(function (l) { l.aux = autoAux; });
+      }
       var dr = r2(ls.reduce(function (a, l) { return a + l.dr; }, 0));
       var cr = r2(ls.reduce(function (a, l) { return a + l.cr; }, 0));
       if (Math.abs(dr - cr) > 0.011) errors.push({ date: date, memo: memo, kind: kind, id: id, dr: dr, cr: cr });
@@ -698,8 +812,10 @@
     (db.adjust || []).forEach(function (a) {
       var ad = rDate(a);
       if (!ad) return;
+      /* v256：只有已审核的调整凭证才记账（草稿 / 待审核 / 已驳回 不过账） */
+      if (!adjustIsPosted(a)) return;
       var al = (a.lines || []).map(function (l) {
-        return [l.acct, r2(+l.dr || 0), r2(+l.cr || 0)];
+        return [l.acct, r2(+l.dr || 0), r2(+l.cr || 0), l.aux || null];
       }).filter(function (l) { return Math.abs(l[1]) > 0.005 || Math.abs(l[2]) > 0.005; });
       if (al.length < 2) {
         errors.push({ date: ad, memo: a.memo || '手工调整', kind: 'adjust', id: a.id, dr: 0, cr: 0 });
@@ -755,8 +871,9 @@
       if (mod) return;
       var am = asideByMonth[v.month] || (asideByMonth[v.month] = { ar: 0, ap: 0 });
       v.lines.forEach(function (l) {
-        if (l.acct === '1122') am.ar = r2(am.ar + l.dr - l.cr);
-        if (l.acct === '2202') am.ap = r2(am.ap + l.dr - l.cr);
+        var ac = vlBaseAcct(l.acct) || l.acct;
+        if (ac === '1122') am.ar = r2(am.ar + l.dr - l.cr);
+        if (ac === '2202') am.ap = r2(am.ap + l.dr - l.cr);
       });
       /* 收款单：凭证按整张单的金额贷 1122，模块只按「已核销掉的（settled）」减应收；
          两者差 = 还没冲掉的余款，也算口径差。 */
@@ -803,15 +920,17 @@
       var sameMonth = v.month === upTo && !isClose;
       var sameYear = String(v.date || '').slice(0, 4) === year && !isClose;
       v.lines.forEach(function (l) {
-        var b = bal[l.acct] || (bal[l.acct] = { dr: 0, cr: 0 });
+        /* v256：自定义科目按「归类标准科目」聚合进余额与损益（凭证行本身仍保留原科目） */
+        var ac = vlBaseAcct(l.acct) || l.acct;
+        var b = bal[ac] || (bal[ac] = { dr: 0, cr: 0 });
         b.dr += l.dr; b.cr += l.cr;
         totalDr += l.dr; totalCr += l.cr;
         if (sameMonth) {
-          var mp = monthPl[l.acct] || (monthPl[l.acct] = { dr: 0, cr: 0 });
+          var mp = monthPl[ac] || (monthPl[ac] = { dr: 0, cr: 0 });
           mp.dr += l.dr; mp.cr += l.cr;
         }
         if (sameYear) {
-          var yp = yearPl[l.acct] || (yearPl[l.acct] = { dr: 0, cr: 0 });
+          var yp = yearPl[ac] || (yearPl[ac] = { dr: 0, cr: 0 });
           yp.dr += l.dr; yp.cr += l.cr;
         }
       });
@@ -838,9 +957,10 @@
       if (v.kind === 'opening') return;
       var cash = 0, cat = 'op';
       v.lines.forEach(function (l) {
-        if (l.acct === '1001') cash += (l.dr - l.cr);
-        else if (l.acct === '1601' || l.acct === '1602') cat = 'inv';
-        else if (l.acct === '2501' || l.acct === '4001' || l.acct === '4104') cat = 'fin';
+        var ac = vlBaseAcct(l.acct) || l.acct;
+        if (ac === '1001') cash += (l.dr - l.cr);
+        else if (ac === '1601' || ac === '1602') cat = 'inv';
+        else if (ac === '2501' || ac === '4001' || ac === '4104') cat = 'fin';
       });
       if (Math.abs(cash) < 0.005) return;
       if (cat === 'inv') inv += cash; else if (cat === 'fin') fin += cash; else op += cash;
@@ -1041,7 +1161,7 @@
       return {
         id: v.id, no: v.no, noText: v.noText || ('记-' + v.no), date: v.date, month: v.month, memo: v.memo, kind: v.kind,
         kindLabel: voucherKindLabel(v.kind), tag: v.tag || '',
-        lines: v.lines.map(function (l) { return { acct: l.acct, name: (VL_ACCT[l.acct] || {}).name || l.acct, dr: l.dr, cr: l.cr }; })
+        lines: v.lines.map(function (l) { return { acct: l.acct, name: (vlAcctOf(l.acct) || {}).name || l.acct, dr: l.dr, cr: l.cr, aux: l.aux || null }; })
       };
     });
   }
@@ -1088,7 +1208,7 @@
         if (!match[v.id]) return;
         out.vouchers.push({
           kind: v.kind, kindLabel: voucherKindLabel(v.kind), date: v.date, memo: v.memo,
-          lines: v.lines.map(function (l) { return { acct: l.acct, name: (VL_ACCT[l.acct] || {}).name || l.acct, dr: l.dr, cr: l.cr }; })
+          lines: v.lines.map(function (l) { return { acct: l.acct, name: (vlAcctOf(l.acct) || {}).name || l.acct, dr: l.dr, cr: l.cr, aux: l.aux || null }; })
         });
         v.lines.forEach(function (l) { out.dr = r2(out.dr + l.dr); out.cr = r2(out.cr + l.cr); });
       });
@@ -1153,7 +1273,7 @@
       if (v.month !== month) return;
       if (tag && v.tag !== tag) return;
       v.lines.forEach(function (l) {
-        if (l.acct !== acct) return;
+        if ((vlBaseAcct(l.acct) || l.acct) !== acct) return;
         s += l.dr - l.cr;
       });
     });
@@ -1320,14 +1440,15 @@
          改成「看整张凭证有没有投资/筹资科目」+ 经营分项按出现过的科目判，与 vlCashFlow 同一判法。 */
       var cash = 0, hasInv = false, hasFin = false, hasAr = false, hasAp = false, hasWage = false, hasTax = false;
       v.lines.forEach(function (l) {
-        if (l.acct === '1001') { cash += (l.dr - l.cr); return; }
+        var ac = vlBaseAcct(l.acct) || l.acct;
+        if (ac === '1001') { cash += (l.dr - l.cr); return; }
         if (!(l.dr || l.cr)) return;
-        if (l.acct === '1601' || l.acct === '1602') hasInv = true;
-        if (l.acct === '2501' || l.acct === '4001' || l.acct === '4104') hasFin = true;
-        if (l.acct === '1122' || l.acct === '2203') hasAr = true;
-        if (l.acct === '2202') hasAp = true;
-        if (l.acct === '2211') hasWage = true;
-        if (l.acct === '2221') hasTax = true;
+        if (ac === '1601' || ac === '1602') hasInv = true;
+        if (ac === '2501' || ac === '4001' || ac === '4104') hasFin = true;
+        if (ac === '1122' || ac === '2203') hasAr = true;
+        if (ac === '2202') hasAp = true;
+        if (ac === '2211') hasWage = true;
+        if (ac === '2221') hasTax = true;
       });
       if (Math.abs(cash) < 0.005) return;
       if (hasInv) { if (cash > 0) invIn += cash; else invOut -= cash; return; }
@@ -1397,8 +1518,9 @@
   function voucherAckList() { return db.voucherAck || {}; }
   /* 科目表（调整凭证下拉用） */
   function voucherAccounts() {
-    return Object.keys(VL_ACCT).map(function (c) {
-      return { code: c, name: VL_ACCT[c].name, type: VL_ACCT[c].type, normal: VL_ACCT[c].normal };
+    /* v256：内置标准科目 + 自定义科目（db.coa） */
+    return coaList().map(function (c) {
+      return { code: c.code, name: c.name, type: c.type, normal: c.normal, base: c.base || '', custom: !!c.custom };
     });
   }
 
@@ -1415,15 +1537,25 @@
      过滤/同行双边判断都按绝对值，否则 -300 的分录会被当 0 直接丢掉。 */
   function adjustCheck(rec) {
     var lines = ((rec && rec.lines) || []).map(function (l) {
-      return { acct: String(l.acct || ''), dr: r2(+l.dr || 0), cr: r2(+l.cr || 0) };
+      /* v256：分录行可带辅助核算 aux = { party, dept, project }（不参与借贷平衡） */
+      var aux = null;
+      if (l && l.aux && typeof l.aux === 'object') {
+        var ax = {};
+        ['party', 'dept', 'project'].forEach(function (k) {
+          var val = String(l.aux[k] == null ? '' : l.aux[k]).trim();
+          if (val) ax[k] = val;
+        });
+        if (Object.keys(ax).length) aux = ax;
+      }
+      return { acct: String(l.acct || ''), dr: r2(+l.dr || 0), cr: r2(+l.cr || 0), aux: aux };
     }).filter(function (l) { return Math.abs(l.dr) > 0.005 || Math.abs(l.cr) > 0.005; });
     if (lines.length < 2) return { ok: false, msg: '至少两行分录（一借一贷）' };
-    var bad = lines.filter(function (l) { return !VL_ACCT[l.acct]; })[0];
+    var bad = lines.filter(function (l) { return !vlAcctOf(l.acct); })[0];
     if (bad) return { ok: false, msg: '科目不存在：' + bad.acct };
     if (lines.filter(function (l) { return Math.abs(l.dr) > 0.005 && Math.abs(l.cr) > 0.005; }).length) {
       return { ok: false, msg: '同一行不能既有借方又有贷方' };
     }
-    if (lines.filter(function (l) { return l.acct === '1001'; }).length) {
+    if (lines.filter(function (l) { return vlBaseAcct(l.acct) === '1001'; }).length) {
       return { ok: false, msg: '货币资金请通过资金流水录入，调整凭证不动 1001' };
     }
     var dr = r2(lines.reduce(function (s, l) { return s + l.dr; }, 0));
@@ -1465,24 +1597,101 @@
     var id = rec.id || newId('adj');
     var at = -1;
     for (var i = 0; i < db.adjust.length; i++) if (db.adjust[i].id === id) { at = i; break; }
+    /* v256：已审核记账的凭证不能直接改（先反审核） */
+    if (at >= 0 && adjustIsPosted(db.adjust[at])) {
+      return { ok: false, msg: '已审核记账的凭证不能直接改，先反审核' };
+    }
     var row = {
       id: id, date: date, memo: String(rec.memo || '').trim() || '手工调整',
-      lines: c.lines, total: c.dr, at: new Date().toISOString()
+      lines: c.lines, total: c.dr, status: 'draft',
+      at: new Date().toISOString(), by: (typeof operatorName === 'function' ? operatorName() : '')
     };
     if (at >= 0) db.adjust[at] = row; else db.adjust.push(row);
     if (typeof dropIndex === 'function') dropIndex();
     if (typeof logAudit === 'function') {
-      logAudit(at >= 0 ? '改调整凭证' : '新增调整凭证', 'adjust', row, { note: '借 ' + c.dr + ' 贷 ' + c.cr });
+      logAudit(at >= 0 ? '改调整凭证（存为草稿）' : '新增调整凭证（草稿）', 'adjust', row, { note: '借 ' + c.dr + ' 贷 ' + c.cr });
     }
     return { ok: true, id: id, row: row };
   }
   function adjustDel(id) {
+    var cur = null;
+    for (var k = 0; k < (db.adjust || []).length; k++) if (db.adjust[k].id === id) { cur = db.adjust[k]; break; }
+    if (cur && adjustIsPosted(cur)) return false;   /* v256：已审核记账的凭证不能直接删（先反审核） */
     var n = (db.adjust || []).length;
     db.adjust = (db.adjust || []).filter(function (a) { return a.id !== id; });
     if ((db.adjust || []).length === n) return false;
     if (typeof dropIndex === 'function') dropIndex();
     if (typeof logAudit === 'function') logAudit('删除调整凭证', 'adjust', { id: id }, {});
     return true;
+  }
+
+  /* ===== v256：调整凭证状态机（草稿 → 待审核 → 已审核记账；可驳回 / 反审核） =====
+     - 只有 approved 的调整凭证进凭证层与单式报表增量；
+     - 老数据没有 status 字段：v218~v255 保存即过账，视同已审核；
+     - 已审核的凭证不能改 / 删，必须先反审核（已关账月份不能反审核）。 */
+  var ADJ_STATUS_LABEL = { draft: '草稿', pending: '待审核', approved: '已审核', rejected: '已驳回' };
+  function adjustStatusOf(a) {
+    var s = String((a && a.status) || '');
+    return (s === 'draft' || s === 'pending' || s === 'approved' || s === 'rejected') ? s : 'approved';
+  }
+  function adjustIsPosted(a) { return adjustStatusOf(a) === 'approved'; }
+  function adjustFind(id) {
+    for (var i = 0; i < (db.adjust || []).length; i++) if (db.adjust[i].id === id) return db.adjust[i];
+    return null;
+  }
+  function adjustSubmit(id) {
+    var a = adjustFind(id);
+    if (!a) return { ok: false, msg: '找不到这张调整凭证' };
+    var st = adjustStatusOf(a);
+    if (st === 'approved') return { ok: false, msg: '已审核记账的凭证不用再提交' };
+    if (st === 'pending') return { ok: false, msg: '已经提交，等待审核' };
+    a.status = 'pending';
+    a.submittedAt = new Date().toISOString();
+    a.submittedBy = (typeof operatorName === 'function' ? operatorName() : '');
+    if (typeof dropIndex === 'function') dropIndex();
+    if (typeof logAudit === 'function') logAudit('提交调整凭证审核', 'adjust', { id: id }, { note: a.memo || '' });
+    return { ok: true, status: 'pending' };
+  }
+  function adjustApprove(id) {
+    var a = adjustFind(id);
+    if (!a) return { ok: false, msg: '找不到这张调整凭证' };
+    var st = adjustStatusOf(a);
+    if (st === 'approved') return { ok: false, msg: '已经审核过了' };
+    if (st !== 'pending') return { ok: false, msg: '要先提交审核，才能审核通过' };
+    if (typeof isClosed === 'function' && isClosed(String(a.date || '').slice(0, 7))) {
+      return { ok: false, msg: String(a.date || '').slice(0, 7) + ' 已关账，不能审核调整凭证' };
+    }
+    a.status = 'approved';
+    a.approvedAt = new Date().toISOString();
+    a.approvedBy = (typeof operatorName === 'function' ? operatorName() : '');
+    delete a.rejectReason;
+    if (typeof dropIndex === 'function') dropIndex();
+    if (typeof logAudit === 'function') logAudit('审核调整凭证（记账）', 'adjust', { id: id }, { note: a.memo || '' });
+    return { ok: true, status: 'approved' };
+  }
+  function adjustReject(id, reason) {
+    var a = adjustFind(id);
+    if (!a) return { ok: false, msg: '找不到这张调整凭证' };
+    if (adjustStatusOf(a) !== 'pending') return { ok: false, msg: '只有待审核的凭证才能驳回' };
+    a.status = 'rejected';
+    a.rejectReason = String(reason || '').trim();
+    a.rejectedAt = new Date().toISOString();
+    if (typeof dropIndex === 'function') dropIndex();
+    if (typeof logAudit === 'function') logAudit('驳回调整凭证', 'adjust', { id: id }, { note: a.rejectReason || a.memo || '' });
+    return { ok: true, status: 'rejected' };
+  }
+  function adjustUnapprove(id) {
+    var a = adjustFind(id);
+    if (!a) return { ok: false, msg: '找不到这张调整凭证' };
+    if (adjustStatusOf(a) !== 'approved') return { ok: false, msg: '只有已审核记账的凭证才能反审核' };
+    if (typeof isClosed === 'function' && isClosed(String(a.date || '').slice(0, 7))) {
+      return { ok: false, msg: String(a.date || '').slice(0, 7) + ' 已关账，不能反审核' };
+    }
+    a.status = 'draft';
+    delete a.approvedAt; delete a.approvedBy;
+    if (typeof dropIndex === 'function') dropIndex();
+    if (typeof logAudit === 'function') logAudit('反审核调整凭证', 'adjust', { id: id }, { note: a.memo || '' });
+    return { ok: true, status: 'draft' };
   }
 
   /* 调整凭证 → 单式口径增量：month = 当月发生额，cum = 截至该月累计余额增量 */
@@ -1492,13 +1701,15 @@
     (db.adjust || []).forEach(function (a) {
       var am = String(a.date || '').slice(0, 7);
       if (!am || am > mm) return;
+      if (!adjustIsPosted(a)) return;   /* v256：未审核的不记账 */
       n += 1;
       (a.lines || []).forEach(function (l) {
-        if (!l || !VL_ACCT[l.acct]) return;
+        var ac = l ? vlBaseAcct(l.acct) : '';
+        if (!ac) return;
         var d = r2((+l.dr || 0) - (+l.cr || 0));
         if (!d) return;
-        cD[l.acct] = r2((cD[l.acct] || 0) + d);
-        if (am === mm) mD[l.acct] = r2((mD[l.acct] || 0) + d);
+        cD[ac] = r2((cD[ac] || 0) + d);
+        if (am === mm) mD[ac] = r2((mD[ac] || 0) + d);
       });
     });
     return { month: mD, cum: cD, count: n };

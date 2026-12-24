@@ -175,8 +175,10 @@
     var vat = 0, surtax = 0, exempt = false, salesEx = rev, vs = null;
     if (p.taxpayer === 'general') {
       vs = vatSummary(m);
-      vat = r2(Math.max(0, +vs.payable || 0));
-      surtax = r2(+vs.surtax || 0);
+      /* v256：先抵以前月份没抵完的留抵，再算本月应交与附加税 */
+      var creditIn = (typeof vatCreditBefore === 'function') ? vatCreditBefore(m) : 0;
+      vat = r2(Math.max(0, (+vs.payable || 0) - creditIn));
+      surtax = r2(vat * p.surtaxRate);
     } else {
       salesEx = p.levy > 0 ? r2(rev / (1 + p.levy)) : rev;
       exempt = p.levy > 0 && salesEx > 0 && salesEx <= p.vatFreeMonthly;

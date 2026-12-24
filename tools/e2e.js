@@ -9314,6 +9314,9 @@ function loadPlaywright() {
         const okBtn = mk ? mk.querySelector('#adjOk') : null;
         if (okBtn) okBtn.click();
         await new Promise((r) => setTimeout(r, 500));
+        /* v256：保存是草稿，要提交 + 审核通过才记账 */
+        const adjRec = FB.adjustList()[FB.adjustList().length - 1];
+        if (adjRec) { FB.adjustSubmit(adjRec.id); FB.adjustApprove(adjRec.id); }
         const nAdj = FB.adjustList().length;
         const np = FB.incomeStatement('2027-07').netProfit;
         return { ackBtns, before, after, hasForm, nAdj, np };
@@ -9498,7 +9501,7 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
-  console.log('\n— 20V31. v222 调整凭证可改可删 + 红字冲销 + 常用模板');
+  console.log('\n— 20V31. v222/v256 调整凭证审核流 + 红字冲销 + 常用模板');
   {
     try {
       const r222 = await page.evaluate(async () => {
@@ -9509,30 +9512,41 @@ function loadPlaywright() {
         FB.addRecord('income', { date: '2027-10-05', amount: 5000, actualIn: 5000, party: '甲', title: '销售' });
         FB.addRecord('expense', { date: '2027-10-06', amount: 800, actualOut: 800, party: '乙', title: '办公费', budgetItem: '管理费用' });
         const a = FB.adjustSave({ date: '2027-10-20', memo: '补提办公费', lines: [{ acct: '6602', dr: 300 }, { acct: '2202', cr: 300 }] });
+        FB.adjustSubmit(a.id); FB.adjustApprove(a.id);
         window.FBApp.state.month = '2027-10';
         window.FBApp.state.mod = 'overview';
         window.FBApp.render();
-        await new Promise((r) => setTimeout(r, 250));
-        const openList = async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        await wait(250);
+        const openCenter = async () => {
           window.FBApp.closeAllModals();
           document.querySelector('[data-act="reports"]').click();
-          await new Promise((r) => setTimeout(r, 600));
+          await wait(500);
           let mk = [...document.querySelectorAll('.modal')].pop();
           const vc = mk && mk.querySelector('[data-vcheck]');
           if (vc) vc.click();
-          await new Promise((r) => setTimeout(r, 600));
+          await wait(500);
           mk = [...document.querySelectorAll('.modal')].pop();
-          const lb = mk && mk.querySelector('[data-vlist]');
-          if (lb) lb.click();
-          await new Promise((r) => setTimeout(r, 600));
+          const vl = mk && mk.querySelector('[data-vlist]');
+          if (vl) vl.click();
+          await wait(500);
+          mk = [...document.querySelectorAll('.modal')].pop();
+          const ac = mk && mk.querySelector('[data-adjcenter]');
+          if (ac) ac.click();
+          await wait(500);
           return [...document.querySelectorAll('.modal')].pop();
         };
-        let mk = await openList();
-        const editBtn = mk ? mk.querySelector('[data-adjedit]') : null;
-        const delBtn = mk ? mk.querySelector('[data-adjdel]') : null;
-        const hasBtns = !!editBtn && !!delBtn;
-        if (editBtn) editBtn.click();
-        await new Promise((r) => setTimeout(r, 500));
+        let mk = await openCenter();
+        const hasBtns = !!(mk && mk.querySelector('[data-adjedit]') && mk.querySelector('[data-adjdel]') &&
+          mk.querySelector('[data-adjunapprove]'));
+        const hasStatusTag = !!(mk && mk.querySelector('.tag.up'));
+        if (mk && mk.querySelector('[data-adjunapprove]')) mk.querySelector('[data-adjunapprove]').click();
+        await wait(400);
+        const stAfterUnapprove = FB.adjustStatusOf(FB.adjustOf(a.id));
+        mk = [...document.querySelectorAll('.modal')].pop();
+        const editBtn2 = mk && mk.querySelector('[data-adjedit]');
+        if (editBtn2) editBtn2.click();
+        await wait(500);
         mk = [...document.querySelectorAll('.modal')].pop();
         const prefilled = mk ? (mk.querySelector('#adjMemo') || {}).value : '';
         const drEl = mk ? mk.querySelector('.adj-dr') : null;
@@ -9541,24 +9555,31 @@ function loadPlaywright() {
         if (crEl) { crEl.value = '500'; crEl.dispatchEvent(new Event('input', { bubbles: true })); }
         const okBtn = mk ? mk.querySelector('#adjOk') : null;
         if (okBtn) okBtn.click();
-        await new Promise((r) => setTimeout(r, 500));
+        await wait(500);
         const afterEdit = { n: FB.adjustList().length, total: FB.adjustOf(a.id).total };
-
-        mk = await openList();
-        const del2 = mk ? mk.querySelector('[data-adjdel]') : null;
-        if (del2) del2.click();
-        await new Promise((r) => setTimeout(r, 500));
+        const stAfterEdit = FB.adjustStatusOf(FB.adjustOf(a.id));
+        FB.adjustSubmit(a.id); FB.adjustApprove(a.id);
+        mk = await openCenter();
+        if (mk && mk.querySelector('[data-adjdel]')) mk.querySelector('[data-adjdel]').click();
+        await wait(500);
+        const delBlocked = FB.adjustList().length;
+        mk = await openCenter();
+        if (mk && mk.querySelector('[data-adjunapprove]')) mk.querySelector('[data-adjunapprove]').click();
+        await wait(300);
+        mk = [...document.querySelectorAll('.modal')].pop();
+        if (mk && mk.querySelector('[data-adjdel]')) mk.querySelector('[data-adjdel]').click();
+        await wait(500);
         const afterDel = FB.adjustList().length;
 
-        mk = await openList();
-        const addBtn = mk ? mk.querySelector('[data-adj]') : null;
+        mk = await openCenter();
+        const addBtn = mk ? mk.querySelector('[data-adjnew]') : null;
         if (addBtn) addBtn.click();
-        await new Promise((r) => setTimeout(r, 500));
+        await wait(500);
         mk = [...document.querySelectorAll('.modal')].pop();
         const tplSel = mk ? mk.querySelector('#adjTpl') : null;
         const tplN = tplSel ? tplSel.querySelectorAll('option').length : 0;
         if (tplSel) { tplSel.value = 'dep'; tplSel.dispatchEvent(new Event('change', { bubbles: true })); }
-        await new Promise((r) => setTimeout(r, 120));
+        await wait(120);
         const tplAccts = mk ? Array.from(mk.querySelectorAll('.adj-acct')).map((x) => x.value) : [];
         const tplMemo = mk ? (mk.querySelector('#adjMemo') || {}).value : '';
         const dr1 = mk ? mk.querySelector('.adj-dr') : null;
@@ -9567,42 +9588,50 @@ function loadPlaywright() {
         if (cr2) { cr2.value = '100'; cr2.dispatchEvent(new Event('input', { bubbles: true })); }
         const ok1 = mk ? mk.querySelector('#adjOk') : null;
         if (ok1) ok1.click();
-        await new Promise((r) => setTimeout(r, 500));
+        await wait(500);
 
-        mk = await openList();
-        const add2 = mk ? mk.querySelector('[data-adj]') : null;
+        mk = await openCenter();
+        const add2 = mk ? mk.querySelector('[data-adjnew]') : null;
         if (add2) add2.click();
-        await new Promise((r) => setTimeout(r, 500));
+        await wait(500);
         mk = [...document.querySelectorAll('.modal')].pop();
         const tplSel2 = mk ? mk.querySelector('#adjTpl') : null;
         if (tplSel2) { tplSel2.value = 'dep'; tplSel2.dispatchEvent(new Event('change', { bubbles: true })); }
-        await new Promise((r) => setTimeout(r, 120));
+        await wait(120);
         const dr1b = mk ? mk.querySelector('.adj-dr') : null;
         const cr2b = mk ? mk.querySelectorAll('.adj-cr')[1] : null;
         if (dr1b) { dr1b.value = '100'; dr1b.dispatchEvent(new Event('input', { bubbles: true })); }
         if (cr2b) { cr2b.value = '100'; cr2b.dispatchEvent(new Event('input', { bubbles: true })); }
         const negBtn = mk ? mk.querySelector('#adjNeg') : null;
         if (negBtn) negBtn.click();
-        await new Promise((r) => setTimeout(r, 150));
+        await wait(150);
         const negDr = mk ? mk.querySelector('.adj-dr').value : '';
         const negCr = mk ? mk.querySelectorAll('.adj-cr')[1].value : '';
         const ok2 = mk ? mk.querySelector('#adjOk') : null;
         if (ok2) ok2.click();
-        await new Promise((r) => setTimeout(r, 500));
+        await wait(500);
+        /* v256：新调整凭证还是草稿 —— 逐张提交+审核通过后才进凭证本 */
+        FB.adjustList().forEach(function (x) {
+          if (FB.adjustStatusOf(x) === 'draft') { FB.adjustSubmit(x.id); FB.adjustApprove(x.id); }
+        });
         const redList = FB.voucherList('2027-10').filter((v) => v.kind === 'adjust');
         return {
-          hasBtns, prefilled, afterEdit, afterDel, tplN, tplAccts, tplMemo, negDr, negCr,
+          hasBtns, hasStatusTag, stAfterUnapprove, prefilled, afterEdit, stAfterEdit, delBlocked, afterDel,
+          tplN, tplAccts, tplMemo, negDr, negCr,
           redCount: redList.length,
           redLines: redList.length ? redList[redList.length - 1].lines.map((l) => l.acct + ':' + l.dr + '/' + l.cr) : [],
           np: FB.incomeStatement('2027-10').netProfit,
           diff: FB.voucherCheck('2027-10').diffCount
         };
       });
-      ok('v222 凭证列表里调整凭证带「编辑 / 删除」按钮', r222.hasBtns === true, '');
+      ok('v222 调整凭证管理里有「编辑 / 删除 / 反审核」按钮', r222.hasBtns === true, '');
+      ok('v222 已审核凭证带状态标签', r222.hasStatusTag === true, '');
+      ok('v222 反审核后回到草稿', r222.stAfterUnapprove === 'draft', String(r222.stAfterUnapprove));
       ok('v222 点编辑打开原凭证（摘要带出）', r222.prefilled === '补提办公费', r222.prefilled);
-      ok('v222 改完是覆盖原行（仍 1 张，金额 500）', r222.afterEdit.n === 1 && r222.afterEdit.total === 500,
-        JSON.stringify(r222.afterEdit));
-      ok('v222 点删除后调整凭证归零', r222.afterDel === 0, String(r222.afterDel));
+      ok('v222 改完是覆盖原行（仍 1 张，金额 500，回到草稿）', r222.afterEdit.n === 1 && r222.afterEdit.total === 500 &&
+        r222.stAfterEdit === 'draft', JSON.stringify(r222.afterEdit) + ' ' + r222.stAfterEdit);
+      ok('v222 已审核的调整凭证在列表里点删除被拦', r222.delBlocked === 1, String(r222.delBlocked));
+      ok('v222 反审核后删除调整凭证归零', r222.afterDel === 0, String(r222.afterDel));
       ok('v222 表单有常用模板下拉（含 7 个模板）', r222.tplN >= 8, String(r222.tplN));
       ok('v222 选「计提折旧」带出 6602 / 1602 与摘要', r222.tplAccts[0] === '6602' && r222.tplAccts[1] === '1602' &&
         r222.tplMemo.indexOf('折旧') >= 0, JSON.stringify(r222.tplAccts) + ' ' + r222.tplMemo);

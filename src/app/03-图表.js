@@ -51,12 +51,20 @@
         (v.outRed ? ' · 红冲 ' + v.outRed + ' 张' : '') + '</i></span>' +
       '<span class="vs-op">−</span>' +
       '<span class="vs-item">进项 <b>' + moneyFmt(v.inTax) + '</b><i>' + v.inCnt + ' 张' +
+        (v.inTransferOut > 0.005 ? ' · 含转出 ' + moneyFmt(v.inTransferOut) : '') +
         (v.inPending > 0.005 ? ' · 待认证 ' + moneyFmt(v.inPending) + ' 未抵' : '') + '</i>' +
         (v.inPending > 0.005 ? '<button class="vs-btn" data-act="certify" title="待认证的进项票认证后才能抵扣">去认证</button>' : '') + '</span>' +
       '<span class="vs-op">=</span>' +
       '<span class="vs-res vs-' + payCls + '">' + (neg ? '留抵' : '应交') + ' <b>' +
         moneyFmt(neg ? -v.payable : v.payable) + '</b>' +
         (neg ? '<i>进项大于销项，下月继续抵</i>' : (v.payable <= 0.005 ? '<i>进项够抵，本月不用交</i>' : '')) + '</span>' +
+      (function () {
+        var cg = 0;
+        try { cg = (FB.vatCreditBefore && FB.vatCreditBefore(ST.month)) || 0; } catch (e) { cg = 0; }
+        if (!(cg > 0.005)) return '';
+        return '<span class="vs-item">期初留抵 <b>' + moneyFmt(cg) + '</b>' +
+          '<button class="vs-btn" data-act="vatdetail" title="逐月销项 / 进项 / 留抵滚存">明细</button></span>';
+      })() +
       // v71：算出来的税和记进账的税是两条线。没入账时这里直接给一键入账的入口 ——
       // 以前全库没有生成增值税税单的地方，用户只能去税务模块手工补一张。
       (v.unbooked > 0.005
@@ -534,4 +542,3 @@
     card.innerHTML = tableHTML();
     bindTable();
   }
-

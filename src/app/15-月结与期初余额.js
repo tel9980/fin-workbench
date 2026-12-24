@@ -2129,8 +2129,8 @@
       if (ad) {
         e.preventDefault();
         if (!window.confirm('删除这张调整凭证？删除后报表会跟着回去，确定吗？')) return;
-        FB.adjustDel(ad.getAttribute('data-adjdel'));
-        toast('已删除调整凭证');
+        var okDel = FB.adjustDel(ad.getAttribute('data-adjdel'));
+        toast(okDel ? '已删除调整凭证' : '已审核记账的凭证不能直接删，先反审核', okDel ? 'ok' : 'warn');
         closeModal(mask);
         openVoucherList(month, opts);
         return;
@@ -2178,6 +2178,7 @@
       size: 'wide',
       body: '<div id="adjCenterBody"></div>',
       footer: '<button class="btn ghost" data-adjnew="1">＋ 新建调整凭证</button>' +
+        '<button class="btn ghost" data-coamanage="1">科目表</button>' +
         '<button class="btn ghost" data-close>关闭</button>'
     });
     var bodyEl = mask.querySelector('#adjCenterBody');
@@ -2204,8 +2205,20 @@
         var id = String(a.id || '');
         var amt = 0;
         (a.lines || []).forEach(function (l) { amt += (+l.dr || 0); });
+        var st = (FB.adjustStatusOf && FB.adjustStatusOf(a)) || 'approved';
+        var stTxt = (FB.adjustStatusLabel && FB.adjustStatusLabel(a)) || st;
+        var stCls = st === 'approved' ? 'up' : st === 'rejected' ? 'cl-out' : st === 'pending' ? 'warn' : '';
+        var wfBtns = st === 'draft' ? '<button class="btn ghost sm" data-adjsubmit="' + esc(id) + '">提交审核</button>'
+          : st === 'pending' ? '<button class="btn ghost sm" data-adjapprove="' + esc(id) + '">审核通过</button>' +
+            '<button class="btn ghost sm" data-adjreject="' + esc(id) + '">驳回</button>'
+          : st === 'rejected' ? '<button class="btn ghost sm" data-adjsubmit="' + esc(id) + '">重新提交</button>'
+          : '<button class="btn ghost sm" data-adjunapprove="' + esc(id) + '">反审核</button>';
         var ls = (a.lines || []).map(function (l) {
-          return '<tr><td>' + esc(l.acct + ' ' + (acctName[l.acct] || '')) + '</td>' +
+          var aux = l.aux || {};
+          var auxTxt = [aux.party ? '往来：' + aux.party : '', aux.dept ? '部门：' + aux.dept : '', aux.project ? '项目：' + aux.project : '']
+            .filter(Boolean).join(' · ');
+          return '<tr><td>' + esc(l.acct + ' ' + (acctName[l.acct] || '')) +
+            (auxTxt ? '<br><i class="dim" style="font-size:11px">' + esc(auxTxt) + '</i>' : '') + '</td>' +
             '<td class="num">' + (l.dr ? fm(l.dr) : '') + '</td>' +
             '<td class="num">' + (l.cr ? fm(l.cr) : '') + '</td></tr>';
         }).join('');
@@ -2213,8 +2226,10 @@
           '<summary style="cursor:pointer;font-size:12px;line-height:1.8">' +
           '<b>' + esc(String(a.date || '').slice(5, 10)) + '</b> ' + esc(a.memo || '手工调整') +
           ' <span class="num">' + fm(amt) + '</span>' +
+          ' <span class="tag ' + stCls + '">' + esc(stTxt) + '</span>' +
           (amt < -0.005 ? ' <span class="tag warn">红字</span>' : '') +
           ' <button class="btn ghost sm" data-adjedit="' + esc(id) + '">编辑</button>' +
+          ' ' + wfBtns +
           ' <button class="btn ghost sm" data-adjdel="' + esc(id) + '">删除</button>' +
           '</summary>' +
           '<table class="rpt" style="width:auto;margin:2px 0 6px 16px"><thead><tr><th>科目</th>' +
@@ -2244,6 +2259,13 @@
     }
 
     mask.addEventListener('click', function (e) {
+      var cm = e.target.closest('[data-coamanage]');
+      if (cm) {
+        e.preventDefault();
+        closeModal(mask);
+        openCoaManage(function () { openAdjustCenter(month); });
+        return;
+      }
       var nw = e.target.closest('[data-adjnew]');
       if (nw) {
         e.preventDefault();
@@ -2268,9 +2290,27 @@
       var dl = e.target.closest('[data-adjdel]');
       if (dl) {
         e.preventDefault();
+        var delRec = FB.adjustOf ? FB.adjustOf(dl.getAttribute('data-adjdel')) : null;
+        if (delRec && (FB.adjustStatusOf ? FB.adjustStatusOf(delRec) : 'approved') === 'approved') {
+          toast('已审核的凭证不能直接删，先反审核', 'warn'); return;
+        }
         if (!window.confirm('删除这张调整凭证？删除后报表会跟着回去，确定吗？')) return;
         FB.adjustDel(dl.getAttribute('data-adjdel'));
         toast('已删除调整凭证');
+        draw();
+        return;
+      }
+      var wf = e.target.closest('[data-adjsubmit],[data-adjapprove],[data-adjreject],[data-adjunapprove]');
+      if (wf) {
+        e.preventDefault();
+        e.stopPropagation();
+        var fn = wf.hasAttribute('data-adjsubmit') ? 'adjustSubmit' : wf.hasAttribute('data-adjapprove') ? 'adjustApprove'
+          : wf.hasAttribute('data-adjreject') ? 'adjustReject' : 'adjustUnapprove';
+        var dd = wf.getAttribute('data-adjsubmit') || wf.getAttribute('data-adjapprove') ||
+          wf.getAttribute('data-adjreject') || wf.getAttribute('data-adjunapprove');
+        var r = FB[fn] ? FB[fn](dd) : { ok: false, msg: '该功能不可用' };
+        toast(r && r.ok ? (fn === 'adjustSubmit' ? '已提交审核' : fn === 'adjustApprove' ? '审核通过，已记账' :
+          fn === 'adjustReject' ? '已驳回' : '已反审核，凭证已撤回') : ((r && r.msg) || '操作失败'), r && r.ok ? 'ok' : 'warn');
         draw();
       }
     });
@@ -2278,10 +2318,76 @@
     return mask;
   }
 
+  /* v256：科目表管理 —— 内置标准科目固定 + 自定义科目（db.coa，归入某个标准科目汇总） */
+  function openCoaManage(onDone) {
+    var mk = modal({
+      eyebrow: '复式凭证 · 科目表',
+      title: '会计科目表',
+      sub: '内置标准科目给报表出数用、不能删；自定义科目只是更细的明细，报表仍按「归类到的标准科目」汇总',
+      size: 'wide',
+      body: '<div id="coaBody"></div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    var el = mk.querySelector('#coaBody');
+    function draw() {
+      var all = (FB.coaList && FB.coaList()) || [];
+      var custom = all.filter(function (c) { return c.custom; });
+      var builtin = all.filter(function (c) { return !c.custom; });
+      var baseOpts = builtin.map(function (c) {
+        return '<option value="' + esc(c.code) + '">' + esc(c.code + ' ' + c.name) + '</option>';
+      }).join('');
+      el.innerHTML =
+        '<div class="rpt-note-s">自定义科目 <b>' + custom.length + '</b> 个 · 内置 <b>' + builtin.length + '</b> 个' +
+        '。自定义科目在调整凭证里可选，凭证/明细账按它自己的编码显示，报表按归类科目汇总。</div>' +
+        (custom.length ? '<div class="preview-table"><table class="rpt"><thead><tr><th>编码</th><th>名称</th>' +
+          '<th>归类到</th><th>方向</th><th></th></tr></thead><tbody>' +
+          custom.map(function (c) {
+            return '<tr><td>' + esc(c.code) + '</td><td>' + esc(c.name) + '</td>' +
+              '<td>' + esc(c.base || '') + '</td><td>' + (c.normal === 'dr' ? '借' : '贷') + '</td>' +
+              '<td><button class="btn ghost sm" data-coadel="' + esc(c.code) + '">删除</button></td></tr>';
+          }).join('') + '</tbody></table></div>'
+          : '<div class="rpt-note-s">还没有自定义科目。</div>') +
+        '<div class="form-grid" style="margin-top:8px">' +
+        '<div class="field"><label for="coaCode">新科目编码（4 位数字）</label>' +
+        '<input id="coaCode" class="inp sm" inputmode="numeric" placeholder="如 6605"></div>' +
+        '<div class="field"><label for="coaName">科目名称</label>' +
+        '<input id="coaName" class="inp sm" placeholder="如 办公费"></div>' +
+        '<div class="field"><label for="coaBase">归类到标准科目（报表汇总用）</label>' +
+        '<select id="coaBase" class="inp sm">' + baseOpts + '</select></div>' +
+        '</div>' +
+        '<div style="margin-top:6px"><button class="btn primary sm" id="coaAdd">＋ 新增科目</button></div>' +
+        '<div class="rpt-note-s" style="margin-top:8px">内置科目：' +
+        builtin.map(function (c) { return esc(c.code + ' ' + c.name); }).join('、') + '</div>';
+    }
+    mk.addEventListener('click', function (e) {
+      var add = e.target.closest('#coaAdd');
+      if (add) {
+        e.preventDefault();
+        var r = (FB.coaAdd && FB.coaAdd({
+          code: (mk.querySelector('#coaCode') || {}).value,
+          name: (mk.querySelector('#coaName') || {}).value,
+          base: (mk.querySelector('#coaBase') || {}).value
+        })) || { ok: false, msg: '功能不可用' };
+        toast(r.ok ? '已新增科目 ' + r.code : r.msg, r.ok ? 'ok' : 'warn');
+        if (r.ok) draw();
+        return;
+      }
+      var del = e.target.closest('[data-coadel]');
+      if (del) {
+        e.preventDefault();
+        var rr = (FB.coaDel && FB.coaDel(del.getAttribute('data-coadel'))) || { ok: false, msg: '功能不可用' };
+        toast(rr.ok ? '已删除科目' : rr.msg, rr.ok ? 'ok' : 'warn');
+        if (rr.ok) draw();
+      }
+    });
+    draw();
+    return mk;
+  }
+
   function openAdjustForm(id, onDone, presetKey) {
     var cur = id && FB.adjustOf ? FB.adjustOf(id) : null;
     var lines = cur && cur.lines && cur.lines.length
-      ? cur.lines.map(function (l) { return { acct: l.acct, dr: l.dr, cr: l.cr }; })
+      ? cur.lines.map(function (l) { return { acct: l.acct, dr: l.dr, cr: l.cr, aux: l.aux || null }; })
       : [{ acct: '6602', dr: 0, cr: 0 }, { acct: '2202', dr: 0, cr: 0 }];
     var accts = (FB.voucherAccounts && FB.voucherAccounts()) || [];
     function optsHtml(sel) {
@@ -2292,9 +2398,13 @@
     }
     function rowsHtml() {
       return lines.map(function (l, i) {
+        var aux = l.aux || {};
         return '<tr><td><select class="inp sm adj-acct" data-i="' + i + '">' + optsHtml(l.acct) + '</select></td>' +
           '<td><input class="inp sm adj-dr" data-i="' + i + '" inputmode="decimal" value="' + (l.dr ? l.dr : '') + '"></td>' +
           '<td><input class="inp sm adj-cr" data-i="' + i + '" inputmode="decimal" value="' + (l.cr ? l.cr : '') + '"></td>' +
+          '<td><input class="inp sm adj-party" data-i="' + i + '" placeholder="往来/客户" value="' + esc(aux.party || '') + '"></td>' +
+          '<td><input class="inp sm adj-dept" data-i="' + i + '" placeholder="部门" value="' + esc(aux.dept || '') + '"></td>' +
+          '<td><input class="inp sm adj-project" data-i="' + i + '" placeholder="项目" value="' + esc(aux.project || '') + '"></td>' +
           '<td><button class="btn ghost sm" data-rmrow="' + i + '" title="删这一行">删</button></td></tr>';
       }).join('');
     }
@@ -2313,7 +2423,8 @@
       '<input id="adjMemo" type="text" value="' + esc(cur ? cur.memo : '') + '" placeholder="例如：补提本月办公费"></div>' +
       '</div>' +
       '<div class="preview-table cl-scroll" style="margin-top:10px"><table class="rpt"><thead><tr>' +
-      '<th>科目</th><th class="num">借方</th><th class="num">贷方</th><th></th></tr></thead>' +
+      '<th>科目</th><th class="num">借方</th><th class="num">贷方</th>' +
+      '<th>往来（选填）</th><th>部门（选填）</th><th>项目（选填）</th><th></th></tr></thead>' +
       '<tbody id="adjRows">' + rowsHtml() + '</tbody></table></div>' +
       '<div style="margin-top:8px"><button class="btn ghost sm" id="adjAddRow">＋ 加一行</button>' +
       ' <button class="btn ghost sm" id="adjNeg" title="把每行金额取负，做红字冲销">整单取负</button>' +
@@ -2321,21 +2432,29 @@
     var mask = modal({
       eyebrow: '复式凭证 · 手工调整',
       title: cur ? '改调整凭证' : '新增调整凭证',
-      sub: '保存后立即过账：借贷平衡校验不通过不会落库',
+      sub: '保存为草稿 → 提交 → 审核通过才记账（已审核要改先反审核）；借贷平衡校验不通过不会落库',
       size: 'wide', body: body,
       footer: (cur ? '<button class="btn ghost" id="adjDel">删除</button>' : '') +
         '<button class="btn ghost" data-close>取消</button>' +
-        '<button class="btn primary" id="adjOk">保存凭证</button>'
+        '<button class="btn primary" id="adjOk">保存（草稿）</button>'
     });
     var rowsEl = mask.querySelector('#adjRows');
     var sumEl = mask.querySelector('#adjSum');
     function syncLines() {
       var trs = rowsEl.querySelectorAll('tr');
       lines = Array.prototype.map.call(trs, function (tr) {
+        var aux = {
+          party: (tr.querySelector('.adj-party') ? tr.querySelector('.adj-party').value : '').trim(),
+          dept: (tr.querySelector('.adj-dept') ? tr.querySelector('.adj-dept').value : '').trim(),
+          project: (tr.querySelector('.adj-project') ? tr.querySelector('.adj-project').value : '').trim()
+        };
+        var hasAux = false;
+        ['party', 'dept', 'project'].forEach(function (k) { if (aux[k]) hasAux = true; });
         return {
           acct: tr.querySelector('.adj-acct').value,
           dr: numInput(tr.querySelector('.adj-dr').value),
-          cr: numInput(tr.querySelector('.adj-cr').value)
+          cr: numInput(tr.querySelector('.adj-cr').value),
+          aux: hasAux ? aux : null
         };
       });
       var dr = 0, cr = 0;
@@ -2424,7 +2543,8 @@
       });
       if (!res || !res.ok) { toast((res && res.msg) || '保存失败', 'err'); return; }
       closeModal(mask);
-      toast('调整凭证已过账');
+      var stt = (res && res.rec && FB.adjustStatusOf) ? FB.adjustStatusOf(res.rec) : 'draft';
+      toast(stt === 'draft' ? '已保存为草稿（还没记账）——提交并审核通过后才进凭证本' : '已保存');
       if (typeof onDone === 'function') onDone();
     });
     return mask;

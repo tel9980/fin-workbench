@@ -649,9 +649,28 @@
     save(true);
     return rec;
   }
-  function yearEndReopen(year) {
+  /* v256：反年结前置体检 —— 次年已经关过账时，反年结会让次年 1 月的期初
+     （以前年度未分配利润）跟着变，已封账的次年数对不上；要先重开次年那些月份。 */
+  function yearReopenCheck(year) {
+    var y = String(year), blockers = [], warns = [];
+    if (!db.yearClose || !db.yearClose[y]) blockers.push(y + ' 年没有年结记录，不需要反年结');
+    var nxt = String((+y) + 1);
+    var closedNext = Object.keys(db.closings || {}).filter(function (m) {
+      return String(m).slice(0, 4) === nxt;
+    }).sort();
+    if (closedNext.length) {
+      blockers.push(nxt + ' 年已关账 ' + closedNext.length + ' 个月（' + closedNext.slice(0, 3).join('、') +
+        (closedNext.length > 3 ? ' 等' : '') + '），先重开这些月份再反年结，否则次年期初会跟着变');
+    }
+    return { ok: blockers.length === 0, year: y, blockers: blockers, warns: warns };
+  }
+  function yearEndReopen(year, opt) {
     var y = String(year);
     if (!db.yearClose || !db.yearClose[y]) return false;
+    if (!(opt && opt.force)) {
+      var chk = yearReopenCheck(y);
+      if (chk.blockers.length) return false;
+    }
     var np = db.yearClose[y].netProfit;
     delete db.yearClose[y];
     logAudit('yearReopen', null, null, { note: y + ' 年撤销结转：' + money(np) + ' 退回本年利润' });

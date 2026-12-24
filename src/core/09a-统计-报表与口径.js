@@ -218,6 +218,7 @@
     /* v250：入参可能是完整日期（2026-09-01）—— 先归到月，否则 effM !== month 全落空、整张表变 0 */
     month = String(month || '').slice(0, 7);
     var outTax = 0, outCnt = 0, outRed = 0, inTax = 0, inCnt = 0, inRed = 0, inPending = 0;
+    var inTransferOut = 0;
     var outBase = 0, inBase = 0;
     // v70：免税 / 零税率 / 不征税 与「0%」不是一回事 —— 免税进项不得抵扣，零税率可退
     var exemptBase = 0, zeroBase = 0, noTaxBase = 0;
@@ -240,6 +241,12 @@
         // 待认证的进项不能抵，单独累计；认证之后才算进 inTax
         if (invoiceVerified(r) === 'pending') inPending = r2(inPending + tax);
         else inTax = r2(inTax + tax);
+        /* v256：进项税额转出 —— 已抵扣的进项后来用于不得抵扣项目，转出税额从进项抵扣里减掉 */
+        var tro = r2(Math.abs(+r.transferOut || 0));
+        if (tro > 0.005) {
+          inTransferOut = r2(inTransferOut + tro);
+          if (invoiceVerified(r) !== 'pending') inTax = r2(inTax - tro);
+        }
         if (red) inRed++; else inCnt++;
       } else {
         var _pk = parseRate(r.taxRate).kind;
@@ -302,6 +309,7 @@
     return {
       outTax: outTax, outBase: outBase, outCnt: outCnt, outRed: outRed,
       inTax: inTax, inBase: inBase, inCnt: inCnt, inRed: inRed, inPending: inPending,
+      inTransferOut: inTransferOut,
       payable: pay, paid: r2(paid), unpaid: r2(pay - paid),
       booked: booked, unbooked: r2(Math.max(0, pay - booked)),
       surtax: surtax, surtaxRate: surRate,
@@ -315,6 +323,40 @@
       // 开关关着时也要让人知道「本月有这么多不开票收入没算销项」，否则永远想不起来去开
       noBillBaseRaw: r2(nb.base), noBillTaxRaw: r2(nb.tax), noBillPendingRaw: r2(nb.pendingBase)
     };
+  }
+
+  /* v256：留抵税额滚存 —— vatSummary.payable 是「本月销项 − 进项」（负数＝本月形成留抵），
+     并不体现以前月份没抵完的进项。vatCreditBefore(m) = m 月之前尚未抵完的进项；
+     vatCarry(m) 给出逐月明细（期初留抵 / 销项 / 进项 / 抵扣后应交 / 期末留抵），供「留抵明细」用。 */
+  function vatCreditBefore(month) {
+    var m = String(month || '').slice(0, 7), credit = 0;
+    if (!m) return 0;
+    for (var i = 0; i < MONTHS.length; i++) {
+      var mm = MONTHS[i];
+      if (mm >= m) break;
+      var v = vatSummary(mm);
+      var net = r2(+v.payable || 0);
+      credit = net >= 0 ? r2(Math.max(0, credit - net)) : r2(credit - net);
+    }
+    return credit;
+  }
+  function vatCarry(month) {
+    var m = String(month || DATA_END).slice(0, 7);
+    var credit = 0, rows = [];
+    MONTHS.forEach(function (mm) {
+      if (mm > m) return;
+      var v = vatSummary(mm);
+      var net = r2(+v.payable || 0);
+      var cin = credit;
+      var pay = net >= 0 ? r2(Math.max(0, net - credit)) : 0;
+      var cout = net >= 0 ? r2(Math.max(0, credit - net)) : r2(credit - net);
+      rows.push({
+        month: mm, outTax: v.outTax, inTax: v.inTax, inTransferOut: v.inTransferOut || 0,
+        net: net, creditIn: cin, payable: pay, creditEnd: cout
+      });
+      credit = cout;
+    });
+    return { month: m, rows: rows, creditEnd: credit };
   }
 
   /* v71：把「已开票未入账」的增值税落成一张税单。

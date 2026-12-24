@@ -10472,6 +10472,12 @@ FB.addRecord('income', { date: '2026-01-10', title: '销售', amount: 10000, act
 FB.addRecord('expense', { date: '2026-01-15', title: '办公费', budgetItem: '管理费用', amount: 2000, actualOut: 2000 });
 var a218 = FB.adjustSave({ date: '2026-01-20', memo: '补提办公费', lines: [{ acct: '6602', dr: 300 }, { acct: '2202', cr: 300 }] });
 ok('v218 调整凭证可保存（借贷平）', a218 && a218.ok, String(a218 && a218.msg));
+eq('v256 新调整凭证先是草稿（不记账）', FB.adjustStatusOf(FB.adjustOf(a218.id)), 'draft');
+eq('v256 草稿不进凭证本', FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; }).length, 0);
+eq('v256 草稿不影响利润表', FB.incomeStatement('2026-01').netProfit, 8000);
+eq('v256 未提交审核不能审核通过', FB.adjustApprove(a218.id).ok, false);
+ok('v256 提交审核', FB.adjustSubmit(a218.id).ok);
+ok('v256 审核通过（记账）', FB.adjustApprove(a218.id).ok);
 var vl218 = FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; });
 eq('v218 调整凭证进凭证本', vl218.length, 1);
 eq('v218 调整凭证带中文类型', vl218[0] && vl218[0].kindLabel, '手工调整');
@@ -10489,7 +10495,8 @@ eq('v218 确认后待定数减一', FB.voucherCheck('2026-01').noteCount, c218a.
 ok('v218 确认记录在账套里', !!FB.voucherAckList()[nk218]);
 FB.voucherNoteAck(nk218, false);
 eq('v218 撤销确认后待定数还原', FB.voucherCheck('2026-01').noteCount, c218a.noteCount);
-ok('v218 删除调整凭证', FB.adjustDel(a218.id) && FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; }).length === 0);
+eq('v256 已审核的调整凭证不能直接删', FB.adjustDel(a218.id), false);
+ok('v218 反审核后删除调整凭证', FB.adjustUnapprove(a218.id) && FB.adjustDel(a218.id) && FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; }).length === 0);
 FB.closeMonth('2026-01');
 eq('v218 已关账月份不能录调整', FB.adjustSave({ date: '2026-01-25', lines: [{ acct: '6602', dr: 10 }, { acct: '2202', cr: 10 }] }).ok, false);
 
@@ -10561,6 +10568,7 @@ ok('v222 正常调整凭证仍可保存', a222 && a222.ok, String(a222 && a222.m
 var a222b = FB.adjustSave({ id: a222.id, date: '2026-01-20', memo: '改：补提办公费', lines: [{ acct: '6602', dr: 500 }, { acct: '2202', cr: 500 }] });
 ok('v222 按 id 改调整凭证（覆盖原行，不新增）', a222b && a222b.ok && FB.adjustList().length === 1 && FB.adjustOf(a222.id).total === 500,
   JSON.stringify({ n: FB.adjustList().length, total: FB.adjustOf(a222.id) && FB.adjustOf(a222.id).total }));
+ok('v256 提交并审核通过', FB.adjustSubmit(a222.id).ok && FB.adjustApprove(a222.id).ok);
 near('v222 改完利润表跟着变（7500）', FB.incomeStatement('2026-01').netProfit, 7500);
 var ck222 = FB.adjustCheck({ lines: [{ acct: '6602', dr: -300 }, { acct: '2202', cr: -300 }] });
 ok('v222 红字分录（全负数）通过校验', ck222.ok && ck222.red === true, JSON.stringify(ck222));
@@ -10570,6 +10578,7 @@ eq('v222 红字金额为 0 被拒', FB.adjustCheck({ lines: [{ acct: '6602', dr:
 eq('v222 正负抵销为 0 被拒', FB.adjustCheck({ lines: [{ acct: '6602', dr: 300 }, { acct: '6602', dr: -300 }, { acct: '2202', cr: 0 }] }).ok, false);
 var a222c = FB.adjustSave({ date: '2026-01-21', memo: '红字冲销：补提办公费', lines: [{ acct: '6602', dr: -500 }, { acct: '2202', cr: -500 }] });
 ok('v222 红字冲销凭证能保存', a222c && a222c.ok, String(a222c && a222c.msg));
+ok('v256 红字凭证提交并审核', FB.adjustSubmit(a222c.id).ok && FB.adjustApprove(a222c.id).ok);
 var red222 = FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; });
 eq('v222 红字凭证进凭证本（共 2 张）', red222.length, 2);
 ok('v222 红字凭证分录带负数', red222.some(function (v) { return v.lines.some(function (l) { return l.dr < 0 || l.cr < 0; }); }),
@@ -10587,8 +10596,8 @@ ok('v222 模板填数后能过校验', tpl222.every(function (t) {
   var ls = t.lines.map(function (l, i) { return { acct: l.acct, dr: i === 0 ? 100 : 0, cr: i === 1 ? 100 : 0 }; });
   return FB.adjustCheck({ lines: ls }).ok;
 }));
-ok('v222 删除红字凭证', FB.adjustDel(a222c.id) && FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; }).length === 1);
-ok('v222 删掉全部调整后利润表回到 8000', FB.adjustDel(a222.id) && Math.abs(FB.incomeStatement('2026-01').netProfit - 8000) < 0.01);
+ok('v222 删除红字凭证', FB.adjustUnapprove(a222c.id) && FB.adjustDel(a222c.id) && FB.voucherList('2026-01').filter(function (v) { return v.kind === 'adjust'; }).length === 1);
+ok('v222 删掉全部调整后利润表回到 8000', FB.adjustUnapprove(a222.id) && FB.adjustDel(a222.id) && Math.abs(FB.incomeStatement('2026-01').netProfit - 8000) < 0.01);
 
 group('v224 · 对账确认台账（跨月确认 / 待确认清单 / 重导不丢确认）');
 FB.initBook({ mode: 'blank', start: '2026-01', name: 'v224 确认' });
@@ -11305,6 +11314,90 @@ group('v255 · 成本配对与数组顺序无关（撤销删除后逐月报数�
   FB.undo();
   eq('v255 删除+撤销后逐月报数逐位一致', snap255(), before255);
   near('v255 撤销后 7 月存货仍为 0', FB.balanceSheet('2026-07').inv, 0);
+})();
+
+group('v256 · 调整凭证审核流 / 科目表 / 辅助核算 / 自动年结 / 进项转出与留抵');
+(function () {
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v256 审核与年结', start: '2025-12', mode: 'blank', opening: { cash: 600000 }, equity: 600000, taxRate: 0 });
+  FB.setAutoSettle(false);
+  FB.addRecord('income', { date: '2025-12-05', title: '销售', party: '恒信商贸', amount: 100000, actualIn: 100000 });
+  FB.addRecord('expense', { date: '2025-12-08', title: '办公费', budgetItem: '管理费用', owner: '职能中心', amount: 20000, actualOut: 20000 });
+  /* A. 审核流 */
+  var a = FB.adjustSave({ date: '2025-12-20', memo: '计提办公费', lines: [{ acct: '6602', dr: 1000, aux: { dept: '运营中心', project: '门店A' } }, { acct: '2202', cr: 1000 }] });
+  ok('v256 调整凭证先存草稿', a && a.ok && FB.adjustStatusOf(FB.adjustOf(a.id)) === 'draft');
+  near('v256 草稿不影响利润表', FB.incomeStatement('2025-12').netProfit, 80000);
+  ok('v256 提交审核', FB.adjustSubmit(a.id).ok);
+  eq('v256 草稿提交后待审核', FB.adjustStatusOf(FB.adjustOf(a.id)), 'pending');
+  ok('v256 驳回', FB.adjustReject(a.id).ok);
+  eq('v256 驳回状态', FB.adjustStatusOf(FB.adjustOf(a.id)), 'rejected');
+  near('v256 驳回不记账', FB.incomeStatement('2025-12').netProfit, 80000);
+  ok('v256 重新提交并审核通过', FB.adjustSubmit(a.id).ok && FB.adjustApprove(a.id).ok);
+  near('v256 审核通过才记账', FB.incomeStatement('2025-12').netProfit, 79000);
+  var aux = FB.auxLedger('2025-12');
+  ok('v256 辅助核算按部门归集', aux.dept['运营中心'] && Math.abs(aux.dept['运营中心']['6602'].dr - 1000) < 0.005, JSON.stringify(aux.dept));
+  ok('v256 辅助核算按项目归集', aux.project['门店A'] && Math.abs(aux.project['门店A']['6602'].dr - 1000) < 0.005);
+  /* F. 业务凭证自动带出辅助核算（客户 / 部门） */
+  ok('v256 业务凭证自动带出客户', aux.party['恒信商贸'] && Math.abs(aux.party['恒信商贸']['1122'].dr - 100000) < 0.005, JSON.stringify(aux.party));
+  ok('v256 业务凭证自动带出部门', aux.dept['职能中心'] && Math.abs(aux.dept['职能中心']['6602'].dr - 20000) < 0.005, JSON.stringify(aux.dept));
+  /* B. 科目表 */
+  var ca = FB.coaAdd({ code: '6605', name: '办公费', base: '6602' });
+  ok('v256 自定义科目可新增并归类标准科目', ca.ok && FB.coaList().some(function (c) { return c.code === '6605' && c.custom && c.base === '6602'; }));
+  ok('v256 科目重码被拒', !FB.coaAdd({ code: '6605', name: 'x', base: '6602' }).ok);
+  ok('v256 内置科目不能删', !FB.coaDel('6602').ok);
+  var a2 = FB.adjustSave({ date: '2025-12-21', memo: '明细科目', lines: [{ acct: '6605', dr: 500 }, { acct: '2202', cr: 500 }] });
+  ok('v256 自定义科目可入调整凭证', a2.ok && FB.adjustSubmit(a2.id).ok && FB.adjustApprove(a2.id).ok);
+  near('v256 自定义科目按归类科目出利润表', FB.incomeStatement('2025-12').netProfit, 78500);
+  ok('v256 凭证本显示自定义科目', FB.voucherList('2025-12').some(function (v) { return v.kind === 'adjust' && v.lines.some(function (l) { return l.acct === '6605'; }); }));
+  ok('v256 被凭证用着的科目不能删', !FB.coaDel('6605').ok);
+  /* C. 自动年结 + 反年结 */
+  var cl = FB.closeMonth('2025-12');
+  ok('v256 关 12 月自动年结', cl && cl.ok && cl.yearClose && cl.yearClose.ok === true, JSON.stringify(cl && cl.yearClose));
+  ok('v256 年结记录已写', FB.yearClosed('2025') === true);
+  near('v256 年结后以前年度未分配利润 = 全年净利', FB.balanceSheet('2025-12').priorRetained, 78500);
+  FB.closeMonth('2026-01');
+  var rp1 = FB.reopenMonth('2025-12');
+  ok('v256 次年已关账时反年结被拦', rp1 && rp1.yearClose && rp1.yearClose.ok === false && FB.yearClosed('2025') === true);
+  FB.reopenMonth('2026-01');
+  var rp2 = FB.reopenMonth('2025-12');
+  ok('v256 重开 12 月自动反年结', rp2 && rp2.yearClose && rp2.yearClose.ok === true && FB.yearClosed('2025') === false);
+  near('v256 反年结后未分配利润归零', FB.balanceSheet('2025-12').priorRetained, 0);
+  /* D. 进项转出 + 留抵滚存 + 一般纳税人 taxSimple */
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v256 增值税', start: '2026-10', mode: 'blank', opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+  FB.setSettings({ taxpayer: 'general', citMode: 'audit', vatLevy: 0.01 });
+  FB.addRecord('invoice', { date: '2026-10-10', ivDir: '销', ivTitle: '销售', amount: 100000, taxRate: 0.13, taxAmt: 13000, verified: '已认证', party: '甲' });
+  FB.addRecord('invoice', { date: '2026-10-12', ivDir: '进', ivTitle: '采购', amount: 200000, taxRate: 0.13, taxAmt: 26000, verified: '已认证', party: '乙' });
+  FB.afterBatch({ noSave: true });
+  var v10 = FB.vatSummary('2026-10');
+  eq('v256 10 月销项 13,000', v10.outTax, 13000);
+  eq('v256 10 月进项 26,000', v10.inTax, 26000);
+  eq('v256 10 月留抵 13,000', Math.round(v10.payable * 100) / 100, -13000);
+  var t10 = FB.taxSimple('2026-10');
+  eq('v256 留抵月 taxSimple 应交增值税 0', t10.vat, 0);
+  eq('v256 留抵月附加 0', t10.surtax, 0);
+  FB.addRecord('invoice', { date: '2026-11-10', ivDir: '销', ivTitle: '销售', amount: 80000, taxRate: 0.13, taxAmt: 10300, verified: '已认证', party: '甲' });
+  FB.addRecord('invoice', { date: '2026-11-20', ivDir: '进', ivTitle: '采购', amount: 20000, taxRate: 0.13, taxAmt: 2600, verified: '已认证', party: '乙', transferOut: 1000 });
+  FB.afterBatch({ noSave: true });
+  var c11 = FB.vatCarry('2026-11');
+  var row10 = c11.rows.filter(function (r) { return r.month === '2026-10'; })[0];
+  var row11 = c11.rows.filter(function (r) { return r.month === '2026-11'; })[0];
+  eq('v256 10 月期末留抵 13,000', row10 && row10.creditEnd, 13000);
+  eq('v256 11 月期初留抵 13,000', row11 && row11.creditIn, 13000);
+  eq('v256 11 月进项转出 1,000 已扣减', row11 && row11.inTransferOut, 1000);
+  eq('v256 11 月进项净额 1,600', row11 && row11.inTax, 1600);
+  eq('v256 11 月抵完留抵后应交 0', row11 && row11.payable, 0);
+  eq('v256 11 月期末留抵 4,300', row11 && row11.creditEnd, 4300);
+  var t11 = FB.taxSimple('2026-11');
+  eq('v256 taxSimple 抵留抵后 11 月应交 0', t11.vat, 0);
+  eq('v256 taxSimple 11 月附加 0', t11.surtax, 0);
+  FB.addRecord('invoice', { date: '2026-12-10', ivDir: '销', ivTitle: '销售', amount: 300000, taxRate: 0.13, taxAmt: 39000, verified: '已认证', party: '甲' });
+  FB.afterBatch({ noSave: true });
+  var t12 = FB.taxSimple('2026-12');
+  eq('v256 12 月销项 39,000 − 留抵 4,300 → 应交增值税 34,700', t12.vat, 34700);
+  eq('v256 12 月附加按应交 34,700 × 12% = 4,164', t12.surtax, 4164);
+  var c12 = FB.vatCarry('2026-12');
+  eq('v256 12 月期末留抵归零', c12.creditEnd, 0);
 })();
 
 (async function () {

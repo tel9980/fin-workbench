@@ -262,8 +262,12 @@
       var r;
       try { r = FB.importStatement(rows, opts(false)); } catch (e) { toast('导入失败：' + e.message); return; }
       if (!r.ok) { toast(r.errors[0] && r.errors[0].msg || '导入失败'); return; }
+      var ycAfter = null;
       if (wasClosed) {
-        try { FB.closeMonth(mo); } catch (e) { toast('重新关账失败：' + (e && e.message || e), 'warn'); }
+        try {
+          var cmr = FB.closeMonth(mo);
+          ycAfter = cmr && cmr.yearClose;
+        } catch (e) { toast('重新关账失败：' + (e && e.message || e), 'warn'); }
       }
       // v71：关账拦截是硬拦，不能藏在成功消息尾巴里用绿条糊过去
       var allBlocked = !!r.created.skipClosed && !r.created.added && !r.created.cleared;
@@ -274,6 +278,10 @@
       if (!allBlocked) {
         if (r.created.openAdj) msg += '，期初调整 ' + moneyFmt(r.created.openAdj);
         if (r.created.report) msg += '，另记' + (isPay ? '支出' : '收入') + ' ' + r.created.report + ' 笔';
+        if (ycAfter) {
+          if (ycAfter.ok === false) msg += '；' + ycAfter.year + ' 年没自动结转：' + ((ycAfter.blockers || [])[0] || '');
+          else if (ycAfter.ok && !ycAfter.already) msg += '；' + ycAfter.year + ' 年已自动结转（利润 ' + moneyFmt(ycAfter.netProfit || 0) + '）';
+        }
         if (r.dup) msg += '；' + r.dup + ' 家本月已导过，跳过';
         if (r.conflicts.length) msg += '；' + r.conflicts.length + ' 家期初不符未导（勾「接受期初差异」再导一次）';
         if (r.created.skipClosed) msg = '⚠ ' + r.created.skipClosed + ' 行因关账被拦（本月已关账，先解锁再导）；' + msg;

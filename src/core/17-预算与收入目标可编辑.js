@@ -236,7 +236,7 @@
     undoHistory: undoHistory, clearUndo: function () { undoStack.length = 0; },
     incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
     incomeStatementRange: incomeStatementRange,
-    taxSplit: taxSplit, vatSummary: vatSummary, billVsPurchase: billVsPurchase,
+    taxSplit: taxSplit, vatSummary: vatSummary, vatCarry: vatCarry, vatCreditBefore: vatCreditBefore, billVsPurchase: billVsPurchase,
     noBillIncomeOf: noBillIncomeOf, noBillRateOf: noBillRateOf, setNoBillRate: setNoBillRate, setNoBillRateDefault: setNoBillRateDefault,
     noBillOn: noBillOn, setNoBillOn: setNoBillOn, noBillRateMap: noBillRateMap, vatNoBillImpact: vatNoBillImpact,
     genVatTax: genVatTax, certifyList: certifyList, certifyInvoice: certifyInvoice, certDaysLeft: certDaysLeft,
@@ -301,6 +301,19 @@
     adjustSave: typeof adjustSave === 'function' ? adjustSave : null,
     adjustDel: typeof adjustDel === 'function' ? adjustDel : null,
     adjustTemplates: typeof adjustTemplates === 'function' ? adjustTemplates : null,
+    adjustSubmit: typeof adjustSubmit === 'function' ? adjustSubmit : null,
+    adjustApprove: typeof adjustApprove === 'function' ? adjustApprove : null,
+    adjustReject: typeof adjustReject === 'function' ? adjustReject : null,
+    adjustUnapprove: typeof adjustUnapprove === 'function' ? adjustUnapprove : null,
+    adjustStatusOf: typeof adjustStatusOf === 'function' ? adjustStatusOf : null,
+    adjustStatusLabel: function (a) {
+      var s = typeof adjustStatusOf === 'function' ? adjustStatusOf(a) : 'approved';
+      return (typeof ADJ_STATUS_LABEL !== 'undefined' && ADJ_STATUS_LABEL[s]) || s;
+    },
+    coaList: typeof coaList === 'function' ? coaList : null,
+    coaAdd: typeof coaAdd === 'function' ? coaAdd : null,
+    coaDel: typeof coaDel === 'function' ? coaDel : null,
+    auxLedger: typeof auxLedger === 'function' ? auxLedger : null,
     voucherCSV: typeof voucherCSV === 'function' ? voucherCSV : null,
     voucherPrintHTML: typeof voucherPrintHTML === 'function' ? voucherPrintHTML : null,
     reportDrill: reportDrill,

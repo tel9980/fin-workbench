@@ -119,7 +119,10 @@
 
   /* ---------- 月结 / 期初 ---------- */
   function isClosed(month) { return !!(db.closings && db.closings[month]); }
-  function closeMonth(month) {
+  /* v256：返回结构化结果（以前返回 undefined，调用方 `if (FB.closeMonth(m))` 永远为假）。
+     12 月关账时自动做年结（本年利润 → 未分配利润），带前置体检 —— 体检不过不拦关账，
+     只把 blockers 带回去让界面说明「关账了但年结没做，为什么」。 */
+  function closeMonth(month, opt) {
     if (!db.closings) db.closings = {};
     if (!db.ownerSnaps) db.ownerSnaps = {};
     // v36：关账时自动留痕一份责任预算快照 —— 关账后再补单会被 guardClosed 拦住，
@@ -128,13 +131,41 @@
     var snapRes = null;
     if (!db.ownerSnaps[month]) snapRes = ownerSnapSave(month, { by: 'close' });
     db.closings[month] = { at: new Date().toISOString(), count: 0, snap: !!(snapRes && snapRes.ok) };
-    logAudit('close', null, null, { month: month, snap: !!(snapRes && snapRes.ok) });
+    var yc = null, mo = String(month || '').slice(0, 7);
+    if (mo.slice(5, 7) === '12' && !(opt && opt.noYearClose) && !(opt && opt.soft)) {
+      var y = mo.slice(0, 4);
+      try {
+        if (yearClosed(y)) yc = { ok: true, year: y, already: true, netProfit: db.yearClose[y].netProfit };
+        else {
+          var ryc = yearEndClose(y);
+          yc = (ryc && ryc.ok === false)
+            ? { ok: false, year: y, blockers: ryc.blockers || [], warns: ryc.warns || [] }
+            : { ok: true, year: y, netProfit: ryc.netProfit, retainedAfter: ryc.retainedAfter };
+        }
+      } catch (e) { yc = { ok: false, year: y, blockers: ['自动年结出错：' + (e && e.message || e)], warns: [] }; }
+    }
+    logAudit('close', null, null, {
+      month: month, snap: !!(snapRes && snapRes.ok),
+      yearClose: yc ? { year: yc.year, ok: yc.ok, blockers: yc.blockers || [] } : null
+    });
     save(true);
+    return { ok: true, month: mo, snap: !!(snapRes && snapRes.ok), yearClose: yc };
   }
+  /* v256：重开 12 月时自动反年结（先把次年关账的月份列出来当 blocker）。 */
   function reopenMonth(month) {
+    var mo = String(month || '').slice(0, 7), yc = null;
     if (db.closings) delete db.closings[month];
-    logAudit('reopen', null, null, { month: month });
+    if (mo.slice(5, 7) === '12') {
+      var y = mo.slice(0, 4);
+      if (yearClosed(y)) {
+        var rc = yearReopenCheck(y);
+        yc = { ok: !!rc.ok, year: y, blockers: rc.blockers || [], reopened: false };
+        if (rc.ok && yearEndReopen(y)) yc.reopened = true;
+      }
+    }
+    logAudit('reopen', null, null, { month: month, yearClose: yc ? { year: yc.year, ok: yc.ok } : null });
     save(true);
+    return { ok: true, month: mo, yearClose: yc };
   }
   /* v125：关完账以后干什么。
      以前月结向导走到第 8 步就说「可以关账了」，关完站在那儿不知道下一步点哪 ——

@@ -365,6 +365,7 @@
       case 'dupcheck': openDupCheck(); break;
       case 'gensur': openGenSurtax(); break;
       case 'genvat': openGenVat(); break;
+      case 'vatdetail': openVatDetail(); break;
       case 'certify': openCertify(); break;
       case 'nobill': openNoBill(); break;
       case 'nobillrate': openNoBillRate(); break;

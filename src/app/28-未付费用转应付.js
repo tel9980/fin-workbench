@@ -257,6 +257,37 @@
 
   /* v71：待认证进项清单。基本模式没有「发票认证」模块，这件事原本完全没人提，
      可它直接决定这个月交多少税，过了 360 天还作废。 */
+  /* v256：留抵明细 —— 一般纳税人进项大于销项时形成留抵，按月滚存到下月继续抵。 */
+  function openVatDetail() {
+    var m = ST.month, c;
+    try { c = (FB.vatCarry && FB.vatCarry(m)) || { rows: [], creditEnd: 0, month: m }; } catch (e) { toast('取数失败：' + e.message, 'err'); return; }
+    var rows = (c.rows || []).filter(function (r) {
+      return Math.abs(r.outTax) > 0.005 || Math.abs(r.inTax) > 0.005 ||
+        Math.abs(r.creditIn) > 0.005 || Math.abs(r.creditEnd) > 0.005 || Math.abs(r.inTransferOut) > 0.005;
+    });
+    var body = rows.length
+      ? '<div class="preview-table"><table class="rpt"><thead><tr><th>月份</th><th class="num">销项</th><th class="num">进项（已抵）</th>' +
+        '<th class="num">期初留抵</th><th class="num">抵扣后应交</th><th class="num">期末留抵</th></tr></thead><tbody>' +
+        rows.map(function (r) {
+          return '<tr><td>' + esc(r.month) + '</td>' +
+            '<td class="num">' + moneyFmt(r.outTax) + '</td>' +
+            '<td class="num">' + moneyFmt(r.inTax) + (r.inTransferOut > 0.005 ? '<br><i class="dim">含进项转出 ' + moneyFmt(r.inTransferOut) + '</i>' : '') + '</td>' +
+            '<td class="num">' + moneyFmt(r.creditIn) + '</td>' +
+            '<td class="num strong">' + moneyFmt(r.payable) + '</td>' +
+            '<td class="num">' + moneyFmt(r.creditEnd) + '</td></tr>';
+        }).join('') +
+        '</tbody></table></div>' +
+        '<div class="rpt-note-s">期末留抵 <b>' + moneyFmt(c.creditEnd) + '</b>：本月进项没抵完的部分，' +
+        '下个月先抵它再算应交。进项转出：进项票把已抵扣却不得抵扣的税额填在「进项转出税额」里，会从进项里减掉。</div>'
+      : '<div class="rpt-note-s">还没有需要结转的留抵（销项每月都够抵），不用看。</div>';
+    var mk = modal({
+      eyebrow: '税务', title: '增值税留抵明细',
+      sub: U.mLabel(m) + ' · 逐月销项 / 进项 / 留抵滚存', size: 'wide', body: body,
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    return mk;
+  }
+
   function openCertify() {
     var m = ST.month, cl;
     try { cl = FB.certifyList(m); } catch (e) { toast('取数失败：' + e.message, 'err'); return; }
@@ -307,4 +338,3 @@
       setTimeout(function () { render(); }, 60);
     });
   }
-

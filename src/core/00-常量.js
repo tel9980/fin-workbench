@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 255;  // v255：应付↔成本配对照日期排序（撤销删除后报数不变）
+    var VERSION = 256;  // v256：调整凭证审核流 + 自动年结/反年结 + 科目表 + 辅助核算 + 进项转出/留抵
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
@@ -478,7 +478,10 @@ window.FB = (function () {
         // v70：价税合计由金额 + 税额自动算，只读展示（保存时由 autoInvoiceTax 写入）
         { k: 'grossAmt', label: '价税合计', type: 'money', show: 1, req: 0 },
         // v69：进项票要能标「待认证」。基本模式里认证模块是隐藏的，以前只能默认全抵
-        { k: 'verified', label: '认证状态', type: 'select', show: 1, req: 0, options: ['已认证', '待认证'] }
+        { k: 'verified', label: '认证状态', type: 'select', show: 1, req: 0, options: ['已认证', '待认证'] },
+        /* v256：进项税额转出 —— 已抵扣的进项后来用于不得抵扣项目（福利 / 免税 / 非正常损失），
+           把要转出的税额填这里（正数），从进项抵扣里减掉，本月应交增值税随之增加。 */
+        { k: 'transferOut', label: '进项转出税额', type: 'money', show: 1, req: 0 }
       ]
     },
     {
