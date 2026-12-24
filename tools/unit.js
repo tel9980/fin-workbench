@@ -11432,6 +11432,26 @@ group('v257 · 批量导入「冲减往来」的付款单不虚增营业外收�
   eq('v257 抹零后凭证核对 0 差异', FB.voucherCheck('2026-08').diffCount, 0);
 })();
 
+group('v258 · 借费用/贷其他应付款的调整凭证：两口径合计一致（voucherCheck 不假报差异）');
+(function () {
+  /* v258：v254 的「口径差」剔除用 appBs.otherPayable（单式期初其他应付），但调整凭证借 2241 时
+     vlApplyAdjustBs 只改了 totalLiab、没同步 otherPayable → accrualOl 把调整额也当「单式没有的计提」再扣一遍，
+     负债合计/权益合计/平衡差额各差 1,500（两口径实际一样，属假差异）。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v258 调整口径', start: '2025-01', mode: 'blank', opening: { cash: 600000, receivable: 50000, payable: 30000 }, equity: 620000, taxRate: 0 });
+  FB.setAutoSettle(false); FB.dropIndex(); FB.rebuildMonths();
+  eq('v258 期初凭证核对 0 差', FB.voucherCheck('2025-01').diffCount, 0);
+  var a = FB.adjustSave({ date: '2025-01-20', memo: '费用计提', lines: [{ acct: '6602', dr: 1500 }, { acct: '2241', cr: 1500 }] });
+  ok('v258 调整凭证保存', a && a.ok);
+  ok('v258 调整凭证提交并审核', FB.adjustSubmit(a.id).ok && FB.adjustApprove(a.id).ok);
+  FB.dropIndex(); FB.rebuildMonths();
+  var vc = FB.voucherCheck('2025-01');
+  eq('v258 调整后凭证核对 0 差异', vc.diffCount, 0);
+  eq('v258 调整后凭证核对 0 提示', vc.noteCount, 0);
+  near('v258 调整后利润 −1,500', FB.incomeStatement('2025-01').netProfit, -1500);
+  ok('v258 调整后资产负债表仍平', FB.balanceSheet('2025-01').balanced === true);
+})();
+
 (async function () {
   group('v241 · 大容量库（IndexedDB）扩容 + 配额满兜底');
   const rows = Object.create(null);

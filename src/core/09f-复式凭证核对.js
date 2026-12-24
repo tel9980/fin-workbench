@@ -1830,6 +1830,12 @@
     var equityDerived = r2(paidIn + (bs.capReserve || 0) + (bs.surplusReserve || 0) + curProfit + priorRetained);
     var equityAdjust = r2(equity - equityDerived);
     setv(E, '平衡差额（未联动损益）', equityAdjust);
+    /* v258：平铺的负债字段（voucherCheck 的 accrualOl 靠 appBs.otherPayable 扣除
+       「单式没有的 2241 计提」）也要跟着调整走，否则借费用/贷其他应付款的调整凭证
+       会让凭证侧被扣一遍、单式侧不扣 → 负债合计差 1,500（无凭证差、却报不平）。 */
+    bs.otherPayable = r2((bs.otherPayable || 0) + olD);
+    bs.payrollPayable = r2((bs.payrollPayable || 0) + wageD);
+    bs.shortLoan = r2((bs.shortLoan || 0) + loanD);
     bs.paidIn = paidIn; bs.priorRetained = priorRetained; bs.equityDerived = equityDerived;
     bs.equityAdjust = equityAdjust; bs.totalAssets = totalAssets; bs.totalLiab = totalLiab;
     bs.totalEquity = equity; bs.retained = r2(equity - paidIn);
