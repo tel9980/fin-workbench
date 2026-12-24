@@ -1434,7 +1434,7 @@
         .filter(function (x) { return /^\d{4}-\d{2}$/.test(x.mk); })
         .sort(function (x, y) { return x.mk < y.mk ? -1 : x.mk > y.mk ? 1 : 0; });
     }
-    var recs = prep(d.records.receivable), pays = prep(d.records.payable);
+    var recs = prep(d.records.receivable), pays = prep(d.records.payable).filter(function (r) { return r.src !== 'cashImport'; });
     var recv = {}, pay = {};
     months.forEach(function (m) {
       var a = 0, b = 0;
@@ -1474,7 +1474,11 @@
     return { amount: amt, ev: ev };
   }
   function seriesOf(kind, d, months, skipMemo, idx) {
-    var list = (d.records[kind] || []).filter(function (r) { return r.status !== '已作废' && !(skipMemo && r.memo); });
+    /* v259：批量导入「冲减往来」生成的付款单（src=cashImport、paid>0、openAmt=0）是结算单，
+       不是新欠款 —— 它的钱由配对的资金流水记、原应付由 pay 链接冲掉。它若留在余额序列里，
+       自己那条 adj 又会再扣一次（实测：原应付 11300 被 pay 链接减到 0，付款单的 adj 再减 11300，
+       应付余额变成 −11300，凭证核对 5 项假差异）。结算单不进往来余额序列。 */
+    var list = (d.records[kind] || []).filter(function (r) { return r.status !== '已作废' && !(skipMemo && r.memo) && r.src !== 'cashImport'; });
     var enterAt = {}, evAt = {}, open = 0, out = {};
     function addAt(c, upto) {
       var st = { c: c, v: 0 };

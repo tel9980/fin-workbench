@@ -11452,6 +11452,28 @@ group('v258 · 借费用/贷其他应付款的调整凭证：两口径合计一�
   ok('v258 调整后资产负债表仍平', FB.balanceSheet('2025-01').balanced === true);
 })();
 
+group('v259 · 批量导入「冲减往来」付款：legacy 资产负债表与凭证口径一致');
+(function () {
+  /* v259：importCashFlow「冲减往来」会生成一张独立付款单（src=cashImport、paid>0、openAmt=0）
+     + 一笔带 source 的资金流水。以前这张付款单还留在应付余额序列里，自己的 adj 又扣一次，
+     而原应付已由 pay 链接冲掉 → 应付余额变成 −amt（实测 −11,300），凭证核对 5 项假差异。
+     修：结算单（src=cashImport）不进往来余额序列（seriesOf / computeRecvPaySeriesSlow 同步排除）。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v259 冲减往来', start: '2025-01', mode: 'blank', opening: { cash: 1000000 }, equity: 1000000, taxRate: 0 });
+  FB.dropIndex(); FB.rebuildMonths();
+  FB.addRecord('cost', { date: '2025-01-05', title: '材料', party: '优采', amount: 10000, status: '已完成', pool: '直接材料', allocated: 10000 });
+  FB.addRecord('payable', { date: '2025-01-06', title: '优采·材料款', party: '优采', amount: 11300, taxAmt: 1300, netAmount: 10000, openAmt: 11300, status: '处理中' });
+  FB.dropIndex(); FB.rebuildMonths();
+  near('v259 付前应付', FB.balanceSheet('2025-01').liabs.filter(function (r) { return r.label === '应付账款'; })[0].value, 11300);
+  var imp = FB.importCashFlow([{ date: '2025-01-08', dir: '支', amount: '11300', party: '优采', dim: '', account: '基本户', settle: '优采', note: '付欠款' }], {});
+  ok('v259 冲减往来落地', imp && imp.ok);
+  FB.dropIndex(); FB.rebuildMonths();
+  near('v259 legacy 报表应付归零', FB.balanceSheet('2025-01').liabs.filter(function (r) { return r.label === '应付账款'; })[0].value, 0);
+  near('v259 现金已付出', FB.balanceSheet('2025-01').cash, 988700);
+  eq('v259 凭证核对 0 差异', FB.voucherCheck('2025-01').diffCount, 0);
+  eq('v259 勾稽 0 失败', FB.reconcile('2025-01').failed, 0);
+})();
+
 (async function () {
   group('v241 · 大容量库（IndexedDB）扩容 + 配额满兜底');
   const rows = Object.create(null);
