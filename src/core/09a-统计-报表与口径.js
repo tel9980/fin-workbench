@@ -273,7 +273,22 @@
       var v = Math.abs(+(r.verified != null ? r.verified : r.deductible) || 0);
       if (v > 0.005) { inTax = r2(inTax + v); inCnt++; }
     });
-    var pay = r2(outTax - inTax);
+    /* v263：纳税身份 —— 以前这里写死「销项 − 进项」（一般纳税人口径），而「真实经营」页
+       （06/13）早已做了小规模/一般/核定的选择器并记在 settings.taxpayer / vatLevy 里，
+       两处对不上：发票页、应交税费余额、报表、凭证核对全部按一般纳税人算，
+       选了小规模只在那张老板表上生效。这里改成按 settings 走。
+       小规模：发票税额本身就是应纳税额（发票税率栏写的就是征收率），进项不得抵扣；
+       月不含税销售额 ≤ 10 万免征增值税（vatFreeMonthly）。 */
+    var _st0 = db.settings || {};
+    /* v263：默认一般纳税人 —— 只有显式设成 small 才走小规模口径。以前写成
+       「不等于 general 就是 small」，而 settings 里根本没有 taxpayer 这个键（它是「真实经营」页
+       才会写进去的可选设置），于是全库默认当成小规模：发票税额直接当应交、
+       月销售额 ≤10 万一律免征，v69/v71 那些「应交 13,000」的用例当场变 0。 */
+    var _mode0 = _st0.taxpayer === 'small' ? 'small' : 'general';
+    var _levy0 = +_st0.vatLevy;
+    if (!isFinite(_levy0) || _levy0 < 0 || _levy0 > 0.13) _levy0 = 0.01;
+    var _exempt0 = _mode0 === 'small' && _levy0 > 0 && outBase > 0 && outBase <= 100000;
+    var pay = _mode0 === 'small' ? (_exempt0 ? 0 : r2(outTax)) : r2(outTax - inTax);
     // 已缴的增值税（税务模块里手工录的），用来算「还差多少要交」
     var paid = 0;
     monthly('tax', month).forEach(function (r) {
@@ -310,6 +325,8 @@
       outTax: outTax, outBase: outBase, outCnt: outCnt, outRed: outRed,
       inTax: inTax, inBase: inBase, inCnt: inCnt, inRed: inRed, inPending: inPending,
       inTransferOut: inTransferOut,
+      // v263：纳税身份（小规模/一般）与是否触达免征线，供发票页与报表一起显示
+      taxpayer: _mode0, levy: _levy0, exempt: _exempt0,
       payable: pay, paid: r2(paid), unpaid: r2(pay - paid),
       booked: booked, unbooked: r2(Math.max(0, pay - booked)),
       surtax: surtax, surtaxRate: surRate,

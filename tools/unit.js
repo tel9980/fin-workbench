@@ -5326,6 +5326,33 @@ group('v66 · 基本模式优化（空账套 / 对账反推 / 向导跳过 / 进
 })();
 
 (function () {
+  // —— v263：纳税身份（小规模 / 一般）—— 以前 vatSummary 写死「销项 − 连项」，而「真实经营」页
+  //      （06/13）早就有 taxpayer / vatLevy 选择器并记在 settings 里，两处对不上。
+  FB.initBook({ mode: 'blank', start: '2026-07', name: 'v263 纳税身份' });
+  FB.addRecord('invoice', { date: '2026-07-05', title: '销项票', party: '客户甲', amount: 113000, taxAmt: 13000, ivDir: '销项' });
+  FB.addRecord('invoice', { date: '2026-07-08', title: '进项票', party: '供应商乙', amount: 56500, taxAmt: 6500, ivDir: '进项' });
+  var vG = FB.vatSummary('2026-07');
+  eq('一般纳税人：应交 = 销项 - 进项', vG.payable, 6500);
+  eq('一般纳税人：identity', vG.taxpayer, 'general');
+  // 小规模：进项不得抵扣，发票税额就是应纳税额
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.03 });
+  var vS = FB.vatSummary('2026-07');
+  eq('小规模：应交 = 销项税额（不抵进项）', vS.payable, 13000);
+  eq('小规模：identity', vS.taxpayer, 'small');
+  eq('小规模：征收率 3%', vS.levy, 0.03);
+  // 小规模月不含税销售额 ≤ 10 万免征（outBase = 113000 这月不免税）
+  eq('小规模：本月销售额超 10 万，不免税', vS.exempt, false);
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-07', name: 'v263 小规模免税' });
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.03 });
+  FB.addRecord('invoice', { date: '2026-07-05', title: '小额销项票', party: '客户甲', amount: 80000, taxAmt: 2400, ivDir: '销项' });
+  var vE = FB.vatSummary('2026-07');
+  eq('小规模：月销售额 ≤ 10 万免征增值税', vE.payable, 0);
+  eq('小规模：免税标记', vE.exempt, true);
+  FB.resetAll(); FB.init();
+})();
+
+(function () {
   // —— P2：回款口径统一 / 未挂单不再误报自动流水 ——
   FB.initBook({ mode: 'blank', start: '2026-04', name: 'v66 回款口径' });
   FB.addRecord('income', { date: '2026-04-06', title: '一笔收入', amount: 100000, actualIn: 100000 });

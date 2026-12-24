@@ -437,7 +437,10 @@
       }
 
       /* ---------- 6) 税费：计提（当月）+ 次月上缴（配缴税流水） ---------- */
-      var vatDue = round2(Math.max(0, vatOut - vatIn));
+      /* v263：演示账套的增值税也按纳税身份算（默认一般纳税人，与现有定版数字一致；
+       显式设成小规模时，发票税额就是应纳税额、进项不抵）。 */
+      var _tm263 = (d.settings && d.settings.taxpayer) || 'general';
+      var vatDue = _tm263 === 'small' ? round2(Math.max(0, vatOut)) : round2(Math.max(0, vatOut - vatIn));
       var sur = round2(vatDue * 0.12);
       var stamp = round2(rev * 0.0003);
       var preTax = round2(rev - costTotal - expTotal - payTotal - depTotal - sur - stamp);
