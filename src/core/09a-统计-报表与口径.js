@@ -1298,9 +1298,20 @@
      不含 init 期初挂账单（期初余额已在建账日一次性入账，不走损益）。 */
   function adjSplit(month) {
     var ar = 0, ap = 0;
+    /* v257：付款单自己的 settledBy[].adj 是「自动结平」的账面记号，不是对账差额。
+       钱已经在资金流水里走了 2202，这里再记营业外收入就把利润多算了（批量导入「冲减往来」后
+       单式利润表多 20,000 营业外收入，凭证核对报 5 项差异）。与凭证层 09f 的 payDocIds 口径一致。 */
+    var payDocs257 = {};
+    (db.records.payable || []).forEach(function (r) {
+      if (!r) return;
+      (r.settledBy || []).forEach(function (x) { if (x && x.pay) payDocs257[x.pay] = 1; });
+      if ((r.src === 'flowBatch' || r.src === 'cashImport') && (+r.paid || 0) > 0.005 && (+r.openAmt || 0) <= 0.005) payDocs257[r.id] = 1;
+      if (r.applied && r.applied.length) payDocs257[r.id] = 1;
+    });
     ['receivable', 'payable'].forEach(function (k) {
       (db.records[k] || []).forEach(function (r) {
         if (!r || r.init || !r.settledBy) return;
+        if (k === 'payable' && payDocs257[r.id]) return;
         r.settledBy.forEach(function (x) {
           if (!x || !x.adj) return;
           if (month && String(x.at || r.date || '').slice(0, 7) !== month) return;

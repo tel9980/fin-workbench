@@ -11400,6 +11400,38 @@ group('v256 · 调整凭证审核流 / 科目表 / 辅助核算 / 自动年结 /
   eq('v256 12 月期末留抵归零', c12.creditEnd, 0);
 })();
 
+group('v257 · 批量导入「冲减往来」的付款单不虚增营业外收入');
+(function () {
+  /* v257：付款行生成的付款单（paid>0、openAmt=0、src=cashImport）自带 settledBy[{adj:true}]，
+     旧 adjSplit 把它当「对账差额」记营业外收入 → 单式利润表多 20,000，凭证核对 5 项差异。 */
+  FB.resetAll(); FB.init();
+  var is0 = FB.incomeStatement('2026-08');
+  var bs0 = FB.balanceSheet('2026-08');
+  var imp = FB.importCashFlow([
+    { date: '2026-08-20', dir: '收', amount: '5000', party: '恒信商贸', dim: '', account: '基本户', settle: '恒信商贸', note: '收欠款' },
+    { date: '2026-08-21', dir: '支', amount: '2000', party: '优采供应链', dim: '', account: '基本户', settle: '优采供应链', note: '付欠款' }
+  ], {});
+  eq('v257 两条冲减往来各落一张结算单', imp.created.settle, 2);
+  near('v257 收款冲减后应收少 5,000', FB.balanceSheet('2026-08').recv, bs0.recv - 5000);
+  near('v257 付款冲减后应付少 2,000', FB.balanceSheet('2026-08').payable, bs0.payable - 2000);
+  near('v257 现金随之变动', FB.balanceSheet('2026-08').cash, bs0.cash + 3000);
+  near('v257 冲减往来不动利润（营业外收入不虚增）', FB.incomeStatement('2026-08').netProfit, is0.netProfit);
+  near('v257 营业外收入仍为 0', FB.incomeStatement('2026-08').nonOpIn || 0, 0);
+  eq('v257 凭证核对 0 差异', FB.voucherCheck('2026-08').diffCount, 0);
+  eq('v257 勾稽无失败', FB.reconcile('2026-08').failed, 0);
+
+  /* v257：差额核销（抹零，diffLog）也要过凭证 —— 旧代码 settleDiff 只改 openAmt 不记账，
+     凭证核对报 7 项差异、报表应收比台账多 300。 */
+  FB.resetAll(); FB.init();
+  var ds0 = FB.incomeStatement('2026-08');
+  var dr = FB.records('receivable', '2026-08').filter(function (r) { return (+r.openAmt || 0) > 500; })[0];
+  var sd = FB.settleDiff('receivable', dr.id, 300, 'out', '抹零', '2026-08-20');
+  ok('v257 抹零记账成功', sd.ok === true);
+  near('v257 抹零后利润少 300（营业外支出）', FB.incomeStatement('2026-08').netProfit, ds0.netProfit - 300);
+  near('v257 抹零后应收报表 = 台账', FB.balanceSheet('2026-08').recv, FB.balanceOf('receivable', '2026-08'));
+  eq('v257 抹零后凭证核对 0 差异', FB.voucherCheck('2026-08').diffCount, 0);
+})();
+
 (async function () {
   group('v241 · 大容量库（IndexedDB）扩容 + 配额满兜底');
   const rows = Object.create(null);

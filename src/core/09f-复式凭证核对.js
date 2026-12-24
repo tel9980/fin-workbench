@@ -681,6 +681,24 @@
             [['6711', a, 0], ['1122', 0, a]]);
         });
       }
+      /* v257：差额核销（抹零/取整/现金折扣，diffLog）也要过账。
+         此前凭证层对 diffLog 完全没分录：settleDiff 把 openAmt 减了、凭证 1122 不动 →
+         抹零 300 后凭证核对报 7 项差异、报表应收比台账多 300。与单式 diffSplit 同口径：
+         应收 dir=out 少收 → 营业外支出；dir=in 多收 → 营业外收入；
+         policy='hold'（留挂账不动损益）直接冲未分配利润 4104，不走损益。 */
+      (r.diffLog || []).forEach(function (x, i) {
+        if (!x) return;
+        var a = r2(+x.amount || 0);
+        if (a < 0.005) return;
+        var d = String(x.date || r.date || '').slice(0, 10);
+        if (x.policy === 'hold') {
+          post(d, '应收差额挂账（未分配利润）· ' + (r.title || ''), 'diff', r.id + '#' + i, [['4104', a, 0], ['1122', 0, a]]);
+        } else if (x.dir === 'in') {
+          post(d, '应收差额（营业外收入）· ' + (r.title || ''), 'diff', r.id + '#' + i, [['1122', a, 0], ['6301', 0, a]]);
+        } else {
+          post(d, '应收差额（营业外支出）· ' + (r.title || ''), 'diff', r.id + '#' + i, [['6711', a, 0], ['1122', 0, a]]);
+        }
+      });
     });
     payableAll.forEach(function (r) {
       /* v252：付款单（paid>0 且未结 0）自己带的 adj 是「自动结平」的账面记号，
@@ -715,6 +733,21 @@
             [['2202', a, 0], ['6301', 0, a]]);
         });
       }
+      /* v257：应付差额核销（抹零/供应商让步）。与单式 diffSplit 同口径：
+         应付 dir=out（少付）→ 营业外收入；dir=in（多付）→ 营业外支出；hold → 冲未分配利润。 */
+      (r.diffLog || []).forEach(function (x, i) {
+        if (!x) return;
+        var a = r2(+x.amount || 0);
+        if (a < 0.005) return;
+        var d = String(x.date || r.date || '').slice(0, 10);
+        if (x.policy === 'hold') {
+          post(d, '应付差额挂账（未分配利润）· ' + (r.title || ''), 'diff', r.id + '#' + i, [['2202', a, 0], ['4104', 0, a]]);
+        } else if (x.dir === 'out') {
+          post(d, '应付差额（营业外收入）· ' + (r.title || ''), 'diff', r.id + '#' + i, [['2202', a, 0], ['6301', 0, a]]);
+        } else {
+          post(d, '应付差额（营业外支出）· ' + (r.title || ''), 'diff', r.id + '#' + i, [['6711', a, 0], ['2202', 0, a]]);
+        }
+      });
     });
 
     /* ---- 6. 工资 ---- */
