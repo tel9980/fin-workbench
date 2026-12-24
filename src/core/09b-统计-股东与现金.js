@@ -411,7 +411,13 @@
     try { advLoan = r2((typeof staffAdvance === 'function' ? staffAdvance(month).left : 0) || 0); } catch (e) { advLoan = 0; }
     var taxSigned = taxSignedOf(month);
     var taxDebit = r2(Math.max(0, -taxSigned));
-    var totalAssets = r2(cash + recv + assetNet + prepaid.total + ppBook.pfd + advLoan +
+    /* v260：存货。legacy 单式口径没有存货概念，但凭证层对「没配上成本单的应付」记 借 1405 存货
+       （09f:517-533）。legacy 资产侧以前完全没有这行，资产合计永远比凭证侧少一块
+       （实测：应付 11,300 无匹配成本单 → 凭证资产 1,000,000 vs legacy 990,000，凭证核对 3 项假差异）。
+       这里取凭证侧 1405 余额，与公开报表 vlBalanceSheet 同源；无凭证环境时为 0。 */
+    var inventory = 0;
+    try { inventory = r2(vlSumUp(vlLedgerCached(), month).balance('1405')); } catch (e) { inventory = 0; }
+    var totalAssets = r2(cash + recv + inventory + assetNet + prepaid.total + ppBook.pfd + advLoan +
       opDeposit + opLoan + opPrepaid + taxDebit);
     var payable = balanceOf('payable', month);
     // 应交税费：截至本月「税额 − 已缴」的累计未缴额（增值税、企业所得税、个税都算在内）。
@@ -469,6 +475,7 @@
       assets: [
         { label: '货币资金', value: r2(cash), drill: 'cash' },
         { label: '应收账款', value: r2(recv), drill: 'ar' },
+        { label: '存货', value: r2(inventory), drill: 'inv' },
         { label: '固定资产原值', value: assetOrig },
         { label: '减：累计折旧', value: -r2(assetDep) },
         { label: '固定资产净值', value: assetNet, strong: true },

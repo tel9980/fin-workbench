@@ -11474,6 +11474,32 @@ group('v259 · 批量导入「冲减往来」付款：legacy 资产负债表与�
   eq('v259 勾稽 0 失败', FB.reconcile('2025-01').failed, 0);
 })();
 
+group('v260 · legacy 资产负债表补「存货」行（无成本单的应付 = 赊购存货');
+(function () {
+  /* v260：legacy balanceSheet 资产侧从来没有「存货」行，而凭证层对「没配上成本单的应付」
+     记 借 1405 存货（09f:517-533）。实测：应付 11,300（净 10,000 + 税 1,300）无匹配成本单时，
+     凭证资产合计 1,011,300 vs legacy 990,000 → 凭证核对 3 项假差异（资产合计/平衡差额/权益合计）。
+     修：legacy 资产侧加「存货」行，取凭证侧 1405 余额（与公开报表 vlBalanceSheet 同源）。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v260 存货', start: '2025-01', mode: 'blank', opening: { cash: 1000000 }, equity: 1000000, taxRate: 0 });
+  FB.dropIndex(); FB.rebuildMonths();
+  FB.addRecord('payable', { date: '2025-01-06', title: '优采·材料款', party: '优采', amount: 11300, taxAmt: 1300, netAmount: 10000, openAmt: 11300, status: '处理中' });
+  FB.dropIndex(); FB.rebuildMonths();
+  var invRow = FB.balanceSheet('2025-01').assets.filter(function (a) { return a.label === '存货'; })[0];
+  near('v260 存货行 = 净应付 10000', invRow.value, 10000);
+  near('v260 资产合计含存货', FB.balanceSheet('2025-01').totalAssets, 1011300);
+  eq('v260 无成本单应付 → 凭证核对 0 差异', FB.voucherCheck('2025-01').diffCount, 0);
+  eq('v260 勾稽 0 失败', FB.reconcile('2025-01').failed, 0);
+  /* 配了成本单的应付不走 1405，存货应为 0 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v260b', start: '2025-01', mode: 'blank', opening: { cash: 1000000 }, equity: 1000000, taxRate: 0 });
+  FB.dropIndex(); FB.rebuildMonths();
+  FB.addRecord('cost', { date: '2025-01-05', title: '材料', party: '优采', amount: 10000, status: '已完成', pool: '直接材料', allocated: 10000 });
+  FB.addRecord('payable', { date: '2025-01-06', title: '优采·材料款', party: '优采', amount: 11300, taxAmt: 1300, netAmount: 10000, openAmt: 11300, status: '处理中' });
+  FB.dropIndex(); FB.rebuildMonths();
+  near('v260 配成本单的应付 → 存货 0', FB.balanceSheet('2025-01').assets.filter(function (a) { return a.label === '存货'; })[0].value, 0);
+})();
+
 (async function () {
   group('v241 · 大容量库（IndexedDB）扩容 + 配额满兜底');
   const rows = Object.create(null);
