@@ -11500,6 +11500,45 @@ group('v260 · legacy 资产负债表补「存货」行（无成本单的应付 
   near('v260 配成本单的应付 → 存货 0', FB.balanceSheet('2025-01').assets.filter(function (a) { return a.label === '存货'; })[0].value, 0);
 })();
 
+group('v262 · 撤销后回款分摊重算（缓存没失效的漏网）');
+(function () {
+  /* v262：allocateCollected 按 dataRev 缓存，撤销改完记录还没 save（dropIndex 没跑）→ 命中缓存
+     返回旧 map → r.collected 不回写。fuzz seed=20 第 28 步 undo 就是这样：收入 collected 停在 2059.12，
+     勾稽 13 报差。修：syncCollected 先清当月缓存。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v262', start: '2026-04', mode: 'blank', opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+  FB.dropIndex(); FB.rebuildMonths();
+  var inc = FB.addRecord('income', { date: '2026-04-05', amount: 5000, party: '甲客户', title: '销售', status: '已完成' });
+  var col = FB.addRecord('collect', { date: '2026-04-10', amount: 2059.12, party: '甲客户', title: '回款', status: '已完成' });
+  eq('v262 收款后收入 collected = 2059.12', inc.collected, 2059.12);
+  FB.undo();
+  eq('v262 撤销收款单后收入 collected 归 0（不是停在旧值）', inc.collected, 0);
+  ok('v262 撤销后勾稽 13 成立', FB.reconcile('2026-04').items.find(function (x) { return x.no === '13'; }).ok);
+})();
+
+group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报假差');
+(function () {
+  /* v261：fuzz 的「发票月与成本月错开」生成了一笔 dated 2026-01-15 的成本单（启用月 2026-04）。
+     系统允许往启用月之前录单（v53 逾期催收那组用例就是这样造历史应收的），于是 rebuildMonths
+     把月份表往回扩到 2026-01；这时「本月」2026-04 的上一格 2026-03 既没有期初也没有流水、余额恒 0，
+     而 prevBalOf 原本只在 mIdx<0 时取期初 → 勾稽第 3 项「资金余额 ↔ 上月余额 + 本月净流量」报假差
+     （实测 应=5971.65 实=12332.41，差额正好是期初现金）。
+     修：prevBalOf 的上一格若早于启用月，上月余额取期初。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ name: 'v261', start: '2026-04', mode: 'blank', opening: { cash: 100000 }, equity: 100000, taxRate: 0 });
+  FB.dropIndex(); FB.rebuildMonths();
+  /* 启用月之前有一笔回看单据（模拟历史成本），启用月当天有流入 */
+  ok('v261 启用月之前可以录回看单', !!FB.addRecord('cost', { date: '2026-01-15', title: '历史成本', party: 'A', amount: 2737.22, status: '已完成', pool: '直接材料', allocated: 2737.22 }));
+  ok('v261 启用月当天可以录流水', !!FB.addRecord('fund', { date: '2026-04-11', title: '流入', party: 'A', dim: '流入', amount: 5971.65, status: '已完成' }));
+  var it3 = FB.reconcile('2026-04').items.find(function (x) { return x.no === '3'; });
+  ok('v261 勾稽第 3 项：资金余额 ↔ 上月余额 + 本月净流量 成立', it3 && it3.ok,
+    it3 && ('expect=' + it3.expect + ' actual=' + it3.actual + ' diff=' + it3.diff));
+  eq('v261 勾稽 0 失败', FB.reconcile('2026-04').failed, 0);
+  /* diffCount 里剩下的都是「unclassified」这类待人核对的提示项（fuzz 造的流水标题是「流入」，
+     归不到科目），不是错账 —— 这里只断言没有硬错误 */
+  eq('v261 凭证核对 0 硬错误', FB.voucherCheck('2026-04').errors.length, 0);
+})();
+
 (async function () {
   group('v241 · 大容量库（IndexedDB）扩容 + 配额满兜底');
   const rows = Object.create(null);

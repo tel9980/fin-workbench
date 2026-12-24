@@ -117,6 +117,12 @@
   }
 
   function syncCollected(month) {
+    /* v262：allocateCollected 的缓存按 dataRev 失效，而撤销/回滚改完记录后还没 save（dropIndex 没跑、
+       dataRev 没变）—— 于是这里命中缓存、直接返回改之前的 map，r.collected 一行都不回写。
+       实测：fuzz seed=20 第 28 步 undo（撤销 addCollectNoFlow）后 income.collected 停在 2059.12，
+       勾稽第 13 项「回款口径」报差（应=2059.12 实=0）。清掉当月缓存让 allocate 重算并回写。 */
+    var C = allocateCollected._cache;
+    if (C && Object.prototype.hasOwnProperty.call(C.months, month)) delete C.months[month];
     allocateCollected(db, month);
     return true;
   }

@@ -162,7 +162,12 @@ function runSeed(seed) {
       'addFundIn', 'addFundOut', 'addFundIn', 'addFundOut',
       'addIncome', 'claim', 'claim', 'claim', 'claimIncome', 'unclaim', 'unclaim',
       'writeOff', 'writeOff', 'undoWriteOff', 'markPrepaid', 'unmarkPrepaid',
-      'deleteRecord', 'updateAmount', 'setOpening', 'setOpening', 'undo'
+      'deleteRecord', 'updateAmount', 'setOpening', 'setOpening', 'undo',
+      /* v261：单式不闭环操作族 + 极端科目组合族（#5 边界）。
+         以前 fuzz 只走「正常路径」（应收必挂收入、收款必配流水、应付必配成本、费用必付款），
+         漏掉了这些不闭环操作 —— 它们会让凭证口径和模块口径差一点，而 reconcile/voucherCheck
+         对这类差异是「列出来但不拦住」。这里把它们也塞进随机序列，让体检真的能撞到。 */
+      'addCollectNoFlow', 'addExpenseNoPay', 'addMultiPaySame', 'addCostOffset', 'addDepDispose'
     ]);
     let desc = op + ' （被拒）';
     try {
@@ -289,6 +294,47 @@ function runSeed(seed) {
       } else if (op === 'undo') {
         if (typeof FB.undo === 'function' && FB.canUndo && FB.canUndo()) { FB.undo(); desc = 'undo()'; }
         else desc = 'undo() 无可撤销；跳过';
+      }
+      /* ---- v261 新增族 ---- */
+      else if (op === 'addCollectNoFlow') {
+        /* 收款单不配流水：单式账允许，但凭证层认不到这笔钱 → 凭证口径和模块口径会差一笔 */
+        const a = amtOf(100, 5000);
+        const rec = FB.addRecord('collect', { date: dateOf(), title: 'fuzz 收款单（无流水）', party: pick(PARTIES), amount: a, recovered: a, round: '实收', status: '已完成' });
+        desc = op + ' ' + a + (rec && rec.id ? ' id=' + rec.id : ' 失败');
+      } else if (op === 'addExpenseNoPay') {
+        /* 费用不付款（actualOut=0、不挂流水）：同上，凭证口径会差一笔 */
+        const a = amtOf(100, 5000);
+        const rec = FB.addRecord('expense', { date: dateOf(), title: 'fuzz 费用（未付）', party: pick(PARTIES), amount: a, actualOut: 0, status: '已完成' });
+        desc = op + ' ' + a + (rec && rec.id ? ' id=' + rec.id : ' 失败');
+      } else if (op === 'addMultiPaySame') {
+        /* 极端科目组合：同一供应商、同一月、多笔同额应付 —— 试探 settledBy 去重与配对稳定性 */
+        const a = amtOf(500, 3000);
+        const party = pick(PARTIES);
+        let ids = [];
+        for (let i = 0; i < 3; i++) {
+          const rec = FB.addRecord('payable', { date: dateOf(), title: 'fuzz 同额应付', party: party, amount: a, taxAmt: 0, netAmount: a, openAmt: a, status: '处理中' });
+          if (rec && rec.id) ids.push(rec.id);
+        }
+        desc = op + ' ' + party + ' ×' + ids.length + ' 同额 ' + a;
+      } else if (op === 'addCostOffset') {
+        /* 极端科目组合：发票月与成本月错开（v253 跨月配对正是为这个修的）。
+           两个日期都必须 ≥ 启用月（v261：启用月之前只读），所以只在 M..M+5 里错开。 */
+        const a = amtOf(500, 3000);
+        const party = pick(PARTIES);
+        const mo = function (n) { return '2026-' + String(4 + n).padStart(2, '0') + '-15'; };
+        const o1 = Math.floor(rnd() * 6), o2 = Math.floor(rnd() * 6);
+        const d1 = mo(o1), d2 = mo(o2);
+        const rec = FB.addRecord('payable', { date: d1, title: 'fuzz 错月应付', party: party, amount: a, taxAmt: 0, netAmount: a, openAmt: a, status: '处理中' });
+        const cc = FB.addRecord('cost', { date: d2, title: 'fuzz 错月成本', party: party, amount: a, status: '已完成', pool: '直接材料', allocated: a });
+        desc = op + ' 应付' + d1 + ' / 成本' + d2 + ' 同额 ' + a + (rec && rec.id ? ' pid=' + rec.id : '') + (cc && cc.id ? ' cid=' + cc.id : '');
+      } else if (op === 'addDepDispose') {
+        /* 极端科目组合：当月计提折旧又当月处置同一台资产 —— 试探 depreciationBreak 的 depMonth
+           与处置分录（original/dep 取负）会不会互相抵消成错数。 */
+        const assetId = 'fuzz-asset-' + seed + '-' + step;
+        FB.addRecord('asset', { date: M + '-02', title: 'fuzz 设备', category: '设备', original: 60000, source: 'purchase', assetId: assetId, status: '已完成' });
+        FB.addRecord('asset', { date: M + '-28', title: 'fuzz 折旧', category: '设备', dep: 1000, source: 'depreciation', assetId: assetId, depMonth: M, depRun: 'fuzz', status: '已完成' });
+        const rr = FB.disposeAsset ? FB.disposeAsset(assetId, M + '-29', { income: 50000, fee: 0 }) : { ok: false, msg: 'disposeAsset 不存在' };
+        desc = op + ' ' + assetId + ' 购60000/提折旧1000/处置 => ' + (rr && rr.ok ? 'ok' : 'rej ' + (rr && rr.msg));
       }
     } catch (e) {
       desc = op + ' 抛异常: ' + (e && e.message);

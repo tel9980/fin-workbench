@@ -957,7 +957,13 @@
       if (kind === 'prepaid') return prepaidBook(mIdx(month) > 0 ? MONTHS[mIdx(month) - 1] : '');
       var i = mIdx(month) - 1;
       if (i < 0) return (db.opening || {})[kind === 'fund' ? 'cash' : kind] || 0;
-      return balanceOf(kind, MONTHS[i]);
+      var pm = MONTHS[i];
+      /* v261：有落在启用月之前的回看单据时，rebuildMonths 会把月份表往回扩，
+         这一格「上月」既没有期初也没有流水、余额恒 0 —— 这时上月余额应取期初，
+         否则勾稽第 3 项「资金余额 ↔ 上月余额 + 本月净流量」报假差
+         （fuzz 实测：应付+成本错月 → 应=5971.65 实=12332.41）。 */
+      if (pm && pm < bookStartMonth()) return (db.opening || {})[kind === 'fund' ? 'cash' : kind] || 0;
+      return balanceOf(kind, pm);
     }
     // kind: 'fail' 真核对（不通过要处理）｜'warn' 提示项（不通过只提示）｜'identity' 定义性恒等（恒真，仅展示）
     function add(no, name, expect, actual, tol, hint, fix, kind) {

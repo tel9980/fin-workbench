@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 260;  // v258：调整凭证借其他应付款(2241)时单式口径同步 otherPayable（凭证核对不假报差异）+ 新建账套模拟体检
+    var VERSION = 262;  // v261：回看单据把月份表往回扩时 prevBalOf 的「上月余额」改取期初（fuzz 撞出的假差）；v262：撤销后 syncCollected 清当月缓存，回款分摊不回写
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
