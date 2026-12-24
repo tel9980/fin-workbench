@@ -28,11 +28,40 @@
     var body =
       '<div class="close-banner ' + (closed ? 'closed' : '') + '">' +
       '<div class="cb-main"><b>' + U.mLabel(ST.month) + '</b> ' + (closed ? '已关账' + (FB.db.closings[ST.month] && FB.db.closings[ST.month].at ? '（' + new Date(FB.db.closings[ST.month].at).toLocaleString('zh-CN') + '）' : '') : '尚未关账') + '</div>' +
+      /* v264：封存戳 —— 关账那一刻是谁签的字、内容 hash 是多少，直接摆在界面上。
+         以前关账只显示「已关账」三个字，出事后说不清这笔数是谁负责的、有没有被动过。 */
+      '<div class="cb-seal">' + (function () {
+        var cl = FB.db.closings && FB.db.closings[ST.month];
+        if (!cl || !cl.seal) return '';
+        var v = FB.verifySeal ? FB.verifySeal(ST.month) : null;
+        return '<span class="cb-seal-tag ' + (v && v.ok ? 'ok' : 'bad') + '">' +
+          '🔒 已封存' +
+          ' · 签字人 ' + esc(cl.seal.by || '（未填姓名）') +
+          ' · ' + new Date(cl.seal.at).toLocaleDateString('zh-CN') +
+          (cl.seal.signed ? ' · 已签字' : '') +
+          (v ? (' · 校验' + (v.ok ? '通过' : '⚠ 内容已被改动')) : '') +
+          '</span>';
+      })() + '</div>' +
       '<div class="cb-act">' + (closed
         ? '<button class="btn ghost sm" id="doReopen">重新开启本月</button>'
         : '<button class="btn primary sm" id="doClose">关闭本月账目</button>') + '</div>' +
       '</div>' +
       ckLine +
+      /* v264：签字 —— 关账前的会计签字确认。签完字再关，封存戳里会带上签字人与理由；
+         没签也能关，但封存戳会标 signed=false，事后可查。 */
+      (function () {
+        var sg = FB.signatureOf ? FB.signatureOf(ST.month) : null;
+        var cl2 = FB.db.closings && FB.db.closings[ST.month];
+        if (closed) return '';   // 已关账的月份不再签，要改先重开
+        return '<div class="opening-title">签字确认</div>' +
+          '<div class="rpt-note" style="margin:0 0 8px">关账前先签个字：确认本月数无误、所有凭证都已审核。' +
+          '签字不拦关账，但会写进封存戳 —— 出事后能追溯到是谁签的。' +
+          (sg ? ' <b>当前已签：' + esc(sg.by || '（未填姓名）') + '，' + new Date(sg.at).toLocaleString('zh-CN') + '</b>' : ' <b>尚未签字</b>') + '</div>' +
+          '<div class="adj-bar">' +
+          '<textarea id="signReason" rows="2" class="adj-input" style="min-width:320px;max-width:480px" placeholder="签字理由（例：4 月账我核过了，没问题）"></textarea>' +
+          (sg ? '<button class="btn ghost sm" id="doUnsign">撤销签字</button>' : '<button class="btn ghost sm" id="doSign">签字确认</button>') +
+          '</div>';
+      })() +
       '<p class="modal-text">关账后该月默认<b>不允许再改数</b>（新增 / 编辑 / 删除 / 导入都会被拦下），确认无误再关；要改先「重新开启本月」，或在下面打开强制修改。</p>' +
       '<label class="chk" style="margin:2px 0 10px"><input type="checkbox" id="allowClosed"' + (FB.settings().allowClosedEdit ? ' checked' : '') + '> 允许修改已关账月份（不推荐，会让已定稿的报表变数）</label>' +
       acHTML +
@@ -154,7 +183,11 @@
     });
     if (closed) {
       mask.querySelector('#doReopen').addEventListener('click', function () {
-        var rm = FB.reopenMonth(ST.month);
+        /* v264：重开已封存的月份必须填理由 —— 审计日志里只有一条孤零零的 reopen，出事后说不清
+           「为什么要动已关账的数」。理由会和封存戳的签字人、hash 一起留在 unseal 记录里。 */
+        var reason = window.prompt('重新开启 ' + U.mLabel(ST.month) + '（已封存，会解锁让数据可改）\n\n请填理由：', '');
+        if (reason === null) return;
+        var rm = FB.reopenMonth(ST.month, { reason: reason });
         var ycr = rm && rm.yearClose;
         if (ycr && ycr.ok === false) {
           alert(U.mLabel(ST.month) + ' 已重新开启，但年结没有撤销：\n\n' +
@@ -163,7 +196,7 @@
           return;
         }
         closeModal(mask);
-        toast(U.mLabel(ST.month) + ' 已重新开启' + (ycr && ycr.reopened ? '；' + ycr.year + ' 年结转已撤销' : ''));
+        toast(U.mLabel(ST.month) + ' 已重新开启（已解锁）' + (ycr && ycr.reopened ? '；' + ycr.year + ' 年结转已撤销' : ''));
         render();
       });
     } else {
@@ -182,6 +215,25 @@
         } else {
           toast(U.mLabel(ST.month) + ' 已关账', 'ok');
         }
+      });
+      /* v264：签字 / 撤销签字 */
+      var doSign = mask.querySelector('#doSign');
+      if (doSign) doSign.addEventListener('click', function () {
+        var reason = (mask.querySelector('#signReason').value || '').trim();
+        if (!reason) { toast('请先填签字理由', 'err'); mask.querySelector('#signReason').focus(); return; }
+        var r = FB.signMonth(ST.month, reason);
+        if (!r.ok) { toast(r.reason || '签字失败', 'err'); return; }
+        toast(U.mLabel(ST.month) + ' 已签字（' + (FB.signatureOf(ST.month) && FB.signatureOf(ST.month).by || '未填姓名') + '）', 'ok');
+        render();
+      });
+      var doUnsign = mask.querySelector('#doUnsign');
+      if (doUnsign) doUnsign.addEventListener('click', function () {
+        var reason = window.prompt('撤销 ' + U.mLabel(ST.month) + ' 的签字，请填理由：', '');
+        if (reason === null) return;
+        var r = FB.unsignMonth(ST.month, reason);
+        if (!r.ok) { toast(r.reason || '撤销签字失败', 'err'); return; }
+        toast(U.mLabel(ST.month) + ' 签字已撤销', 'ok');
+        render();
       });
       var ckb = mask.querySelector('#doCheck');
       if (ckb) ckb.addEventListener('click', function () { closeModal(mask); openCloseCheck(ST.month); });

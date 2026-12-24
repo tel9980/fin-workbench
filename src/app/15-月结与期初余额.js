@@ -2086,8 +2086,21 @@
       (accts ? '，其中 ' + rows.length + ' 张涉及「' + (opts.label || accts.join('、')) + '」' : '') +
       ' · 凭证由单据自动翻译，随单据改动实时变化。点一行看借贷两行，点「来源单据」跳回原单。';
     var body = (all.length
-      ? (rows.length ? '<div class="rpt-note-s">点凭证号展开借贷明细；黄色底是本次筛选命中的科目。</div>' +
-          '<div class="preview-table cl-scroll" style="max-height:60vh;overflow:auto">' + items + '</div>'
+      ? (rows.length ? (function () {
+        /* v264：已封账的月份在凭证列表顶上挂一条封存戳 —— 看凭证的同时知道这笔数是谁签的、
+           有没有被动过，不用再切到月结页去查。 */
+        var cl = FB.db.closings && FB.db.closings[month];
+        var sealNote = cl && cl.seal
+          ? '<div class="rpt-note" style="margin:0 0 8px;background:var(--green-050);border-color:var(--line-green)">' +
+            '🔒 本月已封存 · 签字人 ' + esc(cl.seal.by || '（未填姓名）') + ' · ' +
+            new Date(cl.seal.at).toLocaleDateString('zh-CN') +
+            (cl.seal.signed ? ' · 已签字' : ' · 未签字') +
+            (FB.verifySeal ? (' · 校验' + (FB.verifySeal(month).ok ? '通过' : '⚠ 内容已被改动')) : '') +
+            '</div>'
+          : '';
+        return sealNote + '<div class="rpt-note-s">点凭证号展开借贷明细；黄色底是本次筛选命中的科目。</div>' +
+          '<div class="preview-table cl-scroll" style="max-height:60vh;overflow:auto">' + items + '</div>';
+      })()
         : '<div class="rpt-note-s">本月没有涉及' + esc(opts.label || '这些科目') + '的凭证。</div>')
       : '<div class="rpt-note-s">' + esc(month) + ' 还没有凭证。凭证由单据日期自动归月，录了单据这里就有。</div>');
 

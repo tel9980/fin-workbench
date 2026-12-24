@@ -130,7 +130,12 @@
     // 已经有快照就不覆盖（手动留痕的时点更早，保持不动，差异可以在「对比差异」里看到）
     var snapRes = null;
     if (!db.ownerSnaps[month]) snapRes = ownerSnapSave(month, { by: 'close' });
-    db.closings[month] = { at: new Date().toISOString(), count: 0, snap: !!(snapRes && snapRes.ok) };
+    /* v264：封存戳 —— 关账那一刻把「谁签的字、什么时候、内容 hash」一起写进去。
+       以前只有 { at, count, snap }，改了数也看不出来；现在任何一行变动 verifySeal 都会报。 */
+    var _sg = db.signatures && db.signatures[month];
+    db.closings[month] = { at: new Date().toISOString(), count: 0, snap: !!(snapRes && snapRes.ok),
+      seal: { by: operatorName(), at: new Date().toISOString(), hash: sealHash(month),
+        signed: !!_sg, signedBy: _sg && _sg.by, signedAt: _sg && _sg.at, reason: _sg && _sg.reason } };
     var yc = null, mo = String(month || '').slice(0, 7);
     if (mo.slice(5, 7) === '12' && !(opt && opt.noYearClose) && !(opt && opt.soft)) {
       var y = mo.slice(0, 4);
@@ -146,15 +151,30 @@
     }
     logAudit('close', null, null, {
       month: month, snap: !!(snapRes && snapRes.ok),
+      seal: { by: operatorName(), hash: db.closings[month] && db.closings[month].seal && db.closings[month].seal.hash,
+        signed: !!(db.signatures && db.signatures[month]) },
       yearClose: yc ? { year: yc.year, ok: yc.ok, blockers: yc.blockers || [] } : null
     });
     save(true);
-    return { ok: true, month: mo, snap: !!(snapRes && snapRes.ok), yearClose: yc };
+    return { ok: true, month: mo, snap: !!(snapRes && snapRes.ok), yearClose: yc,
+      seal: db.closings[month] && db.closings[month].seal };
   }
   /* v256：重开 12 月时自动反年结（先把次年关账的月份列出来当 blocker）。 */
-  function reopenMonth(month) {
+  function reopenMonth(month, opt) {
     var mo = String(month || '').slice(0, 7), yc = null;
-    if (db.closings) delete db.closings[month];
+    var reason = (opt && opt.reason || '').slice(0, 200);
+    var cl = db.closings && db.closings[mo];
+    var sealIntact = cl && cl.seal ? verifySeal(mo).ok : null;
+    if (db.closings) delete db.closings[mo];
+    /* v264：重开已封账的月份必须带理由（解锁留痕），否则审计日志里只有一条孤零零的 reopen，
+       出事后说不清「为什么要动已关账的数」。 */
+    if (cl && cl.seal) {
+      logAudit('unseal', null, null, { month: mo, note: reason, by: operatorName(), reason: reason,
+        sealBy: cl.seal.by, sealIntact: sealIntact, sealStored: cl.seal.hash, sealComputed: verifySeal(mo).computed });
+    } else {
+      logAudit('reopen', null, null, { month: month, yearClose: yc ? { year: yc.year, ok: yc.ok } : null });
+    }
+    /* v256：重开 12 月时自动反年结（先把次年关账的月份列出来当 blocker）。 */
     if (mo.slice(5, 7) === '12') {
       var y = mo.slice(0, 4);
       if (yearClosed(y)) {
@@ -163,10 +183,85 @@
         if (rc.ok && yearEndReopen(y)) yc.reopened = true;
       }
     }
-    logAudit('reopen', null, null, { month: month, yearClose: yc ? { year: yc.year, ok: yc.ok } : null });
     save(true);
     return { ok: true, month: mo, yearClose: yc };
   }
+  /* v264：凭证签字锁定 —— 把「关账」升级成「封账 + 签字戳」。
+     以前关账只是在 db.closings 里打个标记，改数被 isClosed 拦住，但：
+       1) 没有「谁签的字、什么时候签的」—— 事后说不清这笔数是谁负责的；
+       2) 没有「封存内容长什么样」—— 允许修改已关账月份时，改完了也看不出来；
+       3) 解锁（重开月份）没有理由，审计日志里只有一条 reopen。
+     这里补三样：签字（signMonth，关账前的会计签字）、封存戳（closeMonth 写 hash）、
+     校验（verifySeal，重算比对，改过就发现）。 */
+  function sealHash(month) {
+    /* 把该月所有凭证（业务凭证由 voucherList 实时生成 + 调整凭证）的 id/借贷压成一个串，
+       任何一行的金额或科目变了，hash 就对不上 —— 这就是「不可篡改」的可检测形式。 */
+    var mo = String(month || '').slice(0, 7);
+    var vs = (typeof voucherList === 'function' ? voucherList(mo) : []) || [];
+    var h = 0x811c9dc5;
+    vs.forEach(function (v) {
+      var key = String(v.id || '') + '|' + String(v.kind || '') + '|' + String(v.date || '');
+      for (var i = 0; i < key.length; i++) { h = (h ^ key.charCodeAt(i)) * 0x01000193; }
+      (v.lines || []).forEach(function (l) {
+        var k2 = String(l.acct || '') + '|' + (+l.dr || 0) + '|' + (+l.cr || 0);
+        for (var j = 0; j < k2.length; j++) { h = (h ^ k2.charCodeAt(j)) * 0x01000193; }
+      });
+    });
+    return (h >>> 0).toString(16).slice(0, 12);
+  }
+  function verifySeal(month) {
+    var mo = String(month || '').slice(0, 7);
+    var cl = db.closings && db.closings[mo];
+    if (!cl || !cl.seal) return { ok: false, reason: '本月未封账', stored: null, computed: sealHash(mo) };
+    var comp = sealHash(mo);
+    return { ok: comp === cl.seal.hash, stored: cl.seal.hash, computed: comp,
+      by: cl.seal.by, at: cl.seal.at, reason: cl.seal.reason || '' };
+  }
+  /* 关账前的「签字」：会计确认本月数没问题。签字后该月进入「已签字未封账」状态，
+     关账时会把签字人一起写进封存戳。签字不拦关账 —— 体检没过的月份也可以签，
+     但会把未清的项记进签名记录，事后可查。 */
+  function signMonth(month, reason) {
+    var mo = String(month || '').slice(0, 7);
+    if (!db.signatures) db.signatures = {};
+    if (db.signatures[mo]) return { ok: false, reason: '本月已经签过字', by: db.signatures[mo].by };
+    var pending = 0;
+    if (typeof adjustList === 'function') {
+      pending = adjustList(mo).filter(function (a) { return (typeof adjustStatusOf === 'function' ? adjustStatusOf(a) : 'approved') !== 'approved'; }).length;
+    }
+    db.signatures[mo] = { by: operatorName(), at: new Date().toISOString(),
+      reason: (reason || '').slice(0, 200), pendingVouchers: pending };
+    logAudit('sign', null, null, { month: mo, note: mo, by: operatorName(), reason: reason, pendingVouchers: pending });
+    save(true);
+    return { ok: true, month: mo, pendingVouchers: pending };
+  }
+  function unsignMonth(month, reason) {
+    var mo = String(month || '').slice(0, 7);
+    if (!db.signatures || !db.signatures[mo]) return { ok: false, reason: '本月未签字' };
+    var s = db.signatures[mo];
+    delete db.signatures[mo];
+    logAudit('unsign', null, null, { month: mo, note: reason || '', by: operatorName(), reason: reason, was: s.by });
+    save(true);
+    return { ok: true, month: mo };
+  }
+  /* 解锁：允许修改已关账月份时必须走这一步，理由写进审计日志。
+     不是 reopenMonth 的替代 —— 重开月份仍然走 reopenMonth；这里只负责「封存戳」这一层的留痕。
+     v264：没带理由就不放行 —— 审计日志里不能出现一条没有来由的解锁。 */
+  function unsealMonth(month, reason) {
+    var mo = String(month || '').slice(0, 7);
+    var cl = db.closings && db.closings[mo];
+    if (!cl) return { ok: false, reason: '本月未关账，无需解锁' };
+    var r = (reason || '').slice(0, 200);
+    if (!r) return { ok: false, reason: '解锁必须写明理由（改什么、为什么改）' };
+    var v = verifySeal(mo);
+    if (!cl.seal) cl.seal = { by: operatorName(), at: new Date().toISOString(), hash: sealHash(mo) };
+    delete db.closings[mo];
+    logAudit('unseal', null, null, { month: mo, note: r, by: operatorName(), reason: r,
+      sealBy: cl.seal.by, sealIntact: v.ok, sealStored: v.stored, sealComputed: v.computed });
+    save(true);
+    return { ok: true, month: mo, sealIntact: v.ok };
+  }
+  function isSealed(month) { return !!(db.closings && db.closings[String(month || '').slice(0, 7)]); }
+  function signatureOf(month) { return db.signatures && db.signatures[String(month || '').slice(0, 7)]; }
   /* v125：关完账以后干什么。
      以前月结向导走到第 8 步就说「可以关账了」，关完站在那儿不知道下一步点哪 ——
      小会计最容易断档的地方就在这儿。这里把「关完账该确认的四件事」按真实数据显示出来。 */

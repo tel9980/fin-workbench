@@ -167,7 +167,12 @@ function runSeed(seed) {
          以前 fuzz 只走「正常路径」（应收必挂收入、收款必配流水、应付必配成本、费用必付款），
          漏掉了这些不闭环操作 —— 它们会让凭证口径和模块口径差一点，而 reconcile/voucherCheck
          对这类差异是「列出来但不拦住」。这里把它们也塞进随机序列，让体检真的能撞到。 */
-      'addCollectNoFlow', 'addExpenseNoPay', 'addMultiPaySame', 'addCostOffset', 'addDepDispose'
+      'addCollectNoFlow', 'addExpenseNoPay', 'addMultiPaySame', 'addCostOffset', 'addDepDispose',
+      /* v264：关账 / 重开 / 调整凭证审核流 也塞进随机序列。
+         以前 fuzz 只走「业务写操作」，关账、年结、凭证签字这一层一次都没随机过 ——
+         而这些正是最容易「改了 A 就把 B 的口径带坏」的地方（关账后改数、年结后反年结、
+         草稿/待审/已审核凭证混着改）。 */
+      'closeMonth', 'reopenMonth', 'adjustSave', 'adjustSubmit', 'adjustApprove', 'adjustReject', 'adjustDelete'
     ]);
     let desc = op + ' （被拒）';
     try {
@@ -335,6 +340,45 @@ function runSeed(seed) {
         FB.addRecord('asset', { date: M + '-28', title: 'fuzz 折旧', category: '设备', dep: 1000, source: 'depreciation', assetId: assetId, depMonth: M, depRun: 'fuzz', status: '已完成' });
         const rr = FB.disposeAsset ? FB.disposeAsset(assetId, M + '-29', { income: 50000, fee: 0 }) : { ok: false, msg: 'disposeAsset 不存在' };
         desc = op + ' ' + assetId + ' 购60000/提折旧1000/处置 => ' + (rr && rr.ok ? 'ok' : 'rej ' + (rr && rr.msg));
+      }
+      /* ---- v264：关账 / 重开 / 调整凭证审核流 ---- */
+      else if (op === 'closeMonth') {
+        const closed = FB.isClosed && FB.isClosed(M);
+        if (closed) { desc = 'closeMonth(' + M + ') 已关账；跳过'; }
+        else {
+          const rr = FB.closeMonth(M);
+          desc = 'closeMonth(' + M + ') => ' + (rr && rr.ok ? 'ok' : 'rej ' + (rr && rr.msg));
+        }
+      } else if (op === 'reopenMonth') {
+        const closed = FB.isClosed && FB.isClosed(M);
+        if (!closed) { desc = 'reopenMonth(' + M + ') 未关账；跳过'; }
+        else {
+          const rr = FB.reopenMonth(M);
+          desc = 'reopenMonth(' + M + ') => ' + (rr && rr.ok ? 'ok' : 'rej ' + (rr && rr.msg));
+        }
+      } else if (op === 'adjustSave') {
+        const accts = pick([['1602', '6402'], ['6602', '2211'], ['2241', '1122'], ['1405', '2202'], ['6403', '2221'], ['6801', '2221']]);
+        const a = amtOf(100, 5000);
+        const rr = FB.adjustSave({ date: dateOf(), memo: 'fuzz 调整', lines: [{ acct: accts[0], dr: a, cr: 0, aux: { dept: pick(PARTIES) } }, { acct: accts[1], dr: 0, cr: a }] });
+        desc = 'adjustSave(' + accts.join('→') + ' ' + a + ') => ' + (rr && rr.ok ? 'ok id=' + rr.id : 'rej ' + (rr && rr.msg));
+      } else if (op === 'adjustSubmit' || op === 'adjustApprove' || op === 'adjustReject') {
+        const acts = (FB.adjustList ? FB.adjustList(M) : []) || [];
+        const pending = acts.filter(function (v) { return (v.status || v.audit && v.audit.status) === (op === 'adjustSubmit' ? 'draft' : 'pending'); });
+        const tgt = pick(pending.length ? pending : acts);
+        if (!tgt) { desc = op + ' 无可操作的调整凭证；跳过'; }
+        else {
+          const fn = op === 'adjustSubmit' ? FB.adjustSubmit : (op === 'adjustApprove' ? FB.adjustApprove : FB.adjustReject);
+          const rr = fn ? fn(tgt.id) : null;
+          desc = op + '(' + tgt.id + ') => ' + (rr && rr.ok ? 'ok' : 'rej ' + (rr && rr.msg));
+        }
+      } else if (op === 'adjustDelete') {
+        const acts = (FB.adjustList ? FB.adjustList(M) : []) || [];
+        const tgt = pick(acts);
+        if (!tgt) { desc = op + ' 无调整凭证；跳过'; }
+        else {
+          const rr = FB.adjustDelete ? FB.adjustDelete(tgt.id) : null;
+          desc = op + '(' + tgt.id + ') => ' + (rr && rr.ok ? 'ok' : 'rej ' + (rr && rr.msg));
+        }
       }
     } catch (e) {
       desc = op + ' 抛异常: ' + (e && e.message);

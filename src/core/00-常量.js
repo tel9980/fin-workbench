@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 263;  // v261：回看单据把月份表往回扩时 prevBalOf 的「上月余额」改取期初（fuzz 撞出的假差）；v262：撤销后 syncCollected 清当月缓存，回款分摊不回写；v263：vatSummary 按 settings.taxpayer 分小规模/一般纳税人（默认一般）
+    var VERSION = 264;  // v261：回看单据把月份表往回扩时 prevBalOf 的「上月余额」改取期初（fuzz 撞出的假差）；v262：撤销后 syncCollected 清当月缓存，回款分摊不回写；v263：vatSummary 按 settings.taxpayer 分小规模/一般纳税人（默认一般）；v264：凭证签字锁定（签字/封存戳/校验/解锁）+ 增值税申报表 vatReturn 挂上窗口 + fuzz 补关账/重开/调整凭证审核流
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

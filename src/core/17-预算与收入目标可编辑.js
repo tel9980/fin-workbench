@@ -237,6 +237,9 @@
     incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
     incomeStatementRange: incomeStatementRange,
     taxSplit: taxSplit, vatSummary: vatSummary, vatCarry: vatCarry, vatCreditBefore: vatCreditBefore, billVsPurchase: billVsPurchase,
+    /* v264：增值税申报表（一般纳税人 21 栏 / 小规模纳税人 3% + 减免），把「销项−进项」
+       的简化算法落成一张能对得上申报表栏位的结构。 */
+    vatReturn: typeof vatReturn === 'function' ? vatReturn : null,
     noBillIncomeOf: noBillIncomeOf, noBillRateOf: noBillRateOf, setNoBillRate: setNoBillRate, setNoBillRateDefault: setNoBillRateDefault,
     noBillOn: noBillOn, setNoBillOn: setNoBillOn, noBillRateMap: noBillRateMap, vatNoBillImpact: vatNoBillImpact,
     genVatTax: genVatTax, certifyList: certifyList, certifyInvoice: certifyInvoice, certDaysLeft: certDaysLeft,
@@ -286,6 +289,13 @@
     yearClosed: yearClosed, yearProfit: yearProfit, yearNetProfit: yearNetProfit,
     yearCloseCheck: yearCloseCheck, yearEndClose: yearEndClose, yearEndReopen: yearEndReopen,
     isClosed: isClosed, closeMonth: closeMonth, reopenMonth: reopenMonth, afterCloseState: afterCloseState,
+    /* v264：凭证签字锁定 —— 签字 / 封存戳 / 校验 / 解锁，四件事一起挂上来 */
+    signMonth: typeof signMonth === 'function' ? signMonth : null,
+    unsignMonth: typeof unsignMonth === 'function' ? unsignMonth : null,
+    isSealed: typeof isSealed === 'function' ? isSealed : null,
+    signatureOf: typeof signatureOf === 'function' ? signatureOf : null,
+    verifySeal: typeof verifySeal === 'function' ? verifySeal : null,
+    unsealMonth: typeof unsealMonth === 'function' ? unsealMonth : null,
     reconcile: reconcile, reconcileCached: reconcileCached, reportTruth: reportTruth, unlinkedGuide: unlinkedGuide,
     voucherCheck: voucherCheck, voucherList: voucherList, vlAside: vlAside,
     vlOpeningGross: typeof vlOpeningGross === 'function' ? vlOpeningGross : null,

@@ -11426,6 +11426,95 @@ group('v256 · 调整凭证审核流 / 科目表 / 辅助核算 / 自动年结 /
   var c12 = FB.vatCarry('2026-12');
   eq('v256 12 月期末留抵归零', c12.creditEnd, 0);
 })();
+  /* —— v264：凭证签字锁定（签字 / 封存戳 / 校验 / 解锁）——
+     以前关账只是打个标记，没有「谁签的」、没有「内容长什么样」、解锁没有理由。
+     这里把四件事一起测掉：签了字才封、封完改不动、改完能查出来、解锁必须带理由。 */
+  (function () {
+    group('v264 · 凭证签字锁定');
+    FB.initBook({ mode: 'blank', start: '2026-04', name: 'v264 签字锁定' });
+    FB.setSettings({ operator: '张会计' });
+    FB.addRecord('income', { date: '2026-04-05', title: '服务收入', party: 'A客户', amount: 100000, taxAmt: 13000, netAmount: 87000 });
+    FB.addRecord('fund', { date: '2026-04-10', title: '销售回款', dir: 'in', amount: 100000, src: 'statement', party: 'A客户', claims: ['inc-1'] });
+    ok('v264 未签字时 signatureOf 为空', !FB.signatureOf('2026-04'));
+    ok('v264 签字', FB.signMonth('2026-04', '4 月账我核过了，没问题').ok);
+    var sg = FB.signatureOf('2026-04');
+    ok('v264 签字留了人', sg && sg.by === '张会计', JSON.stringify(sg));
+    ok('v264 签字留了理由', sg && sg.reason === '4 月账我核过了，没问题');
+    ok('v264 同月不能重复签', FB.signMonth('2026-04', '再签一次').ok === false);
+    ok('v264 关账带封存戳', !!(FB.closeMonth('2026-04').seal && FB.closeMonth('2026-04').seal.hash));
+    var cl = FB.db.closings['2026-04'];
+    ok('v264 封存戳记了签字人', cl.seal.by === '张会计', JSON.stringify(cl.seal));
+    ok('v264 封存戳记了已签字', cl.seal.signed === true);
+    ok('v264 封存戳带 hash', typeof cl.seal.hash === 'string' && cl.seal.hash.length >= 6);
+    ok('v264 校验通过', FB.verifySeal('2026-04').ok);
+    ok('v264 关账后改数被拦', FB.addRecord('income', { date: '2026-04-06', title: '漏记', party: 'B客户', amount: 50000, taxAmt: 6500, netAmount: 43500 }) === null);
+    ok('v264 改数被拦后封存戳仍完好', FB.verifySeal('2026-04').ok);
+    ok('v264 解锁必须带理由', FB.unsealMonth('2026-04').ok === false);
+    ok('v264 解锁（带理由）', FB.unsealMonth('2026-04', '发现漏记一笔，补录').ok);
+    ok('v264 解锁后可以改数', !!FB.addRecord('income', { date: '2026-04-06', title: '漏记', party: 'B客户', amount: 50000, taxAmt: 6500, netAmount: 43500 }));
+    ok('v264 改过之后封存戳对不上', FB.verifySeal('2026-04').ok === false);
+    ok('v264 改过之后能查出新旧 hash', FB.verifySeal('2026-04').stored !== FB.verifySeal('2026-04').computed);
+    var aud = FB.auditLog().filter(function (a) { return a.action === 'sign' || a.action === 'unseal'; });
+    ok('v264 审计日志留了签字', aud.some(function (a) { return a.action === 'sign' && a.note === '2026-04'; }));
+    ok('v264 审计日志留了解锁理由', aud.some(function (a) { return a.action === 'unseal' && a.note && /发现漏记一笔，补录/.test(a.note); }));
+    ok('v264 重开也要带理由', FB.reopenMonth('2026-04', { reason: '重开改数' }).ok);
+    ok('v264 重开后 isClosed 为假', FB.isClosed('2026-04') === false);
+    ok('v264 撤销签字', FB.unsignMonth('2026-04', '签错了').ok);
+    ok('v264 撤销后 signatureOf 为空', !FB.signatureOf('2026-04'));
+  })();
+
+  /* —— v264：增值税申报表（一般纳税人 21 栏 / 小规模 3%+减免）——
+     把「销项−进项」的简化算法落成一张能对得上申报表栏位的结构，而不是一个裸数字。
+     栏位含义见 src/core/09a-统计-报表与口径.js:449（一般）/:400（小规模）。
+     注意：申报口径读的是「发票」记录（records('invoice')），不是收入/费用记录 ——
+     收入费用记的是业务账，发票记的是税。 */
+  (function () {
+    group('v264 · 增值税申报表');
+    FB.initBook({ mode: 'blank', start: '2026-04', name: 'v264 申报表', taxRate: 0.25 });
+    FB.setSettings({ operator: '张会计' });
+    FB.addRecord('invoice', { date: '2026-04-05', ivDir: 'out', amount: 100000, taxAmt: 13000, taxRate: 0.13, status: '已完成' });
+    FB.addRecord('invoice', { date: '2026-04-10', ivDir: 'in', amount: 60000, taxAmt: 7800, taxRate: 0.13, status: '已完成' });
+    FB.closeMonth('2026-04');
+    var r = FB.vatReturn('2026-04');
+    ok('v264 申报表是一般纳税人', r.kind === 'general' && r.taxpayer === 'general', r.kind);
+    eq('v264 申报表 栏1 销售额', r.line1, 100000);
+    eq('v264 申报表 栏5 免税销售额', r.line5, 0);
+    eq('v264 申报表 栏6 出口销售额', r.line6, 0);
+    eq('v264 申报表 栏11 销项税额', r.line11, 13000);
+    eq('v264 申报表 栏12 进项税额', r.line12, 7800);
+    eq('v264 申报表 栏13 进项转出', r.line13, 0);
+    eq('v264 申报表 栏17 应抵扣合计', r.line17, 7800);
+    eq('v264 申报表 栏18 实际抵扣', r.line18, 7800);
+    eq('v264 申报表 栏19 应纳税额', r.line19, 5200);
+    eq('v264 申报表 栏20 期末留抵', r.line20, 0);
+    eq('v264 申报表 栏21 免抵退', r.line21, 0);
+    eq('v264 申报表 栏24 应纳税合计', r.line24, 5200);
+    eq('v264 申报表 栏25 期初未缴', r.line25, 0);
+    eq('v264 申报表 栏26 实收', r.line26, 0);
+    eq('v264 申报表 栏27 本期应缴', r.line27, 5200);
+    eq('v264 申报表 栏30 本期留抵', r.line30, 0);
+    eq('v264 申报表 待认证进项', r.inPending, 0);
+    ok('v264 申报表有说明', /应纳税 5,200/.test(r.note));
+    /* 留抵结转下期：下期申报表的 25 栏会把本期 27 栏加回来 */
+    FB.addRecord('invoice', { date: '2026-05-05', ivDir: 'out', amount: 10000, taxAmt: 1300, taxRate: 0.13, status: '已完成' });
+    FB.closeMonth('2026-05');
+    var r2m = FB.vatReturn('2026-05');
+    eq('v264 申报表 5 月 25 栏接上期应缴', r2m.line25, 5200);
+    eq('v264 申报表 5 月 27 栏 = 本期+上期−实收', r2m.line27, 6500);
+    /* 小规模纳税人：3% 征收率，无进项抵扣， levySales = 销售额×征收率。
+     注意：月销售额 ≤10 万免征（vatSummary 的 exempt 会置 true、payable 归 0），
+     所以这里用 15 万把免征线让开。 */
+    FB.initBook({ mode: 'blank', start: '2026-04', name: 'v264 小规模', taxRate: 0.03 });
+    FB.setSettings({ taxpayer: 'small', vatLevy: 0.03 });
+    FB.addRecord('invoice', { date: '2026-04-05', ivDir: 'out', amount: 150000, taxAmt: 4500, taxRate: 0.03, status: '已完成' });
+    FB.closeMonth('2026-04');
+    var s = FB.vatReturn('2026-04');
+    ok('v264 小规模申报表', s.kind === 'small', s.kind);
+    eq('v264 小规模 栏1 销售额', s.sales, 150000);
+    eq('v264 小规模 征收额', s.levySales, 4500);
+    eq('v264 小规模 应补', s.due, 4500);
+    ok('v264 小规模没有留抵', s.line20 == null);
+  })();
 
 group('v257 · 批量导入「冲减往来」的付款单不虚增营业外收入');
 (function () {

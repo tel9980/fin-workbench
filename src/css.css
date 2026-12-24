@@ -794,8 +794,13 @@ tr.drill-mat:hover td{background:rgba(45,106,79,.05)}
 .rpt-cash b{font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}
 
 /* 月结 */
-.close-banner{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-radius:10px;background:var(--amber-100);margin-bottom:8px}
+.close-banner{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:14px 16px;border-radius:10px;background:var(--amber-100);margin-bottom:8px}
 .close-banner.closed{background:var(--green-100)}
+/* v264：封存戳 —— 关账那一刻是谁签的字、内容 hash 是多少 */
+.cb-seal{font-size:12px}
+.cb-seal-tag{display:inline-block;padding:2px 9px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);font-variant-numeric:tabular-nums}
+.cb-seal-tag.ok{border-color:var(--line-green);background:var(--green-050);color:var(--green-700)}
+.cb-seal-tag.bad{border-color:#f0b5b5;background:#fff3f3;color:#b00000}
 /* v125：关账之后 · 下一步清单 */
 .ac-list{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
 .ac-row{display:flex;align-items:flex-start;gap:9px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
