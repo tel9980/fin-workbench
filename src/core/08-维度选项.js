@@ -82,7 +82,7 @@
       name: '基本模式',
       sub: '一个人做账：五个日常入口 + 票税报表，够用就好',
       mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset', 'payroll'],
-      tools: ['stmtIn', 'n:expense', 'n:payroll', 'n:tax', 'n:fund', 'todo', 'reports', 'digest', 'reconcile', 'wizard', 'monthEnd', 'closing', 'adjust', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
+      tools: ['stmtIn', 'n:expense', 'n:payroll', 'n:tax', 'n:fund', 'todo', 'reports', 'digest', 'reconcile', 'wizard', 'monthEnd', 'closing', 'adjust', 'coa', 'aux', 'vatreturn', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
       btns: ['netpos', 'shareholder']
     },
     full: {
@@ -219,6 +219,11 @@
     // v225：调整凭证原来藏在「看凭证」弹窗底部，一人财务找不到入口。
     // 单独挂一个工具项：按月筛选 + 模板一键新建 + 能改能删。
     { k: 'adjust', label: '调整凭证', badge: '调', group: 'rpt' },
+    /* v265：v256/v264 的新能力补上侧栏入口 —— 科目表原来只藏在「调整凭证」弹窗底部，
+       辅助核算 / 增值税申报表 根本没有界面入口（函数都在、导航里找不到）。 */
+    { k: 'coa', label: '科目表', badge: '科', group: 'rpt' },
+    { k: 'aux', label: '辅助核算', badge: '辅', group: 'rpt' },
+    { k: 'vatreturn', label: '增值税申报表', badge: '申', group: 'rpt' },
     // v68：现金预测原来是隐藏模块，基本模式里根本点不进去 —— 而「这个月钱够不够花」
     // 恰恰是一人做账最想知道的一句话。改成工具入口，不占模块位。
     { k: 'cashfc', label: '现金预测', badge: '预', group: 'rpt' },

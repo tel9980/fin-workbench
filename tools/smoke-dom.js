@@ -852,7 +852,7 @@ ok('调整凭证管理 openAdjustCenter 存在', /function openAdjustCenter\(mon
 ok('调整凭证管理按月筛选 + 模板一键新建', /id="adjCenterMonth"/.test(html) && /data-adjtpl="/.test(html));
 ok('调整凭证管理能新建/编辑/删除', /data-adjnew="/.test(html) && /data-adjedit="/.test(html) && /data-adjdel="/.test(html));
 ok('调整凭证管理讲清五入口分工', /收付款走<b>资金流水<\/b>/.test(html) && /费用走<b>费用单<\/b>/.test(html));
-ok('侧栏工具项「调整凭证」存在（基本模式白名单含 adjust）', /k: 'adjust', label: '调整凭证'/.test(html) && /'closing', 'adjust', 'cashfc'/.test(html));
+ok('侧栏工具项「调整凭证」存在（基本模式白名单含 adjust）', /k: 'adjust', label: '调整凭证'/.test(html) && /'closing', 'adjust', 'coa', 'aux', 'vatreturn', 'cashfc'/.test(html));
 ok('概览工具栏 / 本月收尾有调整凭证入口', /data-act="adjust"/.test(html));
 ok('管理入口已导出到 FBApp', /openAdjustCenter: openAdjustCenter/.test(html));
 console.log('\n— v226 · 基本模式侧栏「日常五个入口」（一人财务）');
@@ -905,6 +905,13 @@ ok('教程讲清发票填金额+税率自动算税额与价税合计',
   /开票填金额和税率就够了（v88）/.test(html) &&
   /税额和价税合计自动算/.test(html) &&
   /填明细行（每行各自的金额和税率）/.test(html));
+
+console.log('\n— v265 · 科目表 / 辅助核算 / 增值税申报表 进侧栏导航');
+ok('NAV_TOOLS 里有科目表 / 辅助核算 / 增值税申报表', /k: 'coa', label: '科目表'/.test(html) && /k: 'aux', label: '辅助核算'/.test(html) && /k: 'vatreturn', label: '增值税申报表'/.test(html));
+ok('基本模式白名单放行三个入口', /'adjust', 'coa', 'aux', 'vatreturn'/.test(html));
+ok('点击派发接到三个入口', /case 'coa': openCoaManage\(\)/.test(html) && /case 'aux': openAuxLedger\(\)/.test(html) && /case 'vatreturn': openVatReturn\(\)/.test(html));
+ok('辅助核算弹窗读 FB.auxLedger', /function openAuxLedger/.test(html) && /FB\.auxLedger\(m\)/.test(html));
+ok('申报表弹窗读 FB.vatReturn', /function openVatReturn/.test(html) && /FB\.vatReturn\(m\)/.test(html));
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

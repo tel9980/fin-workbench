@@ -1774,7 +1774,7 @@ eq('每组带 open 标记', ng.every(function (g) { return typeof g.open === 'bo
 var tg = FB.toolGroups('2026-08');
 eq('工具分成 3 组', tg.length, 3);
 eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
-eq('填报与核对 9 项（v225 加调整凭证）', tg[0].items.length, 9);
+eq('填报与核对 12 项（v225 加调整凭证；v265 加科目表/辅助核算/增值税申报表）', tg[0].items.length, 12);
 eq('查找与往来 4 项', tg[1].items.length, 4);
 eq('账套与设置 9 项', tg[2].items.length, 9);
 var tgKeys = [];
@@ -1782,9 +1782,9 @@ var tgBadges = '';
 tg.forEach(function (g) {
   g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
 });
-eq('22 个工具都在（v225 加调整凭证）', tgKeys.length, 22);
-eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 22);
-eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 22);
+eq('25 个工具都在（v225 加调整凭证；v265 加 3 个）', tgKeys.length, 25);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 25);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 25);
 eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
 
 var nc = FB.navCounts('2026-08', { fresh: true });
@@ -11514,6 +11514,56 @@ group('v256 · 调整凭证审核流 / 科目表 / 辅助核算 / 自动年结 /
     eq('v264 小规模 征收额', s.levySales, 4500);
     eq('v264 小规模 应补', s.due, 4500);
     ok('v264 小规模没有留抵', s.line20 == null);
+  })();
+
+  /* —— v265：v256 的科目表/辅助核算 与 v264 的增值税申报表 原来没有侧栏入口 ——
+     科目表只藏在「调整凭证」弹窗底部，auxLedger / vatReturn 在界面上根本找不到。
+     这里测它们进了导航、白名单没把人挡外边，数据能按往来/部门/项目汇出来。 */
+  (function () {
+    group('v265 · 科目表 / 辅助核算 / 增值税申报表 入口');
+    FB.resetAll(); FB.init();
+    FB.setMode('basic');
+    var g265 = FB.toolGroups('2026-08').filter(function (g) { return g.k === 'rpt'; })[0];
+    var k265 = g265 ? g265.items.map(function (it) { return it.k; }) : [];
+    ok('v265 基本模式「填报与核对」有科目表入口', k265.indexOf('coa') >= 0, k265.join(','));
+    ok('v265 基本模式有辅助核算入口', k265.indexOf('aux') >= 0);
+    ok('v265 基本模式有增值税申报表入口', k265.indexOf('vatreturn') >= 0);
+    ok('v265 三个入口基本模式都启用（白名单里有）', ['coa', 'aux', 'vatreturn'].every(function (k) { return FB.toolEnabled(k); }));
+    var lab265 = {};
+    g265.items.forEach(function (it) { lab265[it.k] = it.label; });
+    eq('v265 入口标签', [lab265.coa, lab265.aux, lab265.vatreturn].join(','), '科目表,辅助核算,增值税申报表');
+    FB.setMode('full');
+    var k265f = [];
+    FB.toolGroups('2026-08').forEach(function (g) { g.items.forEach(function (it) { k265f.push(it.k); }); });
+    ok('v265 完整模式也有这三个入口', ['coa', 'aux', 'vatreturn'].every(function (k) { return k265f.indexOf(k) >= 0; }));
+
+    /* 辅助核算：费用单自动带部门、调整凭证手填项目，都能在 auxLedger 里按维度汇出来 */
+    FB.initBook({ mode: 'blank', start: '2026-04', name: 'v265 辅助核算' });
+    FB.addRecord('expense', { date: '2026-04-05', title: '房租', dim: '管理费用', amount: 3000, owner: '运营中心' });
+    var adj265 = FB.adjustSave({ date: '2026-04-20', memo: '项目费用', lines: [
+      { acct: '6602', dr: 500, aux: { project: 'P1', dept: '研发部' } },
+      { acct: '2241', cr: 500, aux: { project: 'P1', dept: '研发部' } }
+    ] });
+    ok('v265 调整凭证带辅助核算保存成功', adj265.ok === true, JSON.stringify(adj265));
+    ok('v265 调整凭证存的是草稿', (FB.adjustOf(adj265.id) || {}).status === 'draft');
+    ok('v265 提交审核', FB.adjustSubmit(adj265.id).ok === true);
+    ok('v265 审核通过后才记账', FB.adjustApprove(adj265.id).ok === true);
+    var al265 = FB.auxLedger('2026-04');
+    var d265 = (al265.dept['运营中心'] || {});
+    ok('v265 费用单按部门（owner）进辅助核算', d265['6602'] && d265['6602'].dr === 3000, JSON.stringify(d265));
+    ok('v265 费用单的贷方也归到同部门', d265['2241'] && d265['2241'].cr === 3000, JSON.stringify(d265));
+    var p265 = (al265.project['P1'] || {});
+    eq('v265 调整凭证手填项目进辅助核算（借方）', p265['6602'] ? p265['6602'].dr : -1, 500);
+    eq('v265 调整凭证手填项目进辅助核算（贷方）', p265['2241'] ? p265['2241'].cr : -1, 500);
+    ok('v265 调整凭证的部门也进辅助核算', !!(al265.dept['研发部'] && al265.dept['研发部']['6602']), JSON.stringify(al265.dept));
+    var al0 = FB.auxLedger('2025-12');
+    ok('v265 月份之前没有发生额（截至月份过滤）', !al0.dept['运营中心'] && !al0.project['P1']);
+
+    /* 演示账套：业务凭证自动带往来 / 部门 */
+    FB.resetAll(); FB.init();
+    var ald = FB.auxLedger('2026-08');
+    ok('v265 演示账套辅助核算按往来归集到客户', !!(ald.party['恒信商贸'] && Object.keys(ald.party['恒信商贸']).length), Object.keys(ald.party).slice(0, 5).join(','));
+    ok('v265 演示账套辅助核算按部门归集', Object.keys(ald.dept).length > 0, Object.keys(ald.dept).join(','));
   })();
 
 group('v257 · 批量导入「冲减往来」的付款单不虚增营业外收入');

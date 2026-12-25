@@ -6594,7 +6594,8 @@ function loadPlaywright() {
 
     const c9 = await page.evaluate(() => {
       const log = (FB.auditLog() || []).map((x) => x.action);
-      return { close: log.filter((a) => a === 'close').length, reopen: log.filter((a) => a === 'reopen').length };
+      /* v264 起关账即写封存戳，重开走「解锁」分支记 action='unseal'（带理由）；老的无戳月份才记 'reopen' */
+      return { close: log.filter((a) => a === 'close').length, reopen: log.filter((a) => a === 'reopen' || a === 'unseal').length };
     });
     ok('v124 审计日志记了关账', c9.close >= 1, JSON.stringify(c9));
     ok('v124 审计日志记了重开', c9.reopen >= 1, JSON.stringify(c9));
@@ -10315,6 +10316,62 @@ function loadPlaywright() {
       });
       await settle(page, 300);
     } catch (e) { fail++; fails.push('v246 异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+  }
+
+  console.log('\n— 20V39. v265 科目表 / 辅助核算 / 增值税申报表 进侧栏（v256/v264 的能力原本没入口）');
+  {
+    try {
+      await page.evaluate(() => {
+        window.FBApp.closeAllModals();
+        FB.newBook('e2e v265');
+        FB.initBook({ name: 'e2e v265', start: '2027-12', mode: 'blank' });
+        FB.setMode('basic');
+        FB.addRecord('expense', { date: '2027-12-05', title: '房租', dim: '管理费用', amount: 3000, owner: '运营中心' });
+        FB.addRecord('invoice', { date: '2027-12-06', ivDir: 'out', amount: 100000, taxAmt: 13000, taxRate: 0.13, status: '已完成' });
+        window.FBApp.state.month = '2027-12';
+        window.FBApp.state.mod = 'overview';
+        window.FBApp.renderNav();
+        window.FBApp.render();
+      });
+      await settle(page, 300);
+      const a = await page.evaluate(() => {
+        const t = (k) => { const b = document.querySelector('#nav [data-act="' + k + '"]'); return b ? b.textContent.replace(/\s+/g, '') : ''; };
+        return { coa: t('coa'), aux: t('aux'), vat: t('vatreturn') };
+      });
+      ok('v265 基本模式侧栏有科目表入口', a.coa.indexOf('科目表') >= 0, a.coa);
+      ok('v265 基本模式侧栏有辅助核算入口', a.aux.indexOf('辅助核算') >= 0, a.aux);
+      ok('v265 基本模式侧栏有增值税申报表入口', a.vat.indexOf('增值税申报表') >= 0, a.vat);
+
+      await page.evaluate(() => { const b = document.querySelector('#nav [data-act="coa"]'); if (b) b.click(); });
+      await settle(page, 500);
+      const b = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return mk ? { title: (mk.querySelector('h3') || {}).textContent || '' } : null;
+      });
+      ok('v265 点「科目表」打开会计科目表弹窗', !!b && /会计科目表/.test(b.title), b ? b.title : '');
+
+      await page.evaluate(() => { window.FBApp.closeAllModals(); const x = document.querySelector('#nav [data-act="aux"]'); if (x) x.click(); });
+      await settle(page, 500);
+      const c = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return mk ? { title: (mk.querySelector('h3') || {}).textContent || '', txt: mk.innerText.replace(/\s+/g, ' ').slice(0, 400) } : null;
+      });
+      ok('v265 点「辅助核算」打开辅助核算汇总弹窗', !!c && /辅助核算汇总/.test(c.title), c ? c.title : '');
+      ok('v265 辅助核算里能看到部门的运营中心', !!c && /部门/.test(c.txt) && /运营中心/.test(c.txt), c ? c.txt.slice(0, 120) : '');
+
+      await page.evaluate(() => { window.FBApp.closeAllModals(); const x = document.querySelector('#nav [data-act="vatreturn"]'); if (x) x.click(); });
+      await settle(page, 500);
+      const d = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        return mk ? { title: (mk.querySelector('h3') || {}).textContent || '', txt: mk.innerText.replace(/\s+/g, ' ') } : null;
+      });
+      ok('v265 点「增值税申报表」打开申报表弹窗', !!d && /增值税申报表/.test(d.title), d ? d.title : '');
+      ok('v265 申报表有栏次 11 销项税额与 24 应纳税额合计', !!d && /销项税额/.test(d.txt) && /应纳税额合计/.test(d.txt));
+      ok('v265 申报表有栏次 27 本期应缴税额', !!d && /本期应缴税额/.test(d.txt));
+      ok('v265 申报表 12 月 13% 的 10 万销项 = 销项 13,000', !!d && /销项税额\s*¥13,000/.test(d.txt), d ? d.txt.slice(0, 200) : '');
+      await page.evaluate(() => { window.FBApp.closeAllModals(); });
+      await settle(page, 200);
+    } catch (e) { fail++; fails.push('v265 导航入口异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
   console.log('\n— 20. 运行期无 JS 报错');

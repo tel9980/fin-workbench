@@ -284,6 +284,9 @@
       case 'wizard': openWizard(); break;
       case 'monthEnd': openMonthEnd(); break;
       case 'adjust': openAdjustCenter(ST.month); break;
+      case 'coa': openCoaManage(); break;
+      case 'aux': openAuxLedger(); break;
+      case 'vatreturn': openVatReturn(); break;
       case 'modules': openModules(); break;
         case 'theme': openTheme(); break;
       case 'nav': document.body.classList.contains('nav-open') ? closeNav() : openNav(); break;
