@@ -2355,6 +2355,11 @@
     } catch (eTb) { tbMonth = null; }
     var onlyCustom = false;    /* 余额表只看自定义科目 */
     var pendingBase = null;    /* 编辑时先选归类，下面实时预览会挪到哪一行 */
+    var selCodes = {};         /* v268：管理表里勾选的科目（批量停用/启用/删除） */
+    var newCode = '';          /* v268：新增表单里暂存的编码/名称/上级（draw 会重建 DOM，需记住） */
+    var newName = '';
+    var newParent = '';
+    var baseTouched = false;   /* v268：用户是否手动改过「归类」，没改就跟着上级走 */
 
     function typeLabel(t) {
       return ({ asset: '资产', liability: '负债', equity: '权益', revenue: '收入', expense: '费用' })[t] || t || '';
@@ -2436,7 +2441,13 @@
       var custom = treeSort(all.filter(function (c) { return c.custom; }));
       var builtin = all.filter(function (c) { return !c.custom; });
       var curEdit = editing ? all.filter(function (x) { return x.code === editing; })[0] : null;
-      var curBase = pendingBase || (curEdit && curEdit.base) || (builtin[0] && builtin[0].code);
+      /* v268：新增子科目时，默认归类跟着上级走（不然会默认落在「1001 货币资金」上，很容易看错） */
+      var inheritBase = '';
+      if (!editing && newParent) {
+        var pv = all.filter(function (c) { return c.code === newParent; })[0];
+        if (pv) inheritBase = pv.base || pv.code;   /* 内置科目自己就是标准科目 */
+      }
+      var curBase = pendingBase || (curEdit && curEdit.base) || inheritBase || (builtin[0] && builtin[0].code);
       var baseOpts = builtin.map(function (c) {
         return '<option value="' + esc(c.code) + '"' + (c.code === curBase ? ' selected' : '') + '>' +
           esc(c.code + ' ' + c.name) + '</option>';
@@ -2447,19 +2458,27 @@
         var kids = (FB.coaKids && FB.coaKids(c.code)) || [];
         var indent = codeDepth(c.code) ? ' style="padding-left:18px"' : '';
         var rl = (FB.coaReportLine && FB.coaReportLine(c.code)) || {};
+        var sel = !!selCodes[c.code];
+        /* v268：列收窄，操作按钮放得下（原来「归类到」列太宽把删除按钮挤出弹窗） */
         return '<tr' + (c.off ? ' class="dim"' : '') + '>' +
-          '<td' + indent + ' class="mono">' + esc(c.code) + (kids.length ? ' <span class="dim">(' + kids.length + ' 子)</span>' : '') + '</td>' +
-          '<td>' + esc(c.name) + (c.note ? ' <span class="dim">· ' + esc(c.note) + '</span>' : '') + '</td>' +
-          '<td>' + esc((c.base || '') + ' ' + ((all.filter(function (x) { return x.code === c.base; })[0] || {}).name || '')) + '</td>' +
-          '<td class="dim" style="font-size:11px">' + esc(rl.st ? rl.line : '—') + '</td>' +
-          '<td>' + (c.off ? '<span class="dim">停用</span>' : '启用') + '</td>' +
+          '<td><input type="checkbox" data-coasel="' + esc(c.code) + '"' + (sel ? ' checked' : '') + '></td>' +
+          '<td' + indent + ' class="mono" style="white-space:nowrap">' + esc(c.code) + (kids.length ? ' <span class="dim">(' + kids.length + '子)</span>' : '') + '</td>' +
+          '<td title="' + esc((c.note ? c.note + ' · ' : '') + '归类到 ' + (c.base || '') + ' ' + ((all.filter(function (x) { return x.code === c.base; })[0] || {}).name || '')) + '">' +
+            esc(c.name) + (c.note ? ' <span class="dim">· ' + esc(c.note) + '</span>' : '') + '</td>' +
+          '<td class="dim" style="font-size:11px;white-space:nowrap">' + esc(rl.st ? rl.line : '—') + '</td>' +
+          '<td style="white-space:nowrap">' + (c.off ? '<span class="dim">停用</span>' : '启用') + '</td>' +
           '<td class="num">' + (u.lines || 0) + '</td>' +
-          '<td style="white-space:nowrap">' +
-          '<button class="btn ghost sm" data-coaedit="' + esc(c.code) + '">编辑</button> ' +
-          '<button class="btn ghost sm" data-coaoff="' + esc(c.code) + '" data-off="' + (c.off ? '0' : '1') + '">' + (c.off ? '启用' : '停用') + '</button> ' +
-          '<button class="btn ghost sm" data-coadel="' + esc(c.code) + '">删除</button>' +
+          '<td style="white-space:nowrap;text-align:right">' +
+          '<button class="btn ghost sm" data-coaedit="' + esc(c.code) + '" title="改名称/归类/备注">改</button>' +
+          '<button class="btn ghost sm" data-coaoff="' + esc(c.code) + '" data-off="' + (c.off ? '0' : '1') + '" title="' + (c.off ? '重新启用' : '停用（历史与报表不变）') + '">' + (c.off ? '启用' : '停用') + '</button>' +
+          '<button class="btn ghost sm" data-coadel="' + esc(c.code) + '" title="删除（有引用/有子科目会被拦下）">删</button>' +
           '</td></tr>';
       }).join('');
+
+      var selCount = Object.keys(selCodes).filter(function (k) { return selCodes[k]; }).length;
+      var unusedCount = custom.filter(function (c) {
+        return (FB.coaUsage && FB.coaUsage(c.code).lines === 0) && (!FB.coaKids || FB.coaKids(c.code).length === 0);
+      }).length;
 
       /* 实时预览：改归类会把这笔余额从哪一行挪到哪一行 */
       var previewHtml = '';
@@ -2479,24 +2498,52 @@
         }
       }
 
+      /* v268：新增科目更省事 —— 先选上级，自动给下一个子编码；改编码时实时提示校验结果 */
+      var parentOpts = ['<option value="">— 顶级科目（4 位编码）—</option>'].concat(
+        builtin.map(function (c) {
+          return '<option value="' + esc(c.code) + '"' + ((curEdit ? '' : newParent) === c.code ? ' selected' : '') + '>' +
+            esc(c.code + ' ' + c.name) + '</option>';
+        })
+      ).concat(custom.filter(function (c) { return !c.off; }).map(function (c) {
+        return '<option value="' + esc(c.code) + '"' + ((curEdit ? '' : newParent) === c.code ? ' selected' : '') + '>' +
+          esc('　└ ' + c.code + ' ' + c.name) + '</option>';
+      })).join('');
+
       return '<div class="rpt-note-s">自定义科目 <b>' + custom.length + '</b> 个（停用 <b>' + custom.filter(function (c) { return c.off; }).length + '</b>）· 内置 <b>' + builtin.length + '</b> 个' +
         '。自定义科目的凭证按自己的编码显示，报表按「归类到的标准科目」汇总；停用的不再出现在新凭证下拉里，历史沿用。</div>' +
-        '<div style="margin:0 0 8px"><button class="btn ghost sm" id="coaExport">导出科目表 CSV</button></div>' +
-        (custom.length ? '<div class="preview-table" style="max-height:32vh"><table class="rpt"><thead><tr><th>编码</th><th>名称</th>' +
-          '<th>归类到</th><th>进报表哪一行</th><th>状态</th><th class="num">用量(行)</th><th></th></tr></thead><tbody>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px">' +
+        '<button class="btn ghost sm" id="coaExport">导出科目表 CSV</button>' +
+        '<span class="dim" style="font-size:11px">|</span>' +
+        '<button class="btn ghost sm" id="coaSelOff"' + (selCount ? '' : ' disabled') + '>批量停用' + (selCount ? '（' + selCount + '）' : '') + '</button>' +
+        '<button class="btn ghost sm" id="coaSelOn"' + (selCount ? '' : ' disabled') + '>批量启用' + (selCount ? '（' + selCount + '）' : '') + '</button>' +
+        '<button class="btn ghost sm" id="coaSelDel"' + (selCount ? '' : ' disabled') + '>批量删除' + (selCount ? '（' + selCount + '）' : '') + '</button>' +
+        '<button class="btn ghost sm" id="coaClean"' + (unusedCount ? '' : ' disabled') + ' title="删掉所有没被凭证用过、也没有子科目的自定义科目">一键清理未使用（' + unusedCount + '）</button>' +
+        '</div>' +
+        (custom.length ? '<div class="preview-table" style="max-height:30vh"><table class="rpt"><thead><tr>' +
+          '<th style="width:26px"><input type="checkbox" id="coaSelAll"' + (custom.length && selCount === custom.length ? ' checked' : '') + '></th>' +
+          '<th style="width:92px">编码</th><th>名称（悬停看归类）</th>' +
+          '<th style="width:110px">进报表哪一行</th><th style="width:44px">状态</th><th class="num" style="width:52px">用量</th><th style="width:132px"></th></tr></thead><tbody>' +
           rowsHtml + '</tbody></table></div>'
-          : '<div class="rpt-note-s">还没有自定义科目。</div>') +
+          : '<div class="rpt-note-s">还没有自定义科目。用下面的「新增科目」建一个。</div>') +
         '<h4 style="margin:14px 0 6px">' + (editing ? '编辑科目 ' + esc(editing) : '新增科目') + '</h4>' +
+        (editing ? '' :
+          '<div class="form-grid" style="margin-bottom:6px">' +
+          '<div class="field"><label for="coaParent">① 建在哪个科目下面（可选）</label>' +
+          '<select id="coaParent" class="inp sm">' + parentOpts + '</select></div>' +
+          '<div class="field"><label>&nbsp;</label>' +
+          '<button class="btn ghost sm" id="coaAutoCode" style="width:100%">② 自动取下一个子编码</button></div>' +
+          '</div>') +
         '<div class="form-grid" style="margin-top:4px">' +
-        '<div class="field"><label for="coaCode">科目编码' + (editing ? '' : '（4 位，或 4 位后接 1~6 位子码）') + '</label>' +
-        '<input id="coaCode" class="inp sm" placeholder="如 6605 或 660501"' + (editing ? ' readonly value="' + esc(editing) + '"' : '') + '></div>' +
+        '<div class="field"><label for="coaCode">科目编码' + (editing ? '' : '（4 位，或上级编码后接 2~6 位子码）') + '</label>' +
+        '<input id="coaCode" class="inp sm" placeholder="如 6605 或 660201"' + (editing ? ' readonly value="' + esc(editing) + '"' : ' value="' + esc(newCode) + '"') + '></div>' +
         '<div class="field"><label for="coaName">科目名称</label>' +
-        '<input id="coaName" class="inp sm" placeholder="如 办公费" value="' + esc(curEdit ? curEdit.name : '') + '"></div>' +
+        '<input id="coaName" class="inp sm" placeholder="如 办公费" value="' + esc(curEdit ? curEdit.name : newName) + '"></div>' +
         '<div class="field"><label for="coaBase">归类到标准科目（决定报表落哪一行）</label>' +
         '<select id="coaBase" class="inp sm">' + baseOpts + '</select></div>' +
         '<div class="field"><label for="coaNote">备注（选填）</label>' +
         '<input id="coaNote" class="inp sm" placeholder="如 归行政部" value="' + esc(curEdit && curEdit.note ? curEdit.note : '') + '"></div>' +
         '</div>' +
+        (editing ? '' : '<div id="coaCheck" class="rpt-note-s" style="margin:0 0 6px"></div>') +
         previewHtml +
         '<div style="margin-top:6px">' +
         '<button class="btn primary sm" id="coaAdd">' + (editing ? '保存修改' : '＋ 新增科目') + '</button>' +
@@ -2534,6 +2581,7 @@
             '<label class="rpt-note-s" style="margin:0"><input type="checkbox" id="coaTbCustom"' + (onlyCustom ? ' checked' : '') + '> 只看自定义科目</label>' +
             '</div>' + drawTrialBalance(months)
           : drawManage(months));
+      try { if (tab === 'mg' && !editing) renderCodeCheck(); } catch (eRC) {}
     }
 
     function readForm() {
@@ -2545,10 +2593,72 @@
       };
     }
 
+    /* v268：新增表单的编码校验提示 —— 不用等点保存才告诉你错了 */
+    function renderCodeCheck() {
+      var box = mk.querySelector('#coaCheck');
+      if (!box) return;
+      var codeEl = mk.querySelector('#coaCode');
+      var code = ((codeEl || {}).value || '').trim().replace(/[．。]/g, '.').replace(/\s/g, '');
+      var nameEl = mk.querySelector('#coaName');
+      if (nameEl) newName = nameEl.value;
+      if (!code) { box.innerHTML = '<span class="dim">填编码后这里会实时告诉你「能不能建、会归到哪一行」。</span>'; return; }
+      var all = (FB.coaList && FB.coaList()) || [];
+      var dup = all.filter(function (c) { return c.code === code; })[0];
+      var ok = /^\d{4}([.]?\d{1,6})?$/.test(code);
+      if (dup) { box.innerHTML = '<span style="color:#c33">\u2717 编码 ' + esc(code) + ' 已存在（' + esc(dup.name) + '）。换个编码，或去编辑它。</span>'; return; }
+      if (!ok) { box.innerHTML = '<span style="color:#c33">\u2717 编码格式不对：应是 4 位数字，或上级编码后接 2~6 位（如 660201）。</span>'; return; }
+      var digits = code.replace(/[^0-9]/g, '');
+      if (digits.length > 4) {
+        var par = (FB.coaNearestParent && FB.coaNearestParent(code)) || '';
+        if (!par) { box.innerHTML = '<span style="color:#c33">\u2717 建子科目要先有上级：' + esc(digits.slice(0, 4)) + ' 不存在。先去建它。</span>'; return; }
+        var pObj = all.filter(function (c) { return c.code === par; })[0] || {};
+        var lineCode = pObj.base || par;   /* 自定义上级按它归类的标准科目算报表行 */
+        var lin = (FB.coaReportLine && FB.coaReportLine(lineCode)) || {};
+        /* 若用户在上面（父科目）选了上级，提示「归类会跟随上级」 */
+        var willInherit = '';
+        var baseSelEl = mk.querySelector('#coaBase');
+        if (baseSelEl) willInherit = baseSelEl.value;
+        box.innerHTML = '<span style="color:#2a7">\u2713 可以建：作为「' + esc(par + ' ' + (pObj.name || '')) + '」的子科目，报表跟着上级落到「' +
+          esc((lin.st || '') + ' · ' + (lin.line || '—')) + '」。</span>';
+        return;
+      }
+      box.innerHTML = '<span style="color:#2a7">\u2713 可以建：这是一个顶级 4 位科目，报表落哪一行由下面的「归类到」决定。</span>';
+    }
+
     mk.addEventListener('change', function (e) {
       if (e.target.id === 'coaTbMonth') { tbMonth = e.target.value; tab = 'tb'; draw(); return; }
       if (e.target.id === 'coaTbCustom') { onlyCustom = e.target.checked; tab = 'tb'; draw(); return; }
-      if (e.target.id === 'coaBase') { pendingBase = e.target.value; draw(); return; }   /* 改归类 → 立刻刷新预览 */
+      if (e.target.id === 'coaBase') { baseTouched = true; pendingBase = e.target.value; draw(); return; }   /* 改归类 → 立刻刷新预览 */
+      if (e.target.id === 'coaParent') {
+        /* 只记下来，不重画整个表单；但要顺手把「归类」下拉跟着上级改过来 */
+        newParent = e.target.value;
+        if (!baseTouched) {
+          var allc = (FB.coaList && FB.coaList()) || [];
+          var pv2 = allc.filter(function (c) { return c.code === newParent; })[0];
+          var bsel = mk.querySelector('#coaBase');
+          if (pv2 && bsel) bsel.value = pv2.base || pv2.code;
+        }
+        return;
+      }
+      if (e.target.id === 'coaCode') { newCode = e.target.value; renderCodeCheck(); return; }
+      if (e.target.id === 'coaName') { newName = e.target.value; return; }
+      if (e.target.getAttribute && e.target.getAttribute('data-coasel') != null) {
+        var sc = e.target.getAttribute('data-coasel');
+        if (e.target.checked) selCodes[sc] = true; else delete selCodes[sc];
+        draw();   /* 刷新「批量xx（n）」按钮上的计数 */
+        return;
+      }
+      if (e.target.id === 'coaSelAll') {
+        selCodes = {};
+        if (e.target.checked) {
+          ((FB.coaList && FB.coaList()) || []).forEach(function (c) { if (c.custom) selCodes[c.code] = true; });
+        }
+        draw(); return;
+      }
+    });
+    mk.addEventListener('input', function (e) {
+      if (e.target.id === 'coaCode') { newCode = e.target.value; renderCodeCheck(); return; }
+      if (e.target.id === 'coaName') { newName = e.target.value; return; }
     });
 
     mk.addEventListener('click', function (e) {
@@ -2573,21 +2683,92 @@
         if (editing) r = (FB.coaEdit && FB.coaEdit(editing, f)) || { ok: false, msg: '功能不可用' };
         else r = (FB.coaAdd && FB.coaAdd(f)) || { ok: false, msg: '功能不可用' };
         toast(r.ok ? (editing ? '已保存科目 ' + editing : '已新增科目 ' + r.code) : r.msg, r.ok ? 'ok' : 'warn');
-        if (r.ok) { editing = null; pendingBase = null; draw(); if (typeof onDone === 'function') onDone(); }
+        if (r.ok) {
+          editing = null; pendingBase = null;
+          newCode = ''; newName = ''; newParent = ''; baseTouched = false;   /* v268：成功后清空，接着建下一个 */
+          draw(); if (typeof onDone === 'function') onDone();
+        }
         return;
       }
+
+      /* v268：按「上级」自动取下一个子编码 */
+      var auto = e.target.closest('#coaAutoCode');
+      if (auto) {
+        e.preventDefault();
+        var parSel = (mk.querySelector('#coaParent') || {}).value || '';
+        if (!parSel) { toast('先在上面选一个上级科目；顶级科目请自己填 4 位编码', 'warn'); return; }
+        var nc = (FB.coaNextChildCode && FB.coaNextChildCode(parSel)) || { ok: false, msg: '功能不可用' };
+        if (!nc.ok) { toast(nc.msg, 'warn'); return; }
+        newCode = nc.code;
+        var codeInp = mk.querySelector('#coaCode');
+        if (codeInp) codeInp.value = nc.code;
+        renderCodeCheck();
+        toast('已填入 ' + nc.code + '（该上级下已有 ' + (nc.existing || 0) + ' 个子科目）', 'ok');
+        return;
+      }
+
+      /* v268：批量停用 / 启用 / 删除 / 一键清理未使用 */
+      function selArr() { return Object.keys(selCodes).filter(function (k) { return selCodes[k]; }); }
+      var so = e.target.closest('#coaSelOff');
+      if (so) {
+        e.preventDefault();
+        var a1 = selArr(); if (!a1.length) return;
+        var r1 = (FB.coaSetOffMany && FB.coaSetOffMany(a1, true)) || { ok: false, done: [], failed: [] };
+        toast(r1.ok ? ('已停用 ' + r1.done.length + ' 个科目') : ('停用 ' + r1.done.length + ' 个，' + r1.failed.length + ' 个失败：' + ((r1.failed[0] || {}).msg || '')), r1.ok ? 'ok' : 'warn');
+        selCodes = {}; draw(); if (r1.ok && typeof onDone === 'function') onDone();
+        return;
+      }
+      var sn = e.target.closest('#coaSelOn');
+      if (sn) {
+        e.preventDefault();
+        var a2 = selArr(); if (!a2.length) return;
+        var r2 = (FB.coaSetOffMany && FB.coaSetOffMany(a2, false)) || { ok: false, done: [], failed: [] };
+        toast(r2.ok ? ('已启用 ' + r2.done.length + ' 个科目') : ('启用 ' + r2.done.length + ' 个，' + r2.failed.length + ' 个失败'), r2.ok ? 'ok' : 'warn');
+        selCodes = {}; draw(); return;
+      }
+      var sd = e.target.closest('#coaSelDel');
+      if (sd) {
+        e.preventDefault();
+        var a3 = selArr(); if (!a3.length) return;
+        if (!window.confirm('确定删除这 ' + a3.length + ' 个科目？\n被凭证用过或有子科目的会被跳过（可改用停用）。')) return;
+        var r3 = (FB.coaDelMany && FB.coaDelMany(a3)) || { ok: false, done: [], failed: [] };
+        toast('已删除 ' + r3.done.length + ' 个' + (r3.failed.length ? ('，跳过 ' + r3.failed.length + ' 个（' + r3.failed[0].msg + '）') : ''), r3.failed.length ? 'warn' : 'ok');
+        selCodes = {}; draw(); return;
+      }
+      var cl = e.target.closest('#coaClean');
+      if (cl) {
+        e.preventDefault();
+        var cd = (FB.coaDeleteUnused && FB.coaDeleteUnused()) || { candidates: [] };
+        if (!cd.candidates.length) { toast('没有可清理的科目', 'warn'); return; }
+        if (!window.confirm('将删除 ' + cd.candidates.length + ' 个从未被凭证使用、也没有子科目的自定义科目。确定？')) return;
+        var rr2 = cd.result || { done: [], failed: [] };
+        toast('已清理 ' + rr2.done.length + ' 个未使用科目', 'ok');
+        draw(); return;
+      }
       var cancel = e.target.closest('#coaCancel');
-      if (cancel) { e.preventDefault(); editing = null; pendingBase = null; draw(); return; }
+      if (cancel) { e.preventDefault(); editing = null; pendingBase = null; newCode = ''; newName = ''; newParent = ''; baseTouched = false; draw(); return; }
 
       var ed = e.target.closest('[data-coaedit]');
-      if (ed) { e.preventDefault(); editing = ed.getAttribute('data-coaedit'); pendingBase = null; tab = 'mg'; draw(); return; }
+      if (ed) { e.preventDefault(); editing = ed.getAttribute('data-coaedit'); pendingBase = null; newCode = ''; newName = ''; newParent = ''; baseTouched = false; tab = 'mg'; draw(); return; }
 
       var off = e.target.closest('[data-coaoff]');
       if (off) {
         e.preventDefault();
         var code = off.getAttribute('data-coaoff'), setOff = off.getAttribute('data-off') === '1';
+        /* v268：停用前先把影响摆出来（几张凭证、多少钱、有没有子科目），避免误操作 */
+        if (setOff) {
+          var imp = (FB.coaOffImpact && FB.coaOffImpact(code)) || null;
+          var extra = '';
+          if (imp) {
+            extra = '\n\n' + imp.msg;
+            if (imp.hasKids && imp.kidsOff < imp.kids.length) {
+              extra += '\n注意：它有 ' + imp.kids.length + ' 个子科目，其中 ' + (imp.kids.length - imp.kidsOff) + ' 个还在启用 —— 子科目不会自动跟着停用。';
+            }
+          }
+          if (!window.confirm('停用科目 ' + code + '？' + extra)) return;
+        }
         var ro = (FB.coaSetOff && FB.coaSetOff(code, setOff)) || { ok: false, msg: '功能不可用' };
-        toast(ro.ok ? (setOff ? '已停用 ' + code : '已启用 ' + code) : ro.msg, ro.ok ? 'ok' : 'warn');
+        toast(ro.ok ? (setOff ? '已停用 ' + code + '，历史与报表不变，只是新凭证不再出现' : '已启用 ' + code) : ro.msg, ro.ok ? 'ok' : 'warn');
         if (ro.ok) draw();
         return;
       }
@@ -2613,6 +2794,7 @@
         } else {
           toast(ri.added.length ? '已导入 ' + ri.added.length + ' 条科目' : '没有可导入的行', ri.added.length ? 'ok' : 'warn');
         }
+        newCode = ''; newName = ''; newParent = '';
         if (ri.added.length) { draw(); if (typeof onDone === 'function') onDone(); }
         return;
       }

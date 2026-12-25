@@ -11679,6 +11679,84 @@ group('v267 · 科目表所见即所得：余额表 / 进报表哪一行 / 改�
   ok('v267 停用科目不因停用而消失（余额表按发生额/余额过滤）', tb2.every(function (r) { return r.code !== '6605' || r.off === true; }));
 })();
 
+group('v268 · 科目自定义：新增更省事 / 删除更安全 / 停用可预览可批量');
+(function () {
+  FB.resetAll(); FB.init();
+  const m = FB.DATA_END;
+
+  /* 1. 任意层级子科目：660201 挂在 6602 下，再建 66020101 挂在 660201 下（旧版只认 4 位父，第二个会失败） */
+  var r1 = FB.coaAdd({ code: '660201', name: '办公费', base: '6602' });
+  ok('v268 建二级子科目 660201', r1.ok === true, r1.msg);
+  var r2 = FB.coaAdd({ code: '66020101', name: '办公用品', base: '' });
+  ok('v268 建三级子科目（归类留空→继承上级）', r2.ok === true, r2.msg);
+  eq('v268 三级子科目继承上级归类 6602', FB.coaList().filter(function (c) { return c.code === '66020101'; })[0].base, '6602');
+
+  /* 2. 找最近上级 + 下一个可用子编码 */
+  eq('v268 coaNearestParent(66020101) = 660201', FB.coaNearestParent('66020101'), '660201');
+  eq('v268 coaNearestParent(6605) = 空', FB.coaNearestParent('6605'), '');
+  var nx = FB.coaNextChildCode('6602');
+  ok('v268 自动子编码可用且是 8 位', nx.ok === true && /^6602\d{2}$/.test(nx.code), nx.code);
+  ok('v268 自动子编码不撞已存在的', !FB.coaList().some(function (c) { return c.code === nx.code; }));
+  var nx2 = FB.coaNextChildCode('660201');
+  ok('v268 三级自动编码在 660201 下续号', nx2.ok === true && nx2.code.indexOf('660201') === 0 && nx2.code.length === 8, nx2.code);
+  eq('v268 上级不存在时给错误', FB.coaNextChildCode('9999').ok, false);
+
+  /* 3. 建子科目时上级不存在 → 明确报错，而不是悄悄建成孤儿 */
+  var bad = FB.coaAdd({ code: '770101', name: '孤儿', base: '6602' });
+  eq('v268 上级不存在则拒绝', bad.ok, false);
+  ok('v268 报错指明先建一级科目', /上级科目不存在/.test(bad.msg), bad.msg);
+
+  /* 4. 停用影响预览：没用过的科目说「没引用」，用过的报张数/金额/最近月 */
+  var imp0 = FB.coaOffImpact('66020101');
+  ok('v268 未使用科目影响预览说明没引用', imp0.lines === 0 && /没有凭证引用/.test(imp0.msg));
+  var adj = FB.adjustSave({ date: m + '-05', memo: '测试办公费', lines: [{ acct: '660201', dr: 800 }, { acct: '2241', cr: 800 }] });
+  ok('v268 造一张用到 660201 的凭证', adj && adj.ok);
+  FB.adjustSubmit(adj.id); FB.adjustApprove(adj.id);
+  var imp1 = FB.coaOffImpact('660201');
+  ok('v268 已用科目：行数=1', imp1.lines === 1, String(imp1.lines));
+  ok('v268 已用科目：金额 800', Math.abs(imp1.amount - 800) < 0.01, String(imp1.amount));
+  eq('v268 已用科目：最近月 = 当月', imp1.lastMonth, m);
+  ok('v268 有子科目时提示 hasKids', imp1.hasKids === true && imp1.kids.length === 1);
+
+  /* 5. 删除保护依旧：有凭证在用不能删，提示改用停用 */
+  var d1 = FB.coaDel('660201');
+  eq('v268 有凭证在用的科目删不掉', d1.ok, false);
+  ok('v268 删除失败提示改用停用', /停用/.test(d1.msg), d1.msg);
+  var d2 = FB.coaDel('6602');  /* 内置：本来就不允许 */
+  eq('v268 内置科目不能删', d2.ok, false);
+
+  /* 6. 有子科目时不能删父 */
+  var d3 = FB.coaDel('660201');
+  var f2 = FB.coaAdd({ code: '660202', name: '差旅费', base: '6602' });
+  ok('v268 再建一个同级子科目', f2.ok === true);
+  var dp = FB.coaDel('660201');  /* 660201 下面有 66020101 */
+  eq('v268 有子科目的父删不掉', dp.ok, false);
+  ok('v268 父删除失败提示先删子科目', /子科目/.test(dp.msg), dp.msg);
+
+  /* 7. 批量停用 / 启用 */
+  var many = FB.coaSetOffMany(['660202', '66020101'], true);
+  ok('v268 批量停用两个', many.ok === true && many.done.length === 2, JSON.stringify(many.failed));
+  var offCount = FB.coaList().filter(function (c) { return c.off && ['660202', '66020101'].indexOf(c.code) >= 0; }).length;
+  eq('v268 两个都真的停用了', offCount, 2);
+  ok('v268 停用后不进凭证下拉', !FB.voucherAccounts().some(function (a) { return a.code === '660202'; }));
+  var many2 = FB.coaSetOffMany(['660202', '66020101'], false);
+  eq('v268 批量启用回来', many2.done.length, 2);
+
+  /* 8. 批量删除：能删的删、不能删的报原因 */
+  var del3 = FB.coaDelMany(['660202', '660201']);  /* 660202 没引用可删；660201 有凭证 → 跳过 */
+  ok('v268 批量删除部分成功', del3.done.length === 1 && del3.failed.length === 1, JSON.stringify(del3));
+  eq('v268 批量删除跳过的是有引用的 660201', del3.failed[0].code, '660201');
+
+  /* 9. 一键清理未使用：只清「没引用 + 没子科目」的 */
+  FB.coaAdd({ code: '6605', name: '空科目A', base: '6602' });
+  FB.coaAdd({ code: '660501', name: '空科目B', base: '6602' });
+  var clean = FB.coaDeleteUnused();
+  ok('v268 一键清理找到未使用候选', clean.candidates.length >= 1, JSON.stringify(clean.candidates));
+  ok('v268 未使用科目被清掉', clean.result.done.length === clean.candidates.length);
+  ok('v268 清理不会误删有引用的 660201', FB.coaList().some(function (c) { return c.code === '660201'; }));
+  ok('v268 待清理候选里不含「有子科目」的父 660201', clean.candidates.indexOf('660201') < 0);
+})();
+
 group('v257 · 批量导入「冲减往来」的付款单不虚增营业外收入');
 (function () {
   /* v257：付款行生成的付款单（paid>0、openAmt=0、src=cashImport）自带 settledBy[{adj:true}]，

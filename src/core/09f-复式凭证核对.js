@@ -77,12 +77,16 @@
     if (!coaCodeOk(code)) return { ok: false, msg: '科目编码要 4 位数字，或 4 位后再接 1~6 位子码（如 6605、660501、6605.01）' };
     if (VL_ACCT[code] || vlCoaMap()[code]) return { ok: false, msg: '科目编码已存在：' + code };
     if (!name) return { ok: false, msg: '科目名称不能空' };
-    if (!VL_ACCT[base]) return { ok: false, msg: '必须选一个归类到的标准科目（报表按它汇总）' };
-    /* 多级子科目：父码必须已存在（标准科目或已有自定义科目） */
-    if (code.length > 4) {
-      var parent = code.slice(0, 4);
-      if (!VL_ACCT[parent] && !vlCoaMap()[parent]) return { ok: false, msg: '父科目 ' + parent + ' 不存在，先建 4 位一级科目' };
+    /* 多级子科目：上级必须已存在（v268 起支持任意层级，不再只认 4 位父） */
+    if (code.replace(/[^0-9]/g, '').length > 4) {
+      var parent = coaNearestParent(code);
+      if (!parent) {
+        return { ok: false, msg: '上级科目不存在：先建 ' + code.replace(/[^0-9]/g, '').slice(0, 4) + ' 这个一级科目，再往下细分' };
+      }
+      /* 没指定归类时继承上级的归类，少一步操作 */
+      if (!base) base = (vlCoaMap()[parent] && vlCoaMap()[parent].base) || parent;
     }
+    if (!VL_ACCT[base]) return { ok: false, msg: '必须选一个归类到的标准科目（报表按它汇总）' };
     vlCoaMap()[code] = {
       name: name, type: VL_ACCT[base].type, normal: VL_ACCT[base].normal, base: base, note: note,
       at: new Date().toISOString(), by: (typeof operatorName === 'function' ? operatorName() : '')
@@ -97,9 +101,9 @@
     if (VL_ACCT[code]) return { ok: false, msg: '内置标准科目不能删' };
     if (!vlCoaMap()[code]) return { ok: false, msg: '没有这个自定义科目' };
     var kids = coaKids(code);
-    if (kids.length) return { ok: false, msg: '还有 ' + kids.length + ' 个子科目（' + kids.join('、') + '），先删子科目再删它' };
+    if (kids.length) return { ok: false, msg: '它下面还有 ' + kids.length + ' 个子科目（' + kids.join('、') + '）。要删就先删子科目；只想不再用它，改成「停用」即可' };
     var used = coaUsage(code).docs;
-    if (used.length) return { ok: false, msg: '还有 ' + used.length + ' 行调整凭证在用这个科目，先改掉再删（或改用「停用」）' };
+    if (used.length) return { ok: false, msg: '有 ' + used.length + ' 张凭证在用这个科目，删了历史会断。想让它不再出现在新凭证下拉里，请用「停用」（历史与报表都不受影响）' };
     delete vlCoaMap()[code];
     if (typeof dropIndex === 'function') dropIndex();
     if (typeof logAudit === 'function') logAudit('删除科目', 'coa', { id: code }, {});
@@ -157,6 +161,82 @@
     if (typeof logAudit === 'function') logAudit(off ? '停用科目' : '启用科目', 'coa', { id: code, name: cur.name }, {});
     return { ok: true, code: code, off: !!off };
   }
+  /* ===== v268：科目自定义能力补齐（新增更省事 / 删除更安全 / 停用可预览影响、可批量） ===== */
+  /* 找出编码的最近一级已存在上级（标准 4 位或自定义），用于建子科目时校验与继承归类 */
+  function coaNearestParent(code) {
+    code = coaNormCode(code);
+    var m = vlCoaMap(), best = '';
+    for (var L = 4; L < code.length; L++) {
+      var p = code.slice(0, L);
+      if (VL_ACCT[p] || m[p]) best = p;
+    }
+    return best;
+  }
+  /* 下一个可用子科目编码：父码 + 两位序号（6602 → 660201；660201 → 66020101） */
+  function coaNextChildCode(parent) {
+    parent = coaNormCode(parent);
+    if (!parent) return { ok: false, msg: '先选上级科目' };
+    if (!VL_ACCT[parent] && !vlCoaMap()[parent]) return { ok: false, msg: '上级科目不存在：' + parent };
+    var baseDigits = parent.replace(/[^0-9]/g, '');
+    var used = {}, maxN = 0, n = 0;
+    coaList().forEach(function (c) {
+      var d = String(c.code).replace(/[^0-9]/g, '');
+      if (d.length === baseDigits.length + 2 && d.indexOf(baseDigits) === 0) {
+        var suf = parseInt(d.slice(baseDigits.length), 10);
+        if (!isNaN(suf)) { used[suf] = 1; maxN = Math.max(maxN, suf); n++; }
+      }
+    });
+    var next = maxN + 1, guard = 0;
+    while (used[next] && guard++ < 200) next++;
+    return { ok: true, code: parent + ('0' + next).slice(-2), existing: n };
+  }
+  /* 停用前先看清影响：多少行凭证在用、涉及多少钱、最近哪个月用过、有没有子科目 */
+  function coaOffImpact(code) {
+    code = coaNormCode(code);
+    var u = coaUsage(code), amount = 0, lastMonth = '';
+    (db.adjust || []).forEach(function (a) {
+      var hit = false;
+      (a.lines || []).forEach(function (l) {
+        if (l && coaNormCode(l.acct) === code) { amount += Math.abs(+l.dr || 0) + Math.abs(+l.cr || 0); hit = true; }
+      });
+      if (hit && a.date && String(a.date).slice(0, 7) > lastMonth) lastMonth = String(a.date).slice(0, 7);
+    });
+    var kids = coaKids(code);
+    var m = vlCoaMap();
+    var kidsOff = kids.filter(function (k) { return m[k] && m[k].off; }).length;
+    return {
+      code: code, lines: u.lines, docs: u.docs.length, amount: r2(amount), lastMonth: lastMonth,
+      hasKids: kids.length > 0, kids: kids, kidsOff: kidsOff,
+      msg: u.lines ? ('这个科目已被 ' + u.docs.length + ' 张凭证、' + u.lines + ' 行引用（合计 ' + r2(amount) + '，最近 ' + (lastMonth || '—') + '）。停用不影响历史与报表，只是新建凭证时不再出现在下拉里。')
+        : '这个科目还没有凭证引用，停用后新建凭证不再出现；也可以直接删除。'
+    };
+  }
+  /* 批量停用 / 启用 */
+  function coaSetOffMany(codes, off) {
+    var done = [], failed = [];
+    (codes || []).forEach(function (c) {
+      var r = coaSetOff(c, off);
+      if (r.ok) done.push(coaNormCode(c)); else failed.push({ code: coaNormCode(c), msg: r.msg });
+    });
+    return { ok: failed.length === 0, done: done, failed: failed };
+  }
+  /* 批量删除：逐个走 coaDel 的全部校验，失败的按原因回报 */
+  function coaDelMany(codes) {
+    var done = [], failed = [];
+    (codes || []).forEach(function (c) {
+      var r = coaDel(c);
+      if (r.ok) done.push(coaNormCode(c)); else failed.push({ code: coaNormCode(c), msg: r.msg });
+    });
+    return { ok: failed.length === 0, done: done, failed: failed };
+  }
+  /* 一键清理：把所有「没被凭证引用、也没有子科目」的自定义科目删掉 */
+  function coaDeleteUnused() {
+    var cand = coaList().filter(function (c) {
+      return c.custom && coaUsage(c.code).lines === 0 && coaKids(c.code).length === 0;
+    }).map(function (c) { return c.code; });
+    return { ok: true, candidates: cand, result: coaDelMany(cand) };
+  }
+
   function coaImport(text) {
     var lines = String(text == null ? '' : text).split(/\r?\n/), added = [], failed = [];
     lines.forEach(function (ln, i) {
