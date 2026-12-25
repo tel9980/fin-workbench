@@ -2346,7 +2346,13 @@
     var el = mk.querySelector('#coaBody');
     var editing = null;        /* 正在编辑的科目编码；null = 新增模式 */
     var tab = 'tb';            /* tb=科目余额表 / mg=管理 */
-    var tbMonth = (window.ST && ST.month) || null;
+    /* 默认看「演示数据截止月」：工作台当前月可能已经翻到没数据的未来月（当月发生全是 0），
+       那样一进来什么都看不见，反而像坏了。 */
+    var tbMonth = null;
+    try {
+      var sm = (window.ST && ST.month) || null, de = (FB && FB.DATA_END) || null;
+      tbMonth = (sm && de && sm > de) ? de : sm;
+    } catch (eTb) { tbMonth = null; }
     var onlyCustom = false;    /* 余额表只看自定义科目 */
     var pendingBase = null;    /* 编辑时先选归类，下面实时预览会挪到哪一行 */
 
@@ -2395,7 +2401,9 @@
         if (!r.reportSt) return;
         var k = r.reportSt + '|' + r.reportLine;
         if (!byLine[k]) { byLine[k] = { st: r.reportSt, line: r.reportLine, sum: 0, n: 0, codes: [] }; order.push(k); }
-        byLine[k].sum += (r.normal === 'C' ? -r.balance : r.balance);
+        /* 科目余额本就是「按自然方向为正」，直接加；贷方科目（应付/应交/实收）也是正数，
+           不在这里翻负号 —— 否则用户看到「应付账款 −604,042」会以为欠款是负的。 */
+        byLine[k].sum += (/^减：/.test(r.reportLine) ? -Math.abs(r.balance) : r.balance);
         byLine[k].n++; byLine[k].codes.push(r.code);
       });
       var lineHtml = order.map(function (k) {
@@ -2412,7 +2420,7 @@
           lineHtml + '</tbody></table></div></details>'
         : '';
       return lineBlock +
-        '<div class="rpt-note-s" style="margin:8px 0">编制月份：<b>' + esc(tbMonth || '—') + '</b>（跟工作台当前月份走）。' +
+        '<div class="rpt-note-s" style="margin:8px 0">编制月份：<b>' + esc(tbMonth || '—') + '</b>（可换月；默认停在有数据的月）。' +
         '「当月发生」是本科目含子科目的本期发生额，「余额」是截至月末的累计数。最后一列直接告诉你这个科目喂给报表的哪一行 —— 改归类就是换这一行。' +
         ' 借方余额合计 <b>' + money(sumDr) + '</b> · 贷方余额合计 <b>' + money(sumCr) + '</b></div>' +
         (rows.length
@@ -2507,7 +2515,11 @@
       var months = [];
       try { months = (FB.MONTHS && FB.MONTHS.slice()) || []; } catch (e) { months = []; }
       if (months.length) {
-        if (!tbMonth || months.indexOf(tbMonth) < 0) tbMonth = months[months.length - 1];
+        if (!tbMonth || months.indexOf(tbMonth) < 0) {
+          var de2 = null;
+          try { de2 = FB.DATA_END || null; } catch (e2) { de2 = null; }
+          tbMonth = (de2 && months.indexOf(de2) >= 0) ? de2 : months[months.length - 1];
+        }
       }
       el.innerHTML =
         '<div class="tabs">' +
