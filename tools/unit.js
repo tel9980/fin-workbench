@@ -11566,6 +11566,67 @@ group('v256 · 调整凭证审核流 / 科目表 / 辅助核算 / 自动年结 /
     ok('v265 演示账套辅助核算按部门归集', Object.keys(ald.dept).length > 0, Object.keys(ald.dept).join(','));
   })();
 
+group('v266 · 科目表自定义能力：编辑 / 停用 / 子科目 / 批量导入 / 导出 / 用量');
+(function () {
+  /* v266：原来科目表只能新增/删除 4 位码。这次加：编辑（改名/改归类/备注）、停用启用、
+     多级子科目、批量导入、导出 CSV、用量统计。报表仍按「归类到的标准科目」汇总。 */
+  FB.resetAll(); FB.init();
+  FB.setMode('full');
+  FB.initBook({ mode: 'blank', start: '2026-04', name: 'v266 科目表' });
+
+  /* 1. 新增 + 编辑归类：改归类后报表跟着变 */
+  ok('v266 新增 6605 归到 6602', FB.coaAdd({ code: '6605', name: '办公费', base: '6602' }).ok);
+  var e1 = FB.coaEdit('6605', { name: '办公费(改)', note: '行政部用' });
+  ok('v266 编辑名称与备注', e1.ok && FB.coaList().filter(function (c) { return c.code === '6605'; })[0].name === '办公费(改)');
+  ok('v266 编辑后备注留存', FB.coaList().filter(function (c) { return c.code === '6605'; })[0].note === '行政部用');
+  var a1 = FB.adjustSave({ date: '2026-05-10', memo: '办公费', lines: [{ acct: '6605', dr: 800 }, { acct: '2241', cr: 800 }] });
+  ok('v266 自定义科目可入调整凭证', a1.ok && FB.adjustSubmit(a1.id).ok && FB.adjustApprove(a1.id).ok);
+  near('v266 按归类科目出利润表（6605→6602 管理费用）', FB.incomeStatement('2026-05').netProfit, -800);
+  near('v266 管理费用明细含这笔', (FB.incomeStatement('2026-05').admin || 0), 800);
+  var e2 = FB.coaEdit('6605', { base: '6601' });   /* 改归到销售费用 */
+  ok('v266 改归类生效', e2.ok && e2.baseChanged === true);
+  near('v266 改归类后利润仍 −800（只换报表行不改金额）', FB.incomeStatement('2026-05').netProfit, -800);
+  near('v266 改归类后销售费用含这笔', (FB.incomeStatement('2026-05').sell || 0), 800);
+  near('v266 改归类后管理费用不再含这笔', (FB.incomeStatement('2026-05').admin || 0), 0);
+  ok('v266 内置科目不能编辑', !FB.coaEdit('6602', { name: 'x' }).ok);
+
+  /* 2. 停用：不出现在新凭证下拉里，历史仍显示 */
+  ok('v266 停用 6605', FB.coaSetOff('6605', true).ok);
+  ok('v266 停用后不进 voucherAccounts', !FB.voucherAccounts().some(function (a) { return a.code === '6605'; }));
+  ok('v266 停用后历史仍在科目表', !!FB.coaList().some(function (c) { return c.code === '6605' && c.off; }));
+  ok('v266 重新启用', FB.coaSetOff('6605', false).ok && FB.voucherAccounts().some(function (a) { return a.code === '6605'; }));
+  ok('v266 内置科目不能停用', !FB.coaSetOff('6602', true).ok);
+
+  /* 3. 多级子科目 */
+  ok('v266 子科目 660501 建立在父码 6605 下', FB.coaAdd({ code: '660501', name: '办公用品', base: '6602' }).ok);
+  ok('v266 子科目 6605.02（点分段）', FB.coaAdd({ code: '6605.02', name: '快递费', base: '6602' }).ok);
+  ok('v266 父码不存在时子科目被拒', !FB.coaAdd({ code: '999901', name: 'x', base: '6602' }).ok);
+  eq('v266 coaKids 列出 2 个子科目', (FB.coaKids('6605') || []).length, 2);
+  ok('v266 有子科目时不能删父', !FB.coaDel('6605').ok);
+
+  /* 4. 用量统计 + 被引科目不可删 */
+  var u = FB.coaUsage('6605');
+  ok('v266 用量统计到被调整凭证用过', u.lines >= 1 && u.docs.length >= 1, JSON.stringify(u));
+  ok('v266 被凭证用着的科目不能删', !FB.coaDel('6605').ok);
+
+  /* 5. 批量导入（含表头跳过、全角逗号、失败行定位） */
+  var im = FB.coaImport(['编码,名称,归类,备注', '660503,差旅费,6602,销售部', '6605.04，会议费，6602', '# 注释行', '6607,坏数据'].join('\n'));
+  eq('v266 批量导入成功 2 条', im.added.length, 2);
+  eq('v266 批量导入失败 1 条（缺归类）', im.failed.length, 1);
+  eq('v266 失败行定位到原行号', im.failed[0].line, 5);
+  ok('v266 全角逗号也能解析', FB.coaList().some(function (c) { return c.code === '6605.04' && c.name === '会议费'; }));
+
+  /* 6. 导出 CSV：表头 + 每条一行的编码 */
+  var csv = FB.coaCSV();
+  ok('v266 CSV 有表头', /编码,名称,类别/.test(csv.split('\r\n')[0]));
+  ok('v266 CSV 含自定义科目', /660503,差旅费/.test(csv));
+  eq('v266 CSV 行数 = 全部科目数 + 表头', csv.split('\r\n').length, FB.coaList().length + 1);
+
+  /* 7. 子科目未被引用可删；删后父科目子数减少 */
+  ok('v266 子科目可删（未被引用）', FB.coaDel('660501').ok);
+  eq('v266 删子科目后父剩 3 个子', (FB.coaKids('6605') || []).length, 3);
+})();
+
 group('v257 · 批量导入「冲减往来」的付款单不虚增营业外收入');
 (function () {
   /* v257：付款行生成的付款单（paid>0、openAmt=0、src=cashImport）自带 settledBy[{adj:true}]，

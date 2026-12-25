@@ -44,16 +44,16 @@
     return db.coa;
   }
   function vlAcctOf(code) {
-    var c = String(code || '');
+    var c = String(code || '').trim();
     if (VL_ACCT[c]) return VL_ACCT[c];
-    var x = vlCoaMap()[c];
-    return x ? { name: x.name, type: x.type, normal: x.normal, base: x.base, custom: true } : null;
+    var x = vlCoaMap()[c] || vlCoaMap()[c.replace(/[．。]/g, '.')];
+    return x ? { name: x.name, type: x.type, normal: x.normal, base: x.base, note: x.note || '', off: !!x.off, custom: true } : null;
   }
   /* 自定义科目 → 报表归类的标准科目；标准科目原样返回 */
   function vlBaseAcct(code) {
-    code = String(code || '');
+    code = String(code || '').trim();
     if (VL_ACCT[code]) return code;
-    var x = vlCoaMap()[code];
+    var x = vlCoaMap()[code] || vlCoaMap()[code.replace(/[．。]/g, '.')];
     return (x && VL_ACCT[x.base]) ? x.base : '';
   }
   function coaList() {
@@ -63,19 +63,28 @@
     });
     var m = vlCoaMap();
     Object.keys(m).sort().forEach(function (c) {
-      out.push({ code: c, name: m[c].name, type: m[c].type, normal: m[c].normal, base: m[c].base, custom: true });
+      out.push({
+        code: c, name: m[c].name, type: m[c].type, normal: m[c].normal, base: m[c].base,
+        note: m[c].note || '', off: !!m[c].off, custom: true
+      });
     });
     return out;
   }
   function coaAdd(rec) {
     rec = rec || {};
-    var code = String(rec.code || '').trim(), name = String(rec.name || '').trim(), base = String(rec.base || '').trim();
-    if (!/^[0-9]{4}$/.test(code)) return { ok: false, msg: '科目编码要 4 位数字（如 6605）' };
+    var code = coaNormCode(rec.code), name = String(rec.name || '').trim(), base = String(rec.base || '').trim();
+    var note = String(rec.note == null ? '' : rec.note).trim();
+    if (!coaCodeOk(code)) return { ok: false, msg: '科目编码要 4 位数字，或 4 位后再接 1~6 位子码（如 6605、660501、6605.01）' };
     if (VL_ACCT[code] || vlCoaMap()[code]) return { ok: false, msg: '科目编码已存在：' + code };
     if (!name) return { ok: false, msg: '科目名称不能空' };
     if (!VL_ACCT[base]) return { ok: false, msg: '必须选一个归类到的标准科目（报表按它汇总）' };
+    /* 多级子科目：父码必须已存在（标准科目或已有自定义科目） */
+    if (code.length > 4) {
+      var parent = code.slice(0, 4);
+      if (!VL_ACCT[parent] && !vlCoaMap()[parent]) return { ok: false, msg: '父科目 ' + parent + ' 不存在，先建 4 位一级科目' };
+    }
     vlCoaMap()[code] = {
-      name: name, type: VL_ACCT[base].type, normal: VL_ACCT[base].normal, base: base,
+      name: name, type: VL_ACCT[base].type, normal: VL_ACCT[base].normal, base: base, note: note,
       at: new Date().toISOString(), by: (typeof operatorName === 'function' ? operatorName() : '')
     };
     if (typeof dropIndex === 'function') dropIndex();
@@ -84,20 +93,97 @@
     return { ok: true, code: code };
   }
   function coaDel(code) {
-    code = String(code || '');
+    code = coaNormCode(code);
     if (VL_ACCT[code]) return { ok: false, msg: '内置标准科目不能删' };
     if (!vlCoaMap()[code]) return { ok: false, msg: '没有这个自定义科目' };
-    var used = [];
-    (db.adjust || []).forEach(function (a) {
-      (a.lines || []).forEach(function (l) { if (l && l.acct === code) used.push(a.id); });
-    });
-    if (used.length) return { ok: false, msg: '还有 ' + used.length + ' 行调整凭证在用这个科目，先改掉再删' };
+    var kids = coaKids(code);
+    if (kids.length) return { ok: false, msg: '还有 ' + kids.length + ' 个子科目（' + kids.join('、') + '），先删子科目再删它' };
+    var used = coaUsage(code).docs;
+    if (used.length) return { ok: false, msg: '还有 ' + used.length + ' 行调整凭证在用这个科目，先改掉再删（或改用「停用」）' };
     delete vlCoaMap()[code];
     if (typeof dropIndex === 'function') dropIndex();
     if (typeof logAudit === 'function') logAudit('删除科目', 'coa', { id: code }, {});
     if (typeof save === 'function') save(true);
     return { ok: true };
   }
+  function coaNormCode(code) { return String(code == null ? '' : code).trim().replace(/[．。]/g, '.').replace(/\s+/g, ''); }
+  function coaCodeOk(code) { return /^\d{4}([.]?\d{1,6})?$/.test(code); }
+  function coaKids(code) {
+    code = coaNormCode(code);
+    var m = vlCoaMap();
+    return Object.keys(m).filter(function (c) { return c !== code && c.indexOf(code) === 0; }).sort();
+  }
+  function coaUsage(code) {
+    code = coaNormCode(code);
+    var lines = 0, docs = [];
+    (db.adjust || []).forEach(function (a) {
+      var hit = false;
+      (a.lines || []).forEach(function (l) { if (l && coaNormCode(l.acct) === code) { lines += 1; hit = true; } });
+      if (hit) docs.push(a.id);
+    });
+    return { lines: lines, docs: docs };
+  }
+  function coaSaveTouch(code) {
+    if (typeof dropIndex === 'function') dropIndex();
+    if (typeof save === 'function') save(true);
+  }
+  function coaEdit(code, rec) {
+    code = coaNormCode(code); rec = rec || {};
+    if (VL_ACCT[code]) return { ok: false, msg: '内置标准科目不能改（报表按它出数）' };
+    var cur = vlCoaMap()[code];
+    if (!cur) return { ok: false, msg: '没有这个自定义科目：' + code };
+    var name = rec.name == null ? cur.name : String(rec.name).trim();
+    var base = rec.base == null ? cur.base : String(rec.base).trim();
+    var note = rec.note == null ? (cur.note || '') : String(rec.note).trim();
+    if (!name) return { ok: false, msg: '科目名称不能空' };
+    if (!VL_ACCT[base]) return { ok: false, msg: '必须选一个归类到的标准科目（报表按它汇总）' };
+    var oldBase = cur.base;
+    cur.name = name; cur.base = base; cur.note = note;
+    cur.type = VL_ACCT[base].type; cur.normal = VL_ACCT[base].normal;
+    cur.at = new Date().toISOString(); cur.by = (typeof operatorName === 'function' ? operatorName() : '');
+    coaSaveTouch(code);
+    if (typeof logAudit === 'function') {
+      logAudit('编辑科目', 'coa', { id: code, name: name }, { note: oldBase !== base ? ('归类 ' + oldBase + ' → ' + base) : '改名称/备注' });
+    }
+    return { ok: true, code: code, baseChanged: oldBase !== base };
+  }
+  function coaSetOff(code, off) {
+    code = coaNormCode(code);
+    if (VL_ACCT[code]) return { ok: false, msg: '内置标准科目不能停用' };
+    var cur = vlCoaMap()[code];
+    if (!cur) return { ok: false, msg: '没有这个自定义科目：' + code };
+    cur.off = !!off;
+    coaSaveTouch(code);
+    if (typeof logAudit === 'function') logAudit(off ? '停用科目' : '启用科目', 'coa', { id: code, name: cur.name }, {});
+    return { ok: true, code: code, off: !!off };
+  }
+  function coaImport(text) {
+    var lines = String(text == null ? '' : text).split(/\r?\n/), added = [], failed = [];
+    lines.forEach(function (ln, i) {
+      var raw = String(ln).trim();
+      if (!raw || /^[#/]/.test(raw)) return;
+      if (/^编码\s*[,，\t]/.test(raw)) return;    /* 表头行跳过 */
+      var parts = raw.split(/[,，\t]/).map(function (s) { return s.trim(); });
+      var r = coaAdd({ code: parts[0], name: parts[1], base: parts[2], note: parts[3] || '' });
+      if (r.ok) added.push(r.code);
+      else failed.push({ line: i + 1, text: raw, msg: r.msg });
+    });
+    return { ok: true, added: added, failed: failed };
+  }
+  function coaCSV() {
+    var rows = [['编码', '名称', '类别', '方向', '归类到标准科目', '状态', '来源', '说明']];
+    coaList().forEach(function (c) {
+      rows.push([c.code, c.name, c.type, (c.normal === 'D' || c.normal === 'dr') ? '借' : '贷',
+        c.base || c.code, c.off ? '停用' : '启用', c.custom ? '自定义' : '内置', c.note || '']);
+    });
+    return rows.map(function (r) {
+      return r.map(function (x) {
+        var t = String(x == null ? '' : x).replace(/"/g, '""');
+        return /[",\n]/.test(t) ? '"' + t + '"' : t;
+      }).join(',');
+    }).join('\r\n');
+  }
+
   /* 辅助核算汇总（截至 month）：{ party: {值: {科目: {dr, cr}}}, dept: {...}, project: {...} } */
   function auxLedger(month) {
     month = monthKey(month || DATA_END);
@@ -1551,9 +1637,10 @@
   function voucherAckList() { return db.voucherAck || {}; }
   /* 科目表（调整凭证下拉用） */
   function voucherAccounts() {
-    /* v256：内置标准科目 + 自定义科目（db.coa） */
-    return coaList().map(function (c) {
-      return { code: c.code, name: c.name, type: c.type, normal: c.normal, base: c.base || '', custom: !!c.custom };
+    /* v256：内置标准科目 + 自定义科目（db.coa）
+       v266：停用的自定义科目不进下拉（历史凭证仍按原科目显示，不影响报表） */
+    return coaList().filter(function (c) { return c.builtin || !c.off; }).map(function (c) {
+      return { code: c.code, name: c.name, type: c.type, normal: c.normal, base: c.base || '', note: c.note || '', off: !!c.off, custom: !!c.custom };
     });
   }
 
