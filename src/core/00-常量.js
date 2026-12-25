@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 272;  // v272：工资「已发放」留空＝计提未发（不再默认视为已发）；付款/批量付款/对账单导入一律强制记资金流水（去掉可取消勾选），杜绝单式冲账、凭证仍挂余额的双口径分叉
+    var VERSION = 273;  // v273：工资发放流水与 paidAmt 同口径（单式侧 payrollUnpaid/payrollPayable 认流水、按月整体算，不再逐条双计）；v272：工资「已发放」留空＝计提未发；付款/收款一律强制记资金流水
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

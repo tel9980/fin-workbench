@@ -3609,7 +3609,8 @@ FB.addRecord('expense', { date: '2026-03-10', title: '办公费', budgetItem: '�
 FB.addRecord('payable', { date: '2026-03-12', title: '进货款', supplier: '丙供应商', amount: 45000, dueDate: '2026-03-25', status: '待付款' });
 FB.addRecord('payroll', { date: '2026-03-15', title: '3 月工资', applicant: '张三', amount: 50000, paidAmt: 20000, status: '处理中' });
 FB.addRecord('collect', { date: '2026-03-18', title: '收货款', customer: '乙客户', amount: 80000, status: '已完成' });
-FB.addRecord('fund', { date: '2026-03-28', title: '付工资', account: '基本户', amount: 20000, direction: 'out', category: '工资', status: '已完成' });
+/* v273：paidAmt=20000 会自动生成「工资发放」流水（cash 减少 20000），不能再手录一条同样的
+   「付工资」流水，否则工资发放双计。这里删掉手录那条，现金与负债口径都与凭证层一致。 */
 var cr44 = FB.cashReality('2026-03');
 eq('月份标签', cr44.label, '2026年3月');
 eq('账面净利润', cr44.profit.netProfit, FB.incomeStatement('2026-03').netProfit);

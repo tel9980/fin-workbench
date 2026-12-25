@@ -1,26 +1,57 @@
-  function payrollUnpaid(month) {
-    var t = 0;
-    monthly('payroll', month).forEach(function (r) {
-      if (r.status === '已作废') return;
-      /* v272：没填「已发放」= 计提未发（以前当成已发）。凭证层对每条工资无条件
-         借6602/贷2211 计提，只有填了 paidAmt 才补 借2211/贷1001 发放 —— 空着不填，
-         凭证侧就是一笔应付职工薪酬。单式这边必须同口径，否则两套报表差一整个月工资。 */
-      t += Math.max(0, (+r.amount || 0) - (+r.paidAmt || 0));
+  /* v273：识别某月有没有「工资发放流水」—— 与复式凭证层 09f 的 hasFlow 逐字对齐：
+     同月的工资发放流水，若来自工资单（source:'payroll'）须 sourceId 对得上，
+     否则（手录「发放…工资」流出）同月即算。返回该月所有工资发放流水对象。 */
+  function wageFlowsOfMonth(month) {
+    month = String(month || '').slice(0, 7);
+    return (db.records.fund || []).filter(function (f) {
+      if (!f || String(f.status || '') === '已作废') return false;
+      if (String(f.date || '').slice(0, 7) !== month) return false;
+      if (f.source === 'payroll') return true;
+      if (!f.source && flowDirOf(f) === 'out' && /工资|薪酬|奖金/.test(String(f.title || ''))) return true;
+      return false;
     });
-    return round2(t);
+  }
+  /* 某月「应发工资 − 已发」的未付额 —— 与 09f 的 2211 净额同口径：
+     · 计提：该月每条工资的 amount 之和；
+     · 已发：该月工资发放流水金额之和（09f 对每条流水各记一次 借2211/贷1001）；
+     · 若该月完全没有工资发放流水，才回落到按 paidAmt 补记（09f 的 paidField 分支）；
+     · 有流水时不再另算 paidAmt —— 否则「paidAmt + 手录流水」会双计。
+     结果按 0 兜底（不会出现负的应付款）。
+     注意：这里按「月」整体算，不是逐条算 —— 一笔手录流水可能覆盖同月多条工资单，
+     逐条各减一次会把流水重复计。 */
+  function wageUnpaidOfMonth(month) {
+    month = String(month || '').slice(0, 7);
+    var amt = 0, paidField = 0;
+    (db.records.payroll || []).forEach(function (r) {
+      if (!r || String(r.status || '') === '已作废') return;
+      if (String(r.date || '').slice(0, 7) !== month) return;
+      amt += (+r.amount || 0);
+      paidField += (+r.paidAmt || 0);
+    });
+    if (amt < 0.005) return 0;
+    var flows = wageFlowsOfMonth(month);
+    var paidByFlow = 0;
+    flows.forEach(function (f) { paidByFlow += Math.abs(+f.amount || 0); });
+    var paid = flows.length ? paidByFlow : paidField;
+    return round2(Math.max(0, amt - paid));
+  }
+  function payrollUnpaid(month) {
+    return wageUnpaidOfMonth(month);
   }
 
   /* v220：截至某月「已计提、还没发」的工资合计 —— 资产负债表的「应付职工薪酬」。
-     按月逐条累计，与 payrollUnpaid 同口径（paidAmt 留空视为已发）。
-     这样「工资计提了没发」不再是报表上的平衡差额，而是一笔真实的负债。 */
+     按月累计，与 payrollUnpaid 同口径（paidAmt 留空视为计提未发；v273 起工资发放流水也冲减）。 */
   function payrollPayable(month) {
     month = String(month || '').slice(0, 7);
-    var t = 0;
+    var months = {};
     records('payroll').forEach(function (r) {
       if (!r || r.status === '已作废') return;
-      if (String(r.date || '').slice(0, 7) > month) return;
-      t += Math.max(0, (+r.amount || 0) - (+r.paidAmt || 0));
+      var m = String(r.date || '').slice(0, 7);
+      if (!m || m > month) return;
+      months[m] = 1;
     });
+    var t = 0;
+    Object.keys(months).forEach(function (m) { t += wageUnpaidOfMonth(m); });
     return round2(t);
   }
 
