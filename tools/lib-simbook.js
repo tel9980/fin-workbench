@@ -74,7 +74,7 @@ function generateBook(FB, seed, opt) {
       if (p.at !== month) return true;
       const date = p.day ? month + '-' + pad2(p.day) : month + '-18';
       put('fund', { id: p.fid, date, title: '付款 · ' + p.party, party: p.party, dim: '流出', direction: '流出', amount: p.amt, status: '已完成', account: '基本户' });
-      p.pay.settledBy.push({ fund: p.fid, at: month, amt: p.amt });
+      p.payr.settledBy.push({ fund: p.fid, at: month, amt: p.amt });
       return false;
     });
 
@@ -121,11 +121,12 @@ function generateBook(FB, seed, opt) {
       const day = 3 + k * 2 + Math.floor(R() * 3);
       const cid = 'cst-' + month + '-' + k, pid = 'pay-' + month + '-' + k;
       put('cost', { id: cid, date: month + '-' + pad2(day), title: sp.title, party: sp.party, dim: sp.name, owner: sp.dept, amount: net, status: '已完成', pool: sp.name, allocated: net });
-      const payr = { id: pid, date: month + '-' + pad2(day + 1), title: sp.party + ' · ' + sp.name + '款', party: sp.party, dim: '采购货款', amount: gross, taxAmt: vat, netAmount: net, openAmt: gross, status: '处理中', supplier: sp.party, dueDate: month + '-' + pad2(Math.min(28, day + 20)), settledBy: [] };
+      const payr = { id: pid, date: month + '-' + pad2(day + 1), title: sp.party + ' · ' + sp.name + '款', party: sp.party, dim: '采购货款', amount: gross, taxAmt: vat, netAmount: net, openAmt: gross, status: '处理中', supplier: sp.party, dueDate: mAdd(month, 1) + '-' + pad2(Math.min(28, 5 + k * 3)), settledBy: [] };
       put('payable', payr);
-      if (mAdd(month, 1) <= END && R() < 0.97) {
-        const part = R() < 0.85 ? gross : r2(gross * (0.6 + R() * 0.35));
-        if (part > 0.005) pendingPay.push({ at: mAdd(month, 1), pay: payr, party: sp.party, amt: part, fid: 'fpay-' + month + '-' + k });
+      if (mAdd(month, 1) <= END) {
+        /* 次月按账期把上月采购款结清（真生意也大多如此），不给演示账套留一堆
+           挂了两年的零头逾期 —— 那些零头会让「今天该做什么」永远报 4 家逾期，看着像坏账。 */
+        pendingPay.push({ at: mAdd(month, 1), payr, party: sp.party, amt: gross, fid: 'fpay-' + month + '-' + k });
       }
     }
 

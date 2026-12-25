@@ -208,7 +208,7 @@
         btn: '看该付名单', act: 'paywait' });
     } else if (pl.soon > 0) {
       cards.push({ key: 'pay', tone: 'warn', tag: '先付钱', title: pl.soon + ' 家供应商 7 天内到期',
-        big: money(pl.soonAmt), sub: '还没逾期，但这周要安排出去', btn: '看该付名单', act: 'paywait' });
+        big: money(pl.soonAmount), sub: '还没逾期，但这周要安排出去', btn: '看该付名单', act: 'paywait' });
     } else {
       cards.push({ key: 'pay', tone: 'ok', tag: '先付钱', title: '应付款没有逾期、也没 7 天内到期的',
         big: money(pl.amount || 0), sub: '未付合计（含以后月份到期）', btn: '看应付明细', act: 'n:payable' });
@@ -254,7 +254,7 @@
     return {
       month: m, cards: cards, cash: cash, line: line,
       certify: cert0 ? { count: cert0.list.length, pending: cert0.pending, canSave: cert0.canSave, expiring: cert0.expiring } : null,
-      payList: { amount: pl.amount, overdue: pl.overdue, overdueAmt: pl.overdueAmt, soon: pl.soon, soonAmt: pl.soonAmt },
+      payList: { amount: pl.amount, overdue: pl.overdue, overdueAmt: pl.overdueAmount, soon: pl.soon, soonAmt: pl.soonAmount },
       arOverdue: arOverdue, shortfall: cf.shortfall
     };
   }

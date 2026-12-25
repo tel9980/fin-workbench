@@ -11757,6 +11757,30 @@ group('v268 · 科目自定义：新增更省事 / 删除更安全 / 停用可�
   ok('v268 待清理候选里不含「有子科目」的父 660201', clean.candidates.indexOf('660201') < 0);
 })();
 
+group('v270 · 「今天」条金额不能是 ¥0（payList 字段名对不上）');
+(function () {
+  /* nextThreeThings 原来读 pl.overdueAmt / pl.soonAmt，payList 返回的是
+     overdueAmount / soonAmount —— 于是第一张卡和「今天：付 ¥X」永远是 ¥0，
+     老板看到「4 家逾期」却「付 ¥0」，最该看的数恰好是空的。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-03', name: 'v270今天条金额',
+    opening: { cash: 800000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 800000 });
+  FB.addRecord('payable', { date: '2026-03-05', title: '货款', party: '优采供应链', supplier: '优采供应链', amount: 120000, openAmt: 120000, dueDate: '2026-03-25', status: '处理中' });
+  const t = FB.nextThreeThings('2026-03');
+  eq('v270 逾期应付金额不为 0', t.payList.overdueAmt, 120000);
+  ok('v270 第一张卡金额写的是真实金额', /120,000/.test(t.cards[0].big), t.cards[0].big);
+  ok('v270 「今天」条里也带着这笔钱', /120,000/.test(t.line), t.line);
+
+  /* 没逾期、只有 7 天内到期的也要报金额（以前同样是 ¥0） */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-04', name: 'v270今天条即将到期',
+    opening: { cash: 800000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 800000 });
+  FB.addRecord('payable', { date: '2026-04-05', title: '货款', party: '恒泰劳务', supplier: '恒泰劳务', amount: 66000, openAmt: 66000, dueDate: '2026-05-03', status: '处理中' });
+  const t2 = FB.nextThreeThings('2026-04');
+  eq('v270 即将到期金额不为 0', t2.payList.soonAmt, 66000);
+  ok('v270 即将到期的卡金额不为 ¥0', /66,000/.test(t2.cards[0].big), t2.cards[0].big);
+})();
+
 group('v270 · 成本归集单也算应付的「损益另一头」（可信度不再误报往来未配损益）');
 (function () {
   /* 一笔正常业务：先有成本归集（借 6401 贷 2241），再有应付（借 2241 贷 2202）。
