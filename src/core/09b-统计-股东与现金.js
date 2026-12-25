@@ -611,7 +611,7 @@
     try {
       var rc = reconcileCached(lastMonth);
       var fails = (rc.issues || []).map(function (x) { return { no: x.no, name: x.name }; });
-      var ws = rc.warns || [];
+      var ws = (rc.warnAll || rc.warns || []).filter(function (x) { return !x.ok; });
       out.recon = { month: lastMonth, failed: fails.length, warns: ws.length, items: fails.slice(0, 4) };
       if (fails.length) {
         blockers.push('结账前最后一个月（' + lastMonth + '）勾稽有 ' + fails.length + ' 项不平：' +

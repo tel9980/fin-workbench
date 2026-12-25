@@ -100,7 +100,9 @@
     var rowHTML = function (it) {
       var cls = it.ok ? 'ok' : (it.kind === 'warn' ? 'warn' : 'bad');
       var icon = it.ok ? '✓' : (it.kind === 'warn' ? 'i' : '!');
-      var tag = it.ok ? (it.kind === 'identity' ? '恒成立' : '对得上')
+      /* v271：提示项即使数值对得上也标「对得上」，但要带上「提示」两字，
+         否则分组写「提示项 4 项」而每行写「对得上」，看不明白为什么列在这儿。 */
+      var tag = it.ok ? (it.kind === 'identity' ? '恒成立' : (it.kind === 'warn' ? '对得上（提示）' : '对得上'))
         : (it.kind === 'warn' ? '提示' : '差 ' + moneyFmt(it.diff));
       return '<div class="rec-row ' + cls + '">' +
         '<span class="rec-icon">' + icon + '</span>' +
@@ -120,18 +122,18 @@
         '</div>';
     };
     var crossRows = r.cross.map(rowHTML).join('');
-    var warnRows = r.warns.map(rowHTML).join('');
+    var warnRows = (r.warnAll || r.warns).map(rowHTML).join('');
     var idRows = r.identity.map(rowHTML).join('');
     var head = r.ok
       ? '<div class="rec-banner ok"><span class="rec-badge">✓</span><div><b>' + U.mLabel(month) + ' 跨模块核对 ' + r.cross.length + ' 项全部通过</b><p>' + (r.noData
         ? '本月还没有录业务，各项余额按上月结转，勾稽天然成立。'
         : '应收、应付、资金、三大报表之间完全对得上，数据可以直接对外用。') +
-        (r.warns.length ? '另有 ' + r.warns.length + ' 条提示项（口径差异，不阻断出报表）。' : '') + '</p></div></div>'
+        ((r.warnAll || r.warns).length ? '另有 ' + (r.warnAll || r.warns).length + ' 条提示项（口径差异，不阻断出报表）。' : '') + '</p></div></div>'
       : '<div class="rec-banner bad"><span class="rec-badge">!</span><div><b>' + U.mLabel(month) + ' 有 ' + r.failedCross + ' 项对不上</b><p>下面标红的条目需要先核对再出报表。</p></div></div>';
     var body = head +
       '<div class="rec-group"><div class="rec-gtitle">跨模块核对 ' + r.cross.length + ' 项（不通过就要处理）</div>' +
       '<div class="rec-list">' + crossRows + '</div></div>' +
-      (r.warns.length ? '<div class="rec-group"><div class="rec-gtitle">提示项 ' + r.warns.length + ' 项（口径差异，看明白即可）</div>' +
+      ((r.warnAll || r.warns).length ? '<div class="rec-group"><div class="rec-gtitle">提示项 ' + (r.warnAll || r.warns).length + ' 项（口径差异，看明白即可，不阻断出报表）</div>' +
         '<div class="rec-list">' + warnRows + '</div></div>' : '') +
       '<div class="rec-group"><div class="rec-gtitle">定义性恒等 ' + r.identity.length + ' 项（表内算术，永远成立，列出来是为了确认口径）</div>' +
       '<div class="rec-list compact">' + idRows + '</div></div>' +
@@ -144,7 +146,7 @@
       eyebrow: '账实相符',
       title: '数据勾稽校验',
       sub: '校验日期：' + U.mLabel(month) + '　|　共 ' + r.total + ' 项：跨模块核对 ' + r.cross.length +
-        ' + 提示 ' + (r.warns.length || 0) + ' + 定义性恒等 ' + r.identity.length,
+        ' + 提示 ' + (r.warnAll ? r.warnAll.length : (r.warns.length || 0)) + ' + 定义性恒等 ' + r.identity.length,
       size: 'wide',
       body: body,
       footer: '<button class="btn ghost" data-act="rec-month" id="recPrev">上个月</button>' +

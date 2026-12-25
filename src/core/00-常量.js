@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 270;  // v270：修报表可信度把「成本归集→应付」误报成「往来单未配损益」（演示账套常年 4 笔）；造数器抽成 tools/lib-simbook.js 可复用，新增 tools/scene-simbook.js「新建账套→模拟数据」全流程截图体检；v269：科目余额表导出 Excel / 打印
+    var VERSION = 271;  // v271：勾稽弹窗「17+提示+9」合计对不上总项数（提示项只数了没通过的）；「今天」条金额恒 ¥0
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

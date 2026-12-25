@@ -7098,7 +7098,7 @@ function loadPlaywright() {
     await settle(page, 200);
   }
 
-  console.log('\n— 20m. v136 凭证口径下第 19 / 21 项（报表层面）恒过，不再出现「看报表」修复');
+  console.log('\n— 20m. v271 凭证口径下第 19 / 21 项（报表层面）恒过，列在「提示项」里但要标「对得上（提示）」');
   {
     await page.evaluate(() => {
       window.FBApp.closeAllModals();
@@ -7115,6 +7115,7 @@ function loadPlaywright() {
       const all = Array.from(mk.querySelectorAll('.rec-row')).map((r) => ({
         no: r.querySelector('.rec-no').textContent,
         ok: r.classList.contains('ok'),
+        tag: (r.querySelector('.rec-tag') || {}).textContent || '',
         btns: Array.from(r.querySelectorAll('.rec-go')).map((b) => b.textContent.trim())
       }));
       const rc = FB.reconcileCached('2026-06');
@@ -7124,7 +7125,10 @@ function loadPlaywright() {
     });
     ok('v136 凭证口径下第 19 项（权益可推导）通过', s1.it19 === true, JSON.stringify(s1.it19));
     ok('v136 凭证口径下第 21 项（间接法）通过', s1.it21 === true, JSON.stringify(s1.it21));
-    ok('v136 通过项不再出现在面板里（提示项只在不过时才列）', s1.n19 === 0 && s1.n21 === 0, JSON.stringify({ n19: s1.n19, n21: s1.n21 }));
+    /* v271：提示项现在全部列出（否则「共 30 项 = 17 + 提示 4 + 恒等 9」凑不齐），
+       通过的提示项要标「对得上（提示）」，不能再标成要通过处理的红字。 */
+    ok('v271 通过的提示项也列出来（凑齐总项数）', s1.n19 === 1 && s1.n21 === 1, JSON.stringify({ n19: s1.n19, n21: s1.n21 }));
+    ok('v271 通过的提示项标「对得上（提示）」', s1.all.filter((x) => x.no === '19' || x.no === '21').every((x) => x.tag.indexOf('对得上') >= 0), JSON.stringify(s1.all.filter((x) => x.no === '19' || x.no === '21').map((x) => x.tag)));
     ok('v136 面板里没有任何「看报表」修复按钮', s1.all.every((x) => x.btns.indexOf('看报表') < 0), JSON.stringify(s1.all.filter((x) => x.btns.length).map((x) => x.btns)));
     await page.evaluate(() => {
       window.FBApp.closeAllModals();

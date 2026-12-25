@@ -1471,6 +1471,9 @@
       month: month, ok: issues.length === 0, items: items, issues: issues, warns: warns,
       identity: items.filter(function (it) { return it.kind === 'identity'; }),
       cross: items.filter(function (it) { return it.kind === 'fail'; }),
+      /* v271：提示项要按「全部」数，不能只数没通过的 —— 否则弹窗上写
+         「共 30 项：跨模块核对 17 + 提示 0 + 定义性恒等 9」，17+0+9=26 对不上 30。 */
+      warnAll: items.filter(function (it) { return it.kind === 'warn'; }),
       noData: !anyRec,
       checkedAt: new Date().toISOString(),
       total: items.length,

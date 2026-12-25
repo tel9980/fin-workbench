@@ -11757,6 +11757,21 @@ group('v268 · 科目自定义：新增更省事 / 删除更安全 / 停用可�
   ok('v268 待清理候选里不含「有子科目」的父 660201', clean.candidates.indexOf('660201') < 0);
 })();
 
+group('v271 · 勾稽弹窗三项合计必须等于总项数');
+(function () {
+  /* 弹窗原来写「共 30 项：跨模块核对 17 + 提示 0 + 定义性恒等 9」，17+0+9=26，
+     对不上 30 —— 因为「提示」数的是「没通过的 warn」，而 warn 项多数是通的。
+     提示项要按全部 warn 数。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v271勾稽计数',
+    opening: { cash: 500000 }, equity: 500000 });
+  FB.addRecord('payable', { date: '2026-01-06', title: '货款', party: '甲供', supplier: '甲供', amount: 30000, openAmt: 30000, dueDate: '2026-02-10', status: '处理中' });
+  const r = FB.reconcile('2026-01');
+  const warnLen = (r.warnAll || r.warns).length;
+  eq('v271 跨模块+提示+恒等 = 总项数', r.cross.length + warnLen + r.identity.length, r.total);
+  eq('v271 提示项含通过的 warn（不是只剩失败的）', warnLen, FB.reconcile('2026-01').items.filter(i => i.kind === 'warn').length);
+})();
+
 group('v270 · 「今天」条金额不能是 ¥0（payList 字段名对不上）');
 (function () {
   /* nextThreeThings 原来读 pl.overdueAmt / pl.soonAmt，payList 返回的是

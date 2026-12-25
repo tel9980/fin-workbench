@@ -260,7 +260,7 @@
         hint.innerHTML = '<span class="pp-dot"></span>' +
           (rc.ok
             ? '截至 ' + U.mLabel(chk) + '，跨模块核对 ' + rc.cross.length + ' 项全部通过' + (closed ? '，该月已关账' : '，该月尚未关账') +
-              (rc.warns.length ? '（另有 ' + rc.warns.length + ' 条口径提示）' : '') + '。'
+              ((rc.warnAll || rc.warns).length ? '（另有 ' + (rc.warnAll || rc.warns).length + ' 条口径提示）' : '') + '。'
             : '截至 ' + U.mLabel(chk) + '，有 ' + rc.failedCross + ' 项跨模块核对未通过，导出前建议先到「数据勾稽校验」处理。');
       } catch (e) {
         hint.className = 'pp-hint'; hint.textContent = '预检不可用，仍可直接生成。';

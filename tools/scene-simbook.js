@@ -87,7 +87,7 @@ function loadPW() {
     const bs = window.FB.balanceSheet(m);
     out.assets = bs.totalAssets; out.liab = bs.totalLiab; out.equity = bs.totalEquity; out.balanced = bs.balanced; out.cash = bs.cash;
     const is = window.FB.incomeStatement ? window.FB.incomeStatement(m) : null;
-    if (is) { out.rev = is.revenue; out.net = is.netProfit; }
+    if (is) { out.rev = is.rev; out.net = is.netProfit; }
     const rc = window.FB.reconcile(m);
     out.rcFail = (rc.items || []).filter(x => x.kind === 'fail' && !x.ok).length;
     out.rcWarn = (rc.items || []).filter(x => x.kind === 'warn' && x.ok === false).length;
