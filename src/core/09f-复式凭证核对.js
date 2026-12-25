@@ -170,6 +170,128 @@
     });
     return { ok: true, added: added, failed: failed };
   }
+  /* ===== v267：科目「所见即所得」——科目现在挂在哪一行报表、余额多少、改归类会挪到哪一行 =====
+     用户在科目表里改「归类」，最想知道的是「这一改，报表哪两行数字会动、动多少」。
+     这里把这层映射摆到明面上：金额直接取凭证余额（含子科目），不另算一套口径。 */
+  var COA_REPORT_LINE = {
+    '1001': { st: '资产负债表', line: '货币资金' },
+    '1122': { st: '资产负债表', line: '应收账款' },
+    '1123': { st: '资产负债表', line: '预付账款' },
+    '1405': { st: '资产负债表', line: '存货' },
+    '1221': { st: '资产负债表', line: '其他应收款' },
+    '1601': { st: '资产负债表', line: '固定资产原值' },
+    '1602': { st: '资产负债表', line: '减：累计折旧' },
+    '1801': { st: '资产负债表', line: '长期待摊费用' },
+    '2202': { st: '资产负债表', line: '应付账款' },
+    '2203': { st: '资产负债表', line: '预收款项' },
+    '2211': { st: '资产负债表', line: '应付职工薪酬' },
+    '2221': { st: '资产负债表', line: '应交税费' },
+    '2241': { st: '资产负债表', line: '其他应付款' },
+    '2501': { st: '资产负债表', line: '短期借款' },
+    '4001': { st: '资产负债表', line: '实收资本' },
+    '4104': { st: '资产负债表', line: '未分配利润' },
+    '6001': { st: '利润表', line: '一、营业收入' },
+    '6051': { st: '利润表', line: '其中：其他业务收入' },
+    '6111': { st: '利润表', line: '加：投资收益' },
+    '6301': { st: '利润表', line: '加：营业外收入' },
+    '6401': { st: '利润表', line: '减：营业成本' },
+    '6402': { st: '利润表', line: '减：营业成本' },
+    '6403': { st: '利润表', line: '减：税金及附加' },
+    '6601': { st: '利润表', line: '减：销售费用' },
+    '6602': { st: '利润表', line: '减：管理费用' },
+    '6603': { st: '利润表', line: '减：财务费用' },
+    '6604': { st: '利润表', line: '减：研发费用' },
+    '6711': { st: '利润表', line: '减：营业外支出' },
+    '6801': { st: '利润表', line: '减：所得税费用' }
+  };
+  function coaReportLine(code) {
+    var b = vlBaseAcct(code) || coaNormCode(code);
+    return COA_REPORT_LINE[b] || { st: '', line: '（不直接进报表）' };
+  }
+  /* 某科目（含子科目）截至 month 的凭证余额，按科目自然方向表示正数 */
+  function coaBalance(code, month) {
+    code = coaNormCode(code);
+    month = monthKey(month || latestMonth());
+    var led = vlLedgerCached();
+    var target = vlBaseAcct(code) || code;
+    var sum = 0;
+    led.vouchers.forEach(function (v) {
+      var isClose = v.kind === 'closing';
+      if (isClose) {
+        if (String(v.date || '').slice(0, 4) > month.slice(0, 4)) return;
+        if (String(v.date || '').slice(0, 4) === month.slice(0, 4) && month.slice(5, 7) !== '12') return;
+      } else if (!v.month || v.month > month) return;
+      v.lines.forEach(function (l) {
+        /* 只算落在这个科目（或其子科目）上的行，不再按 base 聚合 —— 要的是这个科目的自身余额 */
+        var a = coaNormCode(l.acct);
+        if (a !== code && a.indexOf(code) !== 0) return;
+        sum += l.dr - l.cr;
+      });
+    });
+    var info = vlAcctOf(target);
+    var normal = info ? info.normal : 'D';
+    var v2 = r2(sum);
+    return (normal === 'C') ? r2(-v2) : v2;
+  }
+  /* 改归类/停用会影响什么：给出「当前在哪一行、改后在哪一行、余额多少」 */
+  function coaImpact(code, newBase) {
+    code = coaNormCode(code);
+    var cur = vlCoaMap()[code];
+    var fromBase = cur ? cur.base : (VL_ACCT[code] ? code : '');
+    var toBase = newBase ? String(newBase).trim() : fromBase;
+    var bal = coaBalance(code, null);
+    var from = coaReportLine(fromBase || code);
+    var to = coaReportLine(toBase || code);
+    return {
+      code: code, balance: bal,
+      fromSt: from.st, fromLine: from.line,
+      toSt: to.st, toLine: to.line,
+      moved: !!(from.st && from.line !== to.line || from.st !== to.st),
+      note: bal ? '' : '这个科目目前没有余额，改归类别只影响将来的凭证'
+    };
+  }
+
+  /* 某科目（含子科目）某月的发生额（按自然方向、正数） */
+  function coaMonthAmount(code, month) {
+    code = coaNormCode(code);
+    month = monthKey(month || latestMonth());
+    var led = vlLedgerCached(), sum = 0;
+    led.vouchers.forEach(function (v) {
+      if (v.kind === 'closing' || v.month !== month) return;
+      v.lines.forEach(function (l) {
+        var a = coaNormCode(l.acct);
+        if (a !== code && a.indexOf(code) !== 0) return;
+        sum += l.dr - l.cr;
+      });
+    });
+    var info = vlAcctOf(vlBaseAcct(code) || code);
+    var normal = info ? info.normal : 'D';
+    var x = r2(sum);
+    return (normal === 'C') ? r2(-x) : x;
+  }
+  /* 科目余额表（截至 month）：每个科目一行，带当月发生额、余额、落在报表哪一行 */
+  function coaTrialBalance(month) {
+    month = monthKey(month || latestMonth());
+    var rows = [];
+    coaList().forEach(function (c) {
+      var bal = coaBalance(c.code, month);
+      var mv = coaMonthAmount(c.code, month);
+      var rl = coaReportLine(c.code);
+      if (Math.abs(bal) < 0.005 && Math.abs(mv) < 0.005 && !(c.custom && !c.off)) return;
+      rows.push({
+        code: c.code, name: c.name, type: c.type, normal: c.normal,
+        base: c.base || c.code, custom: !!c.custom, off: !!c.off,
+        depth: String(c.code).replace(/[^0-9]/g, '').length > 4 ? 1 : 0,
+        balance: bal, monthAmount: mv, reportSt: rl.st, reportLine: rl.line
+      });
+    });
+    rows.sort(function (a, b) {
+      var ka = a.code.replace(/\./g, ''), kb = b.code.replace(/\./g, '');
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    });
+    return rows;
+  }
+
   function coaCSV() {
     var rows = [['编码', '名称', '类别', '方向', '归类到标准科目', '状态', '来源', '说明']];
     coaList().forEach(function (c) {

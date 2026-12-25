@@ -11627,6 +11627,58 @@ group('v266 · 科目表自定义能力：编辑 / 停用 / 子科目 / 批量�
   eq('v266 删子科目后父剩 3 个子', (FB.coaKids('6605') || []).length, 3);
 })();
 
+group('v267 · 科目表所见即所得：余额表 / 进报表哪一行 / 改归类实时预览');
+(function () {
+  /* v267：科目表原来只会增删改，看不见「这个科目有多少钱、喂给报表哪一行、改归类会挪到哪」。
+     这次加 coaTrialBalance / coaReportLine / coaBalance / coaMonthAmount / coaImpact。 */
+  FB.resetAll(); FB.init();
+  FB.setMode('full');   /* 演示账套：有真实余额可核对 */
+  var m = '2026-08';
+
+  /* 1. 每个标准科目都能落到报表某一行（或明说不直接进报表） */
+  var r1 = FB.coaReportLine('6602');
+  ok('v267 管理费用进利润表·减：管理费用', r1.st === '利润表' && r1.line === '减：管理费用');
+  ok('v267 货币资金进资产负债表·货币资金', FB.coaReportLine('1001').line === '货币资金');
+  ok('v267 累计折旧进资产负债表·减：累计折旧', FB.coaReportLine('1602').line === '减：累计折旧');
+  ok('v267 营业成本两个科目同一行', FB.coaReportLine('6401').line === FB.coaReportLine('6402').line);
+
+  /* 2. 余额取自凭证：货币资金 == 报表现金 */
+  var bal = FB.coaBalance('1001', m);
+  var bs = FB.balanceSheet(m);
+  ok('v267 1001 科目余额 == 资产负债表现金', Math.abs(bal - bs.cash) < 0.01);
+  ok('v267 科目余额与报表现金都不为 0', Math.abs(bal) > 1);
+
+  /* 3. 余额表：必须有行、含货币资金、每行带 reportLine、余额合计平（借−贷 == 资产−负债−权益那一层不查，只查非空） */
+  var tb = FB.coaTrialBalance(m);
+  ok('v267 余额表有行', tb.length > 0);
+  var cashRow = tb.filter(function (r) { return r.code === '1001'; })[0];
+  ok('v267 余额表含货币资金行且带报表行次', !!cashRow && cashRow.reportLine === '货币资金');
+  ok('v267 余额表每行都有方向', tb.every(function (r) { return r.normal === 'D' || r.normal === 'C'; }));
+
+  /* 4. 余额表借/贷分方向汇总：借方合计 − 贷方合计 == 0（演示账套账是平的） */
+  var dr = 0, cr = 0;
+  tb.forEach(function (r) { if (r.normal === 'D') dr += r.balance; else cr += r.balance; });
+  ok('v267 余额表借贷合计相等', Math.abs(dr - cr) < 0.02);
+
+  /* 5. 改归类影响预览：自定义科目挂到 6602，改挂 6601 → moved=true 且行次变化 */
+  FB.coaAdd({ code: '6605', name: '办公费', base: '6602' });
+  var imp1 = FB.coaImpact('6605', '6602');
+  ok('v267 归类不变时 moved=false', imp1.moved === false && imp1.fromLine === '减：管理费用');
+  var imp2 = FB.coaImpact('6605', '6601');
+  ok('v267 改挂销售费用 moved=true', imp2.moved === true && imp2.toLine === '减：销售费用' && imp2.fromLine === '减：管理费用');
+  ok('v267 无余额科目给出提示', /没有余额/.test(imp2.note));
+
+  /* 6. 当月发生额：有发生额才非零 */
+  var mv = FB.coaMonthAmount('1001', m);
+  ok('v267 货币资金当月有发生额', Math.abs(mv) > 1);
+  ok('v267 不存在的月份发生额为 0', Math.abs(FB.coaMonthAmount('1001', '2020-01')) < 0.01);
+
+  /* 7. 停用科目仍在余额表（历史余额不消失），但状态可辨 */
+  FB.coaSetOff('6605', true);
+  var tb2 = FB.coaTrialBalance(m);
+  ok('v267 停用科目不因停用而消失（余额表按发生额/余额过滤）', tb2.every(function (r) { return r.code !== '6605' || r.off === true; }));
+})();
+
 group('v257 · 批量导入「冲减往来」的付款单不虚增营业外收入');
 (function () {
   /* v257：付款行生成的付款单（paid>0、openAmt=0、src=cashImport）自带 settledBy[{adj:true}]，

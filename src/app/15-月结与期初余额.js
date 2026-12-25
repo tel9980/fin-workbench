@@ -2338,18 +2338,21 @@
     var mk = modal({
       eyebrow: '复式凭证 · 科目表',
       title: '会计科目表',
-      sub: '内置标准科目给报表出数用、不能删；自定义科目只是更细的明细，报表仍按「归类到的标准科目」汇总。可编辑、停用、建子科目、批量导入。',
+      sub: '内置标准科目给报表出数用、不能删；自定义科目只是更细的明细，报表仍按「归类到的标准科目」汇总。左边看余额和它落到报表哪一行，右边改科目。',
       size: 'wide',
       body: '<div id="coaBody"></div>',
       footer: '<button class="btn ghost" data-close>关闭</button>'
     });
     var el = mk.querySelector('#coaBody');
-    var editing = null;   /* 正在编辑的科目编码；null = 新增模式 */
+    var editing = null;        /* 正在编辑的科目编码；null = 新增模式 */
+    var tab = 'tb';            /* tb=科目余额表 / mg=管理 */
+    var tbMonth = (window.ST && ST.month) || null;
+    var onlyCustom = false;    /* 余额表只看自定义科目 */
+    var pendingBase = null;    /* 编辑时先选归类，下面实时预览会挪到哪一行 */
 
     function typeLabel(t) {
       return ({ asset: '资产', liability: '负债', equity: '权益', revenue: '收入', expense: '费用' })[t] || t || '';
     }
-    /* 按父码缩进排序：6605 在前、660501 紧跟其后 */
     function treeSort(arr) {
       return arr.slice().sort(function (a, b) {
         var ka = a.code.replace(/\./g, ''), kb = b.code.replace(/\./g, '');
@@ -2357,26 +2360,90 @@
       });
     }
     function codeDepth(c) { return String(c).replace(/[^0-9]/g, '').length <= 4 ? 0 : 1; }
+    function money(x) {
+      var n = +x || 0;
+      var s2 = Math.abs(n) < 0.005 ? '0.00' : n.toFixed(2);
+      return (n < 0 ? '−' : '') + s2.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
 
-    function draw() {
+    /* ---------- A. 科目余额表：所见即所得 ---------- */
+    function drawTrialBalance(months) {
+      var rows;
+      try { rows = FB.coaTrialBalance(tbMonth) || []; } catch (e) { rows = []; }
+      if (onlyCustom) rows = rows.filter(function (r) { return r.custom; });
+      var sumDr = 0, sumCr = 0;
+      rows.forEach(function (r) {
+        if (r.normal === 'D') sumDr += r.balance; else sumCr += r.balance;
+      });
+      var tb = rows.map(function (r) {
+        var indent = r.depth ? ' style="padding-left:20px"' : '';
+        var tag = r.custom ? (r.off ? ' <span class="pill-mini">停用</span>' : ' <span class="pill-mini custom">自定义</span>') : '';
+        var lineTxt = r.reportSt ? (r.reportSt === '利润表' ? '利润表 · ' : '资产负债 · ') + r.reportLine : '—';
+        return '<tr>' +
+          '<td' + indent + ' class="mono">' + esc(r.code) + '</td>' +
+          '<td>' + esc(r.name) + tag + '</td>' +
+          '<td>' + (r.normal === 'D' ? '借' : '贷') + '</td>' +
+          '<td class="num">' + money(r.monthAmount) + '</td>' +
+          '<td class="num">' + money(r.balance) + '</td>' +
+          '<td class="dim" style="font-size:11px">' + esc(lineTxt) + '</td>' +
+          '<td><button class="btn ghost sm" data-coagoto="' + esc(r.code) + '">看明细</button></td>' +
+          '</tr>';
+      }).join('');
+      /* 按报表行汇总：一行报表 = 哪几个科目加出来的，改归类就是挪进/挪出这一行 */
+      var byLine = {}, order = [];
+      rows.forEach(function (r) {
+        if (!r.reportSt) return;
+        var k = r.reportSt + '|' + r.reportLine;
+        if (!byLine[k]) { byLine[k] = { st: r.reportSt, line: r.reportLine, sum: 0, n: 0, codes: [] }; order.push(k); }
+        byLine[k].sum += (r.normal === 'C' ? -r.balance : r.balance);
+        byLine[k].n++; byLine[k].codes.push(r.code);
+      });
+      var lineHtml = order.map(function (k) {
+        var g = byLine[k];
+        return '<tr><td>' + (g.st === '利润表' ? '利润表' : '资产负债') + '</td><td>' + esc(g.line) + '</td>' +
+          '<td class="num">' + money(g.sum) + '</td>' +
+          '<td class="dim" style="font-size:11px">' + esc(g.codes.join('、')) + '（' + g.n + ' 个科目）</td></tr>';
+      }).join('');
+      var lineBlock = order.length
+        ? '<details style="margin:6px 0 10px"><summary style="cursor:pointer;font-size:12px;color:var(--green-600)">' +
+          '▸ 按报表行汇总（点开看每一行是哪些科目加出来的）</summary>' +
+          '<div class="preview-table" style="max-height:32vh;margin-top:6px"><table class="rpt"><thead><tr>' +
+          '<th>报表</th><th>行次</th><th class="num">金额</th><th>由哪些科目组成</th></tr></thead><tbody>' +
+          lineHtml + '</tbody></table></div></details>'
+        : '';
+      return lineBlock +
+        '<div class="rpt-note-s" style="margin:8px 0">编制月份：<b>' + esc(tbMonth || '—') + '</b>（跟工作台当前月份走）。' +
+        '「当月发生」是本科目含子科目的本期发生额，「余额」是截至月末的累计数。最后一列直接告诉你这个科目喂给报表的哪一行 —— 改归类就是换这一行。' +
+        ' 借方余额合计 <b>' + money(sumDr) + '</b> · 贷方余额合计 <b>' + money(sumCr) + '</b></div>' +
+        (rows.length
+          ? '<div class="preview-table" style="max-height:44vh"><table class="rpt"><thead><tr>' +
+            '<th>编码</th><th>名称</th><th>方向</th><th class="num">当月发生</th><th class="num">余额</th><th>进报表哪一行</th><th></th>' +
+            '</tr></thead><tbody>' + tb + '</tbody></table></div>'
+          : '<div class="rpt-note-s">这个月没有科目发生额。换个月份，或先去「管理」里建科目。</div>');
+    }
+
+    /* ---------- B. 管理 tab ---------- */
+    function drawManage(months) {
       var all = (FB.coaList && FB.coaList()) || [];
       var custom = treeSort(all.filter(function (c) { return c.custom; }));
       var builtin = all.filter(function (c) { return !c.custom; });
+      var curEdit = editing ? all.filter(function (x) { return x.code === editing; })[0] : null;
+      var curBase = pendingBase || (curEdit && curEdit.base) || (builtin[0] && builtin[0].code);
       var baseOpts = builtin.map(function (c) {
-        return '<option value="' + esc(c.code) + '"' + (editing && (all.filter(function (x) { return x.code === editing; })[0] || {}).base === c.code ? ' selected' : '') + '>' +
+        return '<option value="' + esc(c.code) + '"' + (c.code === curBase ? ' selected' : '') + '>' +
           esc(c.code + ' ' + c.name) + '</option>';
       }).join('');
-      var editRec = editing ? all.filter(function (x) { return x.code === editing; })[0] : null;
 
       var rowsHtml = custom.map(function (c) {
         var u = (FB.coaUsage && FB.coaUsage(c.code)) || { lines: 0 };
         var kids = (FB.coaKids && FB.coaKids(c.code)) || [];
         var indent = codeDepth(c.code) ? ' style="padding-left:18px"' : '';
+        var rl = (FB.coaReportLine && FB.coaReportLine(c.code)) || {};
         return '<tr' + (c.off ? ' class="dim"' : '') + '>' +
-          '<td' + indent + '>' + esc(c.code) + (kids.length ? ' <span class="dim">(' + kids.length + ' 子)</span>' : '') + '</td>' +
+          '<td' + indent + ' class="mono">' + esc(c.code) + (kids.length ? ' <span class="dim">(' + kids.length + ' 子)</span>' : '') + '</td>' +
           '<td>' + esc(c.name) + (c.note ? ' <span class="dim">· ' + esc(c.note) + '</span>' : '') + '</td>' +
           '<td>' + esc((c.base || '') + ' ' + ((all.filter(function (x) { return x.code === c.base; })[0] || {}).name || '')) + '</td>' +
-          '<td>' + (c.normal === 'D' || c.normal === 'dr' ? '借' : '贷') + '</td>' +
+          '<td class="dim" style="font-size:11px">' + esc(rl.st ? rl.line : '—') + '</td>' +
           '<td>' + (c.off ? '<span class="dim">停用</span>' : '启用') + '</td>' +
           '<td class="num">' + (u.lines || 0) + '</td>' +
           '<td style="white-space:nowrap">' +
@@ -2386,12 +2453,29 @@
           '</td></tr>';
       }).join('');
 
-      el.innerHTML =
-        '<div class="rpt-note-s">自定义科目 <b>' + custom.length + '</b> 个（停用 <b>' + custom.filter(function (c) { return c.off; }).length + '</b> 个）· 内置 <b>' + builtin.length + '</b> 个' +
-        '。自定义科目在调整凭证里可选，凭证/明细账按它自己的编码显示，报表按归类科目汇总；停用的只是不再出现在新凭证下拉里，历史沿用。</div>' +
+      /* 实时预览：改归类会把这笔余额从哪一行挪到哪一行 */
+      var previewHtml = '';
+      if (editing) {
+        var imp = null;
+        try { imp = FB.coaImpact(editing, curBase); } catch (e) { imp = null; }
+        if (imp) {
+          if (imp.moved) {
+            previewHtml = '<div class="rpt-note-s" style="background:#fff8e6;border-left:3px solid #e6a700;padding:8px 10px;margin:6px 0">' +
+              '⚠ 改了归类，报表会挪行：这个科目当前余额 <b>' + money(imp.balance) + '</b>，' +
+              '将从「' + esc((imp.fromSt || '') + ' · ' + imp.fromLine) + '」挪到「' + esc((imp.toSt || '') + ' · ' + imp.toLine) + '」。' +
+              (imp.note ? ' <span class="dim">' + esc(imp.note) + '</span>' : '') + '</div>';
+          } else {
+            previewHtml = '<div class="rpt-note-s" style="background:#eef8f2;border-left:3px solid #3a9;padding:8px 10px;margin:6px 0">' +
+              '✓ 归类不变，报表行次不动（当前余额 ' + money(imp.balance) + '，落「' + esc(imp.fromSt || '—') + ' · ' + esc(imp.fromLine) + '」）。</div>';
+          }
+        }
+      }
+
+      return '<div class="rpt-note-s">自定义科目 <b>' + custom.length + '</b> 个（停用 <b>' + custom.filter(function (c) { return c.off; }).length + '</b>）· 内置 <b>' + builtin.length + '</b> 个' +
+        '。自定义科目的凭证按自己的编码显示，报表按「归类到的标准科目」汇总；停用的不再出现在新凭证下拉里，历史沿用。</div>' +
         '<div style="margin:0 0 8px"><button class="btn ghost sm" id="coaExport">导出科目表 CSV</button></div>' +
-        (custom.length ? '<div class="preview-table"><table class="rpt"><thead><tr><th>编码</th><th>名称</th>' +
-          '<th>归类到</th><th>方向</th><th>状态</th><th class="num">用量(行)</th><th></th></tr></thead><tbody>' +
+        (custom.length ? '<div class="preview-table" style="max-height:32vh"><table class="rpt"><thead><tr><th>编码</th><th>名称</th>' +
+          '<th>归类到</th><th>进报表哪一行</th><th>状态</th><th class="num">用量(行)</th><th></th></tr></thead><tbody>' +
           rowsHtml + '</tbody></table></div>'
           : '<div class="rpt-note-s">还没有自定义科目。</div>') +
         '<h4 style="margin:14px 0 6px">' + (editing ? '编辑科目 ' + esc(editing) : '新增科目') + '</h4>' +
@@ -2399,12 +2483,13 @@
         '<div class="field"><label for="coaCode">科目编码' + (editing ? '' : '（4 位，或 4 位后接 1~6 位子码）') + '</label>' +
         '<input id="coaCode" class="inp sm" placeholder="如 6605 或 660501"' + (editing ? ' readonly value="' + esc(editing) + '"' : '') + '></div>' +
         '<div class="field"><label for="coaName">科目名称</label>' +
-        '<input id="coaName" class="inp sm" placeholder="如 办公费" value="' + esc(editRec ? editRec.name : '') + '"></div>' +
-        '<div class="field"><label for="coaBase">归类到标准科目（报表汇总用）</label>' +
+        '<input id="coaName" class="inp sm" placeholder="如 办公费" value="' + esc(curEdit ? curEdit.name : '') + '"></div>' +
+        '<div class="field"><label for="coaBase">归类到标准科目（决定报表落哪一行）</label>' +
         '<select id="coaBase" class="inp sm">' + baseOpts + '</select></div>' +
         '<div class="field"><label for="coaNote">备注（选填）</label>' +
-        '<input id="coaNote" class="inp sm" placeholder="如 归行政部" value="' + esc(editRec && editRec.note ? editRec.note : '') + '"></div>' +
+        '<input id="coaNote" class="inp sm" placeholder="如 归行政部" value="' + esc(curEdit && curEdit.note ? curEdit.note : '') + '"></div>' +
         '</div>' +
+        previewHtml +
         '<div style="margin-top:6px">' +
         '<button class="btn primary sm" id="coaAdd">' + (editing ? '保存修改' : '＋ 新增科目') + '</button>' +
         (editing ? ' <button class="btn ghost sm" id="coaCancel">取消编辑</button>' : '') +
@@ -2418,6 +2503,27 @@
         builtin.map(function (c) { return esc(c.code + ' ' + c.name); }).join('、') + '</div>';
     }
 
+    function draw() {
+      var months = [];
+      try { months = (FB.MONTHS && FB.MONTHS.slice()) || []; } catch (e) { months = []; }
+      if (months.length) {
+        if (!tbMonth || months.indexOf(tbMonth) < 0) tbMonth = months[months.length - 1];
+      }
+      el.innerHTML =
+        '<div class="tabs">' +
+        '<button class="tab' + (tab === 'tb' ? ' on' : '') + '" data-coatab="tb">科目余额表</button>' +
+        '<button class="tab' + (tab === 'mg' ? ' on' : '') + '" data-coatab="mg">管理科目</button>' +
+        '</div>' +
+        (tab === 'tb'
+          ? '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">' +
+            '<label class="rpt-note-s" style="margin:0">月份 <select id="coaTbMonth" class="inp sm">' +
+            months.map(function (m) { return '<option value="' + esc(m) + '"' + (m === tbMonth ? ' selected' : '') + '>' + esc(m) + '</option>'; }).join('') +
+            '</select></label>' +
+            '<label class="rpt-note-s" style="margin:0"><input type="checkbox" id="coaTbCustom"' + (onlyCustom ? ' checked' : '') + '> 只看自定义科目</label>' +
+            '</div>' + drawTrialBalance(months)
+          : drawManage(months));
+    }
+
     function readForm() {
       return {
         code: (mk.querySelector('#coaCode') || {}).value,
@@ -2427,7 +2533,27 @@
       };
     }
 
+    mk.addEventListener('change', function (e) {
+      if (e.target.id === 'coaTbMonth') { tbMonth = e.target.value; tab = 'tb'; draw(); return; }
+      if (e.target.id === 'coaTbCustom') { onlyCustom = e.target.checked; tab = 'tb'; draw(); return; }
+      if (e.target.id === 'coaBase') { pendingBase = e.target.value; draw(); return; }   /* 改归类 → 立刻刷新预览 */
+    });
+
     mk.addEventListener('click', function (e) {
+      var tb2 = e.target.closest('[data-coatab]');
+      if (tb2) { e.preventDefault(); tab = tb2.getAttribute('data-coatab'); draw(); return; }
+
+      var go = e.target.closest('[data-coagoto]');
+      if (go) {
+        e.preventDefault();
+        var m = tbMonth || (window.ST && ST.month);
+        var c0 = go.getAttribute('data-coagoto');
+        var accts = [c0].concat((FB.coaKids && FB.coaKids(c0)) || []);
+        closeModal(mk);
+        openVoucherList(m, { accts: accts });
+        return;
+      }
+
       var add = e.target.closest('#coaAdd');
       if (add) {
         e.preventDefault();
@@ -2435,14 +2561,14 @@
         if (editing) r = (FB.coaEdit && FB.coaEdit(editing, f)) || { ok: false, msg: '功能不可用' };
         else r = (FB.coaAdd && FB.coaAdd(f)) || { ok: false, msg: '功能不可用' };
         toast(r.ok ? (editing ? '已保存科目 ' + editing : '已新增科目 ' + r.code) : r.msg, r.ok ? 'ok' : 'warn');
-        if (r.ok) { editing = null; draw(); if (typeof onDone === 'function') onDone(); }
+        if (r.ok) { editing = null; pendingBase = null; draw(); if (typeof onDone === 'function') onDone(); }
         return;
       }
       var cancel = e.target.closest('#coaCancel');
-      if (cancel) { e.preventDefault(); editing = null; draw(); return; }
+      if (cancel) { e.preventDefault(); editing = null; pendingBase = null; draw(); return; }
 
       var ed = e.target.closest('[data-coaedit]');
-      if (ed) { e.preventDefault(); editing = ed.getAttribute('data-coaedit'); draw(); return; }
+      if (ed) { e.preventDefault(); editing = ed.getAttribute('data-coaedit'); pendingBase = null; tab = 'mg'; draw(); return; }
 
       var off = e.target.closest('[data-coaoff]');
       if (off) {
@@ -2461,7 +2587,7 @@
         if (!window.confirm('确定删除科目 ' + code2 + '？如已被凭证用过请改用「停用」。')) return;
         var rr = (FB.coaDel && FB.coaDel(code2)) || { ok: false, msg: '功能不可用' };
         toast(rr.ok ? '已删除科目' : rr.msg, rr.ok ? 'ok' : 'warn');
-        if (rr.ok) { if (editing === code2) editing = null; draw(); }
+        if (rr.ok) { if (editing === code2) { editing = null; pendingBase = null; } draw(); }
         return;
       }
 
@@ -2537,7 +2663,9 @@
       '<tbody id="adjRows">' + rowsHtml() + '</tbody></table></div>' +
       '<div style="margin-top:8px"><button class="btn ghost sm" id="adjAddRow">＋ 加一行</button>' +
       ' <button class="btn ghost sm" id="adjNeg" title="把每行金额取负，做红字冲销">整单取负</button>' +
-      ' <span class="dim" id="adjSum"></span></div>';
+      ' <span class="dim" id="adjSum"></span></div>' +
+      /* v267：所见即所得 —— 这张凭证一记账，报表哪几行会变、变多少 */
+      '<div id="adjPreview" style="margin-top:10px"></div>';
     var mask = modal({
       eyebrow: '复式凭证 · 手工调整',
       title: cur ? '改调整凭证' : '新增调整凭证',
@@ -2571,6 +2699,41 @@
       sumEl.innerHTML = '借 ' + moneyFmt(dr) + ' / 贷 ' + moneyFmt(cr) +
         (Math.abs(dr - cr) < 0.01 ? ' <span class="up">✓ 平</span>' : ' <span class="cl-out">✗ 差 ' + moneyFmt(dr - cr) + '</span>') +
         (dr < -0.005 || cr < -0.005 ? ' <span class="cl-out">红字</span>' : '');
+      renderAdjPreview();
+    }
+    /* v267：把「这张凭证会影响报表哪一行、影响多少」当场算给用户看。
+       借增加资产/费用，贷增加负债/权益/收入 —— 按科目自然方向折算成对报表行的增减。 */
+    function renderAdjPreview() {
+      var box = mask.querySelector('#adjPreview');
+      if (!box) return;
+      var byLine = {}, order = [];
+      lines.forEach(function (l) {
+        if (!l.acct) return;
+        var rl = (FB.coaReportLine && FB.coaReportLine(l.acct)) || {};
+        if (!rl.st) return;
+        var k = rl.st + '|' + rl.line;
+        if (!byLine[k]) { byLine[k] = { st: rl.st, line: rl.line, sum: 0, accts: [] }; order.push(k); }
+        /* 报表行金额 = 该行在「借-贷」上更正常的那个方向；费用/资产用 借-贷，收入/负债/权益用 贷-借 */
+        var net = (l.dr || 0) - (l.cr || 0);
+        var isIncomeLike = /收入|应付|预收|应交|职工薪酬|借款|实收|未分配|累计折旧|其他应付/.test(rl.line);
+        byLine[k].sum += isIncomeLike ? -net : net;
+        var nm = (FB.coaList ? (FB.coaList().filter(function (c) { return c.code === l.acct; })[0] || {}).name : '') || '';
+        byLine[k].accts.push(l.acct + (nm ? ' ' + nm : ''));
+      });
+      if (!order.length) { box.innerHTML = '<div class="rpt-note-s">选了科目就显示「这张凭证会让报表哪一行变、变多少」。</div>'; return; }
+      var rows = order.map(function (k) {
+        var g = (function (k) { var o = null; Object.keys(byLine).forEach(function (kk) { if (kk === k) o = byLine[kk]; }); return o; })(k);
+        if (!g) return '';
+        var v = g.sum, cls = v > 0.005 ? 'up' : (v < -0.005 ? 'cl-out' : 'dim');
+        var sign = v > 0.005 ? '+' : '';
+        return '<tr><td>' + (g.st === '利润表' ? '利润表' : '资产负债表') + '</td><td>' + esc(g.line) + '</td>' +
+          '<td class="num ' + cls + '">' + sign + moneyFmt(v) + '</td>' +
+          '<td class="dim" style="font-size:11px">' + esc(g.accts.join('、')) + '</td></tr>';
+      }).join('');
+      box.innerHTML = '<div class="rpt-note-s" style="margin:0 0 4px">这张凭证一记账，报表这些行会变（正数=增加，负数=减少；借贷不平不影响预览，只是不会落库）：</div>' +
+        '<div class="preview-table" style="max-height:22vh"><table class="rpt"><thead><tr>' +
+        '<th>报表</th><th>行次</th><th class="num">变动金额</th><th>涉及科目</th></tr></thead><tbody>' +
+        rows + '</tbody></table></div>';
     }
     mask.addEventListener('click', function (e) {
       var rm = e.target.closest('[data-rmrow]');
