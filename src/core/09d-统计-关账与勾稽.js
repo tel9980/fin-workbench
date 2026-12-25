@@ -1500,6 +1500,13 @@
     var out = [];
     if (typeof basis === 'function' && basis() === 'cash') return out;
     month = monthKey(month || DATA_END);
+    /* v270：应付的「损益另一头」不只 expense——成本归集单（cost）才是采购应付的正主。
+       以前只把 linkedDoc 指回应付的 expense 当成「已配损益」，于是一笔正常的
+       「成本归集 → 应付」在可信度里永远被列成「往来单未配损益」（演示账套自己就常年
+       报 4 笔），白白把一份干净报表染黄。这里按凭证层同一套规则把 cost 也算进来：
+       同月优先、其次更早、再次更晚；金额 = 应付含税额 − 税额；同往来单位；一张 cost 只配一次。 */
+    var costAll = (db.records.cost || []).filter(live);
+    var costUsed = {};
     ['receivable', 'payable'].forEach(function (k) {
       var pnlK = k === 'receivable' ? 'income' : 'expense';
       var hasPnl = {};
@@ -1509,6 +1516,18 @@
         if ((+r.paid || 0) > 0.005 && (+r.openAmt || 0) <= 0.005) return;
         var amt = r2(+r.amount || 0);
         if (amt <= 0.005) return;
+        if (k === 'payable') {
+          var tax = r2(+r.taxAmt || 0), netNeed = r2(amt - tax), pick = null, best = 9;
+          costAll.forEach(function (c) {
+            if (costUsed[c.id]) return;
+            if (Math.abs(r2(+c.amount || 0) - netNeed) > 0.01) return;
+            if (r.party && c.party && String(r.party) !== String(c.party)) return;
+            var cm = String(c.date || '').slice(0, 7), mm = String(month).slice(0, 7);
+            var score = cm === mm ? 0 : (cm < mm ? 1 : 2);
+            if (score < best) { best = score; pick = c; }
+          });
+          if (pick) { costUsed[pick.id] = 1; return; }
+        }
         out.push({
           mod: k, id: r.id, title: r.title || '', party: r.party || r.supplier || '',
           date: r.date || '', amount: amt

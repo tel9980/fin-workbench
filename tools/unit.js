@@ -11757,6 +11757,36 @@ group('v268 · 科目自定义：新增更省事 / 删除更安全 / 停用可�
   ok('v268 待清理候选里不含「有子科目」的父 660201', clean.candidates.indexOf('660201') < 0);
 })();
 
+group('v270 · 成本归集单也算应付的「损益另一头」（可信度不再误报往来未配损益）');
+(function () {
+  /* 一笔正常业务：先有成本归集（借 6401 贷 2241），再有应付（借 2241 贷 2202）。
+     以前 docUnlinked 只把 linkedDoc 指回应付的 expense 当成已配损益，cost 不算 ——
+     于是一笔完全正确的采购应付永远被列成「往来单未配损益」。这里钉死修复。 */
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-05', name: 'v270成本配应付',
+    opening: { cash: 500000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 500000 });
+  const m = '2026-05';
+  FB.db.records.cost.push({ id: 'c1', date: m + '-06', title: '原材料采购', party: '优采供应链', dim: '直接材料', owner: '生产中心', amount: 100000, status: '已完成' });
+  FB.db.records.payable.push({ id: 'p1', date: m + '-07', title: '优采供应链 · 直接材料款', party: '优采供应链', supplier: '优采供应链', dim: '采购货款', amount: 113000, taxAmt: 13000, netAmount: 100000, openAmt: 113000, status: '处理中', settledBy: [] });
+  FB.dropIndex(); FB.rebuildMonths();
+  let t = FB.reportTruth(m);
+  eq('v270 成本配上的应付不再算「往来未配损益」', t.docpnl.count, 0);
+  eq('v270 该行状态 ok', t.rows.filter(function (r) { return r.k === 'docpnl'; })[0].tone, 'ok');
+
+  /* 只有应付、没有对应成本单（独立赊购）→ 仍然要报出来，不能被这次修复放过 */
+  FB.db.records.payable.push({ id: 'p2', date: m + '-09', title: '零星采购', party: '某某商行', supplier: '某某商行', dim: '采购货款', amount: 50000, taxAmt: 0, netAmount: 50000, openAmt: 50000, status: '处理中', settledBy: [] });
+  FB.dropIndex(); FB.rebuildMonths();
+  t = FB.reportTruth(m);
+  eq('v270 没有成本单的独立应付仍报 1 笔', t.docpnl.count, 1);
+  eq('v270 报出来的就是那笔', t.docpnl.rows[0].id, 'p2');
+
+  /* 金额对不上（成本 10 万、应付净额 9 万）→ 不算配上 */
+  FB.db.records.payable.length = 0;
+  FB.db.records.payable.push({ id: 'p3', date: m + '-07', title: '号码不符', party: '优采供应链', supplier: '优采供应链', dim: '采购货款', amount: 101700, taxAmt: 11700, netAmount: 90000, openAmt: 101700, status: '处理中', settledBy: [] });
+  FB.dropIndex(); FB.rebuildMonths();
+  eq('v270 金额对不上不算配上', FB.reportTruth(m).docpnl.count, 1);
+})();
+
 group('v269 · 科目余额表可导出 Excel / 打印（同一份数据两条出口）');
 (function () {
   FB.resetAll(); FB.init();
