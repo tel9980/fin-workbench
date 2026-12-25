@@ -13,7 +13,7 @@
       '<textarea id="smText" class="fb-text" spellcheck="false" placeholder="第一行是表头：\n方向\t日期\t金额\t往来单位\n收\t2026-08-15\t12000\t华东商贸\n付\t2026-08-16\t8000\t宏远五金\n收\t2026-08-18\t9258\t恒信实业"></textarea>' +
       '<div class="fb-opts">' +
       '<label class="chk"><input type="checkbox" id="smHigh" checked> 只采纳 85 分以上（一分不差 / 合计正好 / 像抹零）</label>' +
-      '<label class="chk"><input type="checkbox" id="smFund" checked> 同时记资金流水</label>' +
+      /* v272：去掉「不记资金流水」的选项 —— 见 06-逐笔收付明细批量入账.js 同处注释。 */
       '<label class="chk"><input type="checkbox" id="smAccount"> 默认账户</label>' +
       '<select class="inp sm-acc" id="smAccName"></select>' +
       '</div>' +
@@ -120,7 +120,7 @@
         });
       });
       if (!rows.length) { toast('没有勾选任何一行', 'warn'); return; }
-      var res = FB.flowBatch(rows, { fund: mask.querySelector('#smFund').checked, dedupe: true, tail: false });
+      var res = FB.flowBatch(rows, { fund: true, dedupe: true, tail: false });
       var msg = '入账 ' + (res.ok || 0) + ' 笔，冲销 ' + (res.settledN || 0) + ' 张单共 ' + moneyFmt(res.settledAmt || 0);
       if (res.leftoverTotal) msg += '；余款 ' + moneyFmt(res.leftoverTotal) + ' 留作预收预付';
       toast(msg, res.ok ? 'ok' : 'warn');
@@ -453,7 +453,7 @@
       sub: '一次记多个供应商的付款，逐条自动冲销应付',
       size: 'wide',
       body: body,
-      footer: '<label class="bc-chk"><input type="checkbox" id="bcFund" checked> 同时登记资金流出</label>' +
+      footer: '<span class="bc-sub">保存后同时登记资金流出（付款必须有钱的记录，否则报表对不上）</span>' +
         '<button class="btn ghost" data-close>取消</button><button class="btn primary" id="bcSave">生成付款</button>'
     });
     var totalEl = mask.querySelector('#bcTotal'), cntEl = mask.querySelector('#bcCount');
@@ -479,8 +479,7 @@
         if (amt > 0) items.push({ party: row.getAttribute('data-party'), amount: amt });
       });
       if (!items.length) { toast('没有填写任何金额', 'warn'); return; }
-      var fund = !!mask.querySelector('#bcFund').checked;
-      var res = FB.doPayMany(items, ST.month, { fund: fund });
+      var res = FB.doPayMany(items, ST.month, {});
       closeModal(mask);
       ST.page = 1;
       render();

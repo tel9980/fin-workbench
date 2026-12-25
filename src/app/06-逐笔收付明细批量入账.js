@@ -28,7 +28,8 @@
       '</div>' +
       '<textarea id="fbText" class="fb-text" spellcheck="false" placeholder="从 Excel 直接粘贴。第一行是表头：\n方向\t日期\t金额\t往来单位\t指定单据\t账户\t税率\t摘要\n收\t2026-08-15\t12000\t华东商贸\t\tG银行\t收到货款（抹零 258）\n付\t2026-08-16\t8000\t宏远五金\t\tG银行\t代付华东商贸的货款\n（「指定单据」留空 = 按同户 FIFO 自动冲；填单据号可指定，多个用逗号隔开）"></textarea>' +
       '<div class="fb-opts">' +
-      '<label class="chk"><input type="checkbox" id="fbFund" checked> 同时记资金流水</label>' +
+      /* v272：去掉「不记资金流水」的选项 —— 收付了钱就必须有流水，否则单式冲了账、凭证还挂着原余额，
+         报表两边对不上，勾稽只能报差不能判红。付款/收款一律落钱，差额冲平分录另计。 */
       '<label class="chk"><input type="checkbox" id="fbDiff" checked> 差额冲平（整户结清后自动冲平抹零 / 取整的差额）</label>' +
       '<label class="chk"><input type="checkbox" id="fbCross"> 允许跨户对冲（钱冲完自己的单再冲别家）</label>' +
       '<label class="chk"><input type="checkbox" id="fbDedupe" checked> 跳过重复</label>' +
@@ -159,7 +160,7 @@
       var diffOn = mask.querySelector('#fbDiff').checked;
       rows.forEach(function (r) { if (diffOn) r.diff = true; });
       var res = FB.flowBatch(rows, {
-        fund: mask.querySelector('#fbFund').checked,
+        fund: true,
         dedupe: mask.querySelector('#fbDedupe').checked
       });
       var msg = '入账 ' + res.ok + ' 笔';

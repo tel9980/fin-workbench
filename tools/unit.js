@@ -3651,11 +3651,13 @@ eq('应收笔数一致', cr44.ar.count, FB.openBook('receivable', '2026-03').len
 // payrollUnpaid 兼容口径
 FB.initBook({ mode: 'blank', start: '2026-04', name: 'v44 工资口径' });
 FB.addRecord('payroll', { date: '2026-04-10', title: '4 月工资', applicant: 'A', amount: 30000, status: '待审核' });
-eq('paidAmt 留空视为已发（老数据口径）', FB.payrollUnpaid('2026-04'), 0);
+/* v272：paidAmt 留空改为「计提未发」（与凭证层 借6602/贷2211 一致）。以前留空当已发，
+   结果工资单不填「已发放」时，单式报表没有应付职工薪酬、凭证报表有 → 两张表差一个月工资。 */
+eq('paidAmt 留空视为计提未发（v272 起）', FB.payrollUnpaid('2026-04'), 30000);
 var pr44 = FB.addRecord('payroll', { date: '2026-04-11', title: '4 月工资 B', applicant: 'B', amount: 40000, paidAmt: 15000, status: '处理中' });
-eq('明确填了 paidAmt 才算未发', FB.payrollUnpaid('2026-04'), 25000);
+eq('填了部分 paidAmt → 只算差额', FB.payrollUnpaid('2026-04'), 55000);
 FB.deleteRecord('payroll', pr44.id);
-eq('作废/删除后不计入', FB.payrollUnpaid('2026-04'), 0);
+eq('作废/删除后不计入', FB.payrollUnpaid('2026-04'), 30000);
 // 空账套不炸
 FB.initBook({ mode: 'blank', start: '2026-05', name: 'v44 空账套' });
 var cr44b = FB.cashReality('2026-05');

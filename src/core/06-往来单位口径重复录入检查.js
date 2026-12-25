@@ -1960,7 +1960,8 @@
       applied = applied.concat(r.applied);
       total = round2(total + r.total);
       paid++;
-      if (opt.fund === false) return;
+      /* v272：不再允许「只冲应付、不记钱」。凭证层只认资金流水，fund:false 会导致
+         单式已冲减应付、凭证仍挂原余额（实测差 30000）。付款就是真付了钱，必须记流水。 */
       var f = addRecord('fund', {
         date: (month || latestMonth() || DATA_END) + '-28',
         title: '付款 · ' + (party || '未指定'), party: party, dim: '流出',

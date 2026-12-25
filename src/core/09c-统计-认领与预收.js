@@ -2,7 +2,9 @@
     var t = 0;
     monthly('payroll', month).forEach(function (r) {
       if (r.status === '已作废') return;
-      if (r.paidAmt == null || r.paidAmt === '') return;   // 没填 = 按已发处理（老数据口径）
+      /* v272：没填「已发放」= 计提未发（以前当成已发）。凭证层对每条工资无条件
+         借6602/贷2211 计提，只有填了 paidAmt 才补 借2211/贷1001 发放 —— 空着不填，
+         凭证侧就是一笔应付职工薪酬。单式这边必须同口径，否则两套报表差一整个月工资。 */
       t += Math.max(0, (+r.amount || 0) - (+r.paidAmt || 0));
     });
     return round2(t);
@@ -17,7 +19,6 @@
     records('payroll').forEach(function (r) {
       if (!r || r.status === '已作废') return;
       if (String(r.date || '').slice(0, 7) > month) return;
-      if (r.paidAmt == null || r.paidAmt === '') return;
       t += Math.max(0, (+r.amount || 0) - (+r.paidAmt || 0));
     });
     return round2(t);

@@ -81,7 +81,8 @@
         /* v100.7（教程实测查漏）：两个勾以前「现金口径才默认勾」，权责发生下默认都不勾 ——
            结果应收台账挂上了、收入没确认、钱也没动，权益被倒挤，正是「账不平但不报警」。
            对账单上的「本期已收」就是真的收了钱、「本期新增」就是该确认的收入，两头都该默认勾。 */
-        '<label class="chk"><input type="checkbox" id="stFund"' + ((pre.fund != null ? pre.fund : true) ? ' checked' : '') + '> 同时生成资金流水（' + (isPay ? '流出' : '流入') + '，金额 = 本期已' + (isPay ? '付' : '收') + '）</label>' +
+        /* v272：去掉「不生成资金流水」的选项 —— 对账单的「本期已收/已付」就是真的收了钱、付了钱，
+           不落流水就会出现「单式台账已冲销、凭证还挂着原余额」，两边差一截，勾稽只能报警不能判红。 */
         '<label class="chk"><input type="checkbox" id="stReport"' + ((pre.report != null ? pre.report : true) ? ' checked' : '') + '> ' +
         (cash ? '现金口径：' + (isPay ? '实付记支出' : '实收记收入') + '（口径 A）' : '权责发生：按本期新增确认' + (isPay ? '费用' : '收入') + '（口径 B）') + '</label>' +
         '<label class="chk"><input type="checkbox" id="stAccept"> 接受期初差异（默认拦下来确认，勾了才自动按期初调整）</label>' +
@@ -134,7 +135,7 @@
     function opts(dry) {
       return {
         kind: kind, month: mask.querySelector('#stMonth').value, dry: dry,
-        fund: mask.querySelector('#stFund').checked,
+        fund: true,
         report: mask.querySelector('#stReport').checked,
         acceptOpen: mask.querySelector('#stAccept').checked
       };
@@ -305,7 +306,7 @@
         if (kd === kind) return;
         var txt = mask.querySelector('#stText').value;
         var mo = mask.querySelector('#stMonth').value;
-        var fu = mask.querySelector('#stFund').checked;
+        var fu = true;
         var rp = mask.querySelector('#stReport').checked;
         closeModal(mask);
         openStmtImport(kd, { month: mo, text: txt, fund: fu, report: rp });

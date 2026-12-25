@@ -460,7 +460,7 @@ ok('v32 · 按物料样式就位', /\.rpt-cash\.rpt-cash-2\{/.test(html) && /tr\
 
   /* ---------- v44：钱在哪（口袋 / 两个口径 / 四条线索） ---------- */
   ok('v44 · 钱在哪函数', /function cashReality\(month\)/.test(html));
-  ok('v44 · 计提未发工资', /function payrollUnpaid\(month\)/.test(html) && /paidAmt == null \|\| r\.paidAmt === ''/.test(html));
+  ok('v44 · 计提未发工资', /function payrollUnpaid\(month\)/.test(html) && /paidAmt \|\| 0/.test(html));
   ok('v44 · 口袋合计取资产侧', /pockets\.push\(\{/.test(html) && /资产合计/.test(html));
   ok('v44 · 口袋跳过累计折旧与原值', /indexOf\('累计折旧'\) >= 0\) return;/.test(html) && /indexOf\('固定资产原值'\) >= 0\)/.test(html));
   ok('v44 · 资产行字符串数值转换', /typeof a\.value === 'number'/.test(html) && /\\[,\\\\s¥\\]/.test(html));

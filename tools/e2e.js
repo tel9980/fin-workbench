@@ -657,11 +657,11 @@ function loadPlaywright() {
     await settle(page, 300);
     const payModal = await page.evaluate(() => {
       const m = [...document.querySelectorAll('.modal')].pop();
-      return { open: !!m, rows: m ? m.querySelectorAll('.bc-row').length : 0, hasFundChk: !!(m && m.querySelector('#bcFund')) };
+      return { open: !!m, rows: m ? m.querySelectorAll('.bc-row').length : 0, hasFundChk: !!(m && /付款必须有钱的记录/.test(m.textContent)) };
     });
     ok('批量付款弹窗打开', payModal.open === true);
     ok('批量付款列出供应商', payModal.rows > 0, String(payModal.rows));
-    ok('批量付款可勾选「同时登记资金流出」', payModal.hasFundChk === true);
+    ok('批量付款强制登记资金流出（v272 去掉可取消勾选）', payModal.hasFundChk === true);
     await page.evaluate(() => {
       const m = [...document.querySelectorAll('.modal')].pop();
       const rows = [...m.querySelectorAll('.bc-row')].slice(0, 2);
