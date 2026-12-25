@@ -11757,6 +11757,40 @@ group('v268 · 科目自定义：新增更省事 / 删除更安全 / 停用可�
   ok('v268 待清理候选里不含「有子科目」的父 660201', clean.candidates.indexOf('660201') < 0);
 })();
 
+group('v269 · 科目余额表可导出 Excel / 打印（同一份数据两条出口）');
+(function () {
+  FB.resetAll(); FB.init();
+  const m = FB.DATA_END;
+  const d = FB.coaTrialAoa(m);
+  ok('v269 coaTrialAoa 有行', d && d.rows.length > 5, d && String(d.rows.length));
+  eq('v269 编制月份跟着传入', d.month, m);
+  /* 试算必须平：借方余额合计 == 贷方余额合计 */
+  ok('v269 借贷余额合计相等', Math.abs(d.sumDr - d.sumCr) < 0.01, d.sumDr + ' vs ' + d.sumCr);
+  /* 明细行金额与 coaTrialBalance 完全一致（导出不能自己另算一套） */
+  const tb = FB.coaTrialBalance(m);
+  ok('v269 导出行数与余额表一致', d.rows.length === tb.length, d.rows.length + ' vs ' + tb.length);
+  let same = true;
+  tb.forEach(function (r, i) {
+    const x = d.rows[i];
+    if (x.code !== r.code || Math.abs(x.balance - r.balance) > 0.005 || Math.abs(x.monthAmount - r.monthAmount) > 0.005) same = false;
+  });
+  ok('v269 每一行的编码/余额/发生额都对得上', same);
+  /* 按报表行汇总：金额应等于该行各科目余额相加（减：开头的取负） */
+  let lineOk = true;
+  d.byLine.forEach(function (g) {
+    let manual = 0;
+    d.rows.forEach(function (r) {
+      if (r.reportSt === g.st && r.reportLine === g.line) manual += (/^减：/.test(g.line) ? -Math.abs(r.balance) : r.balance);
+    });
+    if (Math.abs(manual - g.sum) > 0.01) lineOk = false;
+  });
+  ok('v269 按报表行汇总合计与明细相符', lineOk);
+  /* 只看自定义：内置科目应当被剔除 */
+  const dc = FB.coaTrialAoa(m, true);
+  ok('v269 只看自定义时全是自定义科目', dc.rows.every(function (r) { return r.custom; }));
+  ok('v269 只看自定义不会比全量多', dc.rows.length <= d.rows.length);
+})();
+
 group('v257 · 批量导入「冲减往来」的付款单不虚增营业外收入');
 (function () {
   /* v257：付款行生成的付款单（paid>0、openAmt=0、src=cashImport）自带 settledBy[{adj:true}]，

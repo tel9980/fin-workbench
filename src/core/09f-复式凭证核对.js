@@ -372,6 +372,36 @@
     return rows;
   }
 
+  /* v269：科目余额表导出用（Excel / 打印同一份数据）。
+     返 { rows:[...], byLine:[...], sumDr, sumCr, month } —— 金额都是原始数字，
+     显示格式交给 Excel 的数字格式 / 打印的格式化，避免「文本里写死千分位」导不进表。 */
+  function coaTrialAoa(month, onlyCustom) {
+    var rows = coaTrialBalance(month).filter(function (r) { return !onlyCustom || r.custom; });
+    var sumDr = 0, sumCr = 0;
+    rows.forEach(function (r) { if (r.normal === 'D') sumDr += r.balance; else sumCr += r.balance; });
+    var byLine = {}, order = [];
+    rows.forEach(function (r) {
+      if (!r.reportSt) return;
+      var k = r.reportSt + '|' + r.reportLine;
+      if (!byLine[k]) { byLine[k] = { st: r.reportSt, line: r.reportLine, sum: 0, n: 0, codes: [] }; order.push(k); }
+      byLine[k].sum += (/^减：/.test(r.reportLine) ? -Math.abs(r.balance) : r.balance);
+      byLine[k].n++; byLine[k].codes.push(r.code);
+    });
+    return {
+      month: monthKey(month || latestMonth()),
+      rows: rows.map(function (r) {
+        return {
+          code: r.code, name: r.name, normal: r.normal,
+          monthAmount: r.monthAmount, balance: r.balance,
+          custom: r.custom, off: r.off,
+          reportSt: r.reportSt || '', reportLine: r.reportLine || ''
+        };
+      }),
+      byLine: order.map(function (k) { return byLine[k]; }),
+      sumDr: sumDr, sumCr: sumCr
+    };
+  }
+
   function coaCSV() {
     var rows = [['编码', '名称', '类别', '方向', '归类到标准科目', '状态', '来源', '说明']];
     coaList().forEach(function (c) {

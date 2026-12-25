@@ -333,6 +333,7 @@
     coaImpact: typeof coaImpact === 'function' ? coaImpact : null,
     coaReportLine: typeof coaReportLine === 'function' ? coaReportLine : null,
     coaTrialBalance: typeof coaTrialBalance === 'function' ? coaTrialBalance : null,
+    coaTrialAoa: typeof coaTrialAoa === 'function' ? coaTrialAoa : null,
     coaMonthAmount: typeof coaMonthAmount === 'function' ? coaMonthAmount : null,
     coaNearestParent: typeof coaNearestParent === 'function' ? coaNearestParent : null,
     coaNextChildCode: typeof coaNextChildCode === 'function' ? coaNextChildCode : null,

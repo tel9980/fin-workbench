@@ -2373,7 +2373,8 @@
     function codeDepth(c) { return String(c).replace(/[^0-9]/g, '').length <= 4 ? 0 : 1; }
     function money(x) {
       var n = +x || 0;
-      var s2 = Math.abs(n) < 0.005 ? '0.00' : n.toFixed(2);
+      /* v269：原来负数会出「−−34,062.00」（toFixed 自己带负号，前面又加了一个） */
+      var s2 = Math.abs(n) < 0.005 ? '0.00' : Math.abs(n).toFixed(2);
       return (n < 0 ? '−' : '') + s2.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     }
 
@@ -2579,6 +2580,9 @@
             months.map(function (m) { return '<option value="' + esc(m) + '"' + (m === tbMonth ? ' selected' : '') + '>' + esc(m) + '</option>'; }).join('') +
             '</select></label>' +
             '<label class="rpt-note-s" style="margin:0"><input type="checkbox" id="coaTbCustom"' + (onlyCustom ? ' checked' : '') + '> 只看自定义科目</label>' +
+            '<span style="flex:1"></span>' +
+            '<button class="btn ghost sm" id="coaTbXlsx" title="导成 Excel（含按报表行汇总，可直接交给会计）">导出 Excel</button>' +
+            '<button class="btn ghost sm" id="coaTbPrint" title="按 A4 打印（只印这张表）">打印</button>' +
             '</div>' + drawTrialBalance(months)
           : drawManage(months));
       try { if (tab === 'mg' && !editing) renderCodeCheck(); } catch (eRC) {}
@@ -2799,6 +2803,11 @@
         return;
       }
 
+      var tbx = e.target.closest('#coaTbXlsx');
+      if (tbx) { e.preventDefault(); coaTrialXlsx(tbMonth, onlyCustom); return; }
+      var tbp = e.target.closest('#coaTbPrint');
+      if (tbp) { e.preventDefault(); coaTrialPrint(tbMonth, onlyCustom); return; }
+
       var ex = e.target.closest('#coaExport');
       if (ex) {
         e.preventDefault();
@@ -2811,6 +2820,80 @@
     });
     draw();
     return mk;
+  }
+
+  /* v269：科目余额表 → Excel / 打印。
+     Excel 走和三大报表同一套 stackBook（封面 + 目录 + 两个 sheet：明细 + 按报表行汇总），
+     打印走 printArea（只印这张表、A4、带账套/月份/打印时间落款）。*/
+  function coaTrialFileTag(d) {
+    return String(d.month || '').replace('-', '年') + '月';
+  }
+  function coaTrialSheets(d) {
+    var aoa = [['科目编码', '科目名称', '方向', '当月发生', '余额', '进报表哪一行', '标记']];
+    d.rows.forEach(function (r) {
+      aoa.push([r.code, r.name, r.normal === 'D' ? '借' : '贷',
+        Math.round(r.monthAmount * 100) / 100, Math.round(r.balance * 100) / 100,
+        r.reportSt ? (r.reportSt + ' · ' + r.reportLine) : '',
+        [r.custom ? '自定义' : '', r.off ? '停用' : ''].filter(Boolean).join(' ')]);
+    });
+    aoa.push([]);
+    aoa.push(['借方余额合计', '', '', '', Math.round(d.sumDr * 100) / 100, '', '']);
+    aoa.push(['贷方余额合计', '', '', '', Math.round(d.sumCr * 100) / 100, '', '']);
+    var lineAoa = [['报表', '行次', '金额', '由哪些科目组成', '科目数']];
+    d.byLine.forEach(function (g) {
+      lineAoa.push([g.st === '利润表' ? '利润表' : '资产负债', g.line, Math.round(g.sum * 100) / 100, g.codes.join('、'), g.n]);
+    });
+    return { aoa: aoa, lineAoa: lineAoa };
+  }
+  function coaTrialXlsx(month, onlyCustom) {
+    try {
+      var d = (FB.coaTrialAoa && FB.coaTrialAoa(month, onlyCustom)) || null;
+      if (!d || !d.rows.length) { toast('这个月没有可导出的科目余额', 'warn'); return; }
+      var sh = coaTrialSheets(d);
+      var wb = stackBook({
+        book: (FB.db.settings && FB.db.settings.bookName) || '财务工作台',
+        title: '科目余额表', period: d.month,
+        bookStart: (FB.db.meta && FB.db.meta.bookStart) || '',
+        count: d.rows.length,
+        note: '「当月发生」是本科目含子科目的本期发生额，「余额」是截至月末的累计数。第二张表把科目按报表行汇总，方便核对报表每一行由哪些科目加出来。金额单位：元。' + (onlyCustom ? '（只看自定义科目）' : ''),
+        sheets: [
+          { name: '科目余额表', aoa: sh.aoa, desc: '科目编码/名称/方向/当月发生/期末余额/进报表哪一行', cols: [{ wch: 12 }, { wch: 24 }, { wch: 6 }, { wch: 14 }, { wch: 14 }, { wch: 24 }, { wch: 12 }] },
+          { name: '按报表行汇总', aoa: sh.lineAoa, desc: '每一行报表由哪些科目加出来', cols: [{ wch: 10 }, { wch: 26 }, { wch: 14 }, { wch: 46 }, { wch: 8 }] }
+        ]
+      });
+      writeXlsx(wb, '科目余额表_' + coaTrialFileTag(d) + '.xlsx');
+      toast('已导出科目余额表（' + d.month + '，封面 + 目录 + 2 张表）');
+    } catch (e) { toast('导出失败：' + (e && e.message || e), 'err'); }
+  }
+  function coaTrialPrint(month, onlyCustom) {
+    var d = (FB.coaTrialAoa && FB.coaTrialAoa(month, onlyCustom)) || null;
+    if (!d || !d.rows.length) { toast('这个月没有可打印的科目余额', 'warn'); return; }
+    var sh = coaTrialSheets(d);
+    var fmt = function (v) {
+      var n = +v || 0;
+      return (n < 0 ? '−' : '') + Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    };
+    var perPage = 32, pages = [];
+    for (var i = 0; i < d.rows.length; i += perPage) pages.push(d.rows.slice(i, i + perPage));
+    if (!pages.length) pages = [[]];
+    var h = '';
+    pages.forEach(function (pg, pi) {
+      h += '<div class="pa-page">';
+      h += '<h1>科目余额表</h1><p class="pa-sub">编制月份 ' + esc(d.month) + ' · 金额单位：元' + (onlyCustom ? ' · 只看自定义科目' : '') + '</p>';
+      h += '<table class="pa-tbl"><thead><tr><th>科目编码</th><th>科目名称</th><th style="text-align:center">方向</th>' +
+           '<th class="pa-num">当月发生</th><th class="pa-num">余额</th><th>进报表哪一行</th></tr></thead><tbody>';
+      pg.forEach(function (r) {
+        h += '<tr><td>' + esc(r.code) + '</td><td>' + esc(r.name) + (r.custom ? '（自定义）' : '') + (r.off ? '（停用）' : '') + '</td>' +
+          '<td style="text-align:center">' + (r.normal === 'D' ? '借' : '贷') + '</td>' +
+          '<td class="pa-num">' + fmt(r.monthAmount) + '</td><td class="pa-num">' + fmt(r.balance) + '</td>' +
+          '<td style="font-size:8.5pt;color:#555">' + esc(r.reportSt ? (r.reportSt + ' · ' + r.reportLine) : '—') + '</td></tr>';
+      });
+      h += '</tbody></table>';
+      h += '<p class="pa-chk">借方余额合计 ' + fmt(d.sumDr) + ' · 贷方余额合计 ' + fmt(d.sumCr) +
+        ' · 第 ' + (pi + 1) + ' 页 / 共 ' + pages.length + ' 页</p>';
+      h += '</div>';
+    });
+    printArea(h);
   }
 
   function openAdjustForm(id, onDone, presetKey) {
