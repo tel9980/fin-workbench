@@ -340,6 +340,10 @@
             try { restoreFundRefs(_fr181, e.voidBackup); } catch (x) { softFail('撤销作废流水时恢复认领', x); }
           }
         }
+        /* v274：撤销「改小流水金额」—— trimFundClaims 退掉的认领（多张单据的 settledBy /
+           openAmt·paid·status + 核销主表）得整份放回。放在 srcPrev 之后：现金回退已由
+           updateRecordRaw(e.rec) 把流水金额写回旧值，这里只补回被裁掉的认领。 */
+        if (e.trimFundBackup) { try { restoreFundClaimState(e.trimFundBackup); } catch (x) { softFail('撤销改小流水金额时恢复认领', x); } }
       }
     } else if (e.type === 'create') {
       /* v188：撤销新建要连冲销一起退 —— 收款单按 appliedFact 退回应收单；
@@ -797,6 +801,49 @@
       Array.prototype.push.apply(all, keep);
       Array.prototype.push.apply(all, JSON.parse(JSON.stringify(bk.settles)));
     }
+  }
+  /* v274：改小流水金额时 trimFundClaims 会动到「挂在这笔流水上的多张单据」（settledBy 链接、
+     openAmt/paid/status、核销主表）。撤销「改流水金额」只还原流水本身，这些回不去 ——
+     改之前先拍一份相关状态的整份快照，撤销时原样放回（对称于 snapDocSettleState）。 */
+  function snapFundClaimState(f) {
+    if (!f) return null;
+    var d = (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records) return null;
+    var bk = { flowId: f.id, docs: [], settles: [] };
+    ['receivable', 'payable', 'income'].forEach(function (k) {
+      (d.records[k] || []).forEach(function (r) {
+        if (!r || !Array.isArray(r.settledBy)) return;
+        var hit = r.settledBy.some(function (x) { return x && String(x.fund || '') === String(f.id); });
+        if (!hit) return;
+        bk.docs.push({ kind: k, id: r.id, settledBy: JSON.parse(JSON.stringify(r.settledBy)),
+          paid: r.paid, status: r.status });
+      });
+    });
+    if (typeof settlesOf === 'function') {
+      bk.settles = JSON.parse(JSON.stringify(settlesOf().filter(function (s) { return String(s.flowId) === String(f.id); })));
+    }
+    return bk;
+  }
+  function restoreFundClaimState(bk) {
+    if (!bk) return;
+    (bk.docs || []).forEach(function (s) {
+      var r = recOf(s.kind, s.id);
+      if (!r) return;
+      r.settledBy = JSON.parse(JSON.stringify(s.settledBy || []));
+      if (s.paid !== undefined) r.paid = s.paid;
+      if (s.status !== undefined) r.status = s.status;
+    });
+    if (bk.settles && typeof settlesOf === 'function') {
+      var all = settlesOf();
+      var keep = all.filter(function (s) { return String(s.flowId) !== String(bk.flowId); });
+      all.length = 0;
+      Array.prototype.push.apply(all, keep);
+      Array.prototype.push.apply(all, JSON.parse(JSON.stringify(bk.settles)));
+    }
+    /* 镜像（openAmt / claims）由链接派生，不手写 */
+    if (typeof refreshOpenAmts === 'function') { try { refreshOpenAmts(); } catch (e) { } }
+    var f = recOf('fund', bk.flowId);
+    if (f && typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
   }
   function replaySettlement(rec, applied) {
     if (!rec || !applied || !applied.length) return 0;

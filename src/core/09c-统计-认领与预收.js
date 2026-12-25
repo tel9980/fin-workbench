@@ -895,6 +895,76 @@
     return round2(done);
   }
 
+  /* v274：流水金额被改小到低于已认领额时，多出来的那截认领必须退回 —— 对称于上面的
+     trimDocClaims（那张是「单据改小」）。不退会让 f.claims 合计 > f.amount：
+       ① 09f 预付/预收分录用 preRest = 流水额 − 认领额，认领>金额时 preRest 变负被静默丢弃，
+          借方只剩 1001（改后金额）、贷方却是认领对象全额 → 凭证不平（模拟体检 seed 66181274 第 27 步）；
+       ② 凭证口径现金（借 1001）始终等于改后金额，而单式 balanceOf 也扣成改后金额，
+          两处对不上，期末现金 ≠ 资金台账余额。
+     从「最后一条认领」往前裁，与 trimDocClaims 同一方向：动的是单据 settledBy 里的链接
+     （claims 由 refreshClaimsOf 派生回去），并同步主表核销记录、单据 openAmt / paid / status。 */
+  function trimFundClaims(f, keep) {
+    if (!f) return 0;
+    var d = (typeof db !== 'undefined' ? db : null);
+    if (!d || !d.records) return 0;
+    /* 收集挂在本流水上的所有单据链接（receivable / payable / income 的 settledBy[].fund）*/
+    var links = [];
+    ['receivable', 'payable', 'income'].forEach(function (k) {
+      (d.records[k] || []).forEach(function (r) {
+        if (!r || !Array.isArray(r.settledBy)) return;
+        r.settledBy.forEach(function (x, idx) {
+          if (x && String(x.fund || '') === String(f.id)) links.push({ kind: k, rec: r, idx: idx, x: x, amt: round2(+x.amt || 0) });
+        });
+      });
+    });
+    var total = 0;
+    links.forEach(function (L) { total += L.amt; });
+    var excess = round2(total - Math.max(0, keep || 0));
+    if (!(excess > 0.005)) return 0;
+    var done = 0;
+    var touched = {};
+    /* 从后往前裁：先摘最近挂上去的那几笔 */
+    for (var i = links.length - 1; i >= 0 && excess > 0.005; i--) {
+      var L = links[i], amt = L.amt;
+      if (!(amt > 0.005)) continue;
+      var cut = round2(Math.min(amt, excess));
+      /* 主表核销记录：只改「活着」的那条本身（改小 / 清零作废），不能写负数行 */
+      if (typeof settleAliveOf === 'function') {
+        var _left = cut;
+        var _als = settleAliveOf().filter(function (s) {
+          return String(s.flowId) === String(f.id) && String(s.docId) === String(L.rec.id);
+        });
+        for (var _q = _als.length - 1; _q >= 0 && _left > 0.005; _q--) {
+          var _s = _als[_q], _sa = round2(+_s.amount || 0);
+          var _c = round2(Math.min(_sa, _left));
+          if (_sa - _c <= 0.005) { _s.voidAt = new Date().toISOString(); _s.amount = 0; }
+          else _s.amount = round2(_sa - _c);
+          _left = round2(_left - _c);
+        }
+      }
+      /* 单据链接：整条摘掉或改小 */
+      var sb = L.rec.settledBy;
+      if (Math.abs(cut - amt) < 0.005) sb.splice(L.idx, 1);
+      else L.x.amt = round2(amt - cut);
+      if (L.kind === 'payable') L.rec.paid = round2(Math.max(0, (+L.rec.paid || 0) - cut));
+      touched[L.kind + ':' + L.rec.id] = { kind: L.kind, rec: L.rec };
+      excess = round2(excess - cut);
+      done += cut;
+    }
+    /* 单据派生量重算：openAmt 由链接派生（走 refreshOpenAmts，不手写）；openAmt 归零的
+       单据状态回「已完成」，退款则回「处理中」*/
+    if (typeof refreshOpenAmts === 'function') { try { refreshOpenAmts(d); } catch (e) { } }
+    Object.keys(touched).forEach(function (t) {
+      var T = touched[t];
+      if (T.kind !== 'income') {
+        if ((+T.rec.openAmt || 0) <= 0.005 && T.rec.status !== '已作废') T.rec.status = '已完成';
+        else if ((+T.rec.openAmt || 0) > 0.005 && T.rec.status === '已完成') T.rec.status = '处理中';
+      }
+    });
+    if (typeof refreshClaimsOf === 'function') refreshClaimsOf(f);
+    return round2(done);
+  }
+
   // 当月台账与单据的挂接情况（给「钱在哪」用）
   function claimSummary(month, opt) {
     opt = opt || {};

@@ -730,7 +730,11 @@
           });
         }
         var preAcct = fpre === 'adv' ? '2203' : '1123';
+        /* v274：认领合计可能因历史/导入数据超过流水金额（改小金额后又没退认领），
+           preRest 会变负 —— 原来静默丢弃导致凭证不平。这里把多认的那截写成反向分录
+           （预收记借方 / 预付记贷方），保证凭证恒平，同时余额口径与认领一致。 */
         if (preRest > 0.005) preLines.push([preAcct, inFlow ? 0 : preRest, inFlow ? preRest : 0]);
+        else if (preRest < -0.005) { var _overPre = r2(-preRest); preLines.push([preAcct, inFlow ? _overPre : 0, inFlow ? 0 : _overPre]); }
         preLines.push(inFlow ? ['1001', pay, 0] : ['1001', 0, pay]);
         post(rDate(f), (inFlow ? '资金流入 · ' : '资金流出 · ') + t, 'fund', f.id, preLines);
         return;

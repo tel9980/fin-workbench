@@ -668,7 +668,7 @@
         /* v179（模拟数据随机体检三轮查漏）：流水作废 / 恢复时要退/还认领（claims、settledBy、
            openAmt、paid、核销主表、单据实收），否则「钱已经不算了，单却还显示收齐」——
            reconcile 15 / 27 / 28 / 29 全对不上。 */
-        var _srcPrev179 = null, _voidBk179 = null;
+        var _srcPrev179 = null, _voidBk179 = null, _trimFundBk274 = null;
         if (k === 'fund') {
           try {
             if (_fundVoidTo) { _voidBk179 = releaseFundRefs(arr[i]); arr[i].__voidRefs = _voidBk179; }
@@ -676,6 +676,21 @@
               var _bk179 = arr[i].__voidRefs;
               delete arr[i].__voidRefs;
               restoreFundRefs(arr[i], _bk179);
+            }
+            /* v274：流水金额改小到低于已认领额时，多出来的认领要退回（claims / settledBy /
+               核销主表 / 单据 openAmt·paid·status 一起），否则 09f 预付分支 preRest 变负被丢、
+               凭证不平、期末现金 ≠ 资金台账余额（模拟体检 seed 66181274 第 27 步）。
+               改之前先拍整份快照，撤销时原样放回（对称于单据侧的 _trimBk181）。 */
+            if (patch && patch.amount != null && !_fundVoidTo && typeof trimFundClaims === 'function') {
+              try {
+                var _fcSum274 = 0;
+                (Array.isArray(arr[i].claims) ? arr[i].claims : []).forEach(function (c) { _fcSum274 += (+c.amount || 0); });
+                if (_fcSum274 > (+arr[i].amount || 0) + 0.005) {
+                  if (typeof snapFundClaimState === 'function') _trimFundBk274 = snapFundClaimState(arr[i]);
+                  trimFundClaims(arr[i], Math.max(0, +arr[i].amount || 0));
+                  if (typeof rebuildRecvPaySeries === 'function') { try { rebuildRecvPaySeries(); } catch (e) { } }
+                }
+              } catch (e) { softFail('改小流水金额，退回多余的认领', e); }
             }
             /* v179：自动生成的流水（实收/实付/缴税）直接改金额时，来源单上的实收/实付/税额
                必须跟着改 —— 否则「流水 8 万、单据实付还写 8 千」，勾稽 22/28 永远差，
@@ -753,6 +768,7 @@
         if (_voidBk179) _updEntry179.voidBackup = _voidBk179;
         if (_srcPrev179) _updEntry179.srcPrev = _srcPrev179;
         if (_trimBk181) _updEntry179.trimBackup = _trimBk181;
+        if (_trimFundBk274) _updEntry179.trimFundBackup = _trimFundBk274;
         pushUndo(_updEntry179);
         logAudit('update', k, arr[i], { before: before });
         rebuildMonths();

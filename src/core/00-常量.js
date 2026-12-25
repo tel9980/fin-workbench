@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 273;  // v273：工资发放流水与 paidAmt 同口径（单式侧 payrollUnpaid/payrollPayable 认流水、按月整体算，不再逐条双计）；v272：工资「已发放」留空＝计提未发；付款/收款一律强制记资金流水
+    var VERSION = 274;  // v274：改小流水金额时退回超额认领（claims/settledBy/核销主表三处 + 撤销快照），09f 预付分支 preRest<0 平账兜底；修复「预收被改小 → 凭证不平 / 期末现金≠资金台账余额」
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）
