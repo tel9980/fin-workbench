@@ -12970,6 +12970,14 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
   var _r5 = FB.vatReturn('2026-05');
   eq('5 月申报表应纳税额 line19=1300（v280 修复：上期留抵已应用）', _r5.line19, 1300);
   eq('5 月申报表期末留抵 line20=0', _r5.line20, 0);
+  // 应缴为负（多缴/留抵）时，申报期文案不能写成「已逾期」吓人（v281）
+  FB.addRecord('tax', { date: '2026-04-20', title: '上缴增值税', dim: '增值税', taxType: '增值税', amount: 13000, paid: 13000, isRemit: '上缴', status: '已完成' });
+  FB.flush();
+  var _f4 = FB.vatFilingPeriod('2026-04');
+  eq('4 月申报表 27 栏 = 应缴 − 实收，可为负（多缴）', _f4.dueAmount, -13000);
+  ok('多缴时不写「已逾期」', !/已逾期/.test(_f4.note));
+  ok('多缴时说明无需缴纳', /无需缴纳/.test(_f4.note));
+  ok('多缴时写出多缴额', /多缴\/留抵 13,000/.test(_f4.note));
 
       // 权限：出纳 / 只读不能存、不能恢复
       FB.muSetCfg({ role: 'cashier' });

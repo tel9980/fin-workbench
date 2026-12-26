@@ -616,6 +616,14 @@
     var dueText = dueY + '-' + String(dueMo).padStart(2, '0') + '-15';
     var r = vatReturn(m);
     var dueAmt = r && r.kind === 'general' ? r2(+r.line27 || 0) : (r ? r2(+r.due || 0) : 0);
+    /* v281：应缴为负 = 上期多缴/留抵，不是「倒找钱」。这时不存在欠税，
+       「已逾期」也不成立（没有应缴额就没有滞纳金），文案得说清，别把人吓一跳。 */
+    var dueText2 = dueAmt > 0.005
+      ? '本期应缴 ' + num(dueAmt) + (daysLeft < 0 ? '，已逾期 ' + Math.abs(daysLeft) + ' 天' :
+        (daysLeft <= 3 ? '，距截止只剩 ' + daysLeft + ' 天，尽快' : '，距截止还有 ' + daysLeft + ' 天'))
+      : (dueAmt < -0.005
+        ? '本期无需缴纳（多缴/留抵 ' + num(-dueAmt) + '）' + (daysLeft < 0 ? '；申报期已过，但无应缴额，无滞纳金' : '')
+        : '本期应缴 0' + (daysLeft < 0 ? '；申报期已过，但无应缴额，无滞纳金' : '，距截止还有 ' + daysLeft + ' 天'));
     return {
       kind: taxpayer, month: m, period: periodLabel,
       due: dueText, dueDateObj: dueText,
@@ -623,9 +631,7 @@
       lateFeeRate: 0.0005,
       dueAmount: dueAmt,
       note: (taxpayer === 'small' ? (r && r.kind === 'small' ? '小规模' + (_vatFreq(st) === 'monthly' ? '按月申报' : '按季申报') : '小规模按季申报') : '一般纳税人按月申报') +
-        '，申报截止 ' + dueText + '（当日 24:00 前，以电子税务局实际截止为准）；' +
-        '本期应缴 ' + num(dueAmt) + (daysLeft < 0 ? '，已逾期 ' + Math.abs(daysLeft) + ' 天' :
-          (daysLeft <= 3 ? '，距截止只剩 ' + daysLeft + ' 天，尽快' : '，距截止还有 ' + daysLeft + ' 天'))
+        '，申报截止 ' + dueText + '（当日 24:00 前，以电子税务局实际截止为准）；' + dueText2
     };
   }
 
