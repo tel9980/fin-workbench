@@ -143,7 +143,9 @@
     return { month: m, quarter: q.name, from: q.from, to: q.to, profit: r2(profit), rate: rate, tax: tax, paid: paid, unpaid: r2(tax - paid), hasProfit: Math.abs(profit) > 0.005 };
   }
   /* ---------- v84：简易税负（按你实际的纳税身份算，不套别人的口径） ----------
-     小工厂多半是小规模纳税人：增值税按征收率（1% / 3% / 免税）算，月销售额不超 10 万免征；
+     小工厂多半是小规模纳税人：增值税按征收率（1% / 3% / 免税）算；
+     v281：小规模按季申报，免征线是「季度不含税销售额 ≤ 30 万」，原来这里按月 10 万判，
+     和 vatSummary 一起错（vatSummary 已改成按季，这里同步）。
      所得税要么查账（利润 × 税率），要么核定（收入 × 应税所得率 × 税率）。
      两种口径差一倍是常事，不能替用户默认 —— 所以给选择器，选了就记住。 */
   function taxProfile() {
@@ -156,11 +158,15 @@
     if (!isFinite(cit) || cit <= 0 || cit > 1) cit = 0.05;
     var sur = +st.surtaxRate;
     if (!isFinite(sur) || sur < 0 || sur > 1) sur = 0.12;
+    var fq = +st.vatFreeQuarterly;
+    if (!isFinite(fq) || fq <= 0) fq = 300000;
     return {
       taxpayer: st.taxpayer === 'general' ? 'general' : 'small',
       levy: levy, mode: st.citMode === 'deemed' ? 'deemed' : 'audit',
       deemedRate: deemed, citRate: cit, surtaxRate: sur,
-      vatFreeMonthly: 100000
+      vatFreeQuarterly: fq,
+      vatFreeMonthly: 100000,  // 保留：月 10 万是小规模另一种可选口径（月报时用）
+      filingFreq: (typeof _vatFreq === 'function') ? _vatFreq(st) : 'quarterly'
     };
   }
   function taxSimple(month) {
@@ -181,7 +187,26 @@
       surtax = r2(vat * p.surtaxRate);
     } else {
       salesEx = p.levy > 0 ? r2(rev / (1 + p.levy)) : rev;
-      exempt = p.levy > 0 && salesEx > 0 && salesEx <= p.vatFreeMonthly;
+      /* v281：免征线按申报期（季度）判定 —— 小规模季度申报，季度销售额 ≤ 30 万免征。
+         按月判会漏：1 月 12 万 + 2/3 月 0（季度 12 万）本应全免，却被算成 1200 的税。 */
+      /* v281：申报期可选 —— 按月报的免征线是「月 ≤ 10 万」，按季报的才是「季 ≤ 30 万」，
+         必须和 vatSummary 用同一个 frequency，否则同一账套两处税率结论会打架。 */
+      var _freq = (typeof _vatFreq === 'function') ? _vatFreq(db.settings || {}) : 'quarterly';
+      var basisSales = salesEx, thr = p.vatFreeQuarterly;
+      if (_freq === 'monthly') { thr = p.vatFreeMonthly; }
+      else {
+        try {
+          var _y = m.slice(0, 4), _mo = +m.slice(5, 7);
+          var _qs = Math.floor((_mo - 1) / 3) * 3 + 1;
+          basisSales = 0;
+          for (var _i = 0; _i < 3; _i++) {
+            var _mm = _y + '-' + pad2(_qs + _i);
+            var _rv = r2(bizRev(_mm));
+            basisSales = r2(basisSales + (p.levy > 0 ? r2(_rv / (1 + p.levy)) : _rv));
+          }
+        } catch (e) { basisSales = salesEx; }
+      }
+      exempt = p.levy > 0 && basisSales > 0 && basisSales <= thr;
       vat = exempt ? 0 : r2(salesEx * p.levy);
       surtax = r2(vat * p.surtaxRate);
     }

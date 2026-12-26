@@ -743,7 +743,7 @@ ok('一页纸里有「按你的征收方式算」', /id="bsTax"/.test(html) && /
 ok('三个选择器都在', /id="bsTaxpayer"/.test(html) && /id="bsLevy"/.test(html) && /id="bsCitMode"/.test(html));
 ok('保存按钮', /id="bsTaxSave"/.test(html));
 ok('选了会写回设置', /taxpayer:\s*tp,\s*vatLevy:\s*levy,\s*citMode:\s*cm/.test(html));
-ok('免征线写在表里', /不超 10 万，免征/.test(html));
+ok('免征线写在表里（按申报期取月/季阈值）', /(月|季度)销售额不超 ' \+ \(p\.vatFree/.test(html) && /万，免征/.test(html));
 
 console.log('\n— v203 · 真实经营税率自定义');
 ok('征收率有「自定义…」档 + 输入框', /id="bsLevyCustom"/.test(html) && />自定义…<\/option>/.test(html));

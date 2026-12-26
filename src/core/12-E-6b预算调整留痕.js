@@ -259,8 +259,9 @@
     var L = [];
     L.push('【' + ((db.settings && db.settings.bookName) || '财务工作台') + ' · ' + mLabel(month) + ' 交给代账的资料】');
     /* 征收率不写进这句话：小规模也有开 6% 票的情况，写死会跟下面的销项税对不上 */
+    /* v281：小规模按季申报，免征线是季度 30 万（与 vatSummary / taxSimple 一致） */
     L.push('纳税人：' + (tp.taxpayer === 'small' ? '小规模纳税人' : '一般纳税人') +
-      (tp.vatFreeMonthly ? '（月销售额 ' + w(tp.vatFreeMonthly) + '以内免征增值税）' : ''));
+      (tp.taxpayer === 'small' && tp.vatFreeQuarterly ? '（季度销售额 ' + w(tp.vatFreeQuarterly) + '以内免征增值税）' : ''));
 
     var vs = null;
     try { vs = vatSummary(month); } catch (e) { vs = null; }

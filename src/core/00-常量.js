@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 280;  // v280：申报期提醒（不进 30 项清单，只提醒不校验）；vatReturn 按月缓存（O(2^N)→O(N)）；申报表 unpaid 不得为负、line17 应用上期留抵；文案/使用说明按 18+3+9 对齐
+    var VERSION = 281;  // v281：小规模免征线按申报期判（季度 30 万/月 10 万，settings.vatFilingFreq 可选），专票部分不免；vatFilingPeriod 与小规模申报表口径跟随；修 vatReturn 小规模 note 与进项转出双扣
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

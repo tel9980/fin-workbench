@@ -214,12 +214,17 @@
     if (v === '待认证' || v === '未认证') return 'pending';
     return 'ok';
   }
-  function vatSummary(month) {
+  /* v281：把「扫一遍发票 + 认证清单」的原始累加抽出来 ——
+     小规模免征线要按「申报期（季度）」汇总销售额，不能再靠 vatSummary 自己递归
+     （会无限递归）。_vatScan 只算原始累加量，不含身份 / 免征 / 已缴 / 税单这些派生判断。 */
+  function _vatScan(month) {
     /* v250：入参可能是完整日期（2026-09-01）—— 先归到月，否则 effM !== month 全落空、整张表变 0 */
     month = String(month || '').slice(0, 7);
     var outTax = 0, outCnt = 0, outRed = 0, inTax = 0, inCnt = 0, inRed = 0, inPending = 0;
     var inTransferOut = 0;
     var outBase = 0, inBase = 0;
+    // v281：开了增值税专用发票的销售额 —— 小规模这部分不免税（买家要拿去抵扣）
+    var specialBase = 0, specialTax = 0;
     // v70：免税 / 零税率 / 不征税 与「0%」不是一回事 —— 免税进项不得抵扣，零税率可退
     var exemptBase = 0, zeroBase = 0, noTaxBase = 0;
     /* v249：进项票按「认证（抵扣）月份」入申报口径，不是开票月份 ——
@@ -255,6 +260,8 @@
         else if (_pk === 'zero') zeroBase = r2(zeroBase + amt);
         outBase = r2(outBase + amt);
         outTax = r2(outTax + tax);
+        // v281：专票单独累计（小规模专票不免税）
+        if (String(r.type || '').indexOf('专用') >= 0) { specialBase = r2(specialBase + amt); specialTax = r2(specialTax + tax); }
         if (red) outRed++; else outCnt++;
       }
     });
@@ -273,12 +280,64 @@
       var v = Math.abs(+(r.verified != null ? r.verified : r.deductible) || 0);
       if (v > 0.005) { inTax = r2(inTax + v); inCnt++; }
     });
+    /* v281：原始累加到此为止 —— 身份 / 免征 / 已缴 / 税单这些派生判断全部放到 vatSummary */
+    return {
+      outTax: outTax, outCnt: outCnt, outRed: outRed,
+      inTax: inTax, inCnt: inCnt, inRed: inRed, inPending: inPending,
+      inTransferOut: inTransferOut,
+      outBase: outBase, inBase: inBase,
+      specialBase: specialBase, specialTax: specialTax,
+      exemptBase: exemptBase, zeroBase: zeroBase, noTaxBase: noTaxBase,
+      noBillOn: nbOn, noBillBase: nbBase, noBillTax: nbTax,
+      noBillPendingBase: nbPendingBase,
+      noBillPending: nbOn ? nb.pending : [],
+      noBillParties: nbOn ? nb.parties : [],
+      nbRaw: nb
+    };
+  }
+
+  /* v281：小规模免征线要按「申报期」算，不能一律按月 ——
+     小规模按季申报的，免征线是「季度不含税销售额 ≤ 30 万」；按月申报的才是「月 ≤ 10 万」。
+     vatFilingPeriod 早就声明小规模按季申报，这里却按月判：1 月开票 12 万、2/3 月 0
+     （季度合计 12 万 < 30 万，本应全免）被凭空算出 1200 的税；反过来单月 9 万但季度 32 万
+     又会逐月免掉、少算税。开增值税专票的部分不免（买家要抵扣），单独累计。
+     申报频率放 settings.vatFilingFreq（'quarterly' 默认 / 'monthly'），阈值
+     季度默认 300000（vatFreeQuarterly）、月默认 100000（vatFreeMonthly）。 */
+  function _vatFreq(st) {
+    st = st || {};
+    if (st.taxpayer !== 'small') return 'monthly';   // 一般纳税人恒按月
+    if (st.vatFilingFreq === 'monthly') return 'monthly';
+    return 'quarterly';   // 小规模默认按季（与 vatFilingPeriod 一致，且对纳税人更有利）
+  }
+  function _smallQuarterSales(month) {
+    month = String(month || '').slice(0, 7);
+    var y = month.slice(0, 4), mo = +month.slice(5, 7);
+    var qStart = Math.floor((mo - 1) / 3) * 3 + 1;
+    var sales = 0, special = 0, specialTaxAmt = 0;
+    for (var i = 0; i < 3; i++) {
+      var s = _vatScan(y + '-' + pad2(qStart + i));
+      sales = r2(sales + s.outBase);
+      special = r2(special + s.specialBase);
+      specialTaxAmt = r2(specialTaxAmt + s.specialTax);
+    }
+    return { sales: sales, special: special, specialTax: specialTaxAmt, from: y + '-' + pad2(qStart), to: y + '-' + pad2(qStart + 2) };
+  }
+
+  function vatSummary(month) {
+    month = String(month || '').slice(0, 7);
+    var _s = _vatScan(month);
+    var outTax = _s.outTax, outCnt = _s.outCnt, outRed = _s.outRed;
+    var inTax = _s.inTax, inCnt = _s.inCnt, inRed = _s.inRed, inPending = _s.inPending;
+    var inTransferOut = _s.inTransferOut;
+    var outBase = _s.outBase, inBase = _s.inBase;
+    var exemptBase = _s.exemptBase, zeroBase = _s.zeroBase, noTaxBase = _s.noTaxBase;
+    var nbOn = _s.noBillOn, nbBase = _s.noBillBase, nbTax = _s.noBillTax, nbPendingBase = _s.noBillPendingBase;
+    var nb = _s.nbRaw;
     /* v263：纳税身份 —— 以前这里写死「销项 − 进项」（一般纳税人口径），而「真实经营」页
        （06/13）早已做了小规模/一般/核定的选择器并记在 settings.taxpayer / vatLevy 里，
        两处对不上：发票页、应交税费余额、报表、凭证核对全部按一般纳税人算，
        选了小规模只在那张老板表上生效。这里改成按 settings 走。
-       小规模：发票税额本身就是应纳税额（发票税率栏写的就是征收率），进项不得抵扣；
-       月不含税销售额 ≤ 10 万免征增值税（vatFreeMonthly）。 */
+       小规模：发票税额本身就是应纳税额（发票税率栏写的就是征收率），进项不得抵扣。 */
     var _st0 = db.settings || {};
     /* v263：默认一般纳税人 —— 只有显式设成 small 才走小规模口径。以前写成
        「不等于 general 就是 small」，而 settings 里根本没有 taxpayer 这个键（它是「真实经营」页
@@ -287,8 +346,28 @@
     var _mode0 = _st0.taxpayer === 'small' ? 'small' : 'general';
     var _levy0 = +_st0.vatLevy;
     if (!isFinite(_levy0) || _levy0 < 0 || _levy0 > 0.13) _levy0 = 0.01;
-    var _exempt0 = _mode0 === 'small' && _levy0 > 0 && outBase > 0 && outBase <= 100000;
-    var pay = _mode0 === 'small' ? (_exempt0 ? 0 : r2(outTax)) : r2(outTax - inTax);
+    var _exempt0 = false, _q = null, _thr = 0, _specialDue = 0, _freq0 = 'monthly';
+    if (_mode0 === 'small' && _levy0 > 0) {
+      _freq0 = _vatFreq(_st0);
+      if (_freq0 === 'monthly') {
+        // 按月申报：免征线是「单月不含税销售额 ≤ 10 万」，专票部分不免
+        _thr = +_st0.vatFreeMonthly;
+        if (!isFinite(_thr) || _thr <= 0) _thr = 100000;
+        _q = { sales: outBase, special: _s.specialBase, specialTax: _s.specialTax, from: month, to: month };
+        _exempt0 = _q.sales > 0 && _q.sales <= _thr;
+      } else {
+        // 按季申报（小规模默认）：免征线是「季度不含税销售额 ≤ 30 万」，专票部分不免
+        _thr = +_st0.vatFreeQuarterly;
+        if (!isFinite(_thr) || _thr <= 0) _thr = 300000;
+        _q = _smallQuarterSales(month);
+        _exempt0 = _q.sales > 0 && _q.sales <= _thr;
+      }
+      /* v281：免征时只缴「本月」专票税额，不是整季的 —— 整季的会在季度内每个月重复计一遍 */
+      _specialDue = r2(+(_s.specialTax || 0));
+    }
+    var pay;
+    if (_mode0 === 'small') pay = _exempt0 ? r2(Math.max(0, _specialDue)) : r2(outTax);
+    else pay = r2(outTax - inTax);
     // 已缴的增值税（税务模块里手工录的），用来算「还差多少要交」
     var paid = 0;
     monthly('tax', month).forEach(function (r) {
@@ -327,6 +406,13 @@
       inTransferOut: inTransferOut,
       // v263：纳税身份（小规模/一般）与是否触达免征线，供发票页与报表一起显示
       taxpayer: _mode0, levy: _levy0, exempt: _exempt0,
+      /* v281：小规模免征按季度判 —— 把季度口径一并带出去，界面/申报表才能说清「凭什么是这个数」 */
+      quarterSales: _q ? _q.sales : 0, quarterSpecial: _q ? _q.special : 0,
+      quarterSpecialTax: _q ? _q.specialTax : 0,
+      quarterFrom: _q ? _q.from : '', quarterTo: _q ? _q.to : '',
+      vatFreeQuarterly: (_mode0 === 'small' && _freq0 === 'quarterly' ? _thr : 0),
+      vatFreeMonthly: (_mode0 === 'small' && _freq0 === 'monthly' ? _thr : 0),
+      filingFreq: (_mode0 === 'small' ? _freq0 : 'monthly'),
       payable: pay, paid: r2(paid), unpaid: r2(Math.max(0, pay - paid)),
       booked: booked, unbooked: r2(Math.max(0, pay - booked)),
       surtax: surtax, surtaxRate: surRate,
@@ -382,7 +468,7 @@
        1) 一般纳税人的「应纳税额」= 销项 − (进项 − 进项转出) − 上期留抵，不是简单的销项−进项；
        2) 销项要拆「应税/免税/零税率」三栏，免税和零税率不产生销项税额；
        3) 进项要拆「已认证可抵/待认证/已转出」，待认证的当期不能抵；
-       4) 小规模是另一张表：按征收率直接算、月销售额≤10 万免征、且没有留抵。
+       4) 小规模是另一张表：按征收率直接算、季度销售额≤30 万免征（v281 由月改季）、且没有留抵。
      返回结构与真实申报表栏位对齐（一般纳税人 11/12/13/17/18/19/20/24/27/30 号栏），
      小规模另带 salesRate/levy/exempt 三栏。 */
   /* v280 性能：vatReturn 的 25 栏要累加以前各月的 27 栏，原实现对每个前驱月都递归重算整张表
@@ -407,7 +493,7 @@
       /* 小规模纳税人申报表：应税销售额（分征收率）/ 本期应纳税额 / 本期免税额 / 本期减征额 */
       var sales = v.outBase;
       var taxable = sales;   // 小规模没有免税/零税率拆分的申报意义，免税走下面的免税额
-      var due = v.payable;   // v.payable 在 small 口径下已是「发票税额当应纳税额、扣掉月10万免征」
+      var due = v.payable;   // v.payable 在 small 口径下已是「发票税额当应纳税额、扣掉季度免征」
       result = {
         kind: 'small', month: month, taxpayer: taxpayer, levy: levy,
         sales: r2(sales), taxableSales: r2(taxable),
@@ -417,8 +503,10 @@
         exemptAmount: v.exempt ? r2(due) : 0,
         paid: v.paid, unpaid: v.unpaid,
         outCnt: v.outCnt, inCnt: v.inCnt,
+        quarterSales: r2(v.quarterSales || 0), quarterFrom: v.quarterFrom || '', quarterTo: v.quarterTo || '',
         note: '小规模：应税销售额 ' + num(sales) + ' × ' + pct(levy) + ' = ' + num(due) +
-          (v.exempt ? '（月销售额≤10万，免征）' : '')
+          (v.exempt ? ((v.filingFreq === 'monthly' ? '（月销售额≤' : '（季度销售额≤') +
+            num((v.vatFreeMonthly || v.vatFreeQuarterly || 300000) / 10000) + '万，免征）') : '')
       };
       _vatReturnCache[month] = [_vatReturnCacheGen, result];
       return result;
@@ -429,7 +517,10 @@
     var inTransferOut = v.inTransferOut || 0;
     var inPending = v.inPending || 0;
     // 12 进项税额：只含已认证可抵的；待认证的单列，当期不能抵
-    var line12 = r2(inTax);
+    /* v281 修复：vatSummary.inTax 里已经减过转出（inTax = 进项 − 转出），这里若直接拿来当 12 栏、
+       再让 17 栏减一次 13 栏（转出），转出就被减了两遍 → 可抵额变小、应纳额变大（多交税）。
+       12 栏是「进项税额」（未减转出的原额），13 栏是「进项税额转出」，17 栏才做 12−13。 */
+    var line12 = r2(inTax + inTransferOut);
     // 13 进项税额转出
     var line13 = r2(inTransferOut);
     // 14 免抵退应退税额（本系统暂不做出口，恒 0）
@@ -438,23 +529,28 @@
     //    creditBefore 算出来却没用到 —— 4 月留抵 11,700，5 月只有销项时申报表仍照算 13,000，
     //    留抵永远抵不掉，等于提醒了却不生效。上期留抵并入本期可抵扣池，再由 18 栏 min 出实际抵扣）
     var line17 = r2(line12 - line13 + line14 + creditBefore);
-    // 18 实际抵扣税额 = min(11 销项, 17)
-    var line18 = r2(Math.min(outTax, line17));
+    // 18 实际抵扣税额 = min(11 销项, 17)，且不得为负（v281：line17 异常为负时以前会让 18 变负、
+    //    19 反而 = 销项 + |17| 多算税，这里钳到 0）
+    var line18 = r2(Math.max(0, Math.min(outTax, line17)));
     // 19 应纳税额 = 11 - 18
     var line19 = r2(outTax - line18);
-    // 20 期末留抵 = 17 - 18（>0 时结转下期）
-    var line20 = r2(line17 - line18);
+    // 20 期末留抵 = 17 - 18（>0 时结转下期；v281 钳到 ≥0，负留抵无意义）
+    var line20 = r2(Math.max(0, line17 - line18));
     // 21 免抵退应退税额（本系统暂不做出口，恒 0）
     var line21 = 0;
     // 24 应纳税额合计 = 19 + 21
     var line24 = r2(line19 + line21);
-    // 25 期初未缴（上期申报表 27 栏「本期应缴」）
+    // 25 期初未缴（= 上一个月申报表的 27 栏「期末应缴」，多缴为负）
+    /* v281 修复：以前这里把「所有以前月份」的 line27 全累加进来，而 line27 本身又是
+       含期初的累计数（27 = 24 + 25 − 26）—— 于是 1/2/3 月各应缴 1300、一分没缴时，
+       算出 1 月 1300、2 月 2600、3 月 5200，越滚越大。期初未缴只该接上一个月，不是全历史。 */
     var line25 = 0;
-    MONTHS.forEach(function (mm) {
-      if (mm >= month) return;
-      var prev = vatReturn(mm);
-      if (prev && prev.kind === 'general') line25 = r2(line25 + (+prev.line27 || 0));
-    });
+    var _prevM = '';
+    MONTHS.forEach(function (mm) { if (mm < month) _prevM = mm; });
+    if (_prevM) {
+      var prev = vatReturn(_prevM);
+      if (prev && prev.kind === 'general') line25 = r2(+prev.line27 || 0);
+    }
     // 26 实收（本期实际已缴入国库，来自税务模块上缴单）
     var line26 = v.paid;
     // 27 本期应缴 = 24 + 25 - 26
@@ -501,7 +597,8 @@
     var taxpayer = st.taxpayer === 'small' ? 'small' : 'general';
     var y = +m.slice(0, 4), mo = +m.slice(5, 7);
     var dueMo, dueY, periodLabel;
-    if (taxpayer === 'small') {
+    /* v281：小规模默认按季，但 settings.vatFilingFreq='monthly' 时按月申报 —— 与 vatSummary 免征线口径保持一致 */
+    if (taxpayer === 'small' && _vatFreq(st) === 'quarterly') {
       /* 小规模按季：1–3 季 / 4–6 季 / 7–9 季 / 10–12 季，季度结束后次月 15 日前申报 */
       var qEnd = mo <= 3 ? 3 : mo <= 6 ? 6 : mo <= 9 ? 9 : 12;
       var qName = qEnd === 3 ? '一' : qEnd === 6 ? '二' : qEnd === 9 ? '三' : '四';
@@ -525,7 +622,7 @@
       daysLeft: daysLeft, overdue: daysLeft < 0,
       lateFeeRate: 0.0005,
       dueAmount: dueAmt,
-      note: (taxpayer === 'small' ? '小规模按季申报' : '一般纳税人按月申报') +
+      note: (taxpayer === 'small' ? (r && r.kind === 'small' ? '小规模' + (_vatFreq(st) === 'monthly' ? '按月申报' : '按季申报') : '小规模按季申报') : '一般纳税人按月申报') +
         '，申报截止 ' + dueText + '（当日 24:00 前，以电子税务局实际截止为准）；' +
         '本期应缴 ' + num(dueAmt) + (daysLeft < 0 ? '，已逾期 ' + Math.abs(daysLeft) + ' 天' :
           (daysLeft <= 3 ? '，距截止只剩 ' + daysLeft + ' 天，尽快' : '，距截止还有 ' + daysLeft + ' 天'))

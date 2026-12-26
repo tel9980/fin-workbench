@@ -5363,21 +5363,50 @@ group('v66 · 基本模式优化（空账套 / 对账反推 / 向导跳过 / 进
   var vG = FB.vatSummary('2026-07');
   eq('一般纳税人：应交 = 销项 - 进项', vG.payable, 6500);
   eq('一般纳税人：identity', vG.taxpayer, 'general');
-  // 小规模：进项不得抵扣，发票税额就是应纳税额
+  // 小规模：进项不得抵扣，发票税额就是应纳税额。
+  // v281：免征线按季度判 —— 先补一笔 8 月销项，让季度合计 33.9 万 > 30 万，7 月才不免税。
   FB.setSettings({ taxpayer: 'small', vatLevy: 0.03 });
+  FB.addRecord('invoice', { date: '2026-08-05', title: '销项票2', party: '客户甲', amount: 226000, taxAmt: 26000, ivDir: '销项' });
   var vS = FB.vatSummary('2026-07');
-  eq('小规模：应交 = 销项税额（不抵进项）', vS.payable, 13000);
+  eq('小规模：应交 = 当月销项税额（不抵进项）', vS.payable, 13000);
   eq('小规模：identity', vS.taxpayer, 'small');
   eq('小规模：征收率 3%', vS.levy, 0.03);
-  // 小规模月不含税销售额 ≤ 10 万免征（outBase = 113000 这月不免税）
-  eq('小规模：本月销售额超 10 万，不免税', vS.exempt, false);
+  eq('小规模：季度超 30 万，不免税', vS.exempt, false);
+  eq('小规模：季度销售额 = 7+8 月 33.9 万', vS.quarterSales, 339000);
   FB.resetAll(); FB.init();
   FB.initBook({ mode: 'blank', start: '2026-07', name: 'v263 小规模免税' });
   FB.setSettings({ taxpayer: 'small', vatLevy: 0.03 });
   FB.addRecord('invoice', { date: '2026-07-05', title: '小额销项票', party: '客户甲', amount: 80000, taxAmt: 2400, ivDir: '销项' });
   var vE = FB.vatSummary('2026-07');
-  eq('小规模：月销售额 ≤ 10 万免征增值税', vE.payable, 0);
+  eq('小规模：季度销售额 ≤ 30 万免征增值税', vE.payable, 0);
   eq('小规模：免税标记', vE.exempt, true);
+  FB.resetAll(); FB.init();
+  // v281：单月超 10 万但季度合计不到 30 万 → 本应免征（旧按月逻辑会凭空算税）
+  FB.initBook({ mode: 'blank', start: '2026-07', name: 'v281 季度免征' });
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.03 });
+  FB.addRecord('invoice', { date: '2026-07-05', title: '7 月大额', party: '甲', amount: 120000, taxAmt: 3600, ivDir: '销项' });
+  var v7 = FB.vatSummary('2026-07');
+  eq('v281：7 月单月 12 万、季度合计 12 万 → 免征', v7.exempt, true);
+  eq('v281：免征 → 应交 0', v7.payable, 0);
+  // 但开了增值税专用发票的那部分不免（买家要抵扣）
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-07', name: 'v281 专票不免' });
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.03 });
+  FB.addRecord('invoice', { date: '2026-07-05', title: '专票', party: '甲', amount: 50000, taxAmt: 1500, ivDir: '销项', type: '增值税专用发票' });
+  var vSp = FB.vatSummary('2026-07');
+  eq('v281：季度未超阈值，但专票部分不免', vSp.exempt, true);
+  eq('v281：专票税额照缴', vSp.payable, 1500);
+  // 小规模也可以按月申报：那时免征线是「单月 ≤ 10 万」，与按季口径不能混用
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-07', name: 'v281 按月申报' });
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.03, vatFilingFreq: 'monthly' });
+  FB.addRecord('invoice', { date: '2026-07-05', title: '7 月大额', party: '甲', amount: 120000, taxAmt: 3600, ivDir: '销项' });
+  var vM = FB.vatSummary('2026-07');
+  eq('v281：按月申报 单月 12 万 > 10 万 → 不免', vM.exempt, false);
+  eq('v281：按月申报 应交 3600', vM.payable, 3600);
+  eq('v281：按月申报 免征线 = 10 万', vM.vatFreeMonthly, 100000);
+  eq('v281：按月申报 季度免征线不再冒充', vM.vatFreeQuarterly, 0);
+  eq('v281：申报期跟着按月报（次月 15 日）', FB.vatFilingPeriod('2026-07').period, '2026年7月');
   FB.resetAll(); FB.init();
 })();
 
@@ -6882,6 +6911,8 @@ console.log('\n' + '='.repeat(46));
 
   FB.newBook('v84 税负');
   FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit', surtaxRate: 0.12, citRate: 0.05, deemedRate: 0.1 });
+  /* v281：小规模免征按「季度」判 —— 先垫一笔 11 月收入，让四季度合计超 30 万，12 月才不免 */
+  FB.addRecord('income', { date: '2026-11-10', title: '款', customer: '乙', dim: '销售商品', amount: 202000, status: '已完成' }, { silent: true, batch: true });
   FB.addRecord('income', { date: '2026-12-10', title: '款', customer: '甲', dim: '销售商品', amount: 202000, status: '已完成' }, { silent: true, batch: true });
   FB.afterBatch({ noSave: true });
 
@@ -6890,15 +6921,15 @@ console.log('\n' + '='.repeat(46));
   eq('增值税 2000', t1.vat, 2000);
   eq('附加 240', t1.surtax, 240);
   eq('总收入记 202000', t1.rev, 202000);
-  ok('超过 10 万，不免征', !t1.exempt);
+  ok('季度销售额 40 万 > 30 万，不免征', !t1.exempt);
 
-  /* 免税线：月销售额（不含税）≤10 万 */
+  /* 免税线：季度销售额（不含税）≤30 万 */
   FB.newBook('v84 免税');
   FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit' });
   FB.addRecord('income', { date: '2026-12-10', title: '款', customer: '甲', dim: '销售商品', amount: 90909, status: '已完成' }, { silent: true, batch: true });
   FB.afterBatch({ noSave: true });
   var t2 = FB.taxSimple('2026-12');
-  ok('不含税 90000 ≤ 10 万 → 免征', t2.exempt);
+  ok('季度不含税 90000 ≤ 30 万 → 免征', t2.exempt);
   eq('免征增值税 0', t2.vat, 0);
   eq('免征没有附加', t2.surtax, 0);
 
@@ -10176,7 +10207,7 @@ FB.initBook({ mode: 'blank', start: '2026-07', name: 'v193 作废单撤销认领
     opening: { cash: 150000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 },
     equity: 150000, taxRate: 0.05
   });
-  FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit', surtaxRate: 0.12, citRate: 0.05 });
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit', surtaxRate: 0.12, citRate: 0.05, vatFilingFreq: 'monthly' });
   FB.addRecord('income', { date: '2026-01-05', title: '销售', customer: '华东商贸', dim: '销售商品', amount: 202000, status: '已完成' }, { silent: true, batch: true });
   FB.addRecord('income', { date: '2026-01-11', title: '政府补助', customer: '', dim: '营业外收入', amount: 40000, status: '已完成' }, { silent: true, batch: true });
   FB.addRecord('income', { date: '2026-01-12', title: '理财收益', customer: '', dim: '投资收益', amount: 5000, status: '已完成' }, { silent: true, batch: true });
@@ -11535,7 +11566,7 @@ group('v256 · 调整凭证审核流 / 科目表 / 辅助核算 / 自动年结 /
      注意：月销售额 ≤10 万免征（vatSummary 的 exempt 会置 true、payable 归 0），
      所以这里用 15 万把免征线让开。 */
     FB.initBook({ mode: 'blank', start: '2026-04', name: 'v264 小规模', taxRate: 0.03 });
-    FB.setSettings({ taxpayer: 'small', vatLevy: 0.03 });
+    FB.setSettings({ taxpayer: 'small', vatLevy: 0.03, vatFilingFreq: 'monthly' });
     FB.addRecord('invoice', { date: '2026-04-05', ivDir: 'out', amount: 150000, taxAmt: 4500, taxRate: 0.03, status: '已完成' });
     FB.closeMonth('2026-04');
     var s = FB.vatReturn('2026-04');
@@ -12919,9 +12950,9 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
   FB.initBook({ name: 'taxcarry', start: '2026-01', mode: 'blank', opening: { cash: 0 }, equity: 0, taxRate: 0 });
   FB.setRateSettings({ defaultTaxRate: 0, citRate: 5 });
   function _inv(d, dir, amt, rate) {
-    // amt = 不含税金额；发票记录的 amount 是含税价（与全库一致：113000/13000 那种写法）
+    // amt = 不含税金额（发票记录的 amount 字段就是不含税，税另记在 taxAmt）
     var t = Math.round(amt * rate);
-    FB.addRecord('invoice', { type: '发票', date: d, party: 'T', amount: amt + t, taxRate: rate, taxAmt: t, ivDir: dir, status: 'normal', invoiceNo: 'TC-' + d.replace(/-/g, ''), certDate: d, verified: true });
+    FB.addRecord('invoice', { type: '发票', date: d, party: 'T', amount: amt, taxRate: rate, taxAmt: t, ivDir: dir, status: 'normal', invoiceNo: 'TC-' + d.replace(/-/g, ''), certDate: d, verified: true });
   }
   // 4 月：销项 10000、进项 100000（均不含税）→ 留抵 11,700
   _inv('2026-04-05', '销项', 10000, 0.13);

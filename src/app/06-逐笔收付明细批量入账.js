@@ -291,7 +291,7 @@
         return '<table class="bs-tb" id="bsTax"><thead><tr><th>按你的征收方式算</th><th class="ta-r">本月</th><th>怎么来的</th></tr></thead><tbody>' +
           '<tr><td>销售额（不含税）</td><td class="ta-r">' + moneyFmt(ts.salesEx) + '</td><td>' + lb + '</td></tr>' +
           '<tr><td>增值税</td><td class="ta-r">' + moneyFmt(ts.vat) + '</td><td>' +
-            (p.taxpayer === 'general' ? '销项 − 进项（按发票台账）' : (ts.exempt ? '月销售额不超 10 万，免征' : '征收率 ' + pct(p.levy * 100))) + '</td></tr>' +
+            (p.taxpayer === 'general' ? '销项 − 进项（按发票台账）' : (ts.exempt ? (p.filingFreq === 'monthly' ? '月销售额不超 ' + (p.vatFreeMonthly / 10000) + ' 万，免征' : '季度销售额不超 ' + (p.vatFreeQuarterly / 10000) + ' 万，免征') : '征收率 ' + pct(p.levy * 100))) + '</td></tr>' +
           '<tr><td>附加税费</td><td class="ta-r">' + moneyFmt(ts.surtax) + '</td><td>增值税 × ' + pct(p.surtaxRate * 100) + '</td></tr>' +
           '<tr><td>企业所得税</td><td class="ta-r">' + moneyFmt(ts.cit) + '</td><td>' +
             (p.mode === 'deemed' ? '收入 × 应税所得率 ' + pct(p.deemedRate * 100) + ' × ' + pct(p.citRate * 100) : '利润总额 ' + moneyFmt(ts.profit) + ' × ' + pct(p.citRate * 100)) + '</td></tr>' +
