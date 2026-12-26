@@ -327,7 +327,7 @@
       inTransferOut: inTransferOut,
       // v263：纳税身份（小规模/一般）与是否触达免征线，供发票页与报表一起显示
       taxpayer: _mode0, levy: _levy0, exempt: _exempt0,
-      payable: pay, paid: r2(paid), unpaid: r2(pay - paid),
+      payable: pay, paid: r2(paid), unpaid: r2(Math.max(0, pay - paid)),
       booked: booked, unbooked: r2(Math.max(0, pay - booked)),
       surtax: surtax, surtaxRate: surRate,
       exemptBase: exemptBase, zeroBase: zeroBase, noTaxBase: noTaxBase,
@@ -385,19 +385,30 @@
        4) 小规模是另一张表：按征收率直接算、月销售额≤10 万免征、且没有留抵。
      返回结构与真实申报表栏位对齐（一般纳税人 11/12/13/17/18/19/20/24/27/30 号栏），
      小规模另带 salesRate/levy/exempt 三栏。 */
+  /* v280 性能：vatReturn 的 25 栏要累加以前各月的 27 栏，原实现对每个前驱月都递归重算整张表
+     —— 复杂度是 O(2^N)：reconcile 逐月调一次，实测第 6 个月就要 37 秒，第 24 个月会算到天荒夜老。
+     加一层按月缓存：同一账套内每个月的申报表只算一次；数据变了（save / 建账 / 导入 / 清空）
+     就整体作废（_vatReturnInvalidate），不会读到旧数据。 */
+  var _vatReturnCache = {};
+  var _vatReturnCacheGen = 0;
+  function _vatReturnInvalidate() { _vatReturnCacheGen++; _vatReturnCache = {}; }
+
   function vatReturn(month) {
     month = String(month || '').slice(0, 7);
+    var _cached = _vatReturnCache[month];
+    if (_cached && _cached[0] === _vatReturnCacheGen) return _cached[1];
     var v = vatSummary(month);
     var _st = db.settings || {};
     var taxpayer = _st.taxpayer === 'small' ? 'small' : 'general';
     var levy = isFinite(+_st.vatLevy) && +_st.vatLevy > 0 ? +_st.vatLevy : (taxpayer === 'small' ? 0.01 : 0.13);
     var creditBefore = vatCreditBefore(month);
+    var result;
     if (taxpayer === 'small') {
       /* 小规模纳税人申报表：应税销售额（分征收率）/ 本期应纳税额 / 本期免税额 / 本期减征额 */
       var sales = v.outBase;
       var taxable = sales;   // 小规模没有免税/零税率拆分的申报意义，免税走下面的免税额
       var due = v.payable;   // v.payable 在 small 口径下已是「发票税额当应纳税额、扣掉月10万免征」
-      return {
+      result = {
         kind: 'small', month: month, taxpayer: taxpayer, levy: levy,
         sales: r2(sales), taxableSales: r2(taxable),
         levySales: r2(taxable * levy),
@@ -409,6 +420,8 @@
         note: '小规模：应税销售额 ' + num(sales) + ' × ' + pct(levy) + ' = ' + num(due) +
           (v.exempt ? '（月销售额≤10万，免征）' : '')
       };
+      _vatReturnCache[month] = [_vatReturnCacheGen, result];
+      return result;
     }
     /* 一般纳税人申报表主表 */
     var outTax = v.outTax;
@@ -421,8 +434,10 @@
     var line13 = r2(inTransferOut);
     // 14 免抵退应退税额（本系统暂不做出口，恒 0）
     var line14 = 0;
-    // 17 应抵扣税额合计 = 12 - 13 + 14
-    var line17 = r2(line12 - line13 + line14);
+    // 17 应抵扣税额合计 = 12 - 13 + 14 + 上期留抵（v280 修复：以前漏了上期留抵，
+    //    creditBefore 算出来却没用到 —— 4 月留抵 11,700，5 月只有销项时申报表仍照算 13,000，
+    //    留抵永远抵不掉，等于提醒了却不生效。上期留抵并入本期可抵扣池，再由 18 栏 min 出实际抵扣）
+    var line17 = r2(line12 - line13 + line14 + creditBefore);
     // 18 实际抵扣税额 = min(11 销项, 17)
     var line18 = r2(Math.min(outTax, line17));
     // 19 应纳税额 = 11 - 18
@@ -446,7 +461,7 @@
     var line27 = r2(line24 + line25 - line26);
     // 30 本期留抵（= 20，结转下期；小规模无留抵概念，此处仅一般纳税人有效）
     var line30 = line20;
-    return {
+    result = {
       kind: 'general', month: month, taxpayer: taxpayer, levy: levy,
       line1: r2(v.outBase),           // 按适用税率计税销售额
       line5: r2(v.exemptBase),        // 免税销售额
@@ -470,6 +485,50 @@
       outCnt: v.outCnt, inCnt: v.inCnt,
       note: '一般纳税人：销项 ' + num(outTax) + ' − 实抵 ' + num(line18) +
         ' = 应纳税 ' + num(line19) + '；留抵 ' + num(line20) + '；本期应缴 ' + num(line27)
+    };
+    _vatReturnCache[month] = [_vatReturnCacheGen, result];
+    return result;
+  }
+
+  /* v280：申报期概念。vatReturn 回答「本期应缴多少」，但从没回答「什么时候缴」。
+     申报期是真会漏的：一般纳税人按月申报、次月 15 日前；小规模按季申报、
+     季度结束后次月 15 日前。漏报有滞纳金（每日万分之五），必须让系统提醒。
+     不是勾稽项：它不校验「数对不对」，只提醒「什么时候该交」，所以不进 30 项清单，
+     单独挂在 reconcile 结果里（reconcile.filing）。 */
+  function vatFilingPeriod(month) {
+    var m = String(month || DATA_END).slice(0, 7);
+    var st = db.settings || {};
+    var taxpayer = st.taxpayer === 'small' ? 'small' : 'general';
+    var y = +m.slice(0, 4), mo = +m.slice(5, 7);
+    var dueMo, dueY, periodLabel;
+    if (taxpayer === 'small') {
+      /* 小规模按季：1–3 季 / 4–6 季 / 7–9 季 / 10–12 季，季度结束后次月 15 日前申报 */
+      var qEnd = mo <= 3 ? 3 : mo <= 6 ? 6 : mo <= 9 ? 9 : 12;
+      var qName = qEnd === 3 ? '一' : qEnd === 6 ? '二' : qEnd === 9 ? '三' : '四';
+      periodLabel = y + '年第' + qName + '季度';
+      dueMo = qEnd + 1; dueY = y;
+    } else {
+      /* 一般纳税人按月申报，次月 15 日前 */
+      periodLabel = y + '年' + mo + '月';
+      dueMo = mo + 1; dueY = y;
+    }
+    if (dueMo > 12) { dueMo = 1; dueY += 1; }
+    var due = new Date(dueY, dueMo - 1, 15);
+    var today = new Date(new Date().toDateString());   // 本地当日 00:00，只比日期不比时刻
+    var daysLeft = Math.round((due - today) / 86400000);
+    var dueText = dueY + '-' + String(dueMo).padStart(2, '0') + '-15';
+    var r = vatReturn(m);
+    var dueAmt = r && r.kind === 'general' ? r2(+r.line27 || 0) : (r ? r2(+r.due || 0) : 0);
+    return {
+      kind: taxpayer, month: m, period: periodLabel,
+      due: dueText, dueDateObj: dueText,
+      daysLeft: daysLeft, overdue: daysLeft < 0,
+      lateFeeRate: 0.0005,
+      dueAmount: dueAmt,
+      note: (taxpayer === 'small' ? '小规模按季申报' : '一般纳税人按月申报') +
+        '，申报截止 ' + dueText + '（当日 24:00 前，以电子税务局实际截止为准）；' +
+        '本期应缴 ' + num(dueAmt) + (daysLeft < 0 ? '，已逾期 ' + Math.abs(daysLeft) + ' 天' :
+          (daysLeft <= 3 ? '，距截止只剩 ' + daysLeft + ' 天，尽快' : '，距截止还有 ' + daysLeft + ' 天'))
     };
   }
 

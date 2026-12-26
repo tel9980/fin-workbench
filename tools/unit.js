@@ -12867,6 +12867,79 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
       eq('v248 手动存快照成功', j.ok, true);
       eq('v248 快照里单据条数', j.count, 3);
 
+  group('申报期（v280）');
+  // 申报期不是勾稽项：只提醒「什么时候该缴」，不校验数对不对，所以不进 30 项清单
+  FB.resetAll();
+  FB.initBook({ name: 'file', start: '2026-01', mode: 'blank', opening: { cash: 0 }, equity: 0, taxRate: 0 });
+  FB.setRateSettings({ defaultTaxRate: 0, citRate: 5 });
+  function setTaxpayer(t) {
+    var st = JSON.parse(JSON.stringify(FB.db.settings || {}));
+    st.taxpayer = t; FB.setSettings(st);
+  }
+
+  // 一般纳税人：按月申报，次月 15 日
+  setTaxpayer('general');
+  var g4 = FB.vatFilingPeriod('2026-04');
+  eq('一般纳税人 4 月 → 申报期「2026年4月」', g4.period, '2026年4月');
+  eq('一般纳税人 4 月 → 截止 5 月 15 日', g4.due, '2026-05-15');
+  eq('一般纳税人身份', g4.kind, 'general');
+  eq('滞纳金日费率万分之五', g4.lateFeeRate, 0.0005);
+  var g12 = FB.vatFilingPeriod('2026-12');
+  eq('一般纳税人 12 月 → 跨年截止 2027-01-15', g12.due, '2027-01-15');
+
+  // 小规模纳税人：按季申报，季度结束后次月 15 日
+  setTaxpayer('small');
+  var s2 = FB.vatFilingPeriod('2026-02');
+  eq('小规模 2 月 → 归第一季度', s2.period, '2026年第一季度');
+  eq('小规模 Q1 → 截止 4 月 15 日', s2.due, '2026-04-15');
+  var s5 = FB.vatFilingPeriod('2026-05');
+  eq('小规模 5 月 → 归第二季度', s5.period, '2026年第二季度');
+  eq('小规模 Q2 → 截止 7 月 15 日', s5.due, '2026-07-15');
+  var s8 = FB.vatFilingPeriod('2026-08');
+  eq('小规模 8 月 → 归第三季度', s8.period, '2026年第三季度');
+  eq('小规模 Q3 → 截止 10 月 15 日', s8.due, '2026-10-15');
+  var s12 = FB.vatFilingPeriod('2026-12');
+  eq('小规模 12 月 → 归第四季度', s12.period, '2026年第四季度');
+  eq('小规模 Q4 → 跨年截止 2027-01-15', s12.due, '2027-01-15');
+
+  // 没设纳税人身份时默认一般纳税人（对齐 vatReturn 的 _mode0 口径）
+  setTaxpayer(null);
+  var dflt = FB.vatFilingPeriod('2026-04');
+  ok('未设纳税人身份时默认一般纳税人', dflt.kind === 'general');
+
+  // 不是勾稽项：reconcile 里没有第 31 项，filing 单独挂在结果上
+  var rc = FB.reconcile('2026-04');
+  ok('申报期不进 30 项勾稽清单', rc.items.every(it => it.no !== '31'));
+  ok('reconcile 结果带 filing 字段', !!rc.filing);
+  ok('filing 与 vatFilingPeriod 同源', rc.filing && rc.filing.due === '2026-05-15');
+  ok('filing 有 note 说明', typeof (rc.filing && rc.filing.note) === 'string' && rc.filing.note.length > 10);
+
+  // 留抵滚存 + unpaid 不得为负（v280 修复回归：以前 vatReturn 漏应用上期留抵、unpaid 可为负）
+  FB.resetAll();
+  FB.initBook({ name: 'taxcarry', start: '2026-01', mode: 'blank', opening: { cash: 0 }, equity: 0, taxRate: 0 });
+  FB.setRateSettings({ defaultTaxRate: 0, citRate: 5 });
+  function _inv(d, dir, amt, rate) {
+    // amt = 不含税金额；发票记录的 amount 是含税价（与全库一致：113000/13000 那种写法）
+    var t = Math.round(amt * rate);
+    FB.addRecord('invoice', { type: '发票', date: d, party: 'T', amount: amt + t, taxRate: rate, taxAmt: t, ivDir: dir, status: 'normal', invoiceNo: 'TC-' + d.replace(/-/g, ''), certDate: d, verified: true });
+  }
+  // 4 月：销项 10000、进项 100000（均不含税）→ 留抵 11,700
+  _inv('2026-04-05', '销项', 10000, 0.13);
+  _inv('2026-04-06', '进项', 100000, 0.13);
+  FB.flush();
+  var _s4 = FB.vatSummary('2026-04');
+  eq('留抵月 payable 是留抵信号 -11700', _s4.payable, -11700);
+  eq('留抵月 unpaid 不得为负（v280 修复）', _s4.unpaid, 0);
+  var _r4 = FB.vatReturn('2026-04');
+  eq('4 月申报表期末留抵 line20=11700', _r4.line20, 11700);
+  eq('4 月申报表应纳税额 line19=0', _r4.line19, 0);
+  // 5 月：只有销项 100000，应抵掉 4 月留抵 11,700
+  _inv('2026-05-05', '销项', 100000, 0.13);
+  FB.flush();
+  var _r5 = FB.vatReturn('2026-05');
+  eq('5 月申报表应纳税额 line19=1300（v280 修复：上期留抵已应用）', _r5.line19, 1300);
+  eq('5 月申报表期末留抵 line20=0', _r5.line20, 0);
+
       // 权限：出纳 / 只读不能存、不能恢复
       FB.muSetCfg({ role: 'cashier' });
       return FB.muRestoreSnapshot(9, { fetch: fakeSnapFetch }).then(function () {

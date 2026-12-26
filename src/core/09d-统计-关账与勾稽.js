@@ -1491,7 +1491,10 @@
       total: items.length,
       failed: issues.length,
       failedCross: items.filter(function (it) { return it.kind === 'fail' && !it.ok; }).length,
-      warnCount: warns.length
+      warnCount: warns.length,
+      /* v280：申报期提醒（不进 30 项清单，只提醒不校验）。一般纳税人按月、小规模按季，
+         申报截止都是次月 15 日；漏报有滞纳金。 */
+      filing: (typeof vatFilingPeriod === 'function') ? vatFilingPeriod(month) : null
     };
   }
 

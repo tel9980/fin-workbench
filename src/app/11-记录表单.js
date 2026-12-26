@@ -330,6 +330,13 @@
         '<div class="rc-cell"><div class="rc-k">进项税额</div><div class="rc-v">' + moneyFmt(v.inTax) + '</div><div class="rc-s">' + v.inCnt + ' 张进项票' + (v.inPending > 0.005 ? ' · 待认证 ' + moneyFmt(v.inPending) : '') + '</div></div>' +
         '<div class="rc-cell"><div class="rc-k">应交增值税</div><div class="rc-v">' + moneyFmt(Math.max(0, v.payable)) + '</div><div class="rc-s">附加税费 ' + moneyFmt(v.surtax) + ' · 已缴 ' + moneyFmt(v.paid) + '</div></div>' +
         '</div>' +
+        (function () {
+          var fp = (FB.vatFilingPeriod && FB.vatFilingPeriod(m)) || null;
+          if (!fp) return '';
+          var cls = fp.overdue ? 'rpt-warn' : (fp.daysLeft <= 3 ? 'rpt-warn' : 'rpt-note');
+          return '<div class="' + cls + '" style="margin:8px 0 0"><b>📅 申报期：</b>' + esc(fp.note) +
+            (fp.overdue ? '（滞纳金按每日万分之五计）' : '') + '</div>';
+        })() +
         '<div class="rpt-note-s">底稿含四个 sheet：<b>销项明细</b>（每张销项票）、<b>进项明细</b>（含认证状态）、<b>申报汇总</b>（销项 − 进项 = 应交 + 附加）、<b>所得税参考</b>（按账面利润估算）。' +
         '金额一律按不含税票面，红字票按负数计入。数据只读，不改任何单据。</div>',
       footer: '<button class="btn ghost" data-close>关闭</button><button class="btn" data-dl>下载 Excel</button>'

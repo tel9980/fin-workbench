@@ -912,6 +912,8 @@
   }
 
   function save(immediate, opt) {
+    // v280：数据要落盘了 → 申报表缓存整体作废（vatReturn 的 25 栏依赖历史月份，数据一变就得重算）
+    if (typeof _vatReturnInvalidate === 'function') _vatReturnInvalidate();
     // v29：opt.soft = 只改设置项（如「上次看的模块/月份」），不碰记录 → 没必要让月份索引失效。
     // 以前无条件 dropIndex()，每次切模块都把索引整表重建一遍，实测占 go() 三成耗时。
     if (!(opt && opt.soft)) dropIndex();

@@ -240,6 +240,8 @@
     /* v264：增值税申报表（一般纳税人 21 栏 / 小规模纳税人 3% + 减免），把「销项−进项」
        的简化算法落成一张能对得上申报表栏位的结构。 */
     vatReturn: typeof vatReturn === 'function' ? vatReturn : null,
+    /* v280：申报期（什么时候该缴税）。不是勾稽项，只提醒不校验。 */
+    vatFilingPeriod: typeof vatFilingPeriod === 'function' ? vatFilingPeriod : null,
     noBillIncomeOf: noBillIncomeOf, noBillRateOf: noBillRateOf, setNoBillRate: setNoBillRate, setNoBillRateDefault: setNoBillRateDefault,
     noBillOn: noBillOn, setNoBillOn: setNoBillOn, noBillRateMap: noBillRateMap, vatNoBillImpact: vatNoBillImpact,
     genVatTax: genVatTax, certifyList: certifyList, certifyInvoice: certifyInvoice, certDaysLeft: certDaysLeft,
