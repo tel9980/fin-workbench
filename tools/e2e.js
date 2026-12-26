@@ -2456,7 +2456,7 @@ function loadPlaywright() {
     };
   });
   ok('v46 钱在哪页有桥表', v46b.hasTbl && v46b.hasTitle);
-  ok('v46 桥表 17 行（14 项 + 合计 + 实际 + 差额）', v46b.rows === 17, String(v46b.rows));
+  ok('v46 桥表 18 行（15 项 + 合计 + 实际 + 差额）', v46b.rows === 18, String(v46b.rows));
   ok('v46 桥表显示「正好配上」', v46b.balanced === true);
   ok('v46 桥表差额那一行是 0', v46b.zeroRow === true);
 
@@ -6086,9 +6086,9 @@ function loadPlaywright() {
     window.FBApp.closeAllModals();
     return out;
   });
-  ok('v210/v234 现金桥 14 项', v210.terms === 14, String(v210.terms));
+  ok('v210/v234/v277 现金桥 15 项', v210.terms === 15, String(v210.terms));
   ok('v210 自洽账桥表差额 0', v210.resid === 0 && v210.balanced === true, String(v210.resid));
-  ok('v210/v234 报表页桥表 17 行（14 项 + 合计 + 实际 + 差额）', v210.rows === 17, String(v210.rows));
+  ok('v210/v234/v277 报表页桥表 18 行（15 项 + 合计 + 实际 + 差额）', v210.rows === 18, String(v210.rows));
   ok('v210 桥表出现「应交税费」行', v210.hasTax === true);
   ok('v210 桥表出现「投资活动现金净额」行', v210.hasInv === true);
   ok('v210 向导成本步认费用单里的营业成本（不报红）', v210.costStatus !== 'bad' && /费用单/.test(v210.costDetail), v210.costStatus + ' / ' + v210.costDetail);
@@ -7128,7 +7128,7 @@ function loadPlaywright() {
     /* v271：提示项现在全部列出（否则「共 30 项 = 17 + 提示 4 + 恒等 9」凑不齐），
        通过的提示项要标「对得上（提示）」，不能再标成要通过处理的红字。 */
     ok('v271 通过的提示项也列出来（凑齐总项数）', s1.n19 === 1 && s1.n21 === 1, JSON.stringify({ n19: s1.n19, n21: s1.n21 }));
-    ok('v271 通过的提示项标「对得上（提示）」', s1.all.filter((x) => x.no === '19' || x.no === '21').every((x) => x.tag.indexOf('对得上') >= 0), JSON.stringify(s1.all.filter((x) => x.no === '19' || x.no === '21').map((x) => x.tag)));
+    ok('v271 通过的提示项标「对得上（提示）」', s1.all.filter((x) => x.no === '19').every((x) => x.tag.indexOf('对得上') >= 0), JSON.stringify(s1.all.filter((x) => x.no === '19').map((x) => x.tag)));
     ok('v136 面板里没有任何「看报表」修复按钮', s1.all.every((x) => x.btns.indexOf('看报表') < 0), JSON.stringify(s1.all.filter((x) => x.btns.length).map((x) => x.btns)));
     await page.evaluate(() => {
       window.FBApp.closeAllModals();

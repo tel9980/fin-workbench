@@ -195,6 +195,90 @@
       return /工资|薪酬|奖金/.test(String(r.title || ''));
     });
   }
+  /* ---------- v277：收款单落地即生成资金流水 ----------
+     以前收款单只走 refreshAppliedOf + syncCollected（冲应收、回写 income.collected），
+     不建 fund —— 结果应收口径对了、现金不动（实测：收入单 1000 + 收款单 1000，
+     收款后现金仍为期初 100000、资金台账 0 条），钱悄悄消失，而勾稽只报 warn 不 fail。
+     这里对齐 syncActualFlow：收款单一落地就建一条 source='collect' 的流入流水，
+     金额 = 收款单金额（含税点另收、含多收挂预收），凭证侧 postFundSplit 已按
+     「冲掉往来 / 余款 / 税点」三段拆科目（1122 / 2203 / 2221），不用这里再拆。 */
+  function collectFlowOf(id) {
+    return (db.records.fund || []).filter(function (r) { return r.source === 'collect' && r.sourceId === id; });
+  }
+  function syncCollectFlow(rec, opt) {
+    if (!rec) return null;
+    /* v277：批量路径（flowBatch / batchDocImport）自己会在 addRecord 之后补建 fund，
+       这里再建就重复了（实测：flowBatch 建出的收款单资金流水 2 条/笔、勾稽全挂）。
+       非批量的直接 addRecord('collect') 走这里 —— 那正是以前漏掉、钱悄悄消失的路径。 */
+    if (opt && opt.batch) return null;
+    /* v277：催收单（recovered 明确填 0、钱没到账）不是收款，不能生成资金流水 ——
+       否则「催收甲 5000」会凭空多一笔现金，v243 那条「催收单借 2241」的凭证也被冲掉。
+       只有真的收了钱（recovered 未填按金额算、或填了正数）才建流水。 */
+    if (!(settleBaseOf(rec, 'recovered') > 0.005)) return null;
+    var batch = !!(opt && opt.batch);
+    var want = round2(+rec.amount || 0);
+    var existing = collectFlowOf(rec.id);
+    if (want <= 0.005) {
+      if (existing.length) {
+        existing.forEach(function (r) {
+          if (typeof releaseFundRefs === 'function') {
+            try { releaseFundRefs(r); } catch (e) { softFail('摘除收款流水时退回认领', e); }
+          }
+        });
+        var cutCol = {};
+        existing.forEach(function (r) { cutCol[r.id] = 1; });
+        db.records.fund = (db.records.fund || []).filter(function (r) { return !cutCol[r.id]; });
+        if (!batch) { try { rebaseCashSeries(); } catch (e) { } }
+      }
+      return null;
+    }
+    var mm = String(rec.date || '').slice(0, 7);
+    var target = existing[0];
+    if (target) {
+      /* v277：对齐 syncActualFlow 的 v181 —— 只改金额、没改日期时别把流水拽回单据日期 */
+      var _keepDate = opt && opt.prevDate !== undefined && String(opt.prevDate) === String(rec.date || '');
+      if (!_keepDate) target.date = rec.date || target.date;
+      target.month = String(target.date || '').slice(0, 7);
+      target.title = '收款 · ' + (rec.title || '');
+      target.party = rec.party || target.party || '';
+      target.dim = '流入';
+      target.amount = want;
+      target.source = 'collect';
+      target.sourceId = rec.id;
+      if (!batch) { try { rebaseCashSeries(); } catch (e) { } }
+      return target;
+    }
+    var nr = {
+      id: newId('fund'), month: mm, date: rec.date || '', title: '收款 · ' + (rec.title || ''),
+      party: rec.party || '', dim: '流入', amount: want, status: '已完成',
+      account: rec.account || '基本户', source: 'collect', sourceId: rec.id
+    };
+    db.records.fund = db.records.fund || [];
+    db.records.fund.push(nr);
+    if (!batch) { try { rebaseCashSeries(); } catch (e) { } }
+    return nr;
+  }
+  /* v277：返回 [{rec, backup}] 以便删单撤销时逐字节还原自动流水及其认领 */
+  function removeCollectFlow(id) {
+    var hits = collectFlowOf(id);
+    var out = [];
+    hits.forEach(function (r) {
+      var snap277 = JSON.parse(JSON.stringify(r));
+      var bk277 = null;
+      if (typeof releaseFundRefs === 'function') {
+        try { bk277 = releaseFundRefs(r); } catch (e) { softFail('删除收款单时退回流水认领', e); }
+      }
+      out.push({ rec: snap277, backup: bk277 });
+    });
+    if (hits.length) {
+      var cut = {};
+      hits.forEach(function (r) { cut[r.id] = 1; });
+      db.records.fund = (db.records.fund || []).filter(function (r) { return !cut[r.id]; });
+      try { rebaseCashSeries(); } catch (e) { }
+    }
+    return out;
+  }
+
   function syncPayrollFlow(rec, opt) {
     if (!rec) return null;
     var batch = !!(opt && opt.batch);

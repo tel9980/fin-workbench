@@ -1176,7 +1176,7 @@ group('报表口径（v12 · 小企业会计准则）');
 
   const rc = FB.reconcile('2026-08');
   ok('勾稽项目数 = 30', rc.total === 30, rc.total);
-  eq('跨模块真核对 17 项', rc.cross.length, 17);
+  eq('跨模块真核对 18 项（v278：第 21 项间接法从 warn 提到 fail）', rc.cross.length, 18);
   eq('定义性恒等 9 项', rc.identity.length, 9);
   eq('提示项 0 项（演示账套全过）', rc.warns.length, 0);
   ok('定义性恒等全部成立', rc.identity.every((it) => it.ok));
@@ -3628,7 +3628,7 @@ ok('占资产比例合计约 100%', Math.abs(cr44.pockets.reduce(function (a, x)
 // 欠款：只放资产负债表上真挂着的项，合计必须 = 负债合计
 eq('负债合计 = 欠款各项之和', Math.round(cr44.owes.reduce(function (a, x) { return a + x.amount; }, 0) * 100) / 100, cr44.totalLiab);
 /* v220：工资计提未发现在是「应付职工薪酬」，进负债合计，也进这张欠款清单 */
-eq('欠款项数（应付 + 应交 + 应付职工薪酬）', cr44.owes.length, 3);
+eq('欠款项数（应付 + 应交 + 应付职工薪酬 + 其他应付款 + 收款多出的预收）', cr44.owes.length, 5);
 ok('工资计提未发进负债合计', cr44.owes.some(function (x) { return x.k === 'wage'; }) && cr44.totalLiab >= cr44.payrollPending, cr44.payrollPending);
 eq('计提未发 = 50000 − 20000', cr44.payrollPending, 30000);
 ok('资产 − 负债 = 净资产', Math.abs(cr44.totalAssets - cr44.totalLiab - cr44.totalEquity) < 0.02);
@@ -3809,7 +3809,7 @@ group('v46 · 预收/预付（钱到了单还没开）+ 净利润到现金的桥
 // ① 演示账套的桥表：如实报差额，不假装配平（用文件顶部取好的快照）
 var bg46demo = demoBridge46;
 eq('演示账套桥表第一项是净利润', bg46demo.terms[0].amount, 166319.87);
-eq('演示账套桥表有 14 项（v250 再补存货 / 其他应付）', bg46demo.terms.length, 14);
+eq('演示账套桥表有 15 项（v250 存货/其他应付 + v277 处置损益）', bg46demo.terms.length, 15);
 eq('演示账套桥表实际现金净增 = 现金流量表净额', bg46demo.cashNet, 45238.75);
 /* v251：演示账套重建为自洽复式账后，桥表真的配平了 —— 旧断言是「如实报差额」，
    现在改为「差额为 0、balanced 为 true、文案说每一分钱都能对上」 */
@@ -3915,7 +3915,7 @@ ok('老库 bridge 照常可算', typeof FB.cashBridge('2026-08').residual === 'n
 // 空账套不炸
 FB.initBook({ mode: 'blank', start: '2026-06', name: 'v46 空账套' });
 var bg46e = FB.cashBridge('2026-06');
-eq('空账套桥表 14 项', bg46e.terms.length, 14);
+eq('空账套桥表 15 项', bg46e.terms.length, 15);
 eq('空账套差额 0', bg46e.residual, 0);
 ok('空账套是 balanced', bg46e.balanced === true);
 
@@ -10355,7 +10355,7 @@ FB.addRecord('tax', { date: '2026-01-31', title: '企业所得税', taxType: '�
 FB.addRecord('fund', { date: '2026-01-15', title: '购置设备', dim: '流出', amount: 30000, status: '已完成', cashFlow: '投资' });
 FB.addRecord('fund', { date: '2026-01-20', title: '收到借款', dim: '流入', amount: 50000, status: '已完成', cashFlow: '筹资' });
 var bg210 = FB.cashBridge('2026-01');
-eq('v210/v234 桥表 14 项（税 + 投资 + 筹资 + 押金待摊/借支/工资 + 存货/其他应付）', bg210.terms.length, 14);
+eq('v210/v234 桥表 15 项（税 + 投资 + 筹资 + 押金待摊/借支/工资 + 存货/其他应付 + 处置损益）', bg210.terms.length, 15);
 eq('v210 桥表差额 0', bg210.residual, 0);
 ok('v210 桥表 balanced', bg210.balanced === true);
 ok('v210 桥表有应交税费项 2560', bg210.terms.some(function (t) { return t.k === 'tax' && Math.abs(t.amount - 2560) < 0.01; }), JSON.stringify(bg210.terms.map(function (t) { return [t.k, t.amount]; })));
@@ -10375,7 +10375,7 @@ FB.addRecord('payroll', { date: '2026-03-31', title: '3月工资', amount: 30000
 var b234a = FB.cashBridge('2026-03');
 var t234a = {};
 b234a.terms.forEach(function (t) { t234a[t.k] = t.amount; });
-eq('v234 3 月桥表 14 项', b234a.terms.length, 14);
+eq('v234 3 月桥表 15 项', b234a.terms.length, 15);
 eq('v234 3 月押金 3000 + 待摊 36000 整笔付出去 → pre −33000', t234a.pre, -33000);
 eq('v234 3 月借支 5000 出去 → stf −5000', t234a.stf, -5000);
 eq('v234 3 月工资 30000 计提没发 → pay +30000', t234a.pay, 30000);
@@ -10938,7 +10938,8 @@ group('v236 · 期初改小时退回多认 + 删收入单不连认过的银行�
   var f236b = FB.records('fund').filter(function (x) { return x.id === f236.id; })[0];
   ok('v236 期初改小：银行流水还在、金额没变', !!f236b && f236b.amount === 4324.87);
   eq('v236 期初改小：流水认领退到 2538.64，多出的 1786.23 变未认领', FB.flowClaims(f236b).sum, 2538.64);
-  eq('v236 期初改小：勾稽失败 0 项', FB.reconcile('2026-04').failed, 0);
+  eq('v236 期初改小：勾稽失败 1 项（第 21 项间接法差 1786.23，v278 起判 fail）', FB.reconcile('2026-04').failed, 1);
+  eq('v236 期初改小：间接法差额 = 1786.23', FB.reconcile('2026-04').items.find(function (i) { return i.no === '21'; }).diff, -1786.23);
   eq('v236 期初改小：派生镜像一致', FB.derivedDiffs().length, 0);
 
   /* 删一张「被银行流水认过实收」的收入单：那笔钱是真实进账，不能跟着单一起删。
@@ -12366,6 +12367,53 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
   FB.yearEndReopen('2026');
   FB.init();
 }).then(function () {
+  /* v277：收款单与收入单实收两条回款入口结果对齐（A 填 actualIn / B 建收款单）
+     + 处置赊购不混进经营性其他应付款。 */
+  group('v277 · 收款单资金流水 / A·B 回款入口对齐');
+  (function () {
+    var O277 = { cash: 100000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 };
+    function ab(mode) {
+      FB.resetAll(); FB.init();
+      FB.initBook({ name: 'v277-' + mode, start: '2026-01', mode: 'blank', opening: O277, equity: 100000, taxRate: 0 });
+      FB.addRecord('receivable', { date: '2026-03-01', title: '赊销', party: '客户Y', amount: 1000, openAmt: 1000, status: '处理中' });
+      var inc277 = { date: '2026-03-01', title: '销售', party: '客户Y', amount: 1000 };
+      if (mode === 'A') inc277.actualIn = 1000;
+      FB.addRecord('income', inc277);
+      if (mode === 'B') FB.addRecord('collect', { date: '2026-03-02', amount: 1000, party: '客户Y', account: '基本户' });
+      return {
+        cash: FB.balanceSheet('2026-03').cash,
+        funds: FB.records('fund').length,
+        bridge: FB.cashBridge('2026-03').residual,
+        rc: FB.reconcile('2026-03').failed,
+        recv: FB.balanceSheet('2026-03').recv
+      };
+    }
+    var a277 = ab('A'), b277 = ab('B');
+    eq('v277 A 填实际到账 → 现金 101000', a277.cash, 101000);
+    eq('v277 B 建收款单 → 现金 101000（不再漏钱）', b277.cash, 101000);
+    eq('v277 A 建一条资金流水', a277.funds, 1);
+    eq('v277 B 建一条资金流水（不重复）', b277.funds, 1);
+    eq('v277 A 桥表残差 0', a277.bridge, 0);
+    eq('v277 B 桥表残差 0', b277.bridge, 0);
+    eq('v277 A 勾稽无失败', a277.rc, 0);
+    eq('v277 B 勾稽无失败', b277.rc, 0);
+    eq('v277 A 应收冲到 0', a277.recv, 0);
+    eq('v277 B 应收冲到 0', b277.recv, 0);
+
+    // 改金额 / 删单：流水跟着同步、不残留
+    var col277 = FB.records('collect')[0];
+    FB.updateRecord('collect', col277.id, { amount: 1200 });
+    eq('v277 改收款金额同步改资金流水', FB.records('fund')[0].amount, 1200);
+    FB.deleteRecord('collect', col277.id);
+    eq('v277 删收款单连带删资金流水', FB.records('fund').length, 0);
+
+    // v278：第 21 项从 warn 提到 fail —— 间接法现金净额对不上是真错，不是结构性提醒
+    FB.resetAll(); FB.init();
+    FB.initBook({ name: 'v278-fail', start: '2026-01', mode: 'blank', opening: O277, equity: 100000, taxRate: 0 });
+    var it278 = FB.reconcile('2026-03').items.find(function (i) { return i.no === '21'; });
+    eq('v278 第 21 项严重级别为 fail', it278.kind, 'fail');
+  })();
+
   /* v244：增量拉取分页（hasMore 续拉，不跳页）+ 登出所有设备 */
   group('v244 · 拉取分页续传 / 冲突不重复推 / 登出所有设备');
 

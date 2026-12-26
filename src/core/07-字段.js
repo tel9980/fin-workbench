@@ -563,6 +563,8 @@
     if (k === 'tax') { try { syncTaxFlow(rec, opt); } catch (e) { softFail('税单同步资金流出', e); } }
     // v230：工资单填了「已发放」金额时生成一条工资发放流水（只动现金、不动利润）
     if (k === 'payroll') { try { syncPayrollFlow(rec, opt); } catch (e) { softFail('工资单同步资金流出', e); } }
+    // v277：收款单一落地就生成资金流水（对齐 syncActualFlow）—— 以前不建，应收冲了、现金不动
+    if (k === 'collect') { try { syncCollectFlow(rec, opt); } catch (e) { softFail('收款单同步资金流水', e); } }
     // 收款单是回款口径的唯一数据源：新增/删除后立刻把收入单的「回款金额」重算一遍
     // v78：批量写入时逐条重算是 O(N²)（每条都全表 filter 当月收入+收款单），
     // 交给调用方收尾调一次 syncCollectedAll()；单条写入仍走原路径。
@@ -659,6 +661,7 @@
         }
         arr[i] = Object.assign({}, arr[i], patch);
         if (k === 'collect' || k === 'payable') { try { refreshAppliedOf(k, arr[i]); } catch (e) { } }
+        if (k === 'collect') { try { syncCollectFlow(arr[i], { prevDate: before.date }); } catch (e) { softFail('收款单更新同步资金流水', e); } }
         if (k === 'receivable' || k === 'payable') {
           if (_oWant182 != null) forceOpenByLinks(arr[i], _oWant182, _oAt182, k);
           else arr[i].openAmt = openAmtOf(arr[i]);
@@ -794,6 +797,8 @@
     if (rec && (k === 'income' || k === 'expense')) removeActualFlow(k, rec.id);
     if (rec && k === 'tax') { try { removeTaxFlow(rec.id); } catch (e) { softFail('删税单后摘除资金流出', e); } }
     if (rec && k === 'payroll') { try { removePayrollFlow(rec.id); } catch (e) { softFail('删工资单后摘除资金流出', e); } }
+    var _collectFlowBackup277 = null;
+    if (rec && k === 'collect') { try { _collectFlowBackup277 = removeCollectFlow(rec.id); } catch (e) { softFail('删收款单后摘除资金流水', e); } }
     /* v179：删掉一笔资金流水，它挂的认领（claims / settledBy / 核销主表 / 单据实收）一并退回。
        不退回的话，单子还记着「这笔钱冲过我」而钱没了 —— 勾稽 15/27/28/29 一起报差。 */
     var _delBackup179 = null;
@@ -809,6 +814,7 @@
       if (_delBackup179) _undoEntry179.backup = _delBackup179;
       if (_apFact188) _undoEntry179.appliedFact = _apFact188;
       if (_actPrev188d !== undefined) _undoEntry179.actualPrev = _actPrev188d;
+      if (_collectFlowBackup277 && _collectFlowBackup277.length) _undoEntry179.collectedFlowBackup = _collectFlowBackup277;
       pushUndo(_undoEntry179);
       logAudit('delete', k, rec);
     }
@@ -847,6 +853,7 @@
     if (k === 'income' || k === 'expense') removed.forEach(function (r) { removeActualFlow(k, r.id); });
     if (k === 'tax') removed.forEach(function (r) { try { removeTaxFlow(r.id); } catch (e) { softFail('批量删税单后摘除资金流出', e); } });
     if (k === 'payroll') removed.forEach(function (r) { try { removePayrollFlow(r.id); } catch (e) { softFail('批量删工资单后摘除资金流出', e); } });
+    if (k === 'collect') removed.forEach(function (r) { try { removeCollectFlow(r.id); } catch (e) { softFail('批量删收款单后摘除资金流水', e); } });
     var _batchBackups179 = {};
     if (k === 'fund') removed.forEach(function (r) {
       try { _batchBackups179[r.id] = releaseFundRefs(r); } catch (e) { softFail('批量删流水时退回认领', e); }

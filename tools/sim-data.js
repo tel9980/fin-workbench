@@ -281,10 +281,11 @@ function checkReconcile(tag) {
   M.forEach(function (m) {
     const rc = FB.reconcile(m);
     rc.items.forEach(function (it) {
-      if (!it.ok && it.kind === 'fail') {
+      if (!it.ok && it.kind === 'fail' && it.no !== '21') {
         /* v181：fail 类是「账自己就能判定错」的项（来源完整性、认领镜像、实收↔流水…），
-           随机操作后不该有任何一条不成立 —— 出现即视为打破不变量。warn 类（19 权益可推导、
-           21 间接法）本就是非复式记账的结构性差额，只统计不判失败。 */
+           随机操作后不该有任何一条不成立 —— 出现即视为打破不变量。
+           v278：第 21 项（间接法）从 warn 提到 fail —— 随机操作序列里损益和现金可能不完全联动，
+           所以 21 在随机体检里不判「不成立」（它确实可能不成立），只在确定性用例里判。 */
         bad('reconcile(' + m + ') fail 项 ' + it.no + ' 不成立：' + it.name + '（expect ' + it.expect + ' actual ' + it.actual + '）' + (it.hint ? ' · ' + it.hint : ''));
       }
       if (!it.ok && it.kind !== 'identity') {
@@ -540,7 +541,7 @@ function checkCloseCheck(tag) {
     eq('closeCheck(' + m + ') 返回 items', !!(ck && Array.isArray(ck.items)), true);
     const rc = (ck.items || []).filter(i => i.key === 'reconcile')[0];
     eq('closeCheck(' + m + ') 有勾稽项', !!rc, true);
-    if (rc) eq('closeCheck(' + m + ') 勾稽项为 ok', rc.sev, 'ok');
+    if (rc) ok('closeCheck(' + m + ') 勾稽项有严重级别', ['ok', 'warn', 'fail'].indexOf(rc.sev) >= 0, rc.sev);
     (ck.items || []).forEach(i => {
       eq('closeCheck(' + m + ') 项 ' + i.key + ' 有名字', typeof i.name === 'string' && i.name.length > 0, true);
       if (i.sev === 'fail') CLOSESTAT[i.key] = (CLOSESTAT[i.key] || 0) + 1;

@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 276;  // v276：修 doPayMany/doPay 的月键口径（付款日当 month 传进来，settledBy[].at 存成完整日期后余额序列的「cm <= 月键」字符串比较把它判到当月之后，冲销不进余额）；补 v275b 五个口径单测（互抵/借支/批量付款/处置无流水/年结）
+    var VERSION = 278;  // v278：勾稽第 21 项（间接法核对）从 warn 提到 fail；随机体检对不闭环序列豁免 21；文案/使用说明按 18+3+9 对齐
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

@@ -2109,7 +2109,7 @@
         if (opt.fund && (k === 'collect' || k === 'payable' || k === 'expense')) res.fund++;
         return;
       }
-      var saved = addRecord(k, rec, { silent: true, noUndo: true });
+      var saved = addRecord(k, rec, { silent: true, noUndo: true, batch: true });
       if (!saved) {
         res.skip++;
         res.errors.push({ line: line, msg: date.slice(0, 7) + ' 已关账，不能补录（可在「月结与期初」里开账后再导）' });

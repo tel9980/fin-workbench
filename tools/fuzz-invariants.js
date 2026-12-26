@@ -99,9 +99,13 @@ function runSeed(seed) {
       const dd = FB.derivedDiffs();
       if (dd && dd.length) out.push('derivedDiffs ' + dd.length + ' 处: ' + JSON.stringify(dd.slice(0, 4)));
       const rcl = FB.reconcile(M);
-      if (rcl && rcl.issues && rcl.issues.length) {
-        out.push('reconcile.issues ' + rcl.issues.length + ' 项: ' +
-          rcl.issues.slice(0, 4).map(x => '[' + (x.no || '?') + ' ' + (x.name || '') + ' 应=' + x.expect + ' 实=' + x.actual + '｜' + String(x.hint || '').slice(0, 160) + ']').join(' '));
+      /* v278：第 21 项（间接法核对）从 warn 提到 fail，但随机序列里故意有「单式不闭环」
+         的操作（费用单不记收付、收款单不落流水等），这一项在这些情况下本就该报差，
+         不能算不变量被破坏。与 tools/sim-data.js 同一处理；第 21 项的正反例在 tools/unit.js 里单独盯。 */
+      const rclHard = rcl && rcl.issues ? rcl.issues.filter(x => String(x.no) !== '21') : [];
+      if (rclHard.length) {
+        out.push('reconcile.issues ' + rclHard.length + ' 项: ' +
+          rclHard.slice(0, 4).map(x => '[' + (x.no || '?') + ' ' + (x.name || '') + ' 应=' + x.expect + ' 实=' + x.actual + '｜' + String(x.hint || '').slice(0, 160) + ']').join(' '));
       }
       if (typeof FB.voucherCheck === 'function') {
         const vc = FB.voucherCheck(M);

@@ -284,6 +284,18 @@
         syncActualFlow(e.mod, _iTmp188d);
         if (typeof refreshActualOf === 'function') refreshActualOf(e.mod, e.rec);
       }
+      /* v277：撤销删除收款单时，把删前那条自动资金流水连同它的认领逐字节还原，
+         不能重新 syncCollectFlow 造一条空流水（会丢掉挂在 2203 预收上的认领）。 */
+      if (e.mod === 'collect' && e.collectedFlowBackup && e.collectedFlowBackup.length) {
+        (e.collectedFlowBackup || []).forEach(function (cf) {
+          db.records.fund = db.records.fund || [];
+          if (!db.records.fund.some(function (r) { return r.id === cf.rec.id; })) db.records.fund.push(cf.rec);
+          if (cf.backup && typeof restoreFundRefs === 'function') {
+            try { restoreFundRefs(cf.rec, cf.backup); } catch (x) { softFail('撤销删除收款单时恢复流水认领', x); }
+          }
+        });
+        try { rebaseCashSeries(); } catch (x) { }
+      }
       rederiveOne(e.mod, e.rec);
       /* v181：删流水时 releaseFundRefs 把认领/单据实收退掉了，撤销删除只把记录塞回去 ——
          认领没还、单据实收没还，勾稽 15/27/28 报差。备份就在 undo 条目里，一并还原。 */
@@ -299,6 +311,15 @@
       var _curRec181 = recOf(e.mod, e.rec.id);
       if (_curRec181) _curDate181 = _curRec181.date;
       updateRecordRaw(e.mod, e.rec.id, e.rec);
+      /* v277：撤销「改收款单金额/日期」时走的是 updateRecordRaw，绕过 updateRecord 的
+         syncCollectFlow 钩子，自动资金流水会停留在改后金额；这里按还原后的单据同步回去。 */
+      if (e.mod === 'collect' && typeof syncCollectFlow === 'function') {
+        var _cRestored277 = recOf('collect', e.rec.id);
+        if (_cRestored277) {
+          try { syncCollectFlow(_cRestored277, { prevDate: _curDate181 }); }
+          catch (x) { softFail('撤销修改收款单时同步资金流水', x); }
+        }
+      }
       /* v188：还原出来的记录没有镜像字段，先按事实补齐（openAmt / applied） */
       if (e.mod === 'receivable' || e.mod === 'payable' || e.mod === 'collect') rederiveOne(e.mod, recOf(e.mod, e.rec.id));
       if (e.mod === 'collect') {
@@ -356,6 +377,10 @@
       }
       db.records[e.mod] = (db.records[e.mod] || []).filter(function (r) { return r.id !== e.rec.id; });
       if (e.mod === 'income' || e.mod === 'expense') removeActualFlow(e.mod, e.rec.id);
+      /* v277：撤销新建收款单时，把自动生成的资金流水一并摘掉，避免留下指向已删单据的孤儿流水 */
+      if (e.mod === 'collect' && typeof removeCollectFlow === 'function') {
+        try { removeCollectFlow(e.rec.id); } catch (x) { softFail('撤销新建收款单时摘除资金流水', x); }
+      }
     } else if (e.type === 'netting') {
       /* v91：跨户对冲的撤销 —— 两边一起回退（unNetting 里做），这里只负责入口 */
       unNetting(e.id);

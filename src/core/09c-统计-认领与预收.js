@@ -1202,6 +1202,23 @@
      报表可信度跟着一直报「对不上」。现在把这三项补进桥里，合计 = 现金净变动。
      v234：押金待摊 / 员工借支 / 应付职工薪酬同样补进来（这三笔也是「钱动了、损益没动」）；
      同时「折旧与摊销」那行只加折旧，摊销统一由「押金及待摊」承担，避免一笔待摊算两遍。 */
+  /* v277：购置资产（无同额流水）的凭证是「借 1601 / 贷 2241」—— 这笔 2241 是
+     投资活动产生的赊购负债，不是经营性的其他应付款。以前桥表把 Δ2241 整段算进
+     「其他应付款增加」，处置时的投资现金又整段叠在 inv 上，间接法凭空多出资产原值
+     （实测：赊购 10 万后处置，勾稽第 21 项差 10 万）。这里把资产赊购那截从 dOpay
+     剔除，并用「处置损益加回」把非经营损益归位，经营/投资两段各归各。 */
+  function assetCredit2241(upTo) {
+    var sum = 0;
+    try {
+      var led = typeof vlLedgerCached === 'function' ? vlLedgerCached() : null;
+      ((led && led.vouchers) || []).forEach(function (v) {
+        if (v.kind !== 'asset' || !v.month || v.month > upTo) return;
+        (v.lines || []).forEach(function (l) { if (l.acct === '2241') sum += (+l.cr || 0); });
+      });
+    } catch (e) { }
+    return r2(sum);
+  }
+
   function cashBridge(month) {
     var pm = mIdx(month) > 0 ? MONTHS[mIdx(month) - 1] : '';
     /* v201：账套首月没有上月，往来要拿「期初余额」当基数 —— 以前这里返回 0，
@@ -1279,10 +1296,17 @@
         dTax = r2(vCur.tax - vPrev.tax);
         dInv = r2(vCur.inv - vPrev.inv);
         dOpay = r2(vCur.opay - vPrev.opay);
+        /* v277：剔除「购置资产（无同额流水）」那笔 2241 赊购 —— 它属投资，不是经营性其他应付款 */
+        dOpay = r2(dOpay - (assetCredit2241(month) - (pm ? assetCredit2241(pm) : 0)));
       } catch (e) { /* 凭证层不可用时退回单据口径 */ }
     }
     var invNet = r2(cf.invNet);
     var finNet = r2(cf.finNet);
+    /* v277：处置损益进净利润，却属投资活动 —— 间接法要「减：处置收益 / 加：处置损失」 */
+    var dispGain277 = 0;
+    (db.records.asset || []).forEach(function (r) {
+      if (r.source === 'disposal' && String(r.date || '').slice(0, 7) === month) dispGain277 += (+r.disposalGain || 0);
+    });
     // 项目名跟着方向走：应收减少 / 应付减少时写「加」，免得出现「加：应付账款增加 −¥62,400」这种读起来别扭的行
     function adjName(upWord, downWord, d) { return (d > 0 ? upWord : (d < 0 ? downWord : upWord)); }
     var terms = [
@@ -1302,6 +1326,7 @@
       { k: 'invstk', name: adjName('减：存货增加', '加：存货减少', dInv), amount: r2(-dInv), note: dInv >= 0 ? '进了货还没耗用（挂在存货上，不进损益）' : '存货被耗用/结转了' },
       { k: 'opay', name: adjName('加：其他应付款增加', '减：其他应付款减少', dOpay), amount: dOpay, note: '费用/成本计提了还没挂应付单' },
       { k: 'tax', name: adjName('加：应交税费增加', '减：应交税费减少', dTax), amount: dTax, note: dTax >= 0 ? '税计提了还没缴（计提单 − 上缴单）' : '这个月缴的比计提的多' },
+      { k: 'gain', name: dispGain277 >= 0 ? '减：处置收益' : '加：处置损失', amount: r2(-dispGain277), note: '处置损益属投资活动，从净利润里剔回' },
       { k: 'inv', name: '加：投资活动现金净额', amount: invNet, note: '买设备 / 收回投资（现金流量表口径）' },
       { k: 'fin', name: '加：筹资活动现金净额', amount: finNet, note: '借款 / 还款 / 增资 / 分红（现金流量表口径）' }
     ];

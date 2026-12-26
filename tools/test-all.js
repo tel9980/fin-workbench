@@ -102,6 +102,10 @@ const STEPS = [
      那不是没测，是导览根本没打开那些弹窗。真流程跑一遍，这些文件才有真数字。 */
   { name: '浏览器端到端', cmd: 'node', args: ['tools/e2e.js'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
+  /* v277：真浏览器 localStorage 多账套隔离 —— 假 localStorage（tools/unit.js）验不到
+     浏览器分片键、key()/length、跨刷新持久化，单列一份真浏览器体检。 */
+  { name: '多账套隔离（真浏览器）', cmd: 'node', args: ['tools/e2e-book-isolation.js'], needsBuild: true, skipIf: 'noE2e',
+    skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在/i },
   { name: '界面层覆盖率（e2e 采集）', cmd: 'node', args: ['tools/cov-app.js', '--from-e2e'], needsBuild: true, skipIf: 'noE2e',
     skipOn: /error while loading shared libraries|Host system is missing dependencies|Executable doesn.t exist|没装 playwright|产物不存在|没有 build/i },
   /* v171：文案守卫放最后 —— 它要读 unit/e2e 刚写完的项数（build/unit-count.json、build/e2e-count.json），

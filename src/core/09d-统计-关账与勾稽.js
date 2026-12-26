@@ -1172,21 +1172,14 @@
     var indTerms = cb21.terms.filter(function (t) { return t.k !== 'inv' && t.k !== 'fin'; });
     var indirect = 0;
     indTerms.forEach(function (t) { indirect += t.amount; });
-    /* v253：处置固定资产的收益/损失属于投资活动，净利润里含着它但不能算经营。
-       间接法本来就要「减：处置收益 / 加：处置损失」，以前没做 →
-       当月有处置时这项永远差一个处置损益（实测：净利 11,000+折旧 1,000=12,000，经营现金 0）。 */
-    var dispGain = 0;
-    (db.records.asset || []).forEach(function (r) {
-      if (r.source === 'disposal' && String(r.date || '').slice(0, 7) === month) dispGain += (+r.disposalGain || 0);
-    });
-    indirect = r2(indirect - r2(dispGain));
+    /* v277：处置损益加回已由 cashBridge 的 gain 项统一提供（单一推导），这里不再重复减一次 */
     var bridgeText = indTerms.map(function (t) { return t.name + ' ' + num(t.amount); }).join('，');
     add('21', '间接法核对：经营现金净额 ↔ 净利润 + 折旧 − 应收增加 + 应付增加 + 应交税费增加 + 预收增加 − 预付增加 − 押金待摊增加 − 借支增加 + 应付职工薪酬增加',
       indirect, cf.opNet, 0.01,
       '现金流量表补充资料的标准勾稽（与报表「钱在哪 → 桥表」同一算法，v211 起直接取桥表各项）。差额 = ' + num(r2(cf.opNet - indirect)) +
       '，说明损益和现金两套账没有完全联动（' + bridgeText + '）',
       '差额长期存在时，检查是否有收入未开应收单、费用未走应付单、或资金流水手工录入未挂单据',
-      'warn');
+      'fail');
 
     // 22. 资金流水来源完整性：由「实际收付」自动生成的流水，必须还能找到对应的收入/支出单，且金额一致
     var orphan = [], mismatch = [];
@@ -1488,7 +1481,7 @@
      第三句以前散在「数据勾稽校验」的 29 项里 —— 股东版月报看不到，于是报表
      长得像真的，权益却是「资产 − 负债」倒挤出来的。
      这里把三件事收成一处：
-       · 三表勾稽：fail 项 0 条才算账没错（第 19/21 项是 warn，说明权益/间接法还没对上）
+       · 三表勾稽：fail 项 0 条才算账没错（第 19 项是 warn，说明权益还没对上；v278 起第 21 项间接法已是 fail）
        · 未联动损益：收入/费用没挂资金或往来的笔数与金额（平衡差额就出在这）
        · 利润→现金桥：residual
      返回 level：ok 能直接给股东 / warn 能看但要交代差额 / bad 先修账再给。 */
