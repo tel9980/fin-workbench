@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 278;  // v278：勾稽第 21 项（间接法核对）从 warn 提到 fail；随机体检对不闭环序列豁免 21；文案/使用说明按 18+3+9 对齐
+    var VERSION = 279;  // v279：勾稽第 24 项（对账单台账 ↔ 账面）从提示升为条件拦截（接受期初差异后仍不一致才判红）；第 19 项提示写出差额来源；文案/使用说明按 18+3+9 对齐（第 24 项声明仍为提示，运行时按 openAccepted 分流）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

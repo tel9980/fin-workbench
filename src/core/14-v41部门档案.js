@@ -1062,7 +1062,10 @@
         var pv = (prevEntry && (prevEntry.parties || []).filter(function (x) { return x.party === r.party; })[0]) || null;
         return { party: r.party, open: r.stmtOpen, added: r.added, cleared: r.cleared, close: r.close, term: r.term,
           net: r.net, tax: r.tax, noBill: r.noBill, confirmAt: (pv && pv.confirmAt) || '' };
-      })
+      }),
+      /* v279：期初差异是否被「接受」，决定了第 24 项是提示还是拦截。
+         接受之后对账单与账面就该完全一致，还差就是真错；没接受时的差额就是那个期初差本身。 */
+      openAccepted: accept
     };
     save(true);
     return res;
@@ -1719,7 +1722,7 @@
     rows.forEach(function (x) { total = round2(total + x.open); });
     return { kind: k, month: month, party: party, rows: rows, total: total, cnt: rows.length };
   }
-  // 对账单台账 vs 账面：月结体检用。返回有差异的单位清单（不含已对平）
+  // 对账单台账 vs 账面：月结体检用。返回差异清单 + openAccepted（v279 条件拦截用）
   function stmtCheck(month, kind) {
     var st = (db.stmt || {})[kind || 'receivable'] || {};
     var rec = st[month];
@@ -1740,7 +1743,8 @@
       var d = round2(p.close - book);
       if (Math.abs(d) > 0.005) out.push({ party: p.party, stmt: p.close, book: book, diff: d });
     });
-    return { month: month, kind: kind || 'receivable', checked: rec.parties.length, diffs: out };
+    return { month: month, kind: kind || 'receivable', checked: rec.parties.length, diffs: out,
+             openAccepted: !!(rec && rec.openAccepted) };
   }
   // ---- v59：模板包（日常流水 + 应收/应付对账单，一本 Excel 三张表）----
   var PACK_SHEETS = [

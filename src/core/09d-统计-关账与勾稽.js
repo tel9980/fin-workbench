@@ -1148,12 +1148,21 @@
 
     // 19. 权益可推导性：报表权益应当 = 实收资本 + 资本公积 + 盈余公积 + 本年利润 + 以前年度未分配利润
     //     不成立 = 损益记录没和往来/资金联动（非复式记账的必然结果），是提示不是错误
+    // v279：把差额的「来龙去脉」算出来 —— 报表权益 = 这些未联动损益的往来项净额，减去按业务推导的权益
+    //       就是差额。列出最大的几项，用户一眼能看出「哦，是应收/应付/资金撑起来的」，而不是一个看不见的数。
+    var drv19 = [];
+    (bs.assets || []).forEach(function (a) { if (!a.total) drv19.push({ label: a.label, v: (+a.value || 0) }); });
+    (bs.liabs || []).forEach(function (l) { if (!l.total) drv19.push({ label: l.label, v: -(+l.value || 0) }); });
+    drv19 = drv19.filter(function (d) { return Math.abs(d.v) > 0.005; }).sort(function (a, b) { return Math.abs(b.v) - Math.abs(a.v); });
+    var drvStr19 = drv19.slice(0, 3).map(function (d) { return d.label + (d.v >= 0 ? '+' : '') + num(d.v); }).join('、');
     add('19', '权益可推导性：报表权益 ↔ 按业务推导的权益',
       bs.equityDerived, bs.totalEquity, 0.01,
       '本工具不是复式记账：收入/费用记录不会自动生成应收应付或资金流水，权益只能取「资产 - 负债」的平衡数。' +
       '差额 = ' + num(bs.equityAdjust) + '，即资产负债表里「平衡差额（未联动损益）」那一行。' +
+      (drvStr19 ? ('差额与这些尚未联动损益的往来项同量级：' + drvStr19 + '。') : '') +
       '想让权益完全可推导，需要把每笔收入挂到应收单、每笔费用挂到应付单或资金流水',
-      '看「资产负债表」权益区的平衡差额行；差额为 0 时该项自动通过', 'warn');
+      '看「资产负债表」权益区的平衡差额行；差额为 0 时该项自动通过。差额的来源见提示正文',
+      'warn');
 
     // 20. 未识别税种：税种名称无法归入 增值税/企业所得税/个人所得税/附加税费 的，会被当成「税金及附加」或漏计
     add('20', '税务模块：所有税种均可归类（无未识别税种）',
@@ -1262,19 +1271,29 @@
       '先「撤销处置」再重新处置；或删掉处置日期之后的计提记录', 'fail');
 
     // 24. 对账单台账 ↔ 账面余额（现金制下这是「谁欠我多少」的唯一校验点）
+    // v279：期初差异被「接受」之后，对账单与账面就该完全一致 —— 这时还差就是真错，升 fail（同第 21 项口径）。
+    //       没接受期初差异时的差额是预期的（就是那个期初差本身），仍报提示不拦截。
     var stmDiffs = [];
+    var acceptedKind = {};
     ['receivable', 'payable'].forEach(function (k) {
       try {
-        stmtCheck(month, k).diffs.forEach(function (d) { d.kind = k; stmDiffs.push(d); });
+        var sc = stmtCheck(month, k);
+        if (sc.openAccepted) acceptedKind[k] = true;
+        sc.diffs.forEach(function (d) { d.kind = k; stmDiffs.push(d); });
       } catch (e) { }
     });
+    var realDiffs = stmDiffs.filter(function (d) { return acceptedKind[d.kind]; });
     add('24', '对账单台账 ↔ 账面往来余额（导入的期初/新增/已收付是否落地）',
       0, stmDiffs.length, 0.005,
       stmDiffs.length ? ('有 ' + stmDiffs.length + ' 家对不上：' + stmDiffs.slice(0, 3).map(function (d) {
         return d.party + ' 差 ' + d.diff;
       }).join('；')) : '对账单与账面一致',
-      '重新导一次该月对账单（勾「接受期初差异」），或到应收/应付里核对是否有人手工改过余额',
-      'warn');
+      realDiffs.length
+        ? ('期初差异已接受，对账单与账面仍不一致：' + realDiffs.slice(0, 3).map(function (d) {
+          return d.party + ' 差 ' + d.diff;
+        }).join('；') + '。到应收/应付里核对是否有人手工改过余额，或重导该月对账单')
+        : '期初差异尚未接受，差额属预期（就是那个期初差本身）；勾「接受期初差异」重导一次即可消掉',
+      realDiffs.length ? 'fail' : 'warn');
 
     // 25. 差额台账自洽（v79）：每张单记的差额合计不能超过单据金额，否则等于把大额差异洗掉了
     var badDiff = [];

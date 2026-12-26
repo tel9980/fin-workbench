@@ -4894,6 +4894,32 @@ group('月度对账单导入（v58）');
   ok('第 24 项是提示项不是拦截项', it24.kind === 'warn');
   ok('勾稽第 1 项在现金制下不报假差', Math.abs(rcV58.items.filter(it => it.no === '1')[0].diff) < 0.02);
 
+  // v279：第 24 项的拦截口径 —— 期初差异被「接受」之后，对账单与账面就该完全一致
+  FB.resetAll();
+  FB.setBasis('cash');
+  var rAcc = FB.importStatement([{ party: '对账测试户', open: 5000, added: 0, cleared: 0, close: 5000 }],
+    { kind: 'receivable', month: '2026-09', acceptOpen: true });
+  near('接受期初差异：期初调整单落地 5000', (+rAcc.created.openAdj || 0), 5000);
+  var rcA = FB.reconcile('2026-09');
+  ok('接受期初差异后对账单与账面一致（第 24 项通过）',
+    rcA.items.filter(function (i) { return i.no === '24'; })[0].ok);
+  // 手工再挂一张应收 3000（对账单上没有）→ 账面 8000 ≠ 对账单 5000
+  var rAdd = FB.addRecord('receivable', { date: '2026-09-10', title: '额外应收', party: '对账测试户', dim: '其他', amount: 3000, openAmt: 3000, status: '处理中' });
+  ok('额外应收单已建', !!rAdd);
+  var rcB = FB.reconcile('2026-09');
+  var it24b = rcB.items.filter(function (i) { return i.no === '24'; })[0];
+  ok('接受期初差异后仍不一致 → 第 24 项升 fail 拦截',
+    it24b.kind === 'fail' && !it24b.ok, it24b.kind + '|' + String(it24b.hint || '').slice(0, 80));
+  // 不接受期初差异时，差额属预期，仍提示不拦截
+  FB.resetAll();
+  FB.setBasis('cash');
+  FB.importStatement([{ party: '对账测试户2', open: 5000, added: 0, cleared: 0, close: 5000 }],
+    { kind: 'receivable', month: '2026-09' });
+  var rcC = FB.reconcile('2026-09');
+  var it24c = rcC.items.filter(function (i) { return i.no === '24'; })[0];
+  ok('未接受期初差异时差额属预期，仍提示不拦截',
+    it24c.kind === 'warn', it24c.kind + '|' + String(it24c.hint || '').slice(0, 80));
+
   // 应收余额序列重算后与明细一致
   ok('重算后余额序列可控', isFinite(FB.balanceOf('receivable', '2026-09')));
 
