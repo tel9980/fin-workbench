@@ -988,6 +988,11 @@
     return cur.concat(rest);
   }
   function settleInMonth(amount, month, party, dryRun, cross) {
+    /* v276：month 也可能是「2026-03-10」这种完整日期（doPay/doPayMany 的付款日）。
+       settledBy[].at 直接存它、后面 seriesOf/openAtMonth 又用「cm <= YYYY-MM 月键」做字符串比较，
+       '2026-03-10' > '2026-03' → 冲销永远扣不进当月余额：付完 5000、单式应付还显示 5000，
+       凭证核对 4 项假差异。这里统一归到 YYYY-MM，与 balanceOf / noteAgent 口径一致。 */
+    if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
     var left = Math.max(0, round2(+amount || 0));
     var applied = [];
     receivablePoolOf(month, party, cross).forEach(function (r) {
@@ -1020,6 +1025,9 @@
     return cur.concat(rest);
   }
   function payInMonth(amount, month, party, dryRun, cross) {
+    /* v276：同 settleInMonth —— month 若是完整日期，settledBy[].at 存成 '2026-03-10'，
+       余额序列的「cm <= 月键」字符串比较把它判到当月之后，冲销不进余额。 */
+    if (typeof month === 'string' && month.length > 7) month = month.slice(0, 7);
     var left = Math.max(0, round2(+amount || 0));
     var applied = [];
     payablePoolOf(month, party, cross).forEach(function (r) {

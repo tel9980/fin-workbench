@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 274;  // v274：改小流水金额时退回超额认领（claims/settledBy/核销主表三处 + 撤销快照），09f 预付分支 preRest<0 平账兜底；修复「预收被改小 → 凭证不平 / 期末现金≠资金台账余额」
+    var VERSION = 276;  // v276：修 doPayMany/doPay 的月键口径（付款日当 month 传进来，settledBy[].at 存成完整日期后余额序列的「cm <= 月键」字符串比较把它判到当月之后，冲销不进余额）；补 v275b 五个口径单测（互抵/借支/批量付款/处置无流水/年结）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

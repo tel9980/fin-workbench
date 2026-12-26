@@ -1152,6 +1152,26 @@
         pfdList.push({ id: f.id, date: f.date, title: f.title, party: f.party, amount: amt, note: f.prepaidNote || '' });
       }
     });
+    /* v275：收款单/付款单「多收（多付）」的那截 leftover 也是预收/预付 —— 钱到了、单据额不够冲，
+       与「标了 prepaid 的流水」是同一类余额（都是「还没挂到单据上的钱」），资产负债表得一起算。
+       以前只遍历 fund 的 prepaid 标记，leftover 完全不在预收/预付里 → 凭证侧把 leftover 记成 2203/1123
+       后，凭证核对报「预收款项/预付账款/资产/负债合计」一整串假差异。 */
+    (db.records.collect || []).forEach(function (c) {
+      if (!live(c) || c.init) return;
+      if (String(c.date || '').slice(0, 7) > month) return;
+      var left = r2(+c.leftover || 0);
+      if (left <= 0.005) return;
+      adv += left;
+      advList.push({ id: c.id, date: c.date, title: c.title || '', party: c.party || '', amount: left, note: '收款多出（预收）' });
+    });
+    (db.records.payable || []).forEach(function (p) {
+      if (!live(p) || p.init) return;
+      if (String(p.date || '').slice(0, 7) > month) return;
+      var left = r2(+p.leftover || 0);
+      if (left <= 0.005) return;
+      pfd += left;
+      pfdList.push({ id: p.id, date: p.date, title: p.title || '', party: p.party || '', amount: left, note: '付款多出（预付）' });
+    });
     var list = advList.concat(pfdList).sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
     return {
       month: month, label: mLabel(month),

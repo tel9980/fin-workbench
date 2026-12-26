@@ -625,6 +625,44 @@
     payableAll.forEach(function (r) { payIds[r.id] = 1; });
     var collectIds = {};
     collectAll.forEach(function (c) { collectIds[c.id] = 1; });
+    /* v275：收款单 / 付款单「多收（多付）」的那截 —— rec.leftover，以及「税点另收（另付）」
+       rec.taxExtra。流水落账时整笔都冲了 1122/2202，可单式口径里这批钱既没冲掉应收
+       （applied 只到单据额），也不在预收（2203）/预付（1123）/应交税费（2221）里 →
+       凭证侧应收账款出现红字、资产负债表 4 行假差异。
+       这里建 id→单 的索引，落流水时按「实际冲掉往来 / 余款 / 税点」三段拆开落科目。 */
+    var collectById = {}, payById = {};
+    collectAll.forEach(function (c) { collectById[c.id] = c; });
+    payableAll.forEach(function (p) { payById[p.id] = p; });
+    /* v275：收款/付款单流水的科目拆分。preIn = 收款（流入）余款挂的科目（2203 预收，贷方），
+       preOut = 付款（流出）余款挂的科目（1123 预付，借方）；cp = 实际冲掉往来的科目
+       （收款 1122 / 付款 2202）。三截之和应等于流水金额，差额走 cp 兜底。 */
+    function postFundSplit(f, pay, inFlow, cp, preIn, preOut) {
+      var c0 = (f.sourceId && collectById[f.sourceId]) ? collectById[f.sourceId] : null;
+      var p0 = (f.sourceId && payById[f.sourceId]) ? payById[f.sourceId] : null;
+      var settled = 0, leftover = 0, taxExtra = 0;
+      if (c0) {
+        /* 收款单 amount = 实际冲掉应收（settled）+ 余款（leftover）+ 税点另收（taxExtra），
+           三截之和恒等于 amount；按 amount 倒推最稳，不受 settled 字段历史口径影响。 */
+        if (+c0.leftover > 0.005) leftover = r2(+c0.leftover);
+        taxExtra = r2(+c0.taxExtra || 0);
+        settled = r2((+c0.amount || 0) - leftover - taxExtra);
+      } else if (p0) {
+        /* 付款单的 paid 是「实付全额」（含税点、含余款），要倒推出真正冲掉应付的那截 */
+        if (+p0.leftover > 0.005) leftover = r2(+p0.leftover);
+        taxExtra = r2(+p0.taxExtra || 0);
+        settled = r2((+p0.paid || 0) - leftover - taxExtra);
+      }
+      var lines = [];
+      if (settled > 0.005) lines.push([cp, inFlow ? 0 : settled, inFlow ? settled : 0]);
+      if (leftover > 0.005) lines.push([inFlow ? preIn : preOut, inFlow ? 0 : leftover, inFlow ? leftover : 0]);
+      if (taxExtra > 0.005) lines.push(['2221', inFlow ? 0 : taxExtra, inFlow ? taxExtra : 0]);
+      /* 三截之和未必等于流水金额（历史数据 / 改过金额没退认领），差额走 cp 兜底，保证凭证恒平 */
+      var rest = r2(pay - (settled + leftover + taxExtra));
+      if (rest > 0.005) lines.push([cp, inFlow ? 0 : rest, inFlow ? rest : 0]);
+      else if (rest < -0.005) lines.push([cp, inFlow ? -rest : 0, inFlow ? 0 : -rest]);
+      lines.push(inFlow ? ['1001', pay, 0] : ['1001', 0, pay]);
+      post(rDate(f), (inFlow ? '资金流入 · ' : '资金流出 · ') + String(f.title || ''), 'fund', f.id, lines);
+    }
     /* v252：付款单不是采购、不是欠款，只是「这笔钱付了哪几张应付」的结算记录。
        以前它跟普通应付一样过账（借 1405/2241 贷 2202），钱已经由资金流水记了
        「借 2202 贷 1001」，再记一次就等于应付付了没减、反而又多欠一遍。
@@ -745,9 +783,17 @@
         cp = k0 === 'payable' ? '2202' : (k0 === 'income' ? '1122' : '1122');
       }
       /* v252：流水带着「冲哪张收款单 / 付款单」的来源（sourceId），直接落往来科目，
-         不再等标题正则去猜 —— 批量导入的「回款」曾因没写 source 被猜成 2241，其他应付款变 −50,000。 */
-      else if (src === 'collect' || (f.sourceId && collectIds[f.sourceId])) cp = '1122';
-      else if (src === 'payable' || (f.sourceId && payDocIds[f.sourceId])) cp = '2202';
+         不再等标题正则去猜 —— 批量导入的「回款」曾因没写 source 被猜成 2241，其他应付款变 −50,000。
+         v275：同时按「实际冲掉往来 / 余款 / 税点」三段拆科目（多收→2203 预收、多付→1123 预付、
+         税点另收另付→2221 应交税费），否则整笔冲 1122/2202 会让凭证侧应收账款变红字。 */
+      else if (src === 'collect' || (f.sourceId && collectIds[f.sourceId])) {
+        postFundSplit(f, pay, inFlow, '1122', '2203', '1123');
+        return;
+      }
+      else if (src === 'payable' || (f.sourceId && payDocIds[f.sourceId])) {
+        postFundSplit(f, pay, inFlow, '2202', '2203', '1123');
+        return;
+      }
       /* v250：流水上用户已经标了现金流分类（投资/筹资），凭证对侧就按这个落 ——
          以前只看标题猜，标了「投资」的购置设备落成 2241，现金流量表跟着变经营。 */
       else if (String(f.cashFlow || '') === '投资') cp = inFlow ? '1601' : '1601';

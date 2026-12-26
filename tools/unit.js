@@ -12587,6 +12587,187 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
     return Promise.reject(new Error('v248 意外请求：' + method + ' ' + p));
   };
 
+/* ================= v275：多收（多付）与税点另收另付，凭证与单式口径一致 =================
+   以前收款单多收 2000、付款单多付 2000、税点另收 1300，流水落账时整笔冲 1122/2202 ——
+   凭证侧应收账款变红字，而单式口径里这批钱既没冲掉应收（applied 只到单据额），
+   也不在预收（2203）/预付（1123）/应交税费（2221）里，凭证核对每天报一整串假差异。
+   现在按「实际冲掉往来 / 余款 / 税点」三段拆科目，资产负债表也一起认。 */
+(function () {
+  console.log('\n— v275 · 多收多付与税点另收另付，凭证与单式口径一致');
+  /* v275：本段会 newBook 切走当前账套，后面 v247/v248 的异步 .then 是在「当前账套」上生效的，
+     测完必须切回来，否则快照恢复会落到测试账套上（v248 实测：期初现金 1000000 而非 200000）。 */
+  var savedBook = FB.bookId();
+  const M = '2026-03';
+  // 造数 helper：一张应收/应付 + 同额同月的收入/成本（让凭证与单式口径完全自洽，
+  // 不然是「裸应收/裸应付」的已知口径差，diffCount 本就不该是 0）
+  function book(name, dir, amt, taxExtra) {
+    FB.newBook(name);
+    FB.initBook({ name: name, start: '2026-01', mode: 'blank', opening: { cash: 1000000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000000 });
+    const k = dir === 'in' ? 'receivable' : 'payable';
+    const party = dir === 'in' ? '甲客户' : '乙供应商';
+    const dim = dir === 'in' ? '销售' : '采购';
+    const pk = dir === 'in' ? 'income' : 'cost';
+    FB.addRecord(k, { date: M + '-02', title: '货款', party, dim, amount: 10000, openAmt: 10000, status: '处理中' }, { silent: true, batch: true });
+    FB.addRecord(pk, { date: M + '-02', title: '货款', party, dim, amount: 10000, status: '处理中' }, { silent: true, batch: true });
+    FB.afterBatch({ noSave: true });
+    FB.flowBatch([{ dir: dir, date: M + '-10', amount: amt, party: party, taxExtra: taxExtra || 0, note: '货款' + (taxExtra ? '+税点' : '') + '，多收' }], { fund: true, dedupe: false });
+  }
+
+  /* 1. 收款多收 2000：余款记预收，不冲红应收账款 */
+  book('v275 收多', 'in', 12000, 0);
+  var vc1 = FB.voucherCheck(M);
+  eq('v275 收多·凭证应收账款 = 0（不再红字）', vc1.gl.ar, 0);
+  eq('v275 收多·凭证预收 = 2000', vc1.gl.adv, 2000);
+  eq('v275 收多·单式预收 = 2000', FB.prepaidBook(M).adv, 2000);
+  eq('v275 收多·单式应收 = 0', FB.balanceOf('receivable', M), 0);
+  ok('v275 收多·资产负债表无差异', vc1.diffCount === 0, vc1.diffCount);
+  ok('v275 收多·凭证试算平衡', vc1.trial.balanced && !vc1.trial.errors, JSON.stringify(vc1.trial));
+
+  /* 2. 付款多付 2000：余款记预付，不冲红应付 */
+  book('v275 付多', 'out', 12000, 0);
+  var vc2 = FB.voucherCheck(M);
+  eq('v275 付多·凭证应付 = 0（不再红字）', vc2.gl.ap, 0);
+  eq('v275 付多·凭证预付 = 2000', vc2.gl.pfd, 2000);
+  eq('v275 付多·单式预付 = 2000', FB.prepaidBook(M).pfd, 2000);
+  eq('v275 付多·单式应付 = 0', FB.balanceOf('payable', M), 0);
+  ok('v275 付多·资产负债表无差异', vc2.diffCount === 0, vc2.diffCount);
+
+  /* 3. 税点另收 1300：挂应交税费，税费台账与应交税费口径一致 */
+  book('v275 税点另收', 'in', 13300, 1300);
+  var vc3 = FB.voucherCheck(M);
+  eq('v275 税点另收·凭证应收账款 = 0', vc3.gl.ar, 0);
+  eq('v275 税点另收·凭证应交税费 = 1300', vc3.gl.tax, 1300);
+  eq('v275 税点另收·单式应交税费 = 1300', FB.balanceSheet(M).taxPayable, 1300);
+  eq('v275 税点另收·税费台账手上压着 = 1300', FB.taxLedger(M).holding, 1300);
+  ok('v275 税点另收·资产负债表无差异', vc3.diffCount === 0, vc3.diffCount);
+
+  /* 4. 税点另付 1300：进项抵扣，应交税费变负（留抵）—— 负债科目借方余额统一挪资产侧「其他流动资产」 */
+  book('v275 税点另付', 'out', 13300, 1300);
+  var vc4 = FB.voucherCheck(M);
+  var bs4 = FB.balanceSheet(M);
+  var liuDi4 = (bs4.assets.filter(function (a) { return /留抵/.test(a.label); })[0] || {}).value;
+  eq('v275 税点另付·凭证应付 = 0', vc4.gl.ap, 0);
+  eq('v275 税点另付·凭证应交税费 = 0（留抵 1300 挪到其他流动资产）', vc4.gl.tax, 0);
+  eq('v275 税点另付·凭证其他流动资产（留抵）= 1300', vc4.gl.debitLiab, 1300);
+  eq('v275 税点另付·单式应交税费带符号 = -1300', bs4.taxSigned, -1300);
+  eq('v275 税点另付·单式应交税费 = 0（留抵不计负债）', bs4.taxPayable, 0);
+  eq('v275 税点另付·单式其他流动资产（留抵）= 1300', liuDi4, 1300);
+  ok('v275 税点另付·资产负债表无差异', vc4.diffCount === 0, vc4.diffCount);
+
+  /* 5. 收多 + 税点另收 同时：11300 = 冲掉 10000 + 税点 1300，余款 0，三截各走各的 */
+  book('v275 收多+税点', 'in', 11300, 1300);
+  var c5 = FB.records('collect')[0];
+  var vc5 = FB.voucherCheck(M);
+  eq('v275 收多+税点·冲掉 10000', +c5.settled, 10000);
+  eq('v275 收多+税点·余款 0（11300-10000-1300）', (+c5.leftover || 0), 0);
+  eq('v275 收多+税点·凭证应收账款 = 0', vc5.gl.ar, 0);
+  eq('v275 收多+税点·凭证应交税费 = 1300', vc5.gl.tax, 1300);
+  ok('v275 收多+税点·资产负债表无差异', vc5.diffCount === 0, vc5.diffCount);
+
+  FB.switchBook(savedBook);
+})();
+
+/* ============ v275b：第四轮复核剩下的 5 个口径（互抵 / 借支 / 批量付款 / 处置无流水 / 年结）============
+     这 5 个是第四轮复核时「口径对但没单测」的，补上以免下轮又当新问题提：
+     - 互抵：contraSettle 后应收应付同时归零，冲的是「未结余额」不是单据额
+     - 借支：addAdvance 产生 isAdvance 费用，走 staffAdvance 冲抵，报销另建单
+     - 批量付款：doPayMany 一笔付多张应付，每张都冲应付、余额归零（v276 修了月键口径）
+     - 处置无流水：报废资产不产生现金流水，处置损益进营业外收支
+     - 年结：yearEndClose 把本年损益结转留存收益，次年期初接得上 */
+(function () {
+  console.log('\n— v275b · 互抵 / 借支 / 批量付款 / 处置无流水 / 年结，第五轮口径');
+  var savedBook = FB.bookId();
+  var M = '2026-03';
+
+  /* 1. 互抵：应收应付同一家对冲，两边未结同时归零 */
+  FB.newBook('v275b 互抵');
+  FB.initBook({ name: 'v275b 互抵', start: '2026-01', mode: 'blank',
+    opening: { cash: 1000000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000000 });
+  FB.addRecord('receivable', { date: M + '-02', title: '应收甲', party: '甲', dim: '销售', amount: 10000, openAmt: 10000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('income', { date: M + '-02', title: '货款', party: '甲', dim: '销售', amount: 10000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('payable', { date: M + '-02', title: '应付甲', supplier: '甲', dim: '采购', amount: 10000, openAmt: 10000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('cost', { date: M + '-02', title: '货款', party: '甲', dim: '采购', amount: 10000, status: '处理中' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var cb = FB.contraCandidates(M);
+  ok('v275b 互抵·有 1 家可抵', cb.length === 1, cb.length);
+  eq('v275b 互抵·可抵额 = 10000', cb[0].cap, 10000);
+  var cr = FB.contraSettle(cb[0].party, 10000, M, {});
+  ok('v275b 互抵·冲销成功', cr.ok, cr.why || JSON.stringify(cr));
+  eq('v275b 互抵·应收归零', FB.balanceOf('receivable', M), 0);
+  eq('v275b 互抵·应付归零', FB.balanceOf('payable', M), 0);
+  var vcB1 = FB.voucherCheck(M);
+  ok('v275b 互抵·凭证无差异', vcB1.diffCount === 0, vcB1.diffCount);
+
+  /* 2. 借支：先借后报。addAdvance 产生 isAdvance 费用（挂 staffAdvance），
+     报销时另建一张报销单走 offset 冲抵，不走普通报销分支。 */
+  FB.newBook('v275b 借支');
+  FB.initBook({ name: 'v275b 借支', start: '2026-01', mode: 'blank',
+    opening: { cash: 1000000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000000 });
+  var adv = FB.addAdvance('小张', 3000, M + '-02', '出差借支');
+  ok('v275b 借支·借出成功', adv.ok, adv.msg || JSON.stringify(adv));
+  var sa0 = FB.staffAdvanceOf('小张', '');
+  eq('v275b 借支·挂起 3000 借支', sa0.loan, 3000);
+  eq('v275b 借支·未冲抵', sa0.left, 3000);
+  // 报销：另建报销单，offset 冲抵借支（actualOut=0，钱已由借支出过）
+  FB.addRecord('expense', { date: M + '-05', title: '差旅报销', party: '小张', applicant: '小张', amount: 3000, offset: 3000, actualOut: 0 });
+  FB.afterBatch({ noSave: true });
+  var sa1 = FB.staffAdvanceOf('小张', '');
+  eq('v275b 借支·报销后借支归零', sa1.left, 0);
+  var vcB2 = FB.voucherCheck(M);
+  ok('v275b 借支·凭证无差异', vcB2.diffCount === 0, vcB2.diffCount);
+
+  /* 3. 批量付款：doPayMany 一笔付多张应付，每张都冲应付、余额归零 */
+  FB.newBook('v275b 批付');
+  FB.initBook({ name: 'v275b 批付', start: '2026-01', mode: 'blank',
+    opening: { cash: 1000000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000000 });
+  FB.addRecord('payable', { date: M + '-02', title: '货款甲', supplier: '甲', dim: '采购', amount: 5000, openAmt: 5000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('payable', { date: M + '-03', title: '货款乙', supplier: '乙', dim: '采购', amount: 3000, openAmt: 3000, status: '处理中' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var pm = FB.doPayMany([{ party: '甲', amount: 5000, date: M + '-10', note: '付甲' },
+    { party: '乙', amount: 3000, date: M + '-10', note: '付乙' }], M, {});
+  ok('v275b 批付·2 家都成', pm.suppliers === 2 && pm.missed.length === 0, JSON.stringify(pm));
+  eq('v275b 批付·共冲 8000', pm.total, 8000);
+  eq('v275b 批付·应付归零', FB.balanceOf('payable', M), 0);
+  var vcB3 = FB.voucherCheck(M);
+  ok('v275b 批付·凭证无差异', vcB3.diffCount === 0, vcB3.diffCount);
+
+  /* 4. 处置无流水：报废设备，不产生现金流水，处置损益进营业外收支 */
+  FB.newBook('v275b 处置');
+  FB.initBook({ name: 'v275b 处置', start: '2026-01', mode: 'blank',
+    opening: { cash: 1000000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000000 });
+  FB.addRecord('asset', { date: '2026-01-02', title: '设备A', kind: '设备', original: 10000, dep: 0, life: 5, status: '在用' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var assetId = FB.records('asset')[0].id;
+  var dp = FB.disposeAsset(assetId, { date: M + '-10', income: 0, fee: 0, remark: '报废' });
+  ok('v275b 处置·成功', !!dp.rec, dp.error || JSON.stringify(dp));
+  eq('v275b 处置·资产原值归零', FB.balanceSheet(M).assets.find(function (a) { return a.label === '固定资产原值'; }).value, 0);
+  var vcB4 = FB.voucherCheck(M);
+  ok('v275b 处置·凭证无差异', vcB4.diffCount === 0, vcB4.diffCount);
+
+  /* 5. 年结：本年损益结转留存收益，次年期初接得上 */
+  FB.newBook('v275b 年结');
+  FB.initBook({ name: 'v275b 年结', start: '2026-01', mode: 'blank',
+    opening: { cash: 1000000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000000 });
+  FB.addRecord('income', { date: '2026-01-02', title: '收入', party: '甲', amount: 5000, status: '已完成' });
+  FB.addRecord('expense', { date: '2026-01-03', title: '费用', party: '乙', amount: 2000, status: '已完成' });
+  FB.afterBatch({ noSave: true });
+  var yc = FB.yearEndClose(2026, { force: true });
+  ok('v275b 年结·成功', yc && yc.year === '2026', JSON.stringify(yc));
+  ok('v275b 年结·已标记年结', FB.yearClosed(2026) === true, String(FB.yearClosed(2026)));
+  eq('v275b 年结·本年净利润 = 3000', yc.netProfit, 3000);
+  eq('v275b 年结·留存收益接上 3000', yc.retainedAfter, 3000);
+  /* v275b：年结只写 yearClose 记录、不动业务数据 —— 年净利润与 12 月本年利润必须原样，
+     否则就是「年结把账改了」的信号（monthFigures 未导出，用同源的 yearNetProfit / balanceSheet 查）。 */
+  eq('v275b 年结·年净利润仍是 3000', FB.yearNetProfit(2026), 3000);
+  /* v275b：年结把本年利润结转到以前年度未分配利润 —— 12 月报表上「本年利润」归零、
+     「以前年度未分配利润」接上 3000，两者之和不变（= 3000），这才是年结该有的样子。 */
+  var bsYc = FB.balanceSheet('2026-12');
+  eq('v275b 年结·12 月本年利润已结转为 0', bsYc.curProfit, 0);
+  eq('v275b 年结·12 月以前年度未分配利润接上 3000', bsYc.priorRetained, 3000);
+
+  FB.switchBook(savedBook);
+})();;
+
   return FB.muSnapshots({ fetch: fakeSnapFetch }).then(function (list) {
     eq('v248 列出云端快照 1 份', list.length, 1);
     eq('v248 快照 id', String(list[0].id), '9');

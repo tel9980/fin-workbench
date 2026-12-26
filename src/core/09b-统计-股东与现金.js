@@ -366,6 +366,17 @@
       if (!live(r) || r.init) return;
       if (String(r.date || '').slice(0, 7) > month) return;
       sum -= (+r.taxAmt || 0);
+      /* v275：付款单「税点另付」也是进项 —— 付给供应商的税点可以抵扣，应交税费要减掉。
+         以前这笔只在「税费台账」里算「手上压着」，资产负债表与间接法完全看不见。 */
+      sum -= r2(+r.taxExtra || 0);
+    });
+    /* v275：收款单「税点另收」是销项 —— 从客户那里收来的税要还给税局，应交税费要加上。
+       同样，以前只在税费台账里、应交税费恒为 0，而凭证侧已按 taxExtra 记了 2221，
+       凭证核对每天报一条「应交税费」假差异。 */
+    (recs.collect || []).forEach(function (r) {
+      if (!live(r) || r.init) return;
+      if (String(r.date || '').slice(0, 7) > month) return;
+      sum += r2(+r.taxExtra || 0);
     });
     return r2(sum);
   }
