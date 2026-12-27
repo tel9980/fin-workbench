@@ -937,7 +937,7 @@
   /* 税费台账 —— 指南 5.3 那个表：另外收 − 另外付 − 上缴 = 手上压着。
      正数 = 收进来还没交上；负数 = 自己先垫了。 */
   function taxLedger(month) {
-    var m = String(month || DATA_END).slice(0, 7);
+    var m = String(month || latestMonth()).slice(0, 7);
     var recv = 0, paid = 0, remit = 0;
     var recvList = [], paidList = [], remitList = [];
     function inRange(d) {
@@ -2012,7 +2012,7 @@
          实测：应付模块 604,042，报表仍 604,042；点完「付款 10,000」模块 594,042、报表不动。 */
       var funds = [];
       var f = addRecord('fund', {
-        date: (month || latestMonth() || DATA_END) + '-28',
+        date: (month || latestMonth() || latestMonth()) + '-28',
         title: '付款 · ' + (party || '未指定'), party: party || '', dim: '流出',
         amount: res.total, status: '已完成', account: opt.account || '基本户', cashFlow: '经营',
         source: 'payable'
@@ -2043,7 +2043,7 @@
       /* v272：不再允许「只冲应付、不记钱」。凭证层只认资金流水，fund:false 会导致
          单式已冲减应付、凭证仍挂原余额（实测差 30000）。付款就是真付了钱，必须记流水。 */
       var f = addRecord('fund', {
-        date: (month || latestMonth() || DATA_END) + '-28',
+        date: (month || latestMonth() || latestMonth()) + '-28',
         title: '付款 · ' + (party || '未指定'), party: party, dim: '流出',
         amount: r.total, status: '已完成', account: opt.account || '基本户', cashFlow: '经营',
         source: 'payable'

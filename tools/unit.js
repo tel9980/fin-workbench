@@ -13010,6 +13010,22 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
   ok('v283 按月申报不提示季中', !FB.closeCheck('2026-01').items.filter(function (x) { return x.key === 'smallq'; }).length);
   FB.setSettings({ vatFilingFreq: 'quarterly' });
 
+  // v284：各处的默认月份跟随账套（FB.latestMonth()），不再写死演示数据截止月 DATA_END(2026-08)
+  // 风险场景：新建账套启用月晚于 2026-08（如 2027 年）时，写死 DATA_END 会落到不存在的月份
+  FB.resetAll(); FB.init();
+  eq('v284 演示账套最新月仍是 DATA_END', FB.latestMonth(), FB.DATA_END);
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2027-01', name: 'v284 默认月', opening: { cash: 0 }, equity: 0 });
+  eq('v284 空账套最新月 = 启用月', FB.latestMonth(), '2027-01');
+  FB.addRecord('income', { date: '2027-03-10', title: '跨年货款', party: '甲客户', amount: 10000, status: '已确认' });
+  FB.flush();
+  eq('v284 录入 2027-03 后最新月 = 2027-03（不是 2026-08）', FB.latestMonth(), '2027-03');
+  ok('v284 reconcile() 默认月不报错', FB.reconcile().failed === 0);
+  eq('v284 默认月与显式 2027-03 勾稽一致', FB.reconcile().issues.length, FB.reconcile('2027-03').issues.length);
+  eq('v284 默认月勾稽条目与 2027-03 一致', FB.reconcile().failed, FB.reconcile('2027-03').failed);
+  eq('v284 partyProfile 默认月能读到 2027-03 记录', FB.partyProfile('甲客户').last, '2027-03');
+  eq('v284 afterCloseState 默认月 = 最新月', FB.afterCloseState().month, '2027-03');
+
       // 权限：出纳 / 只读不能存、不能恢复
       FB.muSetCfg({ role: 'cashier' });
       return FB.muRestoreSnapshot(9, { fetch: fakeSnapFetch }).then(function () {

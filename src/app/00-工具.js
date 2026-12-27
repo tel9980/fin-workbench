@@ -130,7 +130,7 @@
   var __st0 = FB.settings() || {};
   var ST = {
     mod: __st0.lastMod || 'overview',
-    month: __st0.lastMonth || FB.DATA_END,
+    month: __st0.lastMonth || FB.latestMonth(),
     page: 1,
     size: pageSizeInit(__st0.pageSize),
     q: '',

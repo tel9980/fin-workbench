@@ -418,7 +418,7 @@
 
   /* 辅助核算汇总（截至 month）：{ party: {值: {科目: {dr, cr}}}, dept: {...}, project: {...} } */
   function auxLedger(month) {
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var led = vlLedgerCached();
     var out = { party: {}, dept: {}, project: {} };
     led.vouchers.forEach(function (v) {
@@ -1382,7 +1382,7 @@
      ok = 试算平衡 && 凭证全平 && 资产 = 负债 + 权益。 */
   /* v252：截至 month 的「非模块单据」凭证对 1122 / 2202 的影响（给第 30 项对账用） */
   function vlAside(month) {
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var L = vlBuildLedger(), ar = 0, ap = 0;
     Object.keys(L.aside).forEach(function (m) {
       if (m && m <= month) { ar = r2(ar + L.aside[m].ar); ap = r2(ap + L.aside[m].ap); }
@@ -1391,7 +1391,7 @@
   }
 
   function voucherCheck(month) {
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var ledger = vlBuildLedger();
     var s = vlSumUp(ledger, month);
     /* v252：这张表是「凭证口径 vs 单式口径」的对照 —— 取 app 侧时必须把闸门关掉
@@ -1556,7 +1556,7 @@
 
   /* 凭证明细（给界面「看凭证」用），截至某月 */
   function voucherList(month) {
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var ledger = vlBuildLedger();
     return ledger.vouchers.filter(function (v) { return v.month && v.month <= month; }).map(function (v) {
       return {
@@ -1641,7 +1641,7 @@
     return _vlLedC.led;
   }
   function vlGate(month) {
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var k = vlEnvKey();
     if (_vlGateC.env !== k) { _vlGateC.env = k; _vlGateC.m = {}; }
     if (_vlGateC.m[month]) return _vlGateC.m[month];
@@ -2214,7 +2214,7 @@
 
   /* v219：凭证清单 → CSV（当月，一行一条分录） */
   function voucherCSV(month) {
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var rows = [['日期', '凭证号', '摘要', '类型', '科目编码', '科目', '借方', '贷方']];
     voucherList(month).forEach(function (v) {
       if (v.month !== month) return;
@@ -2233,7 +2233,7 @@
 
   /* v219：凭证清单 → 可打印的 HTML（A4，一页一张月凭证） */
   function voucherPrintHTML(month) {
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     function esc(s) {
       return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
         .replace(/>/g, '&gt;').replace(/"/g, '&quot;');

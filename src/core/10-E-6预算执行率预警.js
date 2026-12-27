@@ -16,7 +16,7 @@
   function ageDays(r, month) {
     var t = toTs(r && r.date);
     if (!isFinite(t)) return 0;
-    return Math.max(0, Math.round((monthEndTs(month || DATA_END) - t) / 86400000));
+    return Math.max(0, Math.round((monthEndTs(month || latestMonth()) - t) / 86400000));
   }
   // 逾期天数：从约定回款日到月末，未到期为 0
   /* v173：统一走 overdueInfo（v68 的纯日期口径）。以前这里用「月末 23:59:59 − 到期日 00:00」，
@@ -53,7 +53,7 @@
   }
   // 在途清单：资金页与「钱在哪」用
   function transitList(month) {
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var rows = [];
     (db.records.receivable || []).forEach(function (r) {
       if (!live(r)) return;
@@ -76,7 +76,7 @@
   function overdueInfo(r, month) {
     var hasDue = !!(r && r.dueDate);
     var dueStr = String((hasDue ? r.dueDate : (r && r.date)) || '').slice(0, 10);
-    var mStr = String(month || DATA_END).slice(0, 7);
+    var mStr = String(month || latestMonth()).slice(0, 7);
     // v68：纯日期比较（都取当天 00:00 的 UTC 时间戳）。以前拿「月末 23:59:59」减「到期日 00:00」，
     // 到期日正好是月末时会差出 0.99 天、四舍五入成逾期 1 天 —— 对账单导入的应收就是这种情况。
     var due = Date.parse(dueStr + 'T00:00:00Z');
@@ -725,7 +725,7 @@
     return rows;
   }
   function runDepreciation(month, opt) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     opt = opt || {};
     // v15：关账月份直接拒绝，不再靠 addRecord 内部拦截后静默跳过（那样 UI 会误报「已提满」）
     if (isClosed(month) && !opt.force) {
@@ -835,7 +835,7 @@
     if (disposalOf(assetId)) return { error: '该资产已处置过，先撤销原处置' };
     var orig = round2(+a.original || 0);
     if (orig <= 0) return { error: '资产原值为 0，无法计算处置损益' };
-    var date = String(opt.date || '').slice(0, 10) || (((db.ui && db.ui.month) ? db.ui.month : DATA_END) + '-28');
+    var date = String(opt.date || '').slice(0, 10) || (((db.ui && db.ui.month) ? db.ui.month : latestMonth()) + '-28');
     var month = date.slice(0, 7);
     if (isClosed(month)) return { error: '处置日期所在月份已关账，请先取消关账' };
     // 处置当月照提：当月还没提的话先补上，否则净值会多算一个月折旧
@@ -904,7 +904,7 @@
 
   // v16：折旧计划表 —— 每台资产在本月的月折旧、已提累计、净值、剩余月数、状态
   function depreciationSchedule(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var out = [];
     (db.records.asset || []).forEach(function (a) {
       if (!live(a) || a.source === 'depreciation' || a.source === 'disposal') return;
@@ -940,7 +940,7 @@
     var paid = +r.paid || 0;
     var rest = round2(total - paid);
     if (rest <= 0.005) return { done: true, rest: 0, fund: null };
-    var month = String(r.date || '').slice(0, 7) || DATA_END;
+    var month = String(r.date || '').slice(0, 7) || latestMonth();
     var fundRec = addRecord('fund', {
       date: r.date, title: '报销付款 · ' + (r.title || ''), party: r.applicant || r.party || '',
       dim: '流出', amount: rest, status: '已完成', account: '基本户',

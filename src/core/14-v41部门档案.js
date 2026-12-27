@@ -145,7 +145,7 @@
      以前月结向导只会告诉你「这步没过」，补提折旧、分配回款、把余额清零的单据改状态
      都要自己去别的模块点一遍。这些都是纯机械动作，不该占用户的时间。 */
   function autoComplete(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var out = { month: month, acts: [], total: 0, blocked: '' };
     if (isClosed(month)) { out.blocked = 'closed'; return out; }
     var dep = null;
@@ -173,7 +173,7 @@
   }
 
   function wizardState(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var tick = (db.wizard && db.wizard[month]) || {};
     var steps = [];
     function push(id, status, detail, extra) {

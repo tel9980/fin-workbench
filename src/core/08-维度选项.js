@@ -290,7 +290,7 @@
      判定：还有未结清余额（含期初挂账），或上月有单据，但本月一条单据都没有。
      返回 [{kind, mod, party, why, lastDate, balance}]，按余额倒序。 */
   function monthCoverage(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var prev = mShift(month, -1);
     var out = [];
     ['receivable', 'payable'].forEach(function (kind) {
@@ -321,7 +321,7 @@
   }
 
   function todoSummary(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var td = new Date().toISOString().slice(0, 10);
     var week = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
     var out = [];
@@ -413,7 +413,7 @@
 
     function navCounts(month, opt) {
     opt = opt || {};
-    month = month || (db && db.meta ? String(db.meta.dataEnd || '').slice(0, 7) : '') || DATA_END;
+    month = month || (db && db.meta ? String(db.meta.dataEnd || '').slice(0, 7) : '') || latestMonth();
     var key = month + '|' + (db && db.updatedAt ? db.updatedAt : '') + '|' +
       ((db && db.settings && db.settings.modulesOff) ? db.settings.modulesOff.length : '');
     if (!opt.fresh && navCountCache.key === key && (Date.now() - navCountCache.at) < 60000) return navCountCache.val;

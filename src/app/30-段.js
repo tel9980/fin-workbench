@@ -107,7 +107,7 @@
     try {
       FB.reload({ fromOther: true });
       FB.clearUndo();
-      if (ST.month && FB.MONTHS.indexOf(ST.month) < 0) ST.month = FB.DATA_END;
+      if (ST.month && FB.MONTHS.indexOf(ST.month) < 0) ST.month = FB.latestMonth();
       render();
       toast('检测到另一个标签页修改了数据，已自动同步', 'warn');
     } catch (err) {

@@ -358,7 +358,7 @@
   }
   function renderNav() {
     var s = FB.settings();
-    var m = ST.month || FB.DATA_END;
+    var m = ST.month || FB.latestMonth();
     var mods = FB.navGroups(m), tools = FB.toolGroups(m);
     /* v226：基本模式的「日常五个入口」放最上面（一人财务先看到每天要点的五个），
        其余工具组仍在模块下面。完整模式没有 daily 组，顺序不变。 */

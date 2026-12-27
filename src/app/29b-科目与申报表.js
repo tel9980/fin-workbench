@@ -2,7 +2,7 @@
      v256 起凭证行可带 aux（adjust 手工填，业务凭证经 vlAutoAux 自动带客户/部门），
      数据层 FB.auxLedger(month) 早就算好了，但导航里一直找不到入口 —— 这里补上一张表。 */
   function openAuxLedger() {
-    var m = ST.month || FB.DATA_END;
+    var m = ST.month || FB.latestMonth();
     var al;
     try { al = FB.auxLedger(m) || {}; } catch (e) { toast('取辅助核算失败：' + (e && e.message || e), 'err'); return; }
     var nm = {};
@@ -63,7 +63,7 @@
      v264 加了数据层 FB.vatReturn(month)，但界面只有旧版「申报底稿」（vatSummary 汇总 + Excel），
      申报表主表的栏次（1/5/6/11/12 13 17 18 19 20 24 25 26 27 30）一直看不到。 */
   function openVatReturn() {
-    var m = ST.month || FB.DATA_END;
+    var m = ST.month || FB.latestMonth();
     if (typeof FB.vatReturn !== 'function') { toast('这个版本没有增值税申报表', 'warn'); return; }
     var r;
     try { r = FB.vatReturn(m); } catch (e) { toast('取申报表失败：' + (e && e.message || e), 'err'); return; }

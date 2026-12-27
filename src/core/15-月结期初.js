@@ -266,7 +266,7 @@
      以前月结向导走到第 8 步就说「可以关账了」，关完站在那儿不知道下一步点哪 ——
      小会计最容易断档的地方就在这儿。这里把「关完账该确认的四件事」按真实数据显示出来。 */
   function afterCloseState(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var items = [];
     function push(k, name, status, detail) { items.push({ k: k, name: name, status: status, detail: detail || '' }); }
 
@@ -331,17 +331,29 @@
 
   /* ---------- 账套信息与初始化 ---------- */
   // 最近一个有数据的月份（空账套时回落到启用月）——「最新月」按钮用它，不再写死演示数据截止月
+  /* v284b：渲染路径会反复问「最新月」（默认月份兜底），每次扫全表在记录多时会拖慢切模块。
+     按 (db 引用, dataRev, 记录条数, bookStart, 月数) 缓存：任何增删改都会 dropIndex() 推进 dataRev。 */
+  var _lmCache = null;
   function latestMonth() {
+    var cnt = 0, ks = Object.keys(db.records || {});
+    for (var i = 0; i < ks.length; i++) cnt += (db.records[ks[i]] || []).length;
+    var key = dataRev + '|' + cnt + '|' + String((db.meta && db.meta.bookStart) || '') + '|' + MONTHS.length;
+    if (_lmCache && _lmCache.db === db && _lmCache.key === key) return _lmCache.val;
     var last = '';
-    Object.keys(db.records || {}).forEach(function (k) {
+    ks.forEach(function (k) {
       (db.records[k] || []).forEach(function (r) {
         var m = String(r.date || '').slice(0, 7);
         if (/^\d{4}-\d{2}$/.test(m) && m > last) last = m;
       });
     });
-    if (last) return last;
-    var bs = db.meta && db.meta.bookStart;
-    return /^\d{4}-\d{2}$/.test(String(bs || '')) ? bs : (MONTHS[MONTHS.length - 1] || DATA_END);
+    var val;
+    if (last) val = last;
+    else {
+      var bs = db.meta && db.meta.bookStart;
+      val = /^\d{4}-\d{2}$/.test(String(bs || '')) ? bs : (MONTHS[MONTHS.length - 1] || DATA_END);
+    }
+    _lmCache = { db: db, key: key, val: val };
+    return val;
   }
 
   function bookInfo() {

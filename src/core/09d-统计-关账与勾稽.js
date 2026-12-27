@@ -32,7 +32,7 @@
   // 按供应商聚合，给出「先付谁」的顺序：逾期最久 → 快到期的 → 金额大的。
   function payList(month, opt) {
     opt = opt || {};
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var soonDays = +(opt.soonDays != null ? opt.soonDays : 7);
     var asOf = String(opt.asOf || _refDate(m));
     var by = {}, order = [];
@@ -187,7 +187,7 @@
      - 没填到期日、供应商也没设账期的 → 排不进计划（noDue），不瞎猜 */
   function payPlan(month, opt) {
     opt = opt || {};
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var daysN = Math.max(1, Math.min(31, Math.round(+(opt.days != null ? opt.days : 7))));
     var asOf = String(opt.asOf || _refDate(m)).slice(0, 10);
     var endDate = _addDays(asOf, daysN);
@@ -244,7 +244,7 @@
      没到期日也没账期的算「没定」—— 三类都不混进格子。 */
   function payCalendar(month, opt) {
     opt = opt || {};
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var asOf = String(opt.asOf || _refDate(m)).slice(0, 10);
     var firstDate = m + '-01';
     var endDate = _monthEnd(m);
@@ -310,7 +310,7 @@
   // 两种该催：①逾期够久、一次都没催过（never）②催过，但距上次催收已经很久（stale）。
   function chaseList(month, opt) {
     opt = opt || {};
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var gap = +(opt.gapDays != null ? opt.gapDays : 30);
     var asOf = String(opt.asOf || _refDate(m));
     var by = {}, order = [];
@@ -399,7 +399,7 @@
   }
   function promiseList(month, opt) {
     opt = opt || {};
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var asOf = String(opt.asOf || _refDate(m));
     var openBy = {};
     openBook('receivable', m).forEach(function (r) {
@@ -526,7 +526,7 @@
     var ar = recOf('receivable', arId);
     if (!ar) return { ok: false, msg: '找不到这张应收单' };
     if (ar.status === '已作废') return { ok: false, msg: '这张单已作废' };
-    var m = String(opt.month || ar.date || '').slice(0, 7) || DATA_END;
+    var m = String(opt.month || ar.date || '').slice(0, 7) || latestMonth();
     if (isClosed(m) && !opt.force) return { ok: false, msg: mLabel(m) + ' 已关账，先解锁再记催收' };
     var dt = opt.date || (m + '-28');
     var rec = addRecord('collect', {
@@ -613,7 +613,7 @@
      只报差额和逐户明细，不动任何数。 */
   function stmtBookCheck(kind, month) {
     kind = kind === 'payable' ? 'payable' : 'receivable';
-    var m = String(month || DATA_END).slice(0, 7);
+    var m = String(month || latestMonth()).slice(0, 7);
     var ent = ((db.stmt || {})[kind] || {})[m];
     var stmtClose = 0, srows = [];
     if (ent && ent.parties) {
@@ -655,7 +655,7 @@
      对账单导入生成的单据（src === 'statement'）与手工录的单据，同客户 + 同月 + 金额相等
      → 认为可能重复。只提示，不自动删（手工那张也可能是另一笔真实业务）。 */
   function dupPairs(month) {
-    var m = String(month || DATA_END).slice(0, 7);
+    var m = String(month || latestMonth()).slice(0, 7);
     var out = [];
     ['income', 'expense', 'receivable', 'payable'].forEach(function (k) {
       var rows = monthly(k, m).filter(function (r) { return live(r) && r.status !== '已作废'; });
@@ -910,7 +910,7 @@
      只有「当月有预测项」且「当月有资金余额」的月份才计入，避免拿空数据算出一个 100%。 */
   function forecastAccuracy(months) {
     var n = months == null ? 6 : Math.max(1, Math.min(24, months|0));
-    var end = mIdx(DATA_END);
+    var end = mIdx(latestMonth());
     var start = Math.max(0, end - n + 1);
     var list = [];
     for (var i = start; i <= end; i++) {
@@ -945,7 +945,7 @@
   function reconcileCached(month) {
     // v177（模拟体检查漏）：月份口径要有唯一入口，完整日期必须归一，否则缓存键
     // 会分裂成两份（'2026-10' 与 '2026-10-01' 各算一次，结果还不一样）。
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var key = month + '|' + dataRev + '|' + ((db.settings && db.settings.modulesOff) || []).length;
     if (reconCache.key === key && reconCache.val) return reconCache.val;
     var val = reconcile(month);
@@ -959,7 +959,7 @@
     // v177：这里以前直接把入参当 'YYYY-MM' 用 —— 传完整日期时内部做
     // `slice(0,7) === month` 的比对全部落空（anyRec / allocateCollected / 本月单据），
     // 于是同一张表、同一个月的勾稽结果会随入参形态不同而不同（过/不过、条数都可能变）。
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var items = [], issues = [], warns = [];
     // 该月是否有任何业务发生；没有业务时余额一律「承前」，不做差额校验
     var anyRec = false;
@@ -1533,7 +1533,7 @@
   function docUnlinked(month) {
     var out = [];
     if (typeof basis === 'function' && basis() === 'cash') return out;
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     /* v270：应付的「损益另一头」不只 expense——成本归集单（cost）才是采购应付的正主。
        以前只把 linkedDoc 指回应付的 expense 当成「已配损益」，于是一笔正常的
        「成本归集 → 应付」在可信度里永远被列成「往来单未配损益」（演示账套自己就常年
@@ -1571,7 +1571,7 @@
     return out;
   }
   function reportTruth(month) {
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var rc = reconcileCached(month);
     var bs = balanceSheet(month);
     var cb = cashBridge(month);
@@ -1706,7 +1706,7 @@
     });
   }
   function unlinkedGuide(month) {
-    month = monthKey(month || DATA_END);
+    month = monthKey(month || latestMonth());
     var closed = isClosed(month);
     var items = [];
     ['income', 'expense'].forEach(function (k) {

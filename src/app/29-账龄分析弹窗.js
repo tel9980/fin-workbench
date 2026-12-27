@@ -259,7 +259,7 @@
         if (j < FB.MONTHS.length - 1) { ST.month = FB.MONTHS[j + 1]; ST.page = 1; ST.sel = {}; render(); }
         break;
       }
-      case 'month-latest': ST.month = FB.DATA_END; ST.page = 1; ST.sel = {}; render(); break;
+      case 'month-latest': ST.month = FB.latestMonth(); ST.page = 1; ST.sel = {}; render(); break;
       case 'month-pick': openMonthPicker(); break;
       case 'peekRecs': openPeekRecs(ST.month); break;
       case 'todo': openTodo(); break;
@@ -391,7 +391,7 @@
         try {
           FB.reload({ fromOther: true });
           FB.clearUndo();
-          if (ST.month && FB.MONTHS.indexOf(ST.month) < 0) ST.month = FB.DATA_END;
+          if (ST.month && FB.MONTHS.indexOf(ST.month) < 0) ST.month = FB.latestMonth();
           var bar = document.querySelector('.conflict-bar');
           if (bar) bar.remove();
           if (typeof conflictBar !== 'undefined') conflictBar = null;

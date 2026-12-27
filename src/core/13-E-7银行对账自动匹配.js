@@ -6,7 +6,7 @@
   function budgetLookup(word, month) {
     var w = normParty(String(word == null ? '' : word).replace(/费用|支出|成本/g, ''));
     if (!w) return { hit: false, word: String(word || '') };
-    var a = budgetAlert(month || DATA_END);
+    var a = budgetAlert(month || latestMonth());
     for (var i = 0; i < a.list.length; i++) {
       var x = a.list[i];
       var tag = normParty(String(x.dim || '') + '|' + String(x.title || ''));
@@ -24,7 +24,7 @@
   /* B1：总览顶部「今天」条 —— 一个人打开系统最该先看到的三件事。
      口径与应收/应付模块完全一致（都用 openBook + overdueInfo），不另算一套。 */
   function todayLine(month) {
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var arOv = 0, arN = 0, maxD = 0;
     openBook('receivable', m).forEach(function (r) {
       var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
@@ -79,7 +79,7 @@
   /* v69：每个银行账户到本月底的余额（期初现金 + 累计净流入）。
      老账套没有 account 字段的一律归「基本户」。 */
   function accountBalance(month) {
-    var m = String(month || DATA_END).slice(0, 7);
+    var m = String(month || latestMonth()).slice(0, 7);
     var map = {};
     (db.records.fund || []).forEach(function (r) {
       if (!live(r)) return;
@@ -113,7 +113,7 @@
   /* v69：季度所得税参考（小微企业默认 5%，可在设置里改成 25%）。
      只给参考数，不自动计提 —— 是否享受小微优惠要看全年应纳税所得额。 */
   function citHint(month) {
-    var m = String(month || DATA_END).slice(0, 7);
+    var m = String(month || latestMonth()).slice(0, 7);
     var q = quarterRange(m);
     var rate = (db.settings && +db.settings.citRate);
     if (!isFinite(rate) || rate <= 0 || rate > 1) rate = 0.05;
@@ -170,7 +170,7 @@
     };
   }
   function taxSimple(month) {
-    var m = String(month || DATA_END).slice(0, 7);
+    var m = String(month || latestMonth()).slice(0, 7);
     var p = taxProfile();
     // v204：增值税的小规模免税线、核定征收的应税基数都只认「营业收入」——
     // 用 total('income') 会把政府补助、投资收益也当销售额，税和免税判断都虚高。
@@ -220,7 +220,7 @@
   }
   /* v69：本年累计的销项 / 进项 / 应交（发票页头部用） */
   function vatYtd(month) {
-    var m = monthKey(month || DATA_END);   // v176：归一口径收口到 monthKey
+    var m = monthKey(month || latestMonth());   // v176：归一口径收口到 monthKey
     var y = m.slice(0, 4);
     var outTax = 0, inTax = 0;
     MONTHS.forEach(function (mm) {
@@ -299,7 +299,7 @@
      每笔钱冲的是哪张单。口径就是现金日记账（收付实现），不掺权责。
      另有「本月发生了但还没收付」的应收应付，单独列在末尾，不混进这本来。 */
   function dayBook(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     /* 月初余额＝期初货币资金 + 本月之前所有流水的净额。
        不能借用 balanceOf(上个月) —— 台账序列只从建账月开始生成，
        建账当月查「上个月」会往前找不到、被 balanceOf 就近取到本月末，凭空多出一个月。 */
@@ -363,7 +363,7 @@
      把「无票那部分」单独量出来，让老板知道真实赚了多少、税上还要补多少。
      系统不会因为「没票」就把这笔业务当作没发生。 */
   function noBillFact(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var o = { month: month, revBill: 0, revNoBill: 0, costBill: 0, costNoBill: 0,
       nRev: 0, nCost: 0, nNo: 0, allAmt: 0, noRatio: 0 };
     function isNo(r) {
@@ -400,7 +400,7 @@
      （真实反映经营），但汇算时要调增、按所得税率补一笔。
      税率取设置里的 citRate（小规模/小微企业常见 5%），没设按 5% 估算。 */
   function citAddBack(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var y = String(month).slice(0, 4);
     var add = 0, revNo = 0, nNo = 0;
     MONTHS.forEach(function (m) {
@@ -420,7 +420,7 @@
      数字全部来自已有函数（monthFigures / fundFlowOf / accountBalanceByKind / balanceOf），
      不新造口径 —— 这样老板看到的和会计报的一致。 */
   function bossSheet(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var f = monthFigures(month);
     var ff = fundFlowOf(month);
     var nb = noBillFact(month);
@@ -490,7 +490,7 @@
     if (src.redone) return { ok: false, reason: 'done', msg: '这张票已经红冲过了' };
     if (src.status === '已作废') return { ok: false, reason: 'void', msg: '已作废的票不用红冲' };
     var d = String(date || '').slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) d = stmtMonthEnd(DATA_END);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) d = stmtMonthEnd(latestMonth());
     var amt = Math.abs(+src.amount || 0), tax = Math.abs(+src.taxAmt || 0);
     if (amt <= 0.005 && tax <= 0.005) return { ok: false, reason: 'empty', msg: '这张票金额是 0，没有可冲的' };
     var rec = addRecord('invoice', {
@@ -600,12 +600,12 @@
     var bk = partyBook().filter(function (x) { return x.name === n; })[0] || null;
     var t = partyTagOf(n);
     var arOpen = 0, arCount = 0, ovAmt = 0, ovCount = 0, maxDays = 0, leftSum = 0;
-    openBook('receivable', DATA_END).forEach(function (r) {
+    openBook('receivable', latestMonth()).forEach(function (r) {
       if (partyOf(r) !== n) return;
       var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
       if (v <= 0.005) return;
       arOpen += v; arCount++;
-      var info = overdueInfo(r, DATA_END);
+      var info = overdueInfo(r, latestMonth());
       if (!info.notDue && info.overdue > 0) {
         ovAmt += v; ovCount++;
         if (info.overdue > maxDays) maxDays = info.overdue;
@@ -613,7 +613,7 @@
       leftSum += info.notDue ? info.leftDays : 0;
     });
     var apOpen = 0, apCount = 0;
-    openBook('payable', DATA_END).forEach(function (r) {
+    openBook('payable', latestMonth()).forEach(function (r) {
       if (partyOf(r) !== n) return;
       var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
       if (v <= 0.005) return;

@@ -2177,7 +2177,7 @@
      要先点报表 → 复式凭证核对 → 看凭证才找得到。这里集中管理：
      按月筛选、常用模板一键新建、能改能删、能看红字。 */
   function openAdjustCenter(month) {
-    month = month || ST.month || FB.DATA_END;
+    month = month || ST.month || FB.latestMonth();
     var fm = function (n) { return moneyFmt(n || 0); };
     var tpls = (FB.adjustTemplates && FB.adjustTemplates()) || [];
     var accts = (FB.voucherAccounts && FB.voucherAccounts()) || [];
@@ -2350,8 +2350,8 @@
        那样一进来什么都看不见，反而像坏了。 */
     var tbMonth = null;
     try {
-      var sm = (window.ST && ST.month) || null, de = (FB && FB.DATA_END) || null;
-      tbMonth = (sm && de && sm > de) ? de : sm;
+      var sm = (window.ST && ST.month) || null;
+      tbMonth = sm || (FB && FB.latestMonth ? FB.latestMonth() : null);
     } catch (eTb) { tbMonth = null; }
     var onlyCustom = false;    /* 余额表只看自定义科目 */
     var pendingBase = null;    /* 编辑时先选归类，下面实时预览会挪到哪一行 */
@@ -2565,7 +2565,7 @@
       if (months.length) {
         if (!tbMonth || months.indexOf(tbMonth) < 0) {
           var de2 = null;
-          try { de2 = FB.DATA_END || null; } catch (e2) { de2 = null; }
+          try { de2 = FB.latestMonth ? FB.latestMonth() : null; } catch (e2) { de2 = null; }
           tbMonth = (de2 && months.indexOf(de2) >= 0) ? de2 : months[months.length - 1];
         }
       }

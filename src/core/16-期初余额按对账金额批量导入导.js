@@ -638,8 +638,8 @@
         var amtNew = (isFinite(amtIn) && amtIn > 0.005) ? amtIn : openIn;
         if (openIn > amtNew + 0.005) amtNew = openIn;
         var nr = {
-          id: newId(kind), date: date || (opt.month ? opt.month + '-01' : (DATA_END + '-01')),
-          month: (date || (opt.month ? opt.month + '-01' : DATA_END + '-01')).slice(0, 7),
+          id: newId(kind), date: date || (opt.month ? opt.month + '-01' : (latestMonth() + '-01')),
+          month: (date || (opt.month ? opt.month + '-01' : latestMonth() + '-01')).slice(0, 7),
           title: title || ('对账挂账 · ' + name),
           party: name, dim: (db.dims[kind] || ['其他'])[0],
           amount: round2(amtNew), openAmt: round2(openIn), status: openIn <= 0.005 ? '已完成' : '处理中',
@@ -688,7 +688,7 @@
     opt = opt || {};
     var res = { matched: 0, adjusted: 0, unchanged: 0, created: 0, skipped: 0, arDelta: 0, apDelta: 0, errors: [] };
     var head = (rows && rows[0] ? rows[0] : []).map(function (h) { return String(h == null ? '' : h).replace(/\s/g, ''); });
-    var cutMonth = /^\d{4}-\d{2}$/.test(String(opt.month || '')) ? String(opt.month) : (latestMonth() || DATA_END);
+    var cutMonth = /^\d{4}-\d{2}$/.test(String(opt.month || '')) ? String(opt.month) : (latestMonth() || latestMonth());
     var book = {};
     partyBook().forEach(function (x) { book[x.name] = 1; });
     var stat = { receivable: { adjusted: 0, created: 0, delta: 0 }, payable: { adjusted: 0, created: 0, delta: 0 } };
@@ -864,7 +864,7 @@
     if (cName < 0) return { errors: ['表头里找不到「' + (isPay ? '供应商' : '客户') + '」列'], lines: 0, ar: 0, cash: 0, arTotal: 0, cashTotal: 0, gap: 0, created: [], pays: [] };
     if (cAr < 0 && cCash < 0) return { errors: ['表头里找不到「本期应收/应付」或「本期实收/实付」列'], lines: 0, ar: 0, cash: 0, arTotal: 0, cashTotal: 0, gap: 0, created: [], pays: [] };
     var month = opt.month || latestMonth() || '';
-    var baseDate = opt.date || (month ? month + '-28' : (DATA_END + '-28'));
+    var baseDate = opt.date || (month ? month + '-28' : (latestMonth() + '-28'));
 
     /* v79：重复导入保护。
        同一份月度对账表再导一次，以前会再建一遍应收单、再记一遍回款和资金流水 ——
@@ -1161,7 +1161,7 @@
     var arr = db.records[kind] || (db.records[kind] = []);
     // 期初挂账落在建账日（没有就用传入月份 1 号）：账龄从这天起算
     var bsd = String((db.meta && db.meta.bookStart) || '').slice(0, 10);
-    var date0 = opt.date || (/^\d{4}-\d{2}-\d{2}$/.test(bsd) ? bsd : (opt.month ? opt.month + '-01' : (DATA_END + '-01')));
+    var date0 = opt.date || (/^\d{4}-\d{2}-\d{2}$/.test(bsd) ? bsd : (opt.month ? opt.month + '-01' : (latestMonth() + '-01')));
     var exists = {};
     arr.forEach(function (r) { if (r.init && r.status !== '已作废') exists[arApName(kind, r)] = 1; });
     (rows || []).slice(1).forEach(function (row, i) {

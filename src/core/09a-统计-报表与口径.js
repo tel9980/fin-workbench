@@ -444,7 +444,7 @@
     return credit;
   }
   function vatCarry(month) {
-    var m = String(month || DATA_END).slice(0, 7);
+    var m = String(month || latestMonth()).slice(0, 7);
     var credit = 0, rows = [];
     MONTHS.forEach(function (mm) {
       if (mm > m) return;
@@ -592,7 +592,7 @@
      不是勾稽项：它不校验「数对不对」，只提醒「什么时候该交」，所以不进 30 项清单，
      单独挂在 reconcile 结果里（reconcile.filing）。 */
   function vatFilingPeriod(month) {
-    var m = String(month || DATA_END).slice(0, 7);
+    var m = String(month || latestMonth()).slice(0, 7);
     var st = db.settings || {};
     var taxpayer = st.taxpayer === 'small' ? 'small' : 'general';
     var y = +m.slice(0, 4), mo = +m.slice(5, 7);
@@ -641,7 +641,7 @@
      资产负债表「应交税费」还是 0，用户只能手工去税务模块补一张。
      重复点不会重复生成：已经入账的部分（booked）会先扣掉。 */
   function genVatTax(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var vs = vatSummary(month);
     var amt = r2(vs.unbooked || 0);
     if (amt <= 0.005) {
@@ -925,7 +925,7 @@
      和 v70 的「收入 × 开票对照」分工：那张表看当月并排，这里看差额构成与配对进度。
      差额不是错误，是开票与确认收入的时间差。 */
   function ticketBookDiff(month) {
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var bv = billVsRevenue(m);
     var paired = {}, pairCnt = 0;
     (db.records.invoice || []).forEach(function (r) {
@@ -969,7 +969,7 @@
      这里按「费用金额 − 已付金额 − 已挂过的应付」算差额，差额补一张应付单（src:'expense'）。 */
   function expenseToPayable(month, opt) {
     opt = opt || {};
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var rows = liveRows('expense', m);
     var made = [], skipped = [], total = 0;
     rows.forEach(function (r) {

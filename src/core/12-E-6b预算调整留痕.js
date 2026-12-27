@@ -184,7 +184,7 @@
   /* v117：老板第二句一定是「比上个月好在哪」。
      这里把本月/上月三个主指标并排放，变化率按「上月为基数」算（上月为 0 时不编变化率）。 */
   function digestCompare(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var prevM = mShiftRaw(month, -1);
     /* mShift 会把月份钳在账套区间内：第一个月减一个月还是它自己，
        这时「上月」就是本月，比出来的 +0.0% 是假数，直接不出。 */
@@ -209,7 +209,7 @@
   /* v120：发出去的这段话得留底。月底老板问「上个月你怎么说的」，会计翻微信记录翻不到，
      这里按账套存一份（只存文本，一条几百字，上限 60 条自动淘汰最老的）。 */
   function digestSave(month, text, kind) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     kind = kind === 'agent' ? 'agent' : 'boss';
     var txt = String(text == null ? '' : text).trim();
     if (!txt) return null;
@@ -249,7 +249,7 @@
      他们不要「比上月好在哪」，要的是「这个月该给我什么、哪些票没到、税要交多少」。
      口径同样全部取既有函数（vatSummary / uninvoicedList / claimSummary / noBillFact / nettingLog），不另算。 */
   function digestForAgent(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var tp = taxProfile(month);
     function w(v) {
       var n = +v || 0, a = Math.abs(n);
@@ -373,7 +373,7 @@
   }
 
   function digestText(month, opt) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     opt = opt || {};
     var one = onePager(month);
     var byK = {};
@@ -481,7 +481,7 @@
   }
 
   function onePager(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var f = monthFigures(month);
     // v175：真上个月。以前用 mShift，账套首月会被夹回本月 → 拿本月比自己，环比恒 0%
     var prev = monthFigures(mShiftRaw(month, -1));
@@ -706,7 +706,7 @@
      - party：按应收未结 / 逾期 / 本月回款 / 本月收入归集，按未结金额倒序
      口径与 onePager、openBook、ownerBudget 完全一致，不新造算法。 */
   function dimSummary(month, kind) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     kind = (kind === 'owner') ? 'owner' : 'party';
     if (kind === 'owner') {
       var ob = ownerBudget(month);
@@ -769,7 +769,7 @@
      单看「本月执行率 107%」没意义 —— 去年同月是 88% 还是 120%？
      这里逐部门给 本月 / 去年同月 的预算、实际、执行率与差值，只列有数的部门。 */
   function ownerBudgetYoY(month) {
-    month = month || DATA_END;
+    month = month || latestMonth();
     var lyM = String(+month.slice(0, 4) - 1) + month.slice(4);
     var cur = ownerBudget(month);
     var hasLy = MONTHS.indexOf(lyM) >= 0;

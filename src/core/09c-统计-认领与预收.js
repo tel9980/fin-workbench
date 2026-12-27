@@ -546,7 +546,7 @@
      单据日期至少落在业务发生那天，界面上还能改。
      整批只记一条撤销，撤一次全退（流水删掉、单据退回原状）。 */
   function backfillPreview(month) {
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var rows = [];
     function push(list, mod, dir) {
       (list || []).forEach(function (x) {
@@ -1023,7 +1023,7 @@
      合法场景很多（对账单导入的已付、期初导入、老板口头说付了），所以只提示、不拦。
      老板最容易误读的是它：余额表上「应付」已经清了，账上的钱却一分没少。 */
   function paidNoFlow(month) {
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var claimOf = {};
     (db.records.fund || []).forEach(function (f) {
       if (!live(f) || String(f.status || '') === '已作废') return;
@@ -1053,7 +1053,7 @@
      来源一样：对账单导入的「本期已收」、期初导入、手填已收。单清了，现金没进来。
      老板看「这个月收回来多少」时最容易漏掉这一类。只提示、不拦。 */
   function recvNoFlow(month) {
-    var m = month || DATA_END;
+    var m = month || latestMonth();
     var claimOf = {};
     (db.records.fund || []).forEach(function (f) {
       if (!live(f) || String(f.status || '') === '已作废') return;
