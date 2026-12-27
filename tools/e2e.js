@@ -6323,23 +6323,22 @@ function loadPlaywright() {
        （reload 会把 V8 覆盖率计数清零，前面所有章节的覆盖率全丢，实测 43% → 19.9%。） */
     const nb = await page.evaluate(() => {
       FB.newBook('e2e v123 互抵认领');
-      /* 界面的当前月份（ST.month）跟账套月份可能不一致，铺数据时每个月都铺一份 ——
-         临时账套，不怕脏。 */
-      const months = FB.MONTHS.slice();
-      months.forEach((m) => {
-        FB.addRecord('receivable', { date: m + '-05', title: '销售A', party: '甲客户', amount: 100000, status: '已确认' });
-        FB.addRecord('payable', { date: m + '-06', title: '采购A', party: '甲客户', amount: 60000, status: '已确认' });
-        FB.addRecord('income', { date: m + '-05', title: '销售A', party: '甲客户', amount: 100000, status: '已确认' });
-        FB.addRecord('fund', { date: m + '-20', title: '收 甲客户 货款', dir: 'in', amount: 100000, status: '已确认' });
-        /* 认领那一步单独用另一家：甲客户的单刚被对冲掉一部分，未结额变了，认领会判「对不上」 */
-        FB.addRecord('income', { date: m + '-08', title: '服务费', party: '乙客户', amount: 30000, status: '已确认' });
-        FB.addRecord('fund', { date: m + '-21', title: '收 乙客户 服务费', dir: 'in', amount: 30000, status: '已确认' });
-      });
+      /* v283：新账套是 12 个月的空账（旧版是只剩 1 个月的演示残账），
+         「每个月铺一份」会让下面的金额断言变成 12 倍 —— 这里只铺建账当月，
+         对冲弹窗的默认日期（今天）也正好落在这个月。 */
+      const m = FB.latestMonth();
+      FB.addRecord('receivable', { date: m + '-05', title: '销售A', party: '甲客户', amount: 100000, status: '已确认' });
+      FB.addRecord('payable', { date: m + '-06', title: '采购A', party: '甲客户', amount: 60000, status: '已确认' });
+      FB.addRecord('income', { date: m + '-05', title: '销售A', party: '甲客户', amount: 100000, status: '已确认' });
+      FB.addRecord('fund', { date: m + '-20', title: '收 甲客户 货款', dir: 'in', amount: 100000, status: '已确认' });
+      /* 认领那一步单独用另一家：甲客户的单刚被对冲掉一部分，未结额变了，认领会判「对不上」 */
+      FB.addRecord('income', { date: m + '-08', title: '服务费', party: '乙客户', amount: 30000, status: '已确认' });
+      FB.addRecord('fund', { date: m + '-21', title: '收 乙客户 服务费', dir: 'in', amount: 30000, status: '已确认' });
       window.FBApp.state.month = FB.latestMonth();
       window.FBApp.state.mod = 'receivable';
       window.FBApp.state.page = 1;
       window.FBApp.go('receivable');
-      return { m: FB.latestMonth(), months: months.length, book: FB.bookId() };
+      return { m: FB.latestMonth(), book: FB.bookId() };
     });
     ok('v123 临时账套已建好', !!nb.m, JSON.stringify(nb));
 
@@ -6469,6 +6468,9 @@ function loadPlaywright() {
          最后一个月没有「下个月」，v125 的「去下月开账」按钮不会出现。 */
       const m = '2026-06';
       FB.addRecord('income', { date: m + '-05', title: '服务费', party: '甲客户', amount: 50000, status: '已确认' });
+      /* v283：新账套不再带演示残账（以前靠它「天然体检不过」）。
+         改放一条真错账：税种写了个认不出的（勾稽第 20 项必红），关账前体检就不过。 */
+      FB.addRecord('tax', { date: m + '-10', title: '税种写错的税', dim: '增值税', taxType: '环境保护税', amount: 800, status: '已完成' });
       window.FBApp.state.month = m;
       window.FBApp.state.mod = 'income';
       window.FBApp.go('income');
@@ -7047,9 +7049,10 @@ function loadPlaywright() {
     await page.evaluate(() => {
       window.FBApp.closeAllModals();
       window.FBApp.state.month = '2026-06';
-      const inc = FB.db.records.income[0];
-      window.__keep135 = inc.actualIn;
-      inc.actualIn = (inc.actualIn || 0) + 5000;
+      /* v283：旧写法「手改 actualIn + save」早被 v187 的派生把 actualIn 刷回；
+         以前能过只因演示残账让勾稽天然报红。现在造一条真错账（税种认不出 → 第 20 项红）。 */
+      const t = FB.addRecord('tax', { date: '2026-06-10', title: '税种写错的税', dim: '增值税', taxType: '环境保护税', amount: 800, status: '已完成' });
+      window.__keep135 = t && t.id;
       FB.save(true);
       window.FBApp.openWizard('2026-06');
     });
@@ -7091,8 +7094,7 @@ function loadPlaywright() {
     ok('v135 点「去处理」跳到对应模块', ['income', 'payable', 'receivable', 'fund', 'tax', 'collect', 'invoice'].indexOf(s3.mod) >= 0, s3.mod);
     await page.evaluate(() => {
       window.FBApp.closeAllModals();
-      const inc = FB.db.records.income[0];
-      if (window.__keep135 !== undefined) inc.actualIn = window.__keep135;
+      if (window.__keep135) { try { FB.deleteRecord('tax', window.__keep135); } catch (e) { } window.__keep135 = null; }
       FB.save(true);
     });
     await settle(page, 200);
