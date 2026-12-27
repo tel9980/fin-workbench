@@ -152,9 +152,14 @@
   }
 
   // 上次停在哪个模块/月份，下次打开直接回去（存进 settings，随备份走）
-  function rememberView() {
+  // v287：被动同步（render）只更新本页内存视图，不回写盘 —— 否则两标签页一收一写无限乒乓
+  var lastViewSave = 0;
+  function rememberView(silent) {
     var base = FB.settings() || {};
     if (base.lastMod === ST.mod && base.lastMonth === ST.month) return;
+    base.lastMod = ST.mod;
+    base.lastMonth = ST.month;
+    if (silent) return;                                   // render() 触发的被动同步：仅改内存
     FB.setSettings({ lastMod: ST.mod, lastMonth: ST.month }, true);   // v29：soft，走防抖
   }
 

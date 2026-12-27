@@ -88,27 +88,39 @@
     try { return !!localStorage.getItem(FB.bookKey() + '::dirty'); } catch (e) { return false; }
   }
   FB.onConflict = function (info) { showConflictBar(info || {}); };
+  /* v287：跨标签同步只认「写盘完成的指针 key」，不认 ::dirty / ::meta / ::rec::* 中间态。
+     一次 save() 会连写 dirty、15 个分片、meta、指针、books 再删 dirty；旧版对每一个
+     key 都 reload + toast，两个标签页同时打开时，render() 里的 rememberView() 又会
+     setSettings({lastMod,lastMonth}, true) 防抖写盘 —— 于是两边一收一写无限乒乓，
+     屏幕不断叠「检测到另一个标签页修改了数据」。只监听最终指针，一次落盘只同步一次。 */
+  var lastSyncAt = 0, lastSyncBy = '';
   window.addEventListener('storage', function (e) {
     if (!e.key || e.key.indexOf('FIN_WORKBENCH_V2') !== 0) return;
     // 另一个标签页切了账套：整页刷新最省事，避免两套数据混在一个页面里
     if (e.key === 'FIN_WORKBENCH_V2::cur') { location.reload(); return; }
     if (e.key === 'FIN_WORKBENCH_V2::books') return;
-    // 只同步「当前账套」自己的 key，别的账套在后台保存不该打扰这边
-    if (e.key.indexOf(FB.bookKey()) !== 0) return;
+    // 只认当前账套的落盘指针；写盘中间态不触发同步
+    if (e.key !== FB.bookKey()) return;
     if (!e.newValue && !e.oldValue) return;
+    var ptr = null;
+    try { ptr = JSON.parse(e.newValue || '{}'); } catch (e0) { }
+    var by = (ptr && ptr.by) || '';
+    var t = (ptr && ptr.t) || '';
+    // 同一指针不重复提示（storage 事件本身不会回传给写入方标签页）
+    if (by && by === lastSyncBy && t && t === lastSyncAt) return;
+    lastSyncBy = by;
+    lastSyncAt = t;
     /* v239：如果本页此刻也有没落盘的改动，直接 reload 会把这份改动冲掉 ——
        不静默同步，提示用户自己选（下方按钮「用对方那份」才真正 reload）。 */
     if (hasLocalDirty()) {
-      var otherBy = '';
-      try { var p = JSON.parse(e.newValue || '{}'); otherBy = p && p.by || ''; } catch (e0) { }
-      showConflictBar({ other: otherBy, at: '' });
+      showConflictBar({ other: by, at: t });
       return;
     }
     try {
       FB.reload({ fromOther: true });
       FB.clearUndo();
       if (ST.month && FB.MONTHS.indexOf(ST.month) < 0) ST.month = FB.latestMonth();
-      render();
+      render(true);
       toast('检测到另一个标签页修改了数据，已自动同步', 'warn');
     } catch (err) {
       toast('另一标签页更新了数据，请手动刷新页面', 'err');

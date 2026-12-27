@@ -454,11 +454,11 @@
     crashBar((r && (r.message || r)) || '异步操作失败');
   });
 
-  function render() {
+  function render(fromOther) {
     refreshChartColors();
     // v57：模式变了（弹窗切换 / 恢复备份）就重画侧栏，否则药丸和模块数还是旧的
     if (ST._modeRendered !== FB.mode()) renderNav();
-    try { renderUnsafe(); }
+    try { renderUnsafe(!!fromOther); }
     catch (err) {
       console.error('渲染失败', err);
       crashBar(err && err.message ? err.message : err);
@@ -467,7 +467,7 @@
 
   /* v100.4 P0-1：切模块的分段计时。只在 window.__GO_TIMING 打开时记录（e2e / perf 闸门看），
      平时零成本：一个对象赋值，不建 DOM、不打日志。 */
-  function renderUnsafe() {
+  function renderUnsafe(fromOther) {
     // v66 兜底：任何路径（待办、体检按钮、向导、代码里的 ST.mod=）把状态指到当前模式没有的模块，
     // 一律回总览。以前只有侧栏判了 moduleEnabled，弹窗/待办/向导都能把用户送进「打不开的页面」。
     if (ST.mod !== 'overview' && !FB.moduleEnabled(ST.mod)) {
@@ -485,7 +485,7 @@
       ? '收入、支出、利润、资金、应收应付 —— 一站式财务全景工作台'
       : M.sub;
     document.title = FB.moduleName(M.k) + ' · ' + FB.settings().title + ' · v' + FB.version;
-    rememberView();
+    rememberView(!!fromOther);
 
     $$('#nav [data-mod]').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mod') === ST.mod);

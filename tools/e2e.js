@@ -10382,6 +10382,27 @@ function loadPlaywright() {
     } catch (e) { fail++; fails.push('v265 导航入口异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
   }
 
+  console.log('\n— 21. 两标签页并发：同时打开不互相刷屏（v287 回归）');
+  try {
+    /* 同一个 context 共用 localStorage，模拟「另一个标签页」。 */
+    const p2 = await ctx.newPage();
+    await p2.goto(url, { waitUntil: 'load' });
+    await settle(p2, 800);
+    const idleToasts = await p2.evaluate(() => document.querySelectorAll('#toasts .toast').length);
+    ok('v287 同时打开两页、静置 3s 不弹「另一个标签页修改了数据」', idleToasts === 0, '实际 ' + idleToasts + ' 条');
+    await p2.waitForTimeout(2500);
+    const idleToasts2 = await p2.evaluate(() => document.querySelectorAll('#toasts .toast').length);
+    ok('v287 静置 3s 后仍为 0 条', idleToasts2 === 0, '实际 ' + idleToasts2 + ' 条');
+    // 真有人改了数据：对方只同步一次，且数据真的过来了
+    await page.evaluate(() => { try { window.FB.addRecord('income', { date: '2026-08-15', title: 'e2e-跨标签同步测试', amount: 999, dim: '产品', status: '已收' }); window.FB.flush(); } catch (e) { } });
+    await p2.waitForTimeout(800);
+    const syncToasts = await p2.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent));
+    const synced = await p2.evaluate(() => !!(window.FB.db.records.income && window.FB.db.records.income.some((r) => r.title === 'e2e-跨标签同步测试')));
+    ok('v287 对方写一条单据 → 本页只弹 1 次同步提示', syncToasts.length === 1, JSON.stringify(syncToasts));
+    ok('v287 同步后数据真的过来', synced);
+    await p2.close().catch(() => { });
+  } catch (e) { fail++; fails.push('v287 两标签页并发异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {
