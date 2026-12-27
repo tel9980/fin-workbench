@@ -9009,7 +9009,9 @@ function loadPlaywright() {
         opening: { cash: 150000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 },
         equity: 150000, taxRate: 0.05
       });
-      FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit', surtaxRate: 0.12, citRate: 0.05 });
+      /* v281 起小规模默认按季申报（季 ≤ 30 万免征）——这本账 1 月单月 20.2 万＜30 万会被免掉；
+         这条断言在验「老板表增值税 = 发票台账 2020」，所以显式按「按月申报」口径（月 10 万）。 */
+      FB.setSettings({ taxpayer: 'small', vatLevy: 0.01, citMode: 'audit', surtaxRate: 0.12, citRate: 0.05, vatFilingFreq: 'monthly' });
       FB.addRecord('income', { date: '2026-01-05', title: '销售', customer: '华东商贸', dim: '销售商品', amount: 202000, status: '已完成' });
       FB.addRecord('income', { date: '2026-01-11', title: '政府补助', customer: '', dim: '营业外收入', amount: 40000, status: '已完成' });
       FB.addRecord('fund', { date: '2026-01-08', title: '收货款', party: '华东商贸', dim: '流入', amount: 152000, account: 'G银行', status: '已完成' });
