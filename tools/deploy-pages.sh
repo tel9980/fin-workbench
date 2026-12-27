@@ -61,6 +61,7 @@ echo "==> 2/3 准备发布目录"
 rm -rf deploy/public && mkdir -p deploy/public
 cp dist/财务系统.min.html deploy/public/index.html
 cp 使用说明.md deploy/public/使用说明.md 2>/dev/null || true
+mkdir -p deploy/public/docs && cp "docs/上手指南_从新建账套到全年账.md" deploy/public/docs/ 2>/dev/null || true
 cp deploy/static/manifest.webmanifest deploy/static/sw.js deploy/static/icon.svg deploy/public/
 cp deploy/static/_headers deploy/public/_headers   # Pages 认这个文件；Worker 会忽略
 

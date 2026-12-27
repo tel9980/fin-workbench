@@ -19,7 +19,7 @@ window.FB = (function () {
   function bookKey() { return curBook === 'main' ? STORE_KEY : STORE_KEY + '::b::' + curBook; }
   function metaKey() { return bookKey() + '::meta'; }
   function recPrefix() { return bookKey() + '::rec::'; }
-    var VERSION = 284;  // v284：默认月份统一跟随账套最新月（FB.latestMonth()），不再写死演示数据截止月 2026-08；新账套启用月晚于 2026-08 时不再落错月/不存在的月
+    var VERSION = 285;  // v285：新手教程第 10 章加「看图文上手指南」入口；指南 docs/上手指南_从新建账套到全年账.md 随站点发布并进 SW 缓存；v284 默认月份跟随账套最新月（latestMonth()）
   // v56：付款日历（本月每一天要付几笔、多少；逾期与没定到期日单列）
   // v55：供应商账期 + 一周付款计划（哪天付谁、付多少；没填到期日的按账期推）
   // v54：该付名单（按供应商聚合，先付谁有先后：逾期最久 → 快到期 → 金额大的）

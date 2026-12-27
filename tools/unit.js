@@ -13026,6 +13026,28 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
   eq('v284 partyProfile 默认月能读到 2027-03 记录', FB.partyProfile('甲客户').last, '2027-03');
   eq('v284 afterCloseState 默认月 = 最新月', FB.afterCloseState().month, '2027-03');
 
+  // v285：图文上手指南有入口（教程第 10 章）、随站点发布、进 SW 缓存，且它引用的 18 张截图都在
+  {
+    var guideRel = 'docs/上手指南_从新建账套到全年账.md';
+    var guideTxt = fs.readFileSync(path.join(ROOT, guideRel), 'utf8');
+    var tut = fs.readFileSync(path.join(ROOT, 'src/app/10-新手教程.js'), 'utf8');
+    var sw = fs.readFileSync(path.join(ROOT, 'deploy/static/sw.js'), 'utf8');
+    var wf = fs.readFileSync(path.join(ROOT, '.github/workflows/deploy.yml'), 'utf8');
+    var dp = fs.readFileSync(path.join(ROOT, 'tools/deploy-pages.sh'), 'utf8');
+    ok('v285 上手指南存在且标题对', /从新建账套到全年账/.test(guideTxt.slice(0, 80)));
+    ok('v285 教程第 10 章有「看图文上手指南」链接', tut.indexOf('href="./docs/上手指南_从新建账套到全年账.md"') >= 0 && tut.indexOf('看图文上手指南') >= 0);
+    ok('v285 sw.js 缓存清单含指南', sw.indexOf("'./docs/上手指南_从新建账套到全年账.md'") >= 0);
+    ok('v285 CI 发布目录会拷指南', /deploy\/public\/docs/.test(wf) && wf.indexOf('上手指南_从新建账套到全年账.md') >= 0);
+    ok('v285 本地发布脚本也会拷指南', /deploy\/public\/docs/.test(dp) && dp.indexOf('上手指南_从新建账套到全年账.md') >= 0);
+    var imgs = guideTxt.match(/\]\(\.\.\/shots\/[^)]+\)/g) || [];
+    var missing = imgs.filter(function (m) {
+      var rel = m.slice(3, -1).replace('../', '');
+      return !fs.existsSync(path.join(ROOT, rel));
+    });
+    eq('v285 指南引用的截图文件都存在', missing.length, 0);
+    ok('v285 指南有 18 张截图引用', imgs.length === 18, '实际 ' + imgs.length);
+  }
+
       // 权限：出纳 / 只读不能存、不能恢复
       FB.muSetCfg({ role: 'cashier' });
       return FB.muRestoreSnapshot(9, { fetch: fakeSnapFetch }).then(function () {

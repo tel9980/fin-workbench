@@ -286,7 +286,7 @@
         '<div class="gd-warn"><b>三条底线，别破：</b>固定一个入口、一个浏览器（在线版 / 本地版是两套数据）；立刻开「本地同步」到网盘目录（清缓存就丢）；每月关账后导一份 JSON 底稿。</div>' +
         '<div class="gd-tip"><b>快捷键：</b>Alt+N 当前模块新增一条、Alt+Q 记一笔、Alt+Enter 保存并继续、Ctrl+K 命令面板、Ctrl+M 选月份、Ctrl+Z 撤销、Ctrl+S 保存、/ 跳到搜索框。金额直接写算式，如 1200*1.13。</div>' +
         '<div class="gd-tip"><b>账对不对，看三层：</b>勾稽 30 项（18 真核对 / 3 提示 / 9 恒等）→ 复式凭证核对（差异 ≠ 错账）→ 余额调节表（差额多为未达账项）。</div>' +
-        '<div class="gd-foot"><span class="gd-pos">现在就按这个节奏走一遍</span><button class="btn ghost" data-goto="wizard">打开月结向导</button></div>'
+        '<div class="gd-foot"><span class="gd-pos">现在就按这个节奏走一遍</span><button class="btn ghost" data-goto="wizard">打开月结向导</button><a class="btn ghost" href="./docs/上手指南_从新建账套到全年账.md" target="_blank" rel="noopener">看图文上手指南（18 张截图）</a></div>'
     }
   ];
 
