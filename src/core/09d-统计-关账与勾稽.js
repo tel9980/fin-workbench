@@ -874,6 +874,22 @@
       add('prev', '上月结账', 'ok', '首月', '这本账的第一个月，不用管上月', 'wizard');
     }
 
+    /* v283：小规模按季申报，免征线看「整季 ≤ 30 万」——季中关账时后两个月还没开票，
+       本月算出来的「免征 / 本期应缴」到季末可能整笔翻过来（1 月先显示 0、3 月补票后变 1,000）。
+       只提示不拦：单据本身没错，错的是「按季申报的结论还没定」。 */
+    try {
+      var st283 = db.settings || {};
+      var mo283 = m ? String(m).slice(0, 7) : '';
+      var mm283 = mo283 ? parseInt(mo283.slice(5, 7), 10) : 0;
+      if (st283.taxpayer === 'small' && mo283 && mm283 >= 1 && mm283 <= 12 &&
+        (mm283 % 3) !== 0 && (typeof _vatFreq !== 'function' || _vatFreq(st283) === 'quarterly')) {
+        var qEnd283 = mo283.slice(0, 4) + '-' + pad2(Math.floor((mm283 - 1) / 3) * 3 + 3);
+        add('smallq', '小规模按季申报', 'warn', '季中关账',
+          '免征线看整季（30 万），本季到 ' + qEnd283 + ' 才定 —— 现在关账只锁定本月单据；' +
+          '季末补开票后本月的「免征 / 应缴」可能变，增值税按季在 ' + qEnd283 + ' 汇总申报', '');
+      }
+    } catch (e) { }
+
     var fail = items.filter(function (x) { return x.sev === 'fail'; }).length;
     var warn = items.filter(function (x) { return x.sev === 'warn'; }).length;
     var okN = items.filter(function (x) { return x.sev === 'ok'; }).length;

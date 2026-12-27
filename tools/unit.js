@@ -12979,6 +12979,37 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
   ok('多缴时说明无需缴纳', /无需缴纳/.test(_f4.note));
   ok('多缴时写出多缴额', /多缴\/留抵 13,000/.test(_f4.note));
 
+  // v283：账套管理「新建账套」走 FB.newBook —— 由全零空账起，不能带演示期初/预算
+  FB.resetAll(); FB.init();
+  var nb283 = FB.newBook('v283 新账套');
+  eq('v283 新账套期初现金清零', +nb283.opening.cash, 0);
+  eq('v283 新账套期初应收/应付清零', (+nb283.opening.receivable) + (+nb283.opening.payable), 0);
+  eq('v283 新账套期初固定资产清零', +nb283.opening.assetOrig + (+nb283.opening.assetDep), 0);
+  eq('v283 新账套实收资本清零', +nb283.reports.equity, 0);
+  eq('v283 新账套没有演示预算', Object.keys(nb283.budgets.annual || {}).length, 0);
+  eq('v283 新账套没有演示收入目标', Object.keys(nb283.targets.income || {}).length, 0);
+  eq('v283 新账套最低留存清零', +nb283.meta.minCash, 0);
+  eq('v283 新账套账面差异清零', +nb283.meta.bookDiff, 0);
+  var _m283 = FB.MONTHS[0];
+  var _bs283 = FB.balanceSheet(_m283);
+  eq('v283 新账套资产负债表资产为 0', _bs283.totalAssets, 0);
+  eq('v283 新账套资产负债表权益为 0', _bs283.totalEquity, 0);
+  ok('v283 新账套勾稽无失败', FB.reconcile(_m283).failed === 0);
+  ok('v283 新账套是空账（无记录）', (nb283.records.income || []).length === 0 && (nb283.records.fund || []).length === 0);
+  ok('v283 新账套启用月=当月', /^\d{4}-\d{2}$/.test(String(nb283.meta.bookStart || '')) && nb283.meta.bookStart === _m283);
+
+  // v283：小规模按季申报，季中关账给 warn 提示（季末结论未定），季末月/按月申报不提示
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v283 小规模', opening: { cash: 0 }, equity: 0 });
+  FB.setSettings({ taxpayer: 'small', vatLevy: 0.01 });
+  var _cq1 = FB.closeCheck('2026-01').items.filter(function (x) { return x.key === 'smallq'; })[0];
+  ok('v283 小规模季中关账有提示', !!_cq1 && _cq1.sev === 'warn');
+  ok('v283 提示写到季末月', !!_cq1 && /2026-03/.test(_cq1.note));
+  ok('v283 季末月不再提示', !FB.closeCheck('2026-03').items.filter(function (x) { return x.key === 'smallq'; }).length);
+  FB.setSettings({ vatFilingFreq: 'monthly' });
+  ok('v283 按月申报不提示季中', !FB.closeCheck('2026-01').items.filter(function (x) { return x.key === 'smallq'; }).length);
+  FB.setSettings({ vatFilingFreq: 'quarterly' });
+
       // 权限：出纳 / 只读不能存、不能恢复
       FB.muSetCfg({ role: 'cashier' });
       return FB.muRestoreSnapshot(9, { fetch: fakeSnapFetch }).then(function () {

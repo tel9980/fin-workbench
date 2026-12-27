@@ -119,14 +119,19 @@
     try { localStorage.setItem(CUR_KEY, id); } catch (e) { }
     db = freshDB();
     var now = new Date();
-    db.meta.bookStart = now.getFullYear() + '-' + pad2(now.getMonth() + 1);
-    db.meta.seeded = true; db.meta.demo = false; db.meta.dataEnd = '';
-    db.settings.bookName = String(name || '').trim() || '新账套';
-    db.settings.brand = '单机版 · 自建账套';
-    db.settings.demo = false;
-    rebuildMonths();
     undoStack = [];
-    save(true);
+    /* v283：新账套必须从「全零空账」起 —— freshDB() 里带着演示用的期初
+       （现金 118 万 / 应收 76 万 / 应付 41.2 万 / 固定资产 520 万 / 累计折旧 145 万 / 实收资本 320 万）
+       以及演示预算 860 万、收入目标 1440 万、最低留存 14.62 万、账面差异 1,200。
+       以前这里只改了个名字就返回 —— 从「账套管理 → 新建账套」建出来的账套一打开，
+       资产负债表就有 493 万资产 / 493 万权益，全是演示数字（v283 模拟新建账套时检出）。
+       改走 initBook(mode:'blank')：期初、权益、预算、目标、核销主表一次清干净，
+       与建账向导（同样走 initBook blank）是同一条路，以后加字段也不会两边漂移。 */
+    initBook({
+      mode: 'blank',
+      name: String(name || '').trim() || '新账套',
+      start: now.getFullYear() + '-' + pad2(now.getMonth() + 1)
+    });
     return db;
   }
   function renameBook(id, name) {
