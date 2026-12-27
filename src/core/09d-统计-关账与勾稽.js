@@ -901,6 +901,158 @@
     };
   }
 
+  /* ---------- v286：月度复盘（异常清单） ----------
+     把散在各处的「这个月有没有问题」收成一页：月结走到哪、勾稽过不过、异常几条。
+     只读汇总：数字全部来自 monthFigures / closeCheck / reconcile / todayLine / creditSummary /
+     partyCreditList，不另立口径、不改数据。每条异常都带一个跳过去处理的入口。
+     故意不重复：勾稽失败的逐条列出（去掉了月结体检里的「账务勾稽」汇总行），
+     月结体检里和勾稽同名的提示只出现一次；「收付没挂单」若体检里已有就不再列。 */
+  function monthReview(month) {
+    var m = monthKey(month || latestMonth());
+    var f = monthFigures(m);
+    var wiz = wizardState(m);
+    var cc = closeCheck(m);
+    var rc = reconcile(m);
+    var tl = todayLine(m);
+    var cr = creditSummary(m);
+    var actOf = {
+      reconcile: 'reconcile', stmtledger: 'stmtledger', dupin: 'dupcheck', nobill: 'nobill',
+      claims: 'claims', ar: 'aging', ap: 'paywait', budget: 'budgetAlert', cash: 'cashfc'
+    };
+    var alerts = [];
+    function pushAlert(tone, src, title, text, act) {
+      for (var i = 0; i < alerts.length; i++) {
+        if (alerts[i].title === title) return;
+      }
+      alerts.push({ tone: tone, src: src, title: title, text: text || '', act: act || 'wizard' });
+    }
+    // ① 勾稽失败：每条都是硬伤，逐项列出
+    (rc.issues || []).forEach(function (it) {
+      var t = (it.expect != null && it.actual != null && Math.abs((+it.expect || 0) - (+it.actual || 0)) > 0.005)
+        ? ('应 ' + money(it.expect) + ' / 实 ' + money(it.actual))
+        : (it.hint || '');
+      pushAlert('bad', '勾稽', it.no + '. ' + it.name, t, 'reconcile');
+    });
+    // ② 月结体检不过的（去掉「账务勾稽」汇总行；它上面已经逐条列了）
+    var haveKey = {};
+    (cc.items || []).forEach(function (it) {
+      if (it.sev === 'ok') return;
+      haveKey[it.key] = 1;
+      if (it.key === 'reconcile') return;
+      pushAlert(it.sev === 'fail' ? 'bad' : 'warn', '月结体检', it.name,
+        (it.value ? it.value + (it.note ? ' · ' + it.note : '') : it.note),
+        actOf[it.key] || (it.go && it.go !== 'pnl' ? it.go : 'wizard'));
+    });
+    // ③ 今天条上的：收付没挂单（体检已有就不重复）/ 承诺没兑现 / 客户信用额度超限
+    if (tl.unclaimedCount && !haveKey.claims) {
+      pushAlert('warn', '当天', '有 ' + tl.unclaimedCount + ' 笔收付没挂到单据', '合计 ' + money(tl.unclaimed), 'claims');
+    }
+    if (tl.promiseCount) {
+      pushAlert('warn', '催收', '有 ' + tl.promiseCount + ' 笔承诺回款没兑现', '合计 ' + money(tl.promise), 'todayPromise');
+    }
+    if (cr.overCount) {
+      pushAlert('bad', '信用额度', cr.overCount + ' 户客户应收超过信用额度', '超 ' + money(cr.overAmt), 'partyCredit');
+    }
+    alerts.sort(function (a, b) { return (a.tone === 'bad' ? 0 : 1) - (b.tone === 'bad' ? 0 : 1); });
+    var bad = alerts.filter(function (x) { return x.tone === 'bad'; }).length;
+    var warn = alerts.length - bad;
+    return {
+      month: m, label: m ? mLabel(m) : '', closed: m ? isClosed(m) : false,
+      clean: alerts.length === 0, bad: bad, warn: warn, alerts: alerts,
+      figures: {
+        rev: r2(f.rev), cost: r2(f.cost), expense: r2(f.expense), payroll: r2(f.payroll),
+        grossProfit: r2(f.grossProfit), opProfit: r2(f.opProfit), profitTotal: r2(f.profitTotal),
+        incomeTax: r2(f.incomeTax), netProfit: r2(f.netProfit),
+        cash: r2(balanceOf('fund', m))
+      },
+      wiz: { done: wiz.done, total: wiz.total, pct: wiz.pct, ready: wiz.ready, skipped: wiz.skipped },
+      check: { count: cc.count, fail: cc.fail, warn: cc.warn, verdict: cc.verdict, pass: cc.pass },
+      rec: { total: rc.total, failed: rc.failed, ok: rc.ok },
+      credit: { count: cr.count, overCount: cr.overCount, overAmt: cr.overAmt }
+    };
+  }
+
+  /* ---------- v286：业务线利润率 ----------
+     口径（页面上也这么写）：
+       · 营业收入按凭证里 6001 主营业务收入 / 6051 其他业务收入 的分线取 —— 和利润表同一个数，
+         合计必然等于利润表的营业收入。分线取单据上的「业务维度」：
+         收入单看 income.dim；应收单看它挂的收入单的 dim，没有就用自己的 receivable.dim；
+         都没有 → 未分类。手工调整凭证里记的收入 → 手工调整。
+       · 投资收益（6111）、营业外收入（6301）不是营业收入，不算业务线收入 —— 与利润表一致。
+       · 营业成本、期间费用、工资、税金及附加：单据上没有「业务线」字段，
+         按各线收入占比分摊（收入越多的线背得越多）。
+       · 毛利 = 分线收入 − 分摊成本；营业利润 = 毛利 − 分摊费用/工资/税金及附加。
+       · 只是一张看结构的表，不参与勾稽、不进利润表；要精确到项目成本，
+         得在费用/工资单据上自己填「业务维度」——而且那时也仍是分摊口径，不是直接归集。 */
+  function bizLineProfit(month) {
+    var m = monthKey(month || latestMonth());
+    var f = monthFigures(m);
+    var lines = {}, order = [];
+    function addLine(name, amt) {
+      if (!lines[name]) { lines[name] = { name: name, rev: 0, n: 0 }; order.push(name); }
+      lines[name].rev = r2(lines[name].rev + amt);
+      lines[name].n++;
+    }
+    var led = (typeof vlLedgerCached === 'function') ? vlLedgerCached() : null;
+    if (led && led.vouchers) {
+      led.vouchers.forEach(function (v) {
+        if (v.month !== m || v.kind === 'closing') return;
+        v.lines.forEach(function (l) {
+          var ac = (typeof vlBaseAcct === 'function' ? vlBaseAcct(l.acct) : l.acct) || l.acct;
+          if (ac !== '6001' && ac !== '6051') return;
+          var amt = r2((+l.cr || 0) - (+l.dr || 0));
+          if (Math.abs(amt) < 0.005) return;
+          var d = '未分类';
+          if (v.kind === 'income') {
+            var ir = null;
+            (db.records.income || []).forEach(function (x) { if (!ir && String(x.id) === String(v.id)) ir = x; });
+            d = (ir && String(ir.dim || '').trim()) || '未分类';
+          } else if (v.kind === 'receivable') {
+            var rc = null, li = null;
+            (db.records.receivable || []).forEach(function (x) { if (!rc && String(x.id) === String(v.id)) rc = x; });
+            (db.records.income || []).forEach(function (x) { if (!li && rc && String(x.linkedDoc) === String(rc.id)) li = x; });
+            d = (li && String(li.dim || '').trim()) || (rc && String(rc.dim || '').trim()) || '未分类';
+          } else {
+            d = '手工调整';
+          }
+          addLine(d, amt);
+        });
+      });
+    }
+    var totalRev = 0;
+    order.forEach(function (k) { totalRev += lines[k].rev; });
+    totalRev = r2(totalRev);
+    var gap = r2((f.rev || 0) - totalRev);
+    if (Math.abs(gap) > 0.01) addLine('其他（口径差）', gap);
+    totalRev = r2(totalRev + gap);
+    var poolCost = r2(f.cost), poolExp = r2((f.expense || 0) + (f.payroll || 0) + (f.taxSurcharge || 0));
+    var rows = order.map(function (k) {
+      var o = lines[k];
+      var share = totalRev > 0.005 ? o.rev / totalRev : 0;
+      var cost = r2(poolCost * share), exp = r2(poolExp * share);
+      var gross = r2(o.rev - cost), op = r2(gross - exp);
+      return {
+        name: o.name, rev: r2(o.rev), count: o.n, share: share,
+        cost: cost, grossProfit: gross,
+        grossRate: o.rev > 0.005 ? gross / o.rev : null,
+        expense: exp, opProfit: op,
+        opRate: o.rev > 0.005 ? op / o.rev : null
+      };
+    });
+    rows.sort(function (a, b) { return b.rev - a.rev; });
+    var top = rows[0] || null;
+    return {
+      month: m, label: m ? mLabel(m) : '', rows: rows,
+      totalRev: totalRev, totalCost: poolCost, totalExpense: poolExp,
+      grossProfit: r2(totalRev - poolCost), opProfit: r2(totalRev - poolCost - poolExp),
+      grossRate: totalRev > 0.005 ? (totalRev - poolCost) / totalRev : null,
+      opRate: totalRev > 0.005 ? (totalRev - poolCost - poolExp) / totalRev : null,
+      top: top ? { name: top.name, rev: top.rev, share: top.share } : null,
+      empty: !rows.length,
+      note: '收入按利润表口径（凭证 6001/6051）分线；成本费用按收入占比分摊；只是看结构，要按项目算成本请在单据上填「业务维度」'
+    };
+  }
+
   /* ---------- v33：预测准确率 = 预测净额 vs 真实资金净额 ----------
      以前「预测准确率」只是把每条预测项的 confidence 字段加权平均，跟真实结果毫无关系。
      现在逐月把「预测净额」（forecast 模块当月预测项合计）与「真实资金净额」

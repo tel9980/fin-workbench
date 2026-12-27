@@ -82,7 +82,7 @@
       name: '基本模式',
       sub: '一个人做账：五个日常入口 + 票税报表，够用就好',
       mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset', 'payroll'],
-      tools: ['stmtIn', 'n:expense', 'n:payroll', 'n:tax', 'n:fund', 'todo', 'reports', 'digest', 'reconcile', 'wizard', 'monthEnd', 'closing', 'adjust', 'coa', 'aux', 'vatreturn', 'cashfc', 'search', 'parties', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
+      tools: ['stmtIn', 'n:expense', 'n:payroll', 'n:tax', 'n:fund', 'todo', 'reports', 'digest', 'reconcile', 'monthReview', 'wizard', 'monthEnd', 'closing', 'adjust', 'coa', 'aux', 'vatreturn', 'cashfc', 'search', 'parties', 'partyCredit', 'roleGuides', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
       btns: ['netpos', 'shareholder']
     },
     full: {
@@ -213,6 +213,7 @@
     { k: 'todo', label: '今日待办', badge: '办', group: 'rpt' },
     { k: 'reports', label: '三大财务报表', badge: '表', group: 'rpt' },
     { k: 'reconcile', label: '数据勾稽校验', badge: '稽', group: 'rpt' },
+    { k: 'monthReview', label: '月度复盘', badge: '复', group: 'rpt' },
     { k: 'wizard', label: '月结向导', badge: '导', group: 'rpt' },
     { k: 'monthEnd', label: '月末处理', badge: '末', group: 'rpt' },
     { k: 'closing', label: '月结与期初余额', badge: '结', group: 'rpt' },
@@ -231,6 +232,8 @@
     { k: 'digest', label: '发给老板的一段话', badge: '话', group: 'rpt' },
     { k: 'search', label: '全局搜索', badge: '搜', group: 'find' },
     { k: 'parties', label: '客户与供应商', badge: '户', group: 'find' },
+    { k: 'partyCredit', label: '客户信用额度', badge: '额', group: 'find' },
+    { k: 'roleGuides', label: '岗位手册', badge: '岗', group: 'find' },
     { k: 'batchImport', label: '收付款批量导入', badge: '批', group: 'find' },
     { k: 'audit', label: '操作日志与撤销', badge: '审', group: 'find' },
     { k: 'books', label: '账套管理', badge: '套', group: 'set' },

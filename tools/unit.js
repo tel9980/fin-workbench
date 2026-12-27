@@ -1774,17 +1774,17 @@ eq('每组带 open 标记', ng.every(function (g) { return typeof g.open === 'bo
 var tg = FB.toolGroups('2026-08');
 eq('工具分成 3 组', tg.length, 3);
 eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
-eq('填报与核对 12 项（v225 加调整凭证；v265 加科目表/辅助核算/增值税申报表）', tg[0].items.length, 12);
-eq('查找与往来 4 项', tg[1].items.length, 4);
+eq('填报与核对 13 项（v225 加调整凭证；v265 加科目表/辅助核算/增值税申报表；v286 加月度复盘）', tg[0].items.length, 13);
+eq('查找与往来 6 项（v286 加客户信用额度、岗位手册）', tg[1].items.length, 6);
 eq('账套与设置 9 项', tg[2].items.length, 9);
 var tgKeys = [];
 var tgBadges = '';
 tg.forEach(function (g) {
   g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
 });
-eq('25 个工具都在（v225 加调整凭证；v265 加 3 个）', tgKeys.length, 25);
-eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 25);
-eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 25);
+eq('28 个工具都在（v225 加调整凭证；v265 加 3 个；v286 加 3 个）', tgKeys.length, 28);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 28);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 28);
 eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
 
 var nc = FB.navCounts('2026-08', { fresh: true });
@@ -12979,6 +12979,133 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
   ok('多缴时说明无需缴纳', /无需缴纳/.test(_f4.note));
   ok('多缴时写出多缴额', /多缴\/留抵 13,000/.test(_f4.note));
 
+  // v286：按岗位用 —— 三本手册 + 客户信用额度 + 月度复盘 + 业务线利润
+  {
+    var hs = ['docs/岗位手册_财务专用.md', 'docs/岗位手册_应收.md', 'docs/岗位手册_财务分析.md'];
+    var missingHs = hs.filter(function (f) { return !fs.existsSync(path.join(ROOT, f)); });
+    eq('v286 三本岗位手册都在', missingHs.length, 0);
+    hs.forEach(function (f) {
+      var t = fs.existsSync(path.join(ROOT, f)) ? fs.readFileSync(path.join(ROOT, f), 'utf8') : '';
+      ok('v286 手册有标题：' + f, /^# 岗位手册/.test(t));
+    });
+    var tut = fs.readFileSync(path.join(ROOT, 'src/app/10-新手教程.js'), 'utf8');
+    ok('v286 教程有第 11 章「按岗位用：三本手册 + 月度复盘」', tut.indexOf("t: '按岗位用：三本手册 + 月度复盘'") >= 0);
+    ok('v286 教程第 11 章链了三本手册', hs.every(function (f) { return tut.indexOf('./' + f) >= 0; }));
+    var sw = fs.readFileSync(path.join(ROOT, 'deploy/static/sw.js'), 'utf8');
+    ok('v286 sw.js 清单含三本手册', hs.every(function (f) { return sw.indexOf("'./" + f + "'") >= 0; }));
+    var wf = fs.readFileSync(path.join(ROOT, '.github/workflows/deploy.yml'), 'utf8');
+    ok('v286 CI 会拷岗位手册', wf.indexOf('docs/岗位手册_*.md') >= 0);
+    var dp = fs.readFileSync(path.join(ROOT, 'tools/deploy-pages.sh'), 'utf8');
+    ok('v286 本地发布脚本会拷岗位手册', dp.indexOf('docs/岗位手册_*.md') >= 0);
+    var docIdx = fs.readFileSync(path.join(ROOT, 'docs/README.md'), 'utf8');
+    ok('v286 docs 索引有岗位手册入口', docIdx.indexOf('岗位手册_财务专用.md') >= 0);
+    var readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+    ok('v286 README 有岗位手册入口', readme.indexOf('岗位手册_财务专用.md') >= 0);
+    var manual = fs.readFileSync(path.join(ROOT, '使用说明.md'), 'utf8');
+    ok('v286 使用说明提到月度复盘', manual.indexOf('月度复盘') >= 0);
+    ok('v286 使用说明提到客户信用额度', manual.indexOf('信用额度') >= 0);
+    ok('v286 使用说明提到业务线利润', manual.indexOf('业务线利润') >= 0);
+  }
+
+  // v286：导航里有三个新工具；基本模式也要有（白名单）
+  {
+    var hasTool = function (modeName, k) {
+      var o = (FB.toolGroups('2026-01') || []);
+      if (FB.mode() !== modeName) { FB.setSettings({ mode: modeName }); o = (FB.toolGroups('2026-01') || []); }
+      return o.some(function (g) { return g.items.some(function (i) { return i.k === k; }); });
+    };
+    FB.setSettings({ mode: 'full' });
+    ok('v286 完整模式有「月度复盘」', hasTool('full', 'monthReview'));
+    ok('v286 完整模式有「客户信用额度」', hasTool('full', 'partyCredit'));
+    ok('v286 完整模式有「岗位手册」', hasTool('full', 'roleGuides'));
+    FB.setSettings({ mode: 'basic' });
+    ok('v286 基本模式有「月度复盘」', hasTool('basic', 'monthReview'));
+    ok('v286 基本模式有「客户信用额度」', hasTool('basic', 'partyCredit'));
+    ok('v286 基本模式有「岗位手册」', hasTool('basic', 'roleGuides'));
+    FB.setSettings({ mode: 'full' });
+  }
+
+  // v286：客户信用额度（不填不设上限；超了才报）
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v286 信用额度', opening: { cash: 0 }, equity: 0 });
+  FB.setPartyInfo('超限客户', { creditLimit: 3000 });
+  FB.setPartyInfo('正常客户', { creditLimit: 50000 });
+  FB.addRecord('receivable', { date: '2026-01-10', title: '货A', party: '超限客户', amount: 5000, status: '已确认' });
+  FB.addRecord('receivable', { date: '2026-01-12', title: '货B', party: '正常客户', amount: 5000, status: '已确认' });
+  FB.addRecord('receivable', { date: '2026-01-13', title: '货C', party: '没设额度的客户', amount: 900000, status: '已确认' });
+  {
+    var pc1 = FB.partyCreditOf('超限客户', '2026-01');
+    eq('v286 信用额度：超限客户 used=5000', pc1.used, 5000);
+    eq('v286 信用额度：超限客户 over=2000', pc1.over, 2000);
+    ok('v286 信用额度：超限客户判超限', pc1.overLimit === true && pc1.hasLimit === true);
+    var pc2 = FB.partyCreditOf('正常客户', '2026-01');
+    ok('v286 信用额度：正常客户不超限', pc2.overLimit === false && pc2.over < 0);
+    var pc3 = FB.partyCreditOf('没设额度的客户', '2026-01');
+    ok('v286 信用额度：没设额度不算超限', pc3.hasLimit === false && pc3.overLimit === false);
+    var cs = FB.creditSummary('2026-01');
+    eq('v286 信用额度汇总：超限户数 1', cs.overCount, 1);
+    eq('v286 信用额度汇总：超限额 2000', cs.overAmt, 2000);
+    eq('v286 信用额度汇总：设了额度的户数 2', cs.count, 2);
+    var tl = FB.todayLine('2026-01');
+    eq('v286 今天条：超限户数 1', tl.creditOverCount, 1);
+    eq('v286 今天条：超限金额 2000', tl.creditOverAmount, 2000);
+    var lst = FB.partyCreditList('2026-01');
+    ok('v286 额度一览含两家设了额度的', lst.list.length === 2 && lst.overCount === 1);
+    // 收完钱就不再超限
+    FB.addRecord('collect', { date: '2026-01-20', title: '回款', party: '超限客户', amount: 5000, recovered: 5000, round: '实收', status: '已完成' });
+    var cs2 = FB.creditSummary('2026-01');
+    eq('v286 收完款：超限户数 0', cs2.overCount, 0);
+    // 清空额度（写 0）就不再算设了额度
+    FB.setPartyInfo('正常客户', { creditLimit: 0 });
+    var pc4 = FB.partyCreditOf('正常客户', '2026-01');
+    ok('v286 额度写 0 = 取消上限', pc4.hasLimit === false);
+  }
+
+  // v286：月度复盘（数字与报表同源、异常清单能定位）
+  FB.resetAll(); FB.init();
+  FB.initBook({ mode: 'blank', start: '2026-01', name: 'v286 月度复盘', opening: { cash: 0 }, equity: 0 });
+  FB.setPartyInfo('欠款客户', { creditLimit: 100 });
+  FB.addRecord('income', { date: '2026-01-15', title: '收入', party: '欠款客户', amount: 10000, actualIn: 10000, status: '已确认', dim: '产品销售' });
+  FB.addRecord('receivable', { date: '2026-01-16', title: '赊账', party: '欠款客户', amount: 2000, status: '已确认', dim: '产品销售' });
+  FB.addRecord('expense', { date: '2026-01-20', title: '费用', amount: 1000, actualOut: 1000, status: '已确认', dim: '产品销售' });
+  {
+    var mr = FB.monthReview('2026-01');
+    var is = FB.incomeStatement('2026-01');
+    eq('v286 月度复盘：营业收入 = 利润表营业收入', mr.figures.rev, is.rows.filter(function (x) { return x.drill === 'rev'; })[0].value);
+    eq('v286 月度复盘：净利润 = 利润表净利润', mr.figures.netProfit, is.netProfit);
+    ok('v286 月度复盘：异常清单条数 = 红 + 黄', mr.alerts.length === mr.bad + mr.warn);
+    ok('v286 月度复盘：有超信用额度那条', mr.alerts.some(function (a) { return a.act === 'partyCredit' && a.tone === 'bad'; }));
+    ok('v286 月度复盘：每条异常都有动作与来源', mr.alerts.every(function (a) { return a.src && a.title && a.act; }));
+    ok('v286 月度复盘：没关账时 closed=false', mr.closed === false);
+    ok('v286 月度复盘：月结进度是 0..1', mr.wiz.total === 8 && mr.wiz.pct >= 0 && mr.wiz.pct <= 1);
+    var mr2 = FB.monthReview('2026-02');
+    ok('v286 月度复盘：空月份也不报错', !!mr2 && mr2.alerts.length >= 0);
+  }
+
+  // v286：业务线利润（收入按凭证 6001/6051 分线；成本费用按收入占比分摊）
+  {
+    var bp = FB.bizLineProfit('2026-01');
+    var is2 = FB.incomeStatement('2026-01');
+    var revIS = is2.rows.filter(function (x) { return x.drill === 'rev'; })[0].value;
+    eq('v286 业务线：收入合计 = 利润表营业收入', bp.totalRev, revIS);
+    var sumRev = bp.rows.reduce(function (n, x) { return n + x.rev; }, 0);
+    near('v286 业务线：各线收入加起来 = 总收入', sumRev, bp.totalRev, 0.02);
+    var sumShare = bp.rows.reduce(function (n, x) { return n + x.share; }, 0);
+    near('v286 业务线：占比合计 = 1', sumShare, 1, 0.001);
+    bp.rows.forEach(function (x) {
+      near('v286 业务线：' + x.name + ' 毛利 = 收入 - 成本', x.grossProfit, x.rev - x.cost, 0.02);
+      near('v286 业务线：' + x.name + ' 营业利润 = 毛利 - 分摊费用', x.opProfit, x.grossProfit - x.expense, 0.02);
+    });
+    var sumCost = bp.rows.reduce(function (n, x) { return n + x.cost; }, 0);
+    near('v286 业务线：分摊成本合计 = 总成本', sumCost, bp.totalCost, 0.05);
+    var sumExp = bp.rows.reduce(function (n, x) { return n + x.expense; }, 0);
+    near('v286 业务线：分摊费用合计 = 总费用', sumExp, bp.totalExpense, 0.05);
+    var line = bp.rows.filter(function (x) { return x.name === '产品销售'; })[0];
+    ok('v286 业务线：填了业务维度的线分到了收入', !!line && line.rev === 12000);
+    var bpEmpty = FB.bizLineProfit('2026-02');
+    ok('v286 业务线：没收入的月份为空且不报错', !!bpEmpty && bpEmpty.empty === true && bpEmpty.rows.length === 0);
+  }
+
   // v283：账套管理「新建账套」走 FB.newBook —— 由全零空账起，不能带演示期初/预算
   FB.resetAll(); FB.init();
   var nb283 = FB.newBook('v283 新账套');
@@ -13061,6 +13188,7 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
       }).then(function () { FB.muSetCfg({ role: 'owner' }); });
     });
   });
+
 }).then(__unitReport, function (e) {
   fail++; fails.push('异步用例抛错：' + ((e && e.stack) || e));
   __unitReport();

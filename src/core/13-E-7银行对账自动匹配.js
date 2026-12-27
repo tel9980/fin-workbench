@@ -61,6 +61,10 @@
       payOverdue: (function () { try { return payList(m).overdue; } catch (e) { return 0; } })(),
       payOverdueAmount: r2((function () { try { return payList(m).overdueAmount; } catch (e) { return 0; } })()),
       payListCount: (function () { try { return payList(m).count; } catch (e) { return 0; } })(),
+      /* v286：客户信用额度超限（已有额度且应收未结 > 额度） */
+      creditCount: (function () { try { return creditSummary(m).count; } catch (e) { return 0; } })(),
+      creditOverCount: (function () { try { return creditSummary(m).overCount; } catch (e) { return 0; } })(),
+      creditOverAmount: r2((function () { try { return creditSummary(m).overAmt; } catch (e) { return 0; } })()),
       closed: isClosed(m)
     };
   }
@@ -235,8 +239,9 @@
   /* v69：往来单位的开票资料（税号 / 地址 / 开户行）。存在 db.partyInfo，按归一后的名字索引，
      不动历史记录 —— 没填也能正常开票，只是开票时要另翻本子。 */
   function partyInfoMap() {
-    if (!db.partyInfo || typeof db.partyInfo !== 'object') db.partyInfo = {};
-    return db.partyInfo;
+    /* v286：读的时候不要顺手建空对象 —— 否则光是读一次（今天条算信用额度）就会让
+       主账套的 meta 分片多出 "partyInfo":{}，多账套隔离的逐字节比对当场破。建对象只在 setPartyInfo 里做。 */
+    return (db.partyInfo && typeof db.partyInfo === 'object') ? db.partyInfo : {};
   }
   function partyInfoOf(name) {
     var n = normParty(name);
@@ -245,13 +250,16 @@
       name: n, taxNo: o.taxNo || '', addr: o.addr || '', bank: o.bank || '',
       // v70：这家默认按几个点开票（对账单导入时用来拆价税）
       taxRate: (isFinite(+o.taxRate) && +o.taxRate > 0 && +o.taxRate <= 100) ? +o.taxRate : 0,
-      has: !!(o.taxNo || o.addr || o.bank || o.taxRate)
+      // v286：客户信用额度（元）。只有「客户」（应收侧）用；0 / 未填 = 不设限
+      creditLimit: (isFinite(+o.creditLimit) && +o.creditLimit > 0) ? +o.creditLimit : 0,
+      has: !!(o.taxNo || o.addr || o.bank || o.taxRate || o.creditLimit)
     };
   }
   function setPartyInfo(name, patch) {
     var n = normParty(name);
     if (!n) return false;
-    var m = partyInfoMap();
+    if (!db.partyInfo || typeof db.partyInfo !== 'object') db.partyInfo = {};
+    var m = db.partyInfo;
     var o = m[n] || (m[n] = {});
     ['taxNo', 'addr', 'bank'].forEach(function (k) {
       if (!patch || patch[k] == null) return;
@@ -262,7 +270,12 @@
       var tr = +String(patch.taxRate).replace('%', '');
       if (isFinite(tr) && tr > 0 && tr <= 100) o.taxRate = tr; else delete o.taxRate;
     }
-    if (!o.taxNo && !o.addr && !o.bank && !o.taxRate) delete m[n];
+    // v286：客户信用额度（元）。填 0 / 清空 = 不设限
+    if (patch && patch.creditLimit != null) {
+      var cl = +String(patch.creditLimit).replace(/[,，\s¥￥]/g, '');
+      if (isFinite(cl) && cl > 0) o.creditLimit = cl; else delete o.creditLimit;
+    }
+    if (!o.taxNo && !o.addr && !o.bank && !o.taxRate && !o.creditLimit) delete m[n];
     logAudit('partyInfo', '往来单位', n, '开票资料');
     save(true);
     return true;
@@ -639,4 +652,56 @@
       ap: r2(apOpen), apCount: apCount,
       recent: recent.slice(0, 30)
     };
+  }
+
+  /* ================= v286：客户信用额度 =================
+     只给「客户」（欠我们钱的）用：在客户档案里填一个额度（元）。
+     口径和「客户与供应商」页的应收余额一致：
+       占用 = 该客户截至当月的应收未结（openBook('receivable', month) 里有 openAmt 的那些），
+       超限 = 占用 − 额度（> 0.005 才算超）。
+     只提醒、不拦截：开单不因为超限而不能录 —— 额度是给人看、给催收看、给复盘看的。
+     额度 0 / 未填 = 不设限，不进预警。 */
+  function partyCreditOf(name, month) {
+    var n = normParty(name);
+    var m = monthKey(month || latestMonth());
+    var o = partyInfoMap()[n] || {};
+    var limit = (isFinite(+o.creditLimit) && +o.creditLimit > 0) ? +o.creditLimit : 0;
+    var used = 0, od = 0, odN = 0, cnt = 0;
+    openBook('receivable', m).forEach(function (r) {
+      if (partyOf(r) !== n) return;
+      var v = (r.openAmt == null ? (+r.amount || 0) : (+r.openAmt || 0));
+      if (!(v > 0.005)) return;
+      used += v; cnt++;
+      var info = overdueInfo(r, m);
+      if (!info.notDue && info.overdue > 0) { od += v; odN++; }
+    });
+    used = r2(used); od = r2(od);
+    return {
+      name: n, month: m, limit: r2(limit), used: used, openCount: cnt,
+      over: r2(used - limit), rate: limit > 0 ? used / limit : null,
+      overLimit: limit > 0 && used - limit > 0.005,
+      overdue: od, overdueCount: odN,
+      hasLimit: limit > 0
+    };
+  }
+  /* 所有「填了额度」的客户，按「超限优先、占用比例高优先」排。没填额度的一律不出现（= 不设限）。 */
+  function partyCreditList(month) {
+    var m = monthKey(month || latestMonth());
+    var pm = partyInfoMap(), out = [];
+    Object.keys(pm).forEach(function (n) {
+      if (!(+((pm[n] || {}).creditLimit) > 0)) return;
+      out.push(partyCreditOf(n, m));
+    });
+    out.sort(function (a, b) {
+      if (a.overLimit !== b.overLimit) return a.overLimit ? -1 : 1;
+      if ((b.rate || 0) !== (a.rate || 0)) return (b.rate || 0) - (a.rate || 0);
+      return b.over - a.over;
+    });
+    var oc = 0, oa = 0, ou = 0;
+    out.forEach(function (x) { ou += x.used; if (x.overLimit) { oc++; oa += x.over; } });
+    return { month: m, list: out, count: out.length, overCount: oc, overAmt: r2(oa), usedAmt: r2(ou) };
+  }
+  function creditSummary(month) {
+    var r = partyCreditList(month);
+    return { month: r.month, count: r.count, overCount: r.overCount, overAmt: r.overAmt, usedAmt: r.usedAmt };
   }

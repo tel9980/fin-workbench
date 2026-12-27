@@ -31,6 +31,7 @@
     if (isOverview) {
       h += '<button class="btn ghost" data-act="exportAll"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>导出全量数据</button>';
       h += '<button class="btn ghost" data-act="backup"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2.2l5 2.4v6.8L8 13.8 3 11.4V4.6z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 6v3.2M8 11h.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>数据备份</button>';
+      h += '<button class="btn ghost" data-act="monthReview" title="这个月过得怎么样、哪里不对、下一步点哪">月度复盘</button>'
       h += '<button class="btn ghost" data-act="wizard"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5l3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>月结向导</button>';
       h += '<button class="btn ghost" data-act="monthEnd"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 2v8m0 0l-3-3m3 3l3-3M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>月末处理</button>';
       h += '<button class="btn ghost" data-act="adjust"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 2.5h7.5L13 5v8.5H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5.2 8h4.4M5.2 10.4h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M11.6 9.2l1.8 1.8-1.8 1.8-1.8-1.8z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>调整凭证</button>';
@@ -354,6 +355,14 @@
         k: 'promise', act: 'todayPromise', tone: 'bad',
         t: '承诺没到账', v: moneyFmt(t.promise || 0),
         s: t.promiseCount + ' 家答应过但没给'
+      });
+    }
+    /* v286：客户信用额度超限 —— 应收比额度多出来的钱，就是你在替客户垫款 */
+    if (t.creditOverCount) {
+      cells.push({
+        k: 'credit', act: 'partyCredit', tone: 'bad',
+        t: '客户超信用额度', v: moneyFmt(t.creditOverAmount || 0),
+        s: t.creditOverCount + ' 户 · 应收未结超过你给的额度'
       });
     }
     cells.push({

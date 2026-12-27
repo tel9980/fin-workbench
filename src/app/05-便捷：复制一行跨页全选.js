@@ -276,6 +276,9 @@
       case 'parties': openParties(); break;
       case 'trace': openTrace(ST.mod, btn.getAttribute('data-id')); break;
       case 'reconcile': openReconcile(); break;
+      case 'monthReview': openMonthReview(); break;
+      case 'partyCredit': openCreditList(); break;
+      case 'roleGuides': openRoleGuides(); break;
       case 'wizard': openWizard(); break;
       case 'monthEnd': openMonthEnd(); break;
       case 'adjust': openAdjustCenter(ST.month); break;

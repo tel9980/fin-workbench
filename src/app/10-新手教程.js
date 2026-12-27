@@ -287,6 +287,22 @@
         '<div class="gd-tip"><b>快捷键：</b>Alt+N 当前模块新增一条、Alt+Q 记一笔、Alt+Enter 保存并继续、Ctrl+K 命令面板、Ctrl+M 选月份、Ctrl+Z 撤销、Ctrl+S 保存、/ 跳到搜索框。金额直接写算式，如 1200*1.13。</div>' +
         '<div class="gd-tip"><b>账对不对，看三层：</b>勾稽 30 项（18 真核对 / 3 提示 / 9 恒等）→ 复式凭证核对（差异 ≠ 错账）→ 余额调节表（差额多为未达账项）。</div>' +
         '<div class="gd-foot"><span class="gd-pos">现在就按这个节奏走一遍</span><button class="btn ghost" data-goto="wizard">打开月结向导</button><a class="btn ghost" href="./docs/上手指南_从新建账套到全年账.md" target="_blank" rel="noopener">看图文上手指南（18 张截图）</a></div>'
+    },
+    {
+      /* v286：按岗位用 —— 三本手册 + 月度复盘 + 客户信用额度 + 业务线利润 */
+      t: '按岗位用：三本手册 + 月度复盘',
+      b: '<p class="gd-p">前面十讲讲的是「一个人把这套账用起来」。这一讲讲「这台电脑不只你一个人用」：出纳、销售、老板看的不是同一批数字，所以按岗位各有一本手册，只看自己那一页就行。</p>' +
+        '<table class="gd-table"><thead><tr><th>你是</th><th>手册</th><th>你每天/每周只看这几个</th></tr></thead><tbody>' +
+        '<tr><td>记账会计 / 出纳</td><td><a href="./docs/岗位手册_财务专用.md" target="_blank" rel="noopener">岗位手册 · 财务专用</a></td><td>月度复盘 → 月结 → 备份</td></tr>' +
+        '<tr><td>销售 / 应收专员</td><td><a href="./docs/岗位手册_应收.md" target="_blank" rel="noopener">岗位手册 · 应收</a></td><td>客户信用额度 → 该催名单 → 承诺回款 → 账龄</td></tr>' +
+        '<tr><td>老板 / 分析岗</td><td><a href="./docs/岗位手册_财务分析.md" target="_blank" rel="noopener">岗位手册 · 财务分析</a></td><td>股东版经营总结 → 三大报表 → 业务线利润 → 预算</td></tr>' +
+        '</tbody></table>' +
+        '<div class="gd-tip"><b>三本手册共用一个入口：</b>侧栏「岗位手册」。点开是三张卡片，选你是哪个岗位就进哪一篇（在线版直接打开，不装东西）。</div>' +
+        '<p class="gd-p"><b>月度复盘</b>（首页右上「月度复盘」/ 侧栏「月度复盘」）：一个月过完，先看这一页再翻报表。它把「这个月赚没赚到钱、账对不对、哪里不对、下一步点哪」压成一组数字 + 一张异常清单 —— 每条都带「去处理」按钮，点了直接跳到该动的地方（勾稽 / 月结体检 / 待认领 / 信用超限 / 账龄）。没有异常时它会明说「这个月没有要处理的问题」。</p>' +
+        '<p class="gd-p"><b>客户信用额度</b>：在「往来单位 → 点客户名 → 信用额度（元）」里给每个客户一个上限。之后这个客户欠你的钱（应收未结）超过额度，首页「今天」条会多一格「客户超信用额度」。不填就是不设上限，不打扰。</p>' +
+        '<p class="gd-p"><b>业务线利润</b>（报表中心 → 业务线利润）：把当月所有收入单据按「业务维度」分线，看哪条线赚钱、哪条线摊了费用还亏。收入按利润表口径（凭证 6001/6051）分线，<b>成本和费用按各线收入占比分摊</b> —— 所以它是看结构的，不是按项目算成本。</p>' +
+        '<div class="gd-warn"><b>别把分摊当真相：</b>业务线利润的毛利率 = 毛利 / 这条线收入，营业利润 = 毛利 − 分摊的费用。某条线收入很小但利润率奇高，多半是分摊造成的错觉；要看准，得在费用单据上自己填「业务维度」并另做归集。</div>' +
+        '<div class="gd-foot"><span class="gd-pos">先看自己那一页</span><button class="btn ghost" data-act="roleGuides">打开岗位手册</button><button class="btn ghost" data-act="monthReview">看本月复盘</button></div>'
     }
   ];
 

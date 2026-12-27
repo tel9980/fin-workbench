@@ -69,6 +69,18 @@
         return '<tr><td>' + esc(r.date) + '</td><td>' + esc(FB.moduleName(r.k)) + '</td>' +
           '<td>' + esc(r.title || '—') + '</td><td class="num">' + moneyFmt(r.amount) + '</td></tr>';
       }).join('') || '<tr><td colspan="4" class="dim">这个单位还没有任何单据</td></tr>';
+      /* v286：客户信用额度 —— 填了额度，这里直接看到当前未结应收占了额度多少、超了没有 */
+      var pc = null;
+      try { pc = FB.partyCreditOf ? FB.partyCreditOf(name, ST.month) : null; } catch (e0) { pc = null; }
+      var crHtml = '<div class="pf-tags"><div class="pf-tags-h">信用额度<span class="pf-tags-s">填了之后：首页、客户列表、月度复盘都会提醒「应收超额度」；不填 = 不设限</span></div>' +
+        '<label class="pf-f"><span class="pf-fk">信用额度</span><input class="inp pf-in num" data-pinfo="creditLimit" maxlength="14" placeholder="元，如 50000（不填就是不管）" value="' + esc(pi.creditLimit || '') + '"></label>' +
+        (pi.creditLimit && pc
+          ? '<div class="pf-credit' + (pc.overLimit ? ' over' : '') + '">当前未结应收 <b>' + moneyFmt(pc.used) + '</b>（' + pc.openCount + ' 笔）' +
+            ' · 额度 <b>' + moneyFmt(pc.limit) + '</b>' +
+            (pc.overLimit ? ' · <i class="neg">超限 ' + moneyFmt(pc.over) + '</i>' : ' · 还剩 ' + moneyFmt(Math.max(0, pc.limit - pc.used))) +
+            (pc.overdue ? ' · 其中逾期 ' + moneyFmt(pc.overdue) : '') + '</div>'
+          : '') +
+        '</div>';
       var body = '<div class="rpt-cash rpt-cash-3">' +
         '<div><span>累计单据</span><b>' + pf.count + ' 笔 · ' + moneyFmt(pf.amount) + '</b></div>' +
         '<div><span>应收未结' + (pf.arOverdue ? '（其中逾期）' : '') + '</span><b>' + moneyFmt(pf.ar) +
@@ -76,6 +88,7 @@
         '<div><span>应付未付</span><b>' + moneyFmt(pf.ap) + '</b></div>' +
         '</div>' +
         '<div class="pf-tags"><div class="pf-tags-h">分类标签<span class="pf-tags-s">用来在摘要里按渠道 / 行业 / 区域看，留空就是「未打标签」</span></div>' + tagRows + '</div>' +
+        crHtml +
         '<div class="pf-tags"><div class="pf-tags-h">开票资料<span class="pf-tags-s">开票时直接抄；不开票的客户勾上，就不会天天提醒你「还有收入没开票」</span></div>' +
           '<label class="pf-f"><span class="pf-fk">税号</span><input class="inp pf-in" data-pinfo="taxNo" maxlength="30" placeholder="选填，如 91310000MA1FL…" value="' + esc(pi.taxNo) + '"></label>' +
           '<label class="pf-f"><span class="pf-fk">地址电话</span><input class="inp pf-in" data-pinfo="addr" maxlength="60" placeholder="选填" value="' + esc(pi.addr) + '"></label>' +
@@ -94,7 +107,7 @@
           var patch = {};
           patch[fk] = inp3.value;
           FB.setPartyInfo(name, patch);
-          var fn = { taxNo: '税号', addr: '地址电话', bank: '开户行账号', taxRate: '默认税率' }[fk] || fk;
+          var fn = { taxNo: '税号', addr: '地址电话', bank: '开户行账号', taxRate: '默认税率', creditLimit: '信用额度' }[fk] || fk;
           toast(inp3.value ? '已保存「' + name + '」的' + fn : '已清空「' + name + '」的' + fn, 'ok');
           render();
         });
@@ -130,11 +143,18 @@
       var list = kw ? book.filter(function (x) { return x.name.toLowerCase().indexOf(kw) >= 0; }) : book;
       var arT = 0, apT = 0;
       book.forEach(function (x) { arT += x.ar; apT += x.ap; });
+      /* v286：信用额度 —— 每户的额度、占用、超限，一次算好放表里 */
+      var crSum = FB.creditSummary ? FB.creditSummary(ST.month) : { count: 0, overCount: 0, overAmt: 0 };
+      var crMap = {};
+      if (FB.partyCreditList) {
+        FB.partyCreditList(ST.month).list.forEach(function (c) { crMap[c.name] = c; });
+      }
       var body =
         '<div class="pt-head">' +
         '<input class="inp" id="ptQ" placeholder="搜客户 / 供应商名称" value="' + esc(q) + '" style="max-width:240px">' +
         '<span class="pt-stat">共 <b>' + book.length + '</b> 户 · 应收余额 <b>' + moneyFmt(arT) + '</b> · 应付余额 <b>' + moneyFmt(apT) + '</b></span>' +
         '<button class="btn ghost sm" id="ptRecon">对账表</button>' +
+        '<button class="btn ghost sm" id="ptCredit">信用额度' + (crSum.overCount ? '（超 ' + crSum.overCount + '）' : '') + '</button>' +
         '</div>' +
         (sug.length ? '<div class="pt-dupbox"><div class="pt-duptitle">疑似同一户（' + sug.length + ' 组）</div>' +
           sug.map(function (x, i) {
@@ -142,20 +162,25 @@
               '<span class="pt-dupact"><button class="btn ghost sm" data-merge="' + esc(x.a) + '|' + esc(x.b) + '">合并到「' + esc(x.b) + '」</button></span></div>';
           }).join('') + '</div>' : '<div class="pt-ok">没有发现重复的往来单位名称。</div>') +
         '<div class="pt-table-wrap"><table class="data pt-table"><caption class="sr-only">客户与供应商档案</caption>' +
-        '<thead><tr><th scope="col">名称</th><th scope="col">标签</th><th scope="col">记录数</th><th scope="col">应收余额</th><th scope="col">应付余额</th><th scope="col">累计金额</th><th scope="col">最近</th><th scope="col">操作</th></tr></thead><tbody>' +
+        '<thead><tr><th scope="col">名称</th><th scope="col">标签</th><th scope="col">记录数</th><th scope="col">应收余额</th><th scope="col">信用额度</th><th scope="col">应付余额</th><th scope="col">累计金额</th><th scope="col">最近</th><th scope="col">操作</th></tr></thead><tbody>' +
         (list.length ? list.map(function (x) {
           var tg = FB.partyTagOf(x.name);
           var tgHtml = [tg.channel, tg.industry, tg.region].filter(function (v) { return v; })
             .map(function (v) { return '<span class="pf-tag">' + esc(v) + '</span>'; }).join('') || '<span class="dim">—</span>';
           var al = FB.aliasCountOf ? FB.aliasCountOf(x.name) : 0;
+          var cr = crMap[x.name];
+          var crCell = (cr && cr.limit)
+            ? (cr.overLimit ? '<span class="neg">超 ' + moneyFmt(cr.over) + '</span>' : '') + '<span class="cr-lim">' + moneyFmt(cr.limit) + '</span>'
+            : '<span class="dim">—</span>';
           return '<tr><td><button class="link-btn pt-name" data-pf="' + esc(x.name) + '">' + esc(x.name) + '</button>' +
             (al ? '<span class="pf-tag" title="这些老写法已并入本户">+ ' + al + ' 个别名</span>' : '') + '</td><td>' + tgHtml + '</td><td class="num">' + x.count + '</td>' +
             '<td class="num">' + (x.ar ? moneyFmt(x.ar) : '<span class="dim">—</span>') + '</td>' +
+            '<td class="num">' + crCell + '</td>' +
             '<td class="num">' + (x.ap ? moneyFmt(x.ap) : '<span class="dim">—</span>') + '</td>' +
             '<td class="num">' + moneyFmt(x.amount) + '</td>' +
             '<td class="dim">' + (x.last || '—') + '</td>' +
             '<td><button class="link-btn" data-stmt="' + esc(x.name) + '">对账单</button></td></tr>';
-        }).join('') : '<tr><td colspan="8"><div class="empty small"><p>没有匹配的往来单位。</p></div></td></tr>') +
+        }).join('') : '<tr><td colspan="9"><div class="empty small"><p>没有匹配的往来单位。</p></div></td></tr>') +
         '</tbody></table></div>' +
         '<div class="pt-merge">' +
         '<span class="pt-merge-lbl">手动合并：把</span>' +
@@ -192,6 +217,8 @@
       });
       var pr = $('#ptRecon');
       if (pr) pr.addEventListener('click', function () { openPartyRecon(render); });
+      var pcrBtn = $('#ptCredit');
+      if (pcrBtn) pcrBtn.addEventListener('click', function () { openCreditList(); });
     }
     function doMerge(from, to) {
       var dry = FB.partyMerge(from, to, true);
@@ -209,6 +236,35 @@
       body: '', footer: '<button class="btn ghost" data-close>关闭</button>'
     });
     render();
+  }
+
+  /* ---------- v286：客户信用额度一览 ---------- */
+  // 只看「还有多少应收没收回来」和「你给的额度」。超限 = 应收未结 > 额度；
+  // 没填额度的客户不参与，免得把「还没设」变成「额度 0、全超」。
+  function openCreditList() {
+    var data = FB.partyCreditList ? FB.partyCreditList(ST.month) : { list: [], count: 0, overCount: 0, overAmt: 0 };
+    var rows = data.list.map(function (c) {
+      return '<tr><td><button class="link-btn" data-crpf="' + esc(c.name) + '">' + esc(c.name) + '</button></td>' +
+        '<td class="num">' + moneyFmt(c.limit) + '</td>' +
+        '<td class="num">' + moneyFmt(c.used) + '</td>' +
+        '<td class="num">' + moneyFmt(Math.max(0, c.limit - c.used)) + '</td>' +
+        '<td class="num">' + (c.overLimit ? '<b class="neg">超 ' + moneyFmt(c.over) + '</b>' : '—') + '</td>' +
+        '<td class="num">' + (c.rate == null ? '—' : Math.round(c.rate * 1000) / 10 + '%') + '</td></tr>';
+    }).join('') || '<tr><td colspan="6"><div class="empty small"><p>还没有客户填信用额度。点客户名称进档案，在「信用额度」填一个数就有了。</p></div></td></tr>';
+    modal({
+      eyebrow: 'CREDIT', title: '客户信用额度', size: 'wide',
+      sub: '看「还欠多少没收回来」和「你给的额度」。超限 = 当月未结应收超过额度；没填额度的客户不参与——不填就是不设限。',
+      body: '<div class="pt-stat" style="margin-bottom:8px">已设额度 <b>' + data.count + '</b> 户 · 超限 <b>' + data.overCount + '</b> 户' +
+        (data.overCount ? '（超 ' + moneyFmt(data.overAmt) + '）' : '') + ' · 只算 ' + esc(U.mLabel(ST.month)) + ' 的未结应收</div>' +
+        '<div class="pt-table-wrap"><table class="data pt-table"><caption class="sr-only">客户信用额度</caption>' +
+        '<thead><tr><th scope="col">客户</th><th scope="col">信用额度</th><th scope="col">应收未结</th><th scope="col">剩余额度</th><th scope="col">超限</th><th scope="col">占用比例</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody></table></div>' +
+        '<div class="rpt-note">额度在「客户档案」里填：客户与供应商 → 点客户名称 → 信用额度。应收未结取当月还没收回的应收单；逾期天数按单据到期日算。</div>',
+      footer: '<button class="btn ghost" data-close>关闭</button>'
+    });
+    $$('[data-crpf]').forEach(function (b) {
+      b.addEventListener('click', function () { openPartyProfile(b.getAttribute('data-crpf')); });
+    });
   }
 
   /* ---------- v205：客户与供应商对账表（导出 → 填对账金额 → 导回） ---------- */

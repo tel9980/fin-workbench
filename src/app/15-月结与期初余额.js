@@ -983,6 +983,7 @@
       '<button class="tab" data-tab="cash">现金流量表</button>' +
       '<button class="tab" data-tab="dep">折旧表</button>' +
       '<button class="tab" data-tab="cmp">同比环比</button>' +
+      '<button class="tab" data-tab="bizline">业务线利润</button>' +
       (tabCost ? '<button class="tab" data-tab="cost">成本差异</button>' : '') +
       (tabBudget ? '<button class="tab" data-tab="budget">预算执行</button>' : '') +
       (FB.moduleEnabled('invoice') ? '<button class="tab" data-tab="ticket">票账差异</button>' : '') + '</div>' +
@@ -1566,9 +1567,71 @@
           tr.addEventListener('click', function () { openMaterialDrill(prc, nm, grp ? grp.ids : []); });
         });
     }
+    /* v286：业务线利润率 —— 回答「哪块业务赚钱、哪块摊了费用还亏」。
+       数据全来自 FB.bizLineProfit(m)（收入按利润表凭证 6001/6051 分线，成本费用按收入占比分摊）。 */
+    function paneBizline() {
+      var box = mask.querySelector('#rptPane');
+      var p = rptPeriod(range);
+      var acc = {}, order = [];
+      FB.MONTHS.forEach(function (m2) {
+        if (m2 < p.from || m2 > p.to) return;
+        var r = FB.bizLineProfit(m2);
+        (r.rows || []).forEach(function (x) {
+          if (!acc[x.name]) { acc[x.name] = { name: x.name, rev: 0, cost: 0, expense: 0, grossProfit: 0, opProfit: 0, count: 0 }; order.push(x.name); }
+          var a = acc[x.name];
+          a.rev += x.rev; a.cost += x.cost; a.expense += x.expense;
+          a.grossProfit += x.grossProfit; a.opProfit += x.opProfit; a.count += x.count;
+        });
+      });
+      var rows = order.map(function (k) {
+        var a = acc[k];
+        return {
+          name: a.name, rev: Math.round(a.rev * 100) / 100, cost: Math.round(a.cost * 100) / 100,
+          expense: Math.round(a.expense * 100) / 100, grossProfit: Math.round(a.grossProfit * 100) / 100,
+          opProfit: Math.round(a.opProfit * 100) / 100, count: a.count
+        };
+      });
+      var totRev = 0, totCost = 0, totExp = 0, totGross = 0, totOp = 0;
+      rows.forEach(function (x) {
+        totRev += x.rev; totCost += x.cost; totExp += x.expense; totGross += x.grossProfit; totOp += x.opProfit;
+      });
+      totRev = Math.round(totRev * 100) / 100; totCost = Math.round(totCost * 100) / 100;
+      totExp = Math.round(totExp * 100) / 100; totGross = Math.round(totGross * 100) / 100; totOp = Math.round(totOp * 100) / 100;
+      rows.forEach(function (x) { x.share = totRev > 0.005 ? x.rev / totRev : 0; });
+      rows.sort(function (a2, b2) { return b2.rev - a2.rev; });
+      var tbody = rows.map(function (x) {
+        return '<tr><td>' + esc(x.name) + '</td>' +
+          '<td class="num">' + moneyFmt(x.rev) + '</td><td class="num">' + (x.share * 100).toFixed(1) + '%</td>' +
+          '<td class="num">' + moneyFmt(x.cost) + '</td><td class="num">' + moneyFmt(x.grossProfit) + '</td>' +
+          '<td class="num">' + (x.rev > 0.005 ? (x.grossProfit / x.rev * 100).toFixed(1) + '%' : '—') + '</td>' +
+          '<td class="num">' + moneyFmt(x.expense) + '</td><td class="num">' + moneyFmt(x.opProfit) + '</td>' +
+          '<td class="num">' + (x.rev > 0.005 ? (x.opProfit / x.rev * 100).toFixed(1) + '%' : '—') + '</td></tr>';
+      }).join('') || '<tr><td colspan="9" class="dim">这个期间没有收入，算不出业务线利润。</td></tr>';
+      var tot = rows.length ? '<tr class="rpt-total"><td>合计</td>' +
+        '<td class="num">' + moneyFmt(totRev) + '</td><td class="num">100%</td>' +
+        '<td class="num">' + moneyFmt(totCost) + '</td><td class="num">' + moneyFmt(totGross) + '</td>' +
+        '<td class="num">' + (totRev > 0.005 ? (totGross / totRev * 100).toFixed(1) + '%' : '—') + '</td>' +
+        '<td class="num">' + moneyFmt(totExp) + '</td><td class="num">' + moneyFmt(totOp) + '</td>' +
+        '<td class="num">' + (totRev > 0.005 ? (totOp / totRev * 100).toFixed(1) + '%' : '—') + '</td></tr>' : '';
+      box.innerHTML = '<div class="rpt-head"><h3>业务线利润</h3><span>' + esc(p.label) + ' · 单位：元</span></div>' +
+        '<div class="rpt-note">按收入单据上的「业务维度」分线。收入合计 = 利润表的营业收入（凭证 6001/6051 口径，自动对得上）；' +
+        '成本、期间费用、工资、税金及附加没有业务维度，<b>按各线收入占比分摊</b> —— 所以这是「结构参考」，不是「项目成本核算」。' +
+        '要看准某条线的真实成本，得在费用/工资单据上自己填「业务维度」并且之后另做归集。</div>' +
+        '<div class="rpt-table-wrap"><table class="data bizline-tbl"><caption class="sr-only">业务线利润</caption>' +
+        '<thead><tr><th scope="col">业务线</th><th scope="col">营业收入</th><th scope="col">收入占比</th><th scope="col">营业成本（分摊）</th>' +
+        '<th scope="col">毛利</th><th scope="col">毛利率</th><th scope="col">期间费用+工资+税金（分摊）</th><th scope="col">营业利润</th><th scope="col">营业利润率</th></tr></thead>' +
+        '<tbody>' + tbody + tot + '</tbody></table></div>' +
+        '<div class="rpt-cash rpt-cash-4">' +
+        '<div><span>营业收入</span><b>' + moneyFmt(totRev) + '</b></div>' +
+        '<div><span>毛利 / 毛利率</span><b>' + moneyFmt(totGross) + ' · ' + (totRev > 0.005 ? (totGross / totRev * 100).toFixed(1) + '%' : '—') + '</b></div>' +
+        '<div><span>营业利润 / 利润率</span><b>' + moneyFmt(totOp) + ' · ' + (totRev > 0.005 ? (totOp / totRev * 100).toFixed(1) + '%' : '—') + '</b></div>' +
+        '<div><span>业务线数</span><b>' + rows.length + '</b></div></div>';
+    }
+
     function pane() {
       var box = mask.querySelector('#rptPane');
       if (tab === 'summary') { paneSummary(); return; }
+      if (tab === 'bizline') { paneBizline(); return; }
       if (tab === 'income') {
         var p = rptPeriod(range);
         var is = reportData(p).is;

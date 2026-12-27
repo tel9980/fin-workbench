@@ -250,10 +250,17 @@
     if (cert0 && cert0.list.length && cert0.canSave > 0.005) {
       segs.push('有 ' + cert0.list.length + ' 张进项票待认证（认证后少交 ' + money(cert0.canSave) + '）');
     }
+    // v286：客户信用额度超限 —— 也和钱有关，进第一屏那句话
+    var cr0 = null;
+    try { cr0 = creditSummary(m); } catch (e) { cr0 = null; }
+    if (cr0 && cr0.overCount > 0) {
+      segs.push('信用额度超限 ' + cr0.overCount + ' 户（超 ' + money(cr0.overAmt) + '）');
+    }
     var line = segs.length ? ('今天：' + segs.join('；') + '。') : ('今天没什么急事：应付没逾期、应收都在账期内、30 天现金够用（' + money(cash) + '）。');
     return {
       month: m, cards: cards, cash: cash, line: line,
       certify: cert0 ? { count: cert0.list.length, pending: cert0.pending, canSave: cert0.canSave, expiring: cert0.expiring } : null,
+      credit: cr0 ? { count: cr0.count, overCount: cr0.overCount, overAmt: cr0.overAmt } : null,
       payList: { amount: pl.amount, overdue: pl.overdue, overdueAmt: pl.overdueAmount, soon: pl.soon, soonAmt: pl.soonAmount },
       arOverdue: arOverdue, shortfall: cf.shortfall
     };
