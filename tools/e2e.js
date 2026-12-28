@@ -87,6 +87,16 @@ function loadPlaywright() {
 
   const browser = await pw.chromium.launch(launchOpts);
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'zh-CN' });
+  /* 云端接口不真连：备份弹窗里的多人账本卡片会 GET /v1/config，本机环境证书/网络
+     不一定通，浏览器会往控制台打「Failed to load resource: net::ERR_CERT_*」，
+     于是「零页面错误」假红。云端行为归 cloud-selftest.js 测，这里只给个固定应答。 */
+  await ctx.route('https://fin-workbench-cloud.tel9980.workers.dev/**', (route) => {
+    const u = route.request().url();
+    const body = /\/v1\/config(\?|$)/.test(u)
+      ? { verifyEmail: false, mailConfigured: false }
+      : { ok: true };
+    route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
+  });
   const page = await ctx.newPage();
   /* v100.3 P0-2：顺手收一份「真流程」的界面层覆盖。覆盖是旁路观测，
      采集失败只打一行提示，绝不影响 e2e 自己的结论。 */

@@ -85,6 +85,10 @@
     } catch (e) { }
   }
   function hasLocalDirty() {
+    /* v288：问本页自己有没有没落盘的改动（FB.hasPending 读的是 01-外壳.js 里的内存 dirty）。
+       以前读盘上的 ::dirty，那是写盘方的「正在写」标记、两个标签共享 —— 对方写到一半时
+       这边恰好收到指针事件，就会误判成「本页也有改动」，走冲突提示而不自动同步。 */
+    try { if (FB.hasPending) return !!FB.hasPending(); } catch (e) { return false; }
     try { return !!localStorage.getItem(FB.bookKey() + '::dirty'); } catch (e) { return false; }
   }
   FB.onConflict = function (info) { showConflictBar(info || {}); };
