@@ -6,7 +6,7 @@
    *   云备份 = 整本加密覆盖上传，一台设备一份；
    *   这里 = 登录后按单据增量提交，多人各改各的不打架，服务端还留审计。
    * ============================================================ */
-  var MU_ROLE_NAME = { owner: '所有者', accountant: '会计', cashier: '出纳', viewer: '只读' };
+  var MU_ROLE_NAME = { owner: '所有者', admin: '超级管理员', accountant: '会计', cashier: '出纳', viewer: '只读' };
 
   function muCardHTML() {
     var c = FB.muCfg();
@@ -39,8 +39,13 @@
       '<div class="bk-sub">成员与权限</div>' +
       '<div id="muMemList" class="bk-meta">' + (on ? '读取中…' : '登录后可见') + '</div>' +
       '<div class="bk-btn-row"><input class="inp sm" id="muMemEmail" type="email" placeholder="对方邮箱（须已注册）" style="min-width:200px">' +
-      '<select class="inp sm" id="muMemRole"><option value="accountant">会计（全模块）</option><option value="cashier">出纳（只能动资金流水）</option><option value="viewer">只读</option></select>' +
+      '<select class="inp sm" id="muMemRole"><option value="accountant">会计（全模块）</option><option value="admin">超级管理员（管成员，所有权另走「转让」）</option><option value="cashier">出纳（只能动资金流水）</option><option value="viewer">只读</option></select>' +
       '<button class="btn ghost sm" id="muMemAdd"' + (on ? '' : ' disabled') + '>加入</button></div>' +
+      /* v250：角色能力模板可自定义 —— 谁能看哪些模块、谁能改账套配置，都写在这里。
+         改的是「角色模板」，影响所有担任这个角色的人；只有所有者 / 超级管理员能改。 */
+      '<div class="bk-sub">角色权限（模板）</div>' +
+      '<div id="muRoleList" class="bk-meta">' + (on ? '读取中…' : '登录后可见') + '</div>' +
+      '<div class="bk-btn-row"><button class="btn ghost sm" id="muRoleEdit"' + (on ? '' : ' disabled') + '>刷新角色权限</button></div>' +
       '<div class="bk-sub">最近改动（审计）</div>' +
       '<div id="muAuditList" class="bk-meta" style="max-height:150px;overflow:auto">' + (on ? '读取中…' : '登录后可见') + '</div>' +
       '<div class="bk-btn-row"><button class="btn ghost sm" id="muAudit"' + (on ? '' : ' disabled') + '>刷新审计</button></div>' +
@@ -62,7 +67,7 @@
     function refresh() {
       if (line) line.textContent = FB.muStatusText();
       var on = FB.muLoggedIn();
-      ['#muOut', '#muOutAll', '#muBook', '#muUse', '#muBookName', '#muNew', '#muSync', '#muPull', '#muMemAdd', '#muAudit', '#muSnaps', '#muSnapSave'].forEach(function (s) {
+      ['#muOut', '#muOutAll', '#muBook', '#muUse', '#muBookName', '#muNew', '#muSync', '#muPull', '#muMemAdd', '#muAudit', '#muSnaps', '#muSnapSave', '#muRoleEdit'].forEach(function (s) {
         var e = q(s); if (e) e.disabled = !on;
       });
     }
@@ -137,7 +142,7 @@
             '<span>' + esc(m.name || m.email) + ' · ' + esc(MU_ROLE_NAME[m.role] || m.role) + '</span>' +
             (m.role === 'owner' ? '' :
               '<select data-murole="' + esc(m.uid) + '" class="mu-role-sel">' +
-                ['accountant', 'cashier', 'viewer'].map(function (r) {
+                ['accountant', 'admin', 'cashier', 'viewer'].map(function (r) {
                   return '<option value="' + r + '"' + (m.role === r ? ' selected' : '') + '>' + esc(MU_ROLE_NAME[r]) + '</option>';
                 }).join('') +
               '</select>' +
@@ -169,7 +174,73 @@
         });
       }).catch(function (e) {
         var box = q('#muMemList');
-        if (box) box.textContent = /权限/.test(String(e.message)) ? '没有查看成员的权限（仅所有者 / 会计）' : '读成员失败：' + e.message;
+        if (box) box.textContent = /权限/.test(String(e.message)) ? '没有查看成员的权限（出纳只看得到资金流水）' : '读成员失败：' + e.message;
+      });
+    }
+    /* v250：角色能力模板 —— 谁能看哪些模块、谁能改账套配置，都写在这里。
+        改的是「角色模板」，影响所有担任这个角色的人；服务端只放所有者 / 超级管理员改。
+        所有者那一档服务端直接拒改（所有权只有转让一条路），这里也不给编辑控件。 */
+    function loadRoles() {
+      if (!FB.muLoggedIn()) return;
+      var box = q('#muRoleList'); if (!box) return;
+      FB.muRoles().then(function (list) {
+        if (!list.length) { box.textContent = '（还没有角色信息）'; return; }
+        var mods = (FB.modules() || []).map(function (m) { return m.k; });
+        function selOpts(arr, all) {
+          return (arr === '*' ? all : (arr || [])).map(function (m) {
+            return '<option value="' + esc(m) + '"' + (arr === '*' || (all.indexOf(m) >= 0) ? ' selected' : '') + '>' + esc(m) + '</option>';
+          }).join('');
+        }
+        box.innerHTML = list.map(function (r) {
+          var canEdit = (r.role !== 'owner') && (r.admin || r.owner);
+          var head = '<div><b>' + esc(MU_ROLE_NAME[r.role] || r.role) + '</b>' +
+            (r.role === 'owner' ? ' <span class="bk-meta">（所有权，只有转让一条路，权限不能改）</span>' : '') +
+            (r.customized ? ' <span class="bk-meta">· 已自定义</span>' : '') + '</div>';
+          if (r.role === 'owner') return head;
+          return head +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px">' +
+            '<label><input type="checkbox" data-rw="read" ' + (r.read ? 'checked' : '') + '> 可读</label>' +
+            '<label><input type="checkbox" data-rw="write" ' + (r.write ? 'checked' : '') + '> 可写</label>' +
+            '<label><input type="checkbox" data-rw="audit" ' + (r.audit ? 'checked' : '') + '> 审计</label>' +
+            '<label><input type="checkbox" data-rw="admin" ' + (r.admin ? 'checked' : '') + '> 管成员</label>' +
+            '</div>' +
+            '<div style="margin-top:4px">' +
+            '<span class="bk-meta">可写模块：</span><select multiple size="3" data-rm="mods" style="min-width:200px">' + selOpts(r.mods, mods) + '</select>' +
+            '<span class="bk-meta">可读模块：</span><select multiple size="3" data-rm="readMods" style="min-width:200px">' + selOpts(r.readMods, mods) + '</select>' +
+            '</div>' +
+            '<div style="margin-top:4px">' +
+            (canEdit ? '<button class="btn ghost sm" data-rapply="' + esc(r.role) + '">应用</button>' :
+              '<span class="bk-meta">只有所有者 / 超级管理员能改这个角色</span>') +
+            (r.customized && canEdit ? '<button class="btn ghost sm" data-rreset="' + esc(r.role) + '">重置为默认</button>' : '') +
+            '</div>';
+        }).join('');
+        box.querySelectorAll('[data-rapply]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var role = b.getAttribute('data-rapply');
+            var row = box.querySelector('[data-role="' + role + '"]') || b.closest('.mu-role-row');
+            var caps = {};
+            (row ? row.querySelectorAll('[data-rw]') : []).forEach(function (cb) { caps[cb.getAttribute('data-rw')] = cb.checked; });
+            var msel = row ? row.querySelector('[data-rm="mods"]') : null;
+            var rsel = row ? row.querySelector('[data-rm="readMods"]') : null;
+            var mods = [], rmods = [];
+            if (msel) msel.options.forEach(function (o) { if (o.selected) mods.push(o.value); });
+            if (rsel) rsel.options.forEach(function (o) { if (o.selected) rmods.push(o.value); });
+            caps.mods = mods.length ? mods : '*';
+            caps.readMods = rmods.length ? rmods : '*';
+            FB.muSetRole(role, caps).then(function () { toast('角色权限已更新', 'ok'); loadRoles(); })
+              .catch(function (e) { toast('改角色权限失败：' + e.message, 'err'); });
+          });
+        });
+        box.querySelectorAll('[data-rreset]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var role = b.getAttribute('data-rreset');
+            FB.muSetRole(role, { customized: 0 }).then(function () { toast('已重置为默认', 'ok'); loadRoles(); })
+              .catch(function (e) { toast('重置失败：' + e.message, 'err'); });
+          });
+        });
+      }).catch(function (e) {
+        var box2 = q('#muRoleList');
+        if (box2) box2.textContent = /权限/.test(String(e.message)) ? '没有查看角色的权限（仅所有者 / 超级管理员）' : '读角色失败：' + e.message;
       });
     }
     /* v248：云端快照列表 + 一键恢复（恢复走 FB.muRestoreSnapshot，见 core 16e） */
@@ -231,7 +302,7 @@
           try { t = new Date(a.at).toLocaleString('zh-CN'); } catch (e) { t = a.at; }
           var act = { create: '新增', update: '修改', delete: '删除', restore: '恢复', snapshot: '快照',
             'book.create': '建账', 'member.add': '加成员', 'member.remove': '移成员',
-            'member.role': '改角色', 'book.transfer': '转让所有者' }[a.action] || a.action;
+            'member.role': '改角色', 'role.template': '改角色权限', 'book.transfer': '转让所有者' }[a.action] || a.action;
           var what = (a.mod || '') + (a.id ? ' ' + a.id : '');
           var diff = '';
           if (a.action === 'update' && a.before && a.after) {
@@ -251,7 +322,7 @@
     }
 
     function afterLogin(verb) {
-      refresh(); loadBooks(); loadMembers(); loadAudit(); loadSnaps();
+      refresh(); loadBooks(); loadMembers(); loadRoles(); loadAudit(); loadSnaps();
       say(verb + '成功', 'ok');
       toast(verb + '成功', 'ok');
     }
@@ -403,6 +474,8 @@
         loadSnaps();
       }).catch(function (e) { say('存快照失败：' + e.message, 'err'); });
     });
+
+    (q('#muRoleEdit') || {}).addEventListener && q('#muRoleEdit').addEventListener('click', function () { loadRoles(); });
 
     if (FB.muLoggedIn()) { loadBooks(); loadMembers(); loadAudit(); loadSnaps(); }
     refresh();

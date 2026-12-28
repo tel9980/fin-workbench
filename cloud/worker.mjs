@@ -75,12 +75,42 @@ const RL = {
 };
 
 // 角色 → 能力。mods 为 '*' 表示所有模块；cashier 只能动资金流水（读也只看资金）。
+// v250 新增 admin（超级管理员）：除了所有权操作（转让 / 删账本），跟 owner 一样。
+// v250 新增 owner 能力位：把「管成员」和「所有权」拆开 —— admin 能加人 / 改角色 / 移人，
+//   但不能转让所有者、不能删账本（那两条只有 owner 能做）。
+//   以前 admin 只是一个「能力位」，owner 独占；现在它是一等角色，且每本账可自定义（见 book_roles）。
 const ROLES = {
-  owner:      { read: 1, write: 1, mods: '*',      audit: 1, admin: 1, readMods: '*' },
-  accountant: { read: 1, write: 1, mods: '*',      audit: 1, admin: 0, readMods: '*' },
-  cashier:    { read: 1, write: 1, mods: ['fund'], audit: 0, admin: 0, readMods: ['fund'] },
-  viewer:     { read: 1, write: 0, mods: [],       audit: 0, admin: 0, readMods: '*' }
+  owner:      { read: 1, write: 1, mods: '*',      audit: 1, admin: 1, owner: 1, readMods: '*' },
+  admin:      { read: 1, write: 1, mods: '*',      audit: 1, admin: 1, owner: 0, readMods: '*' },
+  accountant: { read: 1, write: 1, mods: '*',      audit: 1, admin: 0, owner: 0, readMods: '*' },
+  cashier:    { read: 1, write: 1, mods: ['fund'], audit: 0, admin: 0, owner: 0, readMods: ['fund'] },
+  viewer:     { read: 1, write: 0, mods: [],       audit: 0, admin: 0, owner: 0, readMods: '*' }
 };
+
+// v250：把常量里的数组字段规范化成同一形状（'*' 或数组），自定义覆盖时好合并。
+function normMods(v, def) {
+  if (v === '*' || v === null || v === undefined) return def === '*' ? '*' : (def || []);
+  if (Array.isArray(v)) return v;
+  try { var a = JSON.parse(v); return Array.isArray(a) ? a : (def === '*' ? '*' : (def || [])); } catch (e) { return def === '*' ? '*' : (def || []); }
+}
+
+// v250：这本账这个角色的「实际能力」= 默认 ∪ 本账自定义覆盖（book_roles.customized=1 才生效）。
+//   返回 null 表示角色不存在。这样甲账的出纳只能动资金、乙账的出纳可以看预算，不用共用一份常量。
+async function roleCaps(env, bookId, role) {
+  const def = ROLES[role];
+  if (!def) return null;
+  const row = await qFirst(env, 'SELECT * FROM book_roles WHERE book_id = ? AND role = ?', bookId, role);
+  if (!row || !row.customized) return Object.assign({}, def);
+  return {
+    read: row.read ? 1 : 0,
+    write: row.write ? 1 : 0,
+    mods: normMods(row.mods, def.mods),
+    audit: row.audit ? 1 : 0,
+    admin: row.admin ? 1 : 0,
+    owner: 0,                       // 所有权只有「转让」一条路，这里永远不给
+    readMods: normMods(row.readMods, def.readMods)
+  };
+}
 
 function json(obj, status, extra) {
   return new Response(JSON.stringify(obj), {
@@ -127,25 +157,26 @@ async function qRun(env, sql, ...p) {
        : (r && typeof r.changes === 'number') ? r.changes : 0;
 }
 
-function can(role, action, mod) {
-  const r = ROLES[role];
-  if (!r) return false;
-  if (action === 'read') return !!r.read;
-  if (action === 'audit') return !!r.audit;
-  if (action === 'admin') return !!r.admin;
+// v250：能力判断改成吃「这本账这个角色的实际能力」caps，而不是全局常量 ——
+// 自定义角色（book_roles）才跟常量对得上号。
+function can(caps, action, mod) {
+  if (!caps) return false;
+  if (action === 'read') return !!caps.read;
+  if (action === 'audit') return !!caps.audit;
+  if (action === 'admin') return !!caps.admin;
+  if (action === 'owner') return !!caps.owner;   // v250：所有权操作（转让 / 删账本）单独一位
   if (action === 'write') {
-    if (!r.write) return false;
-    return r.mods === '*' || (Array.isArray(r.mods) && r.mods.indexOf(mod) >= 0);
+    if (!caps.write) return false;
+    return caps.mods === '*' || (Array.isArray(caps.mods) && caps.mods.indexOf(mod) >= 0);
   }
   return false;
 }
 
 /* v244：读权限按模块收敛 —— 出纳只该看到资金流水，不该从 /records 把利润、工资全拉走。
    返回 null 表示「所有模块都能读」，否则返回允许的模块数组。 */
-function readModsOf(role) {
-  const r = ROLES[role];
-  if (!r) return [];
-  return r.readMods === '*' ? null : (r.readMods || []);
+function readModsOf(caps) {
+  if (!caps) return [];
+  return caps.readMods === '*' ? null : (caps.readMods || []);
 }
 
 /* v247：账套级配置（期初 / 税率 / 预算 / 关账 / 字段维度 / 年结…）也走 records 同步 ——
@@ -528,16 +559,26 @@ async function route(req, env) {
   const rest = mb[2] || '';
   const role = await roleOf(env, bookId, me.uid);
   if (!role) return json({ error: '这本账不在你名下' }, 403);
+  // v250：这个人在本账里的能力位（读/写/模块/审计/管成员/所有权）。角色模板可被所有者改，
+  // 所以每次请求都现算一次 —— 改完立刻生效，不用重启。
+  const caps = await roleCaps(env, bookId, role);
+  if (!caps) return json({ error: '角色不存在' }, 500);
   const meta = clientMeta(req);
 
   // 拉增量
   if (rest === 'records' && req.method === 'GET') {
-    if (!can(role, 'read')) return json({ error: '没有读权限' }, 403);
+    if (!can(caps, 'read')) return json({ error: '没有读权限' }, 403);
     const since = parseInt(url.searchParams.get('since') || '0', 10) || 0;
     // v244：出纳只能读资金流水（以前 /records 会把利润/工资全拉走）
-    const allow = readModsOf(role);
-    const modFilter = allow ? ' AND mod IN (' + allow.map(() => '?').join(',') + ')' : '';
-    const modParams = allow ? allow : [];
+    const allow = readModsOf(caps);
+    var modFilter = '', modParams = [];
+    if (allow) {
+      var mods = allow.filter(function (m) { return m !== BOOK_CFG_MOD; });
+      if (mods.length) {
+        modFilter = ' AND (mod = ?' + mods.map(() => '?').join(',') + ')';
+        modParams = [BOOK_CFG_MOD].concat(mods);
+      }
+    }
     const rows = await qAll(env,
       'SELECT mod, id, data, version, deleted, updated_seq FROM records WHERE book_id = ? AND updated_seq > ?' + modFilter +
       ' ORDER BY updated_seq LIMIT ' + (PULL_LIMIT + 1),
@@ -566,7 +607,7 @@ async function route(req, env) {
   // 提交增量
   if (rest === 'apply' && req.method === 'POST') {
     // 这里只拦「一点写权限都没有的人」；具体到某个模块能不能写，在下面逐条判
-    if (!ROLES[role] || !ROLES[role].write) return json({ error: '没有写法权限' }, 403);
+    if (!caps || !caps.write) return json({ error: '没有写法权限' }, 403);
     const b = await readJson(req);
     if (b.err) return json({ error: b.err }, 400);
     const ops = Array.isArray(b.v.ops) ? b.v.ops : [];
@@ -597,7 +638,7 @@ async function route(req, env) {
       const id = String(op.id || '');
       const action = String(op.action || 'update');
       if (!mod || !id) { conflicts.push({ mod, id, reason: 'bad op' }); continue; }
-      if (!can(role, 'write', mod)) { conflicts.push({ mod, id, reason: 'no-permission', role }); continue; }
+      if (!can(caps, 'write', mod)) { conflicts.push({ mod, id, reason: 'no-permission' }); continue; }
       if (mod === BOOK_CFG_MOD && BOOK_CFG_IDS.indexOf(id) < 0) { conflicts.push({ mod, id, reason: 'bad-config' }); continue; }
 
       const cur = await qFirst(env,
@@ -705,7 +746,7 @@ async function route(req, env) {
 
   // 审计
   if (rest === 'audit' && req.method === 'GET') {
-    if (!can(role, 'audit')) return json({ error: '没有看审计的权限' }, 403);
+    if (!can(caps, 'audit')) return json({ error: '没有看审计的权限' }, 403);
     const from = url.searchParams.get('from') || '';
     const to = url.searchParams.get('to') || '';
     const uid = url.searchParams.get('uid') || '';
@@ -729,21 +770,21 @@ async function route(req, env) {
   if (rest === 'snapshot' && req.method === 'POST') {
     /* v247：快照是「给整本账留个底」，只能是能看全本的人做（所有者 / 会计）。
        以前只判 write —— 出纳能先 POST 一份、再 GET 走，v244 对出纳的「只看资金流水」就被绕过了。 */
-    if (!ROLES[role] || !ROLES[role].write || readModsOf(role) !== null) return json({ error: '没有权限' }, 403);
+    if (!caps || !caps.write || readModsOf(caps) !== null) return json({ error: '没有权限' }, 403);
     const r = await takeSnapshot(env, bookId, me.uid, meta);
     if (!r.ok) return json({ error: '这本账太大，单条快照存不下，请用「导出」备份', bytes: r.bytes }, 413);
     return json({ ok: true, at: r.at, bytes: r.bytes, count: r.count });
   }
 
   if (rest === 'snapshots' && req.method === 'GET') {
-    if (readModsOf(role) !== null) return json({ error: '没有权限' }, 403);
+    if (readModsOf(caps) !== null) return json({ error: '没有权限' }, 403);
     const rows = await qAll(env, 'SELECT id,at,bytes FROM snapshots WHERE book_id = ? ORDER BY id DESC', bookId);
     return json({ snapshots: rows });
   }
 
   const ms = /^snapshots\/(\d+)$/.exec(rest);
   if (ms && req.method === 'GET') {
-    if (readModsOf(role) !== null) return json({ error: '没有权限' }, 403);
+    if (readModsOf(caps) !== null) return json({ error: '没有权限' }, 403);
     const row = await qFirst(env, 'SELECT at,bytes,data FROM snapshots WHERE book_id = ? AND id = ?', bookId, parseInt(ms[1], 10));
     if (!row) return json({ error: '没有这份快照' }, 404);
     return json({ at: row.at, bytes: row.bytes, data: safeParse(row.data) });
@@ -752,15 +793,20 @@ async function route(req, env) {
   // 成员
   if (rest === 'members') {
     if (req.method === 'GET') {
-      // v247：成员名单带邮箱，只给所有者 / 会计看（出纳、只读不需要知道同事邮箱）
-      if (role !== 'owner' && role !== 'accountant') return json({ error: '没有权限' }, 403);
+      // v250：谁能看名单 = 能读「全部模块」的人（会计 / 所有者 / 超级管理员 / 只读），
+      // 出纳只看得到资金流水，看不到团队名单。readModsOf 返回 null 即「全模块可读」。
+      // 邮箱是个人信息，只有所有者 / 超级管理员看得到。
+      if (readModsOf(caps) !== null) return json({ error: '没有权限' }, 403);
+      const showEmail = can(caps, 'admin');
       const rows = await qAll(env,
         'SELECT m.uid, m.role, m.added_at, u.email, u.name FROM members m JOIN users u ON u.uid = m.uid WHERE m.book_id = ? ORDER BY m.added_at',
         bookId);
-      return json({ members: rows });
+      return json({ members: rows.map(function (r) {
+        return showEmail ? r : { uid: r.uid, role: r.role, added_at: r.added_at };
+      }) });
     }
     if (req.method === 'POST') {
-      if (!can(role, 'admin')) return json({ error: '只有账本所有者能加人' }, 403);
+      if (!can(caps, 'admin')) return json({ error: '只有账本所有者 / 超级管理员能加人' }, 403);
       const b = await readJson(req);
       if (b.err) return json({ error: b.err }, 400);
       const email = String(b.v.email || '').trim().toLowerCase();
@@ -779,9 +825,12 @@ async function route(req, env) {
 
   const md = /^members\/([A-Za-z0-9_]+)$/.exec(rest);
   if (md && req.method === 'DELETE') {
-    if (!can(role, 'admin')) return json({ error: '只有账本所有者能移除成员' }, 403);
+    if (!can(caps, 'admin')) return json({ error: '只有账本所有者 / 超级管理员能移除成员' }, 403);
     const target = md[1];
-    if (target === me.uid) return json({ error: '不能移除自己（所有者）' }, 400);
+    if (target === me.uid) return json({ error: '不能移除自己' }, 400);
+    // v250：所有者是这本账的法律锚点，超级管理员也不能动 —— 想换所有者走「转让」
+    const ownerRow = await qFirst(env, 'SELECT owner_uid AS uid FROM books WHERE id = ?', bookId);
+    if (ownerRow && target === ownerRow.uid) return json({ error: '不能移除所有者，想换人请用「转让」' }, 400);
     const before = await qFirst(env, 'SELECT role FROM members WHERE book_id=? AND uid=?', bookId, target);
     if (!before) return json({ error: '不是成员' }, 404);
     await qRun(env, 'DELETE FROM members WHERE book_id=? AND uid=?', bookId, target);
@@ -791,9 +840,12 @@ async function route(req, env) {
 
   /* v244：改角色（PATCH members/:uid { role }） */
   if (md && req.method === 'PATCH') {
-    if (!can(role, 'admin')) return json({ error: '只有账本所有者能改角色' }, 403);
+    if (!can(caps, 'admin')) return json({ error: '只有账本所有者 / 超级管理员能改角色' }, 403);
     const target = md[1];
     if (target === me.uid) return json({ error: '不能改自己的角色' }, 400);
+    // v250：所有者的角色不能在这里改 —— 想换所有者走「转让」
+    const ownerRow = await qFirst(env, 'SELECT owner_uid AS uid FROM books WHERE id = ?', bookId);
+    if (ownerRow && target === ownerRow.uid) return json({ error: '所有者的角色不能改，想换人请用「转让」' }, 400);
     const b = await readJson(req);
     if (b.err) return json({ error: b.err }, 400);
     const want = String(b.v.role || '');
@@ -810,7 +862,8 @@ async function route(req, env) {
   /* v244：转让所有者（POST members/:uid/transfer）—— 原所有者降为会计，目标升为 owner。 */
   const mt = /^members\/([A-Za-z0-9_]+)\/transfer$/.exec(rest);
   if (mt && req.method === 'POST') {
-    if (!can(role, 'admin')) return json({ error: '只有账本所有者能转让' }, 403);
+    // v250：转让是所有权操作 —— 只有所有者能做。超级管理员管得了成员，管不了这本账是谁的。
+    if (!can(caps, 'owner')) return json({ error: '只有账本所有者能转让' }, 403);
     const target = mt[1];
     if (target === me.uid) return json({ error: '这本账已经是你的了' }, 400);
     const before = await qFirst(env, 'SELECT role FROM members WHERE book_id=? AND uid=?', bookId, target);
@@ -820,6 +873,45 @@ async function route(req, env) {
     await qRun(env, 'UPDATE books SET owner_uid=? WHERE id=?', target, bookId);
     await audit(env, bookId, me.uid, 'book.transfer', null, target, { owner: me.uid }, { owner: target }, meta);
     return json({ ok: true, owner: target });
+  }
+
+  // ── v250：角色能力模板可自定义（GET 列 / PATCH 改） ──────────────────────────
+  if (rest === 'roles') {
+    if (req.method === 'GET') {
+      // 列自己在这本账里的角色模板：谁都能看（连出纳也该知道自己能看哪些模块）
+      const out = Object.keys(ROLES).map(function (r) { return roleCaps(env, bookId, r); });
+      return json({ roles: out });
+    }
+    if (req.method === 'PATCH') {
+      // 改的是「角色模板」，影响所有担任这个角色的人 —— 只有所有者 / 超级管理员能改
+      if (!can(caps, 'admin')) return json({ error: '只有账本所有者 / 超级管理员能改角色权限' }, 400);
+      const b = await readJson(req);
+      if (b.err) return json({ error: b.err }, 400);
+      const v = b.v || {};
+      const want = String(v.role || '');
+      if (!ROLES[want]) return json({ error: '角色不存在' }, 400);
+      if (want === 'owner') return json({ error: '所有者的权限不能改（所有权只有转让一条路）' }, 400);
+      if (v.owner) return json({ error: '所有权不能在这里给 —— 走「转让」' }, 400);
+      // 别把自己锁在外面：改的是模板，影响所有担任这个角色的人，包括自己
+      if (want === role && (v.read === 0 || v.write === 0)) {
+        return json({ error: '不能把自己的读/写权限关掉，否则立即上不去这本账' }, 400);
+      }
+      if (v.customized) {
+        await qRun(env,
+          'INSERT INTO book_roles (book_id,role,customized,read,write,mods,audit,admin,owner,readMods) ' +
+          'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(book_id,role) DO UPDATE SET ' +
+          'customized=excluded.customized,read=excluded.read,write=excluded.write,mods=excluded.mods,' +
+          'audit=excluded.audit,admin=excluded.admin,owner=0,readMods=excluded.readMods',
+          bookId, want, 1, v.read ? 1 : 0, v.write ? 1 : 0,
+          JSON.stringify(normMods(v.mods, ROLES[want].mods)),
+          v.audit ? 1 : 0, v.admin ? 1 : 0, 0,
+          JSON.stringify(normMods(v.readMods, ROLES[want].readMods)));
+      } else {
+        await qRun(env, 'DELETE FROM book_roles WHERE book_id=? AND role=?', bookId, want);
+      }
+      await audit(env, bookId, me.uid, 'role.template', null, null, null, { role: want, caps: v }, meta);
+      return json({ ok: true, role: want, caps: await roleCaps(env, bookId, want) });
+    }
   }
 
   return json({ error: 'not found' }, 404);

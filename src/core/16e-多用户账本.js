@@ -210,6 +210,22 @@
     });
   }
 
+  /* v250：列本账 5 个角色的能力模板（谁都能看 —— 连出纳也该知道自己能看哪些模块） */
+  function muRoles(opt) {
+    var c = muCfg();
+    if (!c.bookId) return Promise.reject(new Error('还没绑定账本'));
+    return muCall('GET', '/v1/books/' + c.bookId + '/roles', undefined, opt).then(function (j) {
+      return j.roles || [];
+    });
+  }
+  /* v250：改某个角色的能力模板（只所有者 / 超级管理员能改；改的是模板，影响所有担任这个角色的人） */
+  function muSetRole(roleId, caps, opt) {
+    var c = muCfg();
+    if (!c.bookId) return Promise.reject(new Error('还没绑定账本'));
+    return muCall('PATCH', '/v1/books/' + c.bookId + '/roles', { role: roleId, ...caps }, opt)
+      .then(function (j) { return j; });
+  }
+
   function muAudit(opt2, opt) {
     var c = muCfg();
     if (!c.bookId) return Promise.reject(new Error('还没绑定账本'));
@@ -293,10 +309,10 @@
     for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
     return h.toString(36) + ':' + s.length;
   }
-  /* 只有所有者 / 会计能改账套级配置（出纳、只读推上来必被拒，干脆别推） */
+  /* 只有所有者 / 会计 / 超级管理员能改账套级配置（出纳、只读推上来必被拒，干脆别推） */
   function muCfgWritable() {
     var r = muCfg().role;
-    return !r || r === 'owner' || r === 'accountant';
+    return !r || r === 'owner' || r === 'accountant' || r === 'admin';
   }
 
   /* 拿当前 db.records 跟快照比，算出要提交的增量 */

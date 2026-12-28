@@ -111,3 +111,24 @@ CREATE TABLE IF NOT EXISTS email_codes (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_email_codes ON email_codes(purpose, email, exp);
+
+-- v250：每本账的「角色能力模板」可自定义。
+--   默认走 worker.mjs 里那份 ROLES 常量；这里只存「 owner 改过的」那几个角色。
+--   customized=1 才生效，customized=0 或这行不存在 → 回退默认。
+--   为什么单独存：出纳该看哪些模块、能不能看审计，是「这本账怎么管」的事，
+--   不是全局常量 —— 甲账的出纳只能动资金，乙账的出纳可以看预算，不该用同一份常量。
+--   owner 位不能在这里设为 1：所有权只有「转让」一条路（见 members/:uid/transfer）。
+CREATE TABLE IF NOT EXISTS book_roles (
+  book_id    TEXT NOT NULL,
+  role       TEXT NOT NULL,
+  customized INTEGER NOT NULL DEFAULT 0,
+  read       INTEGER NOT NULL DEFAULT 0,
+  write      INTEGER NOT NULL DEFAULT 0,
+  mods       TEXT NOT NULL DEFAULT '*',   -- JSON 数组 或 '*'；仅 customized=1 时生效
+  audit      INTEGER NOT NULL DEFAULT 0,
+  admin      INTEGER NOT NULL DEFAULT 0,
+  owner      INTEGER NOT NULL DEFAULT 0,   -- 恒为 0：所有权不由这里给
+  readMods   TEXT NOT NULL DEFAULT '*',   -- JSON 数组 或 '*'；仅 customized=1 时生效
+  PRIMARY KEY (book_id, role)
+);
+CREATE INDEX IF NOT EXISTS idx_book_roles_book ON book_roles(book_id);

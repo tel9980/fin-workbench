@@ -25,8 +25,9 @@
     } catch (e) { }
     listed.forEach(function (b) {
       if (!bookHasData(b.id)) return;                       // 注册表里有、盘上没数据的空壳，跳过
+      var role = (b.id === (muCfg() || {}).bookId) ? (muCfg().role || '') : '';
       if (b.id === curBook) {
-        bags.push({ id: b.id, name: (db.settings && db.settings.bookName) || b.name || b.id, data: db });
+        bags.push({ id: b.id, name: (db.settings && db.settings.bookName) || b.name || b.id, data: db, role: role });
         return;
       }
       var raw = readBookRaw(b.id);
@@ -34,7 +35,8 @@
       bags.push({
         id: b.id,
         name: (raw.settings && raw.settings.bookName) || b.name || b.id,
-        data: raw
+        data: raw,
+        role: role
       });
     });
     return bags;
@@ -62,6 +64,12 @@
         out.books = bags;
       }
     }
+    // v250：云端那本账的「我是谁、什么角色」也记一份 —— 换台机器恢复时不用重新猜权限。
+    // 只记角色名（owner/accountant/cashier/viewer/admin），不记 token（token 是登录凭据，不该进备份）。
+    try {
+      var mc = (typeof muCfg === 'function') ? muCfg() : null;
+      if (mc && mc.bookId) out.mu = { uid: mc.uid, name: mc.name || '', email: mc.email || '', role: mc.role || '', bookId: mc.bookId };
+    } catch (e) { }
     return out;
   }
   /* v66：备份提醒 —— 超过 30 天没导出就提示（按自然日算，不看时分秒） */
@@ -471,6 +479,7 @@
     muJoinBook: muJoinBook, muBookLocal: muBookLocal, muBookSet: muBookSet, muHashVal: muHashVal,
     muMembers: muMembers, muAddMember: muAddMember, muDelMember: muDelMember,
     muSetMemberRole: muSetMemberRole, muTransferOwner: muTransferOwner, muLogoutAll: muLogoutAll, muAudit: muAudit,
+    muRoles: muRoles, muSetRole: muSetRole,
     muHash: muHash, muDiff: muDiff, muApplySnap: muApplySnap, muPush: muPush, muPull: muPull, muSync: muSync,
     muSnapshots: muSnapshots, muRestoreSnapshot: muRestoreSnapshot, muSaveSnapshot: muSaveSnapshot,
     // v241：本机大容量库（IndexedDB）扩容 + 兜底（含单测用的裸函数）
