@@ -18,7 +18,7 @@
   var MU_CFG_KEY = 'FIN_WORKBENCH_MU_V1';
 
   function muDefaultCfg() {
-    return { url: MU_URL, token: '', uid: '', email: '', name: '', bookId: '', role: '', seq: 0, lastAt: '', lastErr: '', snap: null, auto: true };
+    return { url: MU_URL, token: '', uid: '', email: '', name: '', bookId: '', role: '', caps: null, seq: 0, lastAt: '', lastErr: '', snap: null, auto: true };
   }
 
   function muCfg() {
@@ -114,7 +114,7 @@
     var c = muCfg();
     var done = c.token ? muCall('POST', '/v1/logout', {}, opt).catch(function () { }) : Promise.resolve();
     return done.then(function () {
-      muSetCfg({ token: '', uid: '', email: '', name: '', bookId: '', role: '', seq: 0, snap: null, lastAt: '' });
+      muSetCfg({ token: '', uid: '', email: '', name: '', bookId: '', role: '', caps: null, seq: 0, snap: null, lastAt: '' });
       return true;
     });
   }
@@ -130,13 +130,13 @@
 
   function muCreateBook(name, opt) {
     return muCall('POST', '/v1/books', { name: name }, opt).then(function (j) {
-      muSetCfg({ bookId: j.book.id, role: j.book.role || 'owner', seq: 0, snap: {} });
+      muSetCfg({ bookId: j.book.id, role: j.book.role || 'owner', caps: null, seq: 0, snap: {} });
       return j.book;
     });
   }
 
   function muBindBook(bookId) {
-    muSetCfg({ bookId: bookId, seq: 0, snap: {} });
+    muSetCfg({ bookId: bookId, role: '', caps: null, seq: 0, snap: {} });
     return muCfg();
   }
 
@@ -166,7 +166,7 @@
     closedBlocked = null;
     var snap = {};
     MU_BOOK_ALL.forEach(function (id) { snap[MU_BOOK + '|' + id] = { v: 0, h: muHashVal(muBookLocal(id)) }; });
-    muSetCfg({ bookId: bookId, seq: 0, snap: snap, auto: c.auto !== false });
+    muSetCfg({ bookId: bookId, role: '', caps: null, seq: 0, snap: snap, auto: c.auto !== false });
     return muPull(opt).then(function (q) {
       return { same: false, pulled: q.pulled, cfg: q.cfg || 0, seq: q.seq };
     });
@@ -205,7 +205,7 @@
 
   function muLogoutAll(opt) {
     return muCall('POST', '/v1/logout-all', undefined, opt).then(function (j) {
-      muSetCfg({ token: '', bookId: '', role: '', seq: 0, snap: {} });
+      muSetCfg({ token: '', bookId: '', role: '', caps: null, seq: 0, snap: {} });
       return j;
     });
   }
@@ -309,9 +309,21 @@
     for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
     return h.toString(36) + ':' + s.length;
   }
-  /* 只有所有者 / 会计 / 超级管理员能改账套级配置（出纳、只读推上来必被拒，干脆别推） */
+  /* v251：以服务端下发的实际能力（caps）为准 —— 本账自定义过角色模板时，
+     「会计能改配置」未必成立；caps 还没拿到（老后端 / 首拉前）才退回按角色名判断。 */
+  function muCfgKey(caps) {
+    if (!caps) return '';
+    var mods = caps.mods === '*' ? '*' : (Array.isArray(caps.mods) ? caps.mods.slice().sort().join(',') : '');
+    var rm = caps.readMods === '*' ? '*' : (Array.isArray(caps.readMods) ? caps.readMods.slice().sort().join(',') : '');
+    return [caps.read ? 1 : 0, caps.write ? 1 : 0, caps.audit ? 1 : 0, caps.admin ? 1 : 0, caps.owner ? 1 : 0, mods, rm].join('|');
+  }
   function muCfgWritable() {
-    var r = muCfg().role;
+    var c = muCfg();
+    if (c.caps) {
+      if (!c.caps.write) return false;
+      return c.caps.mods === '*' || (Array.isArray(c.caps.mods) && c.caps.mods.indexOf(MU_BOOK) >= 0);
+    }
+    var r = c.role;
     return !r || r === 'owner' || r === 'accountant' || r === 'admin';
   }
 
@@ -591,12 +603,19 @@
       guard += 1;
       if (guard > 200) return Promise.resolve();   // 死循环保险
       return muCall('GET', '/v1/books/' + bid + '/records?since=' + lastSeq, undefined, opt).then(function (j) {
-        /* v249：角色变了（出纳升会计、只读升可写）就从头重拉一遍 ——
+        /* v249 / v251：角色或能力变了（本账自定义过角色模板）就从头重拉一遍 ——
            游标是「这个角色看到哪了」，换了视角，旧游标就不作数了。 */
-        if (!roleFixed && j.role && c.role && j.role !== c.role) {
+        var capsNow = j.caps || null;
+        var capsChanged = !!capsNow && !!c.caps && muCfgKey(capsNow) !== muCfgKey(c.caps);
+        var roleChanged = !!(j.role && c.role && j.role !== c.role);
+        if (!c.caps && capsNow) {          // 老本地配置升级：先收下能力，不必重拉
+          c.caps = capsNow;
+          muSetCfg({ caps: capsNow });
+        } else if (!roleFixed && (roleChanged || capsChanged)) {
           roleFixed = true;
-          c.role = j.role;
-          muSetCfg({ role: j.role, seq: 0 });
+          if (j.role) c.role = j.role;
+          if (capsNow) c.caps = capsNow;
+          muSetCfg({ role: c.role, caps: c.caps, seq: 0 });
           lastSeq = 0;
           return page();
         }

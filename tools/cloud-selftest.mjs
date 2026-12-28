@@ -743,6 +743,90 @@ group('v247 权限收紧（出纳看不到快照 / 成员）+ 账套配置同步
   eq('v247 allowClosedEdit=true 时关账月也能改', upd3.data.applied.length, 1);
 }
 
+group('v250 / v251 权限强化：超级管理员 / 角色模板 / caps 下发');
+{
+  const aTok = aliceTok247;
+  const uidOf = async (tok) => (await call('GET', '/v1/me', { token: tok })).data.user.uid;
+  const aliceUid = await uidOf(aTok), carolUid = await uidOf(carol);
+
+  // ① caps 随账本列表 / 拉取一起下发
+  const lbs = await call('GET', '/v1/books', { token: aTok });
+  const ab = (lbs.data.books || []).find(b => b.id === bookId) || {};
+  ok('v251 /v1/books 带 caps（owner 有 owner 位）', !!(ab.caps && ab.caps.owner));
+  const meB = await call('GET', '/v1/me', { token: bob });
+  const bb = (meB.data.books || []).find(b => b.id === bookId) || {};
+  ok('v251 /v1/me 带 caps（会计无 admin / owner）', !!(bb.caps && bb.caps.admin === 0 && bb.caps.owner === 0));
+  const cp = await call('GET', `/v1/books/${bookId}/records?since=0`, { token: carol });
+  const cmods = (cp.data.caps && cp.data.caps.mods) || [];
+  ok('v251 pull 响应带 caps（出纳只有 fund）', Array.isArray(cmods) && cmods.join(',') === 'fund');
+
+  // ② admin 是一等角色：能管成员，但碰不了所有权
+  await call('POST', '/v1/signup', { body: { email: 'dave@x.com', password: 'davepass1', name: '小戴' } });
+  const dave = (await call('POST', '/v1/login', { body: { email: 'dave@x.com', password: 'davepass1' } })).data.token;
+  eq('v250 加 admin 成员 200', (await call('POST', `/v1/books/${bookId}/members`, { token: aTok, body: { email: 'dave@x.com', role: 'admin' } })).status, 200);
+  // 这里复用已有的 pwd@x.com（还没有加入这本账，密码在「改密码」那组已改成 newpass11）——
+  // selftest 固定 IP 的注册额度已经用满，再注册新账号会 429
+  const eve = (await call('POST', '/v1/login', { body: { email: 'pwd@x.com', password: 'newpass11' } })).data.token;
+  eq('v250 admin 能加成员', (await call('POST', `/v1/books/${bookId}/members`, { token: dave, body: { email: 'pwd@x.com', role: 'viewer' } })).status, 200);
+  const eveUid = await uidOf(eve);
+  eq('v250 admin 不能转让所有权', (await call('POST', `/v1/books/${bookId}/members/${eveUid}/transfer`, { token: dave })).status, 403);
+  eq('v250 admin 不能改所有者角色', (await call('PATCH', `/v1/books/${bookId}/members/${aliceUid}`, { token: dave, body: { role: 'viewer' } })).status, 400);
+  eq('v250 admin 不能移除所有者', (await call('DELETE', `/v1/books/${bookId}/members/${aliceUid}`, { token: dave })).status, 400);
+  eq('v250 admin 不能移除自己', (await call('DELETE', `/v1/books/${bookId}/members/${await uidOf(dave)}`, { token: dave })).status, 400);
+  eq('v250 admin 能移除成员', (await call('DELETE', `/v1/books/${bookId}/members/${eveUid}`, { token: dave })).status, 200);
+  eq('v250 会计不能加成员', (await call('POST', `/v1/books/${bookId}/members`, { token: bob, body: { email: 'pwd@x.com', role: 'viewer' } })).status, 403);
+
+  // ③ 成员名单：邮箱只给 admin / owner
+  const ml = await call('GET', `/v1/books/${bookId}/members`, { token: aTok });
+  ok('v250 owner 看成员带邮箱', (ml.data.members || []).every(m => typeof m.email === 'string'));
+  const ml2 = await call('GET', `/v1/books/${bookId}/members`, { token: bob });
+  ok('v250 会计看成员不带邮箱', (ml2.data.members || []).length > 0 && (ml2.data.members || []).every(m => m.email === undefined));
+  eq('v250 出纳读成员仍 403', (await call('GET', `/v1/books/${bookId}/members`, { token: carol })).status, 403);
+
+  // ④ 角色模板：GET 带 role / customized；权限校验与 owner 保护
+  const rl = await call('GET', `/v1/books/${bookId}/roles`, { token: carol });
+  const rows = rl.data.roles || [];
+  ok('v251 /roles 每行都有 role 字段', rows.length === 5 && rows.every(r => !!r.role));
+  const cr = rows.find(r => r.role === 'cashier') || {};
+  ok('v250 出纳默认只能动 fund 且未自定义', Array.isArray(cr.mods) && cr.mods.join(',') === 'fund' && cr.customized === false);
+  eq('v250 会计改角色模板被拒', (await call('PATCH', `/v1/books/${bookId}/roles`, { token: bob, body: { role: 'viewer', customized: 1, read: 1, write: 1, mods: '*' } })).status, 400);
+  eq('v250 owner 行不许改', (await call('PATCH', `/v1/books/${bookId}/roles`, { token: aTok, body: { role: 'owner', customized: 1, read: 1 } })).status, 400);
+  eq('v250 不许经模板给所有权', (await call('PATCH', `/v1/books/${bookId}/roles`, { token: aTok, body: { role: 'admin', customized: 1, owner: 1 } })).status, 400);
+  eq('v250 admin 能改角色模板', (await call('PATCH', `/v1/books/${bookId}/roles`, { token: dave, body: { role: 'cashier', customized: 1, read: 1, write: 1, mods: ['fund'], audit: 0, admin: 0, readMods: ['fund'] } })).status, 200);
+  eq('v250 admin 改回默认模板', (await call('PATCH', `/v1/books/${bookId}/roles`, { token: dave, body: { role: 'cashier', customized: 0 } })).status, 200);
+  eq('v250 不能把自己当前角色读/写关掉', (await call('PATCH', `/v1/books/${bookId}/roles`, { token: dave, body: { role: 'admin', customized: 1, read: 0, write: 0 } })).status, 400);
+
+  // ⑤ 自定义 viewer：只给 fund 写 → 以 viewer 身份能写 fund、不能写 income
+  await call('PATCH', `/v1/books/${bookId}/members/${carolUid}`, { token: aTok, body: { role: 'viewer' } });
+  const pv = await call('PATCH', `/v1/books/${bookId}/roles`, { token: aTok, body: { role: 'viewer', customized: 1, read: 1, write: 1, mods: ['fund'], audit: 0, admin: 0, readMods: '*' } });
+  eq('v250 owner 改 viewer 模板 200', pv.status, 200);
+  ok('v250 模板返回 write=1', !!(pv.data.caps && pv.data.caps.write === 1));
+  const f1 = await call('POST', `/v1/books/${bookId}/apply`, { token: carol, body: { ops: [{ action: 'create', mod: 'fund', id: 'f_v250', data: { id: 'f_v250', amount: 2 } }] } });
+  eq('v250 自定义 viewer 能写 fund', f1.data.applied.length, 1);
+  const i1 = await call('POST', `/v1/books/${bookId}/apply`, { token: carol, body: { ops: [{ action: 'create', mod: 'income', id: 'i_v250', data: { id: 'i_v250', amount: 1 } }] } });
+  eq('v250 自定义 viewer 写 income 被拒', (i1.data.conflicts[0] || {}).reason, 'no-permission');
+  const pl = await call('GET', `/v1/books/${bookId}/records?since=0`, { token: carol });
+  ok('v251 自定义后 pull 带新 caps', !!(pl.data.caps && pl.data.caps.write === 1 && (pl.data.caps.mods || []).join(',') === 'fund'));
+
+  // ⑥ PATCH 只给部分字段：没给的沿用当前值，不会被清零
+  const pp = await call('PATCH', `/v1/books/${bookId}/roles`, { token: aTok, body: { role: 'viewer', customized: 1, audit: 1 } });
+  ok('v251 部分 PATCH：read / write 沿用（仍可写）', !!(pp.data.caps && pp.data.caps.write === 1 && pp.data.caps.read === 1 && pp.data.caps.audit === 1));
+  // ⑥b customized 没传 = 沿用当前（仍是自定义），别把整份模板删了
+  const pp2 = await call('PATCH', `/v1/books/${bookId}/roles`, { token: aTok, body: { role: 'viewer', readMods: ['fund'] } });
+  ok('v251 漏传 customized 不会删模板（write / audit 还在）', pp2.status === 200 && pp2.data.customized === true &&
+    !!(pp2.data.caps && pp2.data.caps.write === 1 && pp2.data.caps.audit === 1));
+  const pl2 = await call('GET', `/v1/books/${bookId}/records?since=0`, { token: carol });
+  ok('v251 漏传 customized 后读收敛生效（readMods=fund）', ((pl2.data.caps && pl2.data.caps.readMods) || []).join(',') === 'fund');
+
+  // ⑦ 重置回默认：viewer 又不能写了
+  const rv = await call('PATCH', `/v1/books/${bookId}/roles`, { token: aTok, body: { role: 'viewer', customized: 0 } });
+  ok('v250 重置 viewer 默认成功', rv.status === 200 && rv.data.customized === false);
+  eq('v250 重置后 viewer 不可写（403）', (await call('POST', `/v1/books/${bookId}/apply`, { token: carol, body: { ops: [{ action: 'create', mod: 'fund', id: 'f_v251', data: { amount: 1 } }] } })).status, 403);
+
+  // 收尾：carol 回出纳，后面还有用例按 cashier 断言
+  await call('PATCH', `/v1/books/${bookId}/members/${carolUid}`, { token: aTok, body: { role: 'cashier' } });
+}
+
 // ── 汇总 ──────────────────────────────────────────────────────────────────
 console.log('\n' + '─'.repeat(60));
 if (fail === 0) {

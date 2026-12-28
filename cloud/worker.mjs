@@ -523,6 +523,7 @@ async function route(req, env) {
     const books = await qAll(env,
       'SELECT b.id, b.name, m.role, b.created_at FROM books b JOIN members m ON m.book_id = b.id WHERE m.uid = ? ORDER BY b.created_at',
       me.uid);
+    for (const b of books) b.caps = (await roleCaps(env, b.id, b.role)) || { read: 0, write: 0, mods: [], audit: 0, admin: 0, owner: 0, readMods: [] };
     return json({ user: me, books });
   }
 
@@ -537,6 +538,7 @@ async function route(req, env) {
     const books = await qAll(env,
       'SELECT b.id, b.name, m.role, b.created_at, b.seq_head FROM books b JOIN members m ON m.book_id = b.id WHERE m.uid = ? ORDER BY b.created_at',
       me.uid);
+    for (const b of books) b.caps = (await roleCaps(env, b.id, b.role)) || { read: 0, write: 0, mods: [], audit: 0, admin: 0, owner: 0, readMods: [] };
     return json({ books });
   }
 
@@ -575,7 +577,8 @@ async function route(req, env) {
     if (allow) {
       var mods = allow.filter(function (m) { return m !== BOOK_CFG_MOD; });
       if (mods.length) {
-        modFilter = ' AND (mod = ?' + mods.map(() => '?').join(',') + ')';
+        // v251：v250 这里拼成了 `mod = ??`（缺逗号/IN），出纳一拉就 SQL 语法错；补成 IN 列表
+        modFilter = ' AND (mod = ? OR mod IN (' + mods.map(() => '?').join(',') + '))';
         modParams = [BOOK_CFG_MOD].concat(mods);
       }
     }
@@ -597,6 +600,7 @@ async function route(req, env) {
       seq: cursor,
       hasMore: hasMore,
       role: role,
+      caps: caps,   // v251：客户端按实际能力（含本账自定义模板）门控 UI 与推送，不再只看角色名
       records: page.map(r => ({
         mod: r.mod, id: r.id, version: r.version, deleted: !!r.deleted,
         seq: r.updated_seq, data: r.deleted ? null : safeParse(r.data)
@@ -879,7 +883,15 @@ async function route(req, env) {
   if (rest === 'roles') {
     if (req.method === 'GET') {
       // 列自己在这本账里的角色模板：谁都能看（连出纳也该知道自己能看哪些模块）
-      const out = Object.keys(ROLES).map(function (r) { return roleCaps(env, bookId, r); });
+      // v251：roleCaps 只给能力位，这里补上 role / customized，否则前端列表全是 undefined
+      const rows = await qAll(env, 'SELECT * FROM book_roles WHERE book_id = ?', bookId);
+      const byRole = {};
+      rows.forEach(function (x) { byRole[x.role] = x; });
+      const out = [];
+      for (const r of Object.keys(ROLES)) {
+        const caps = await roleCaps(env, bookId, r);
+        out.push(Object.assign({ role: r, customized: !!(byRole[r] && byRole[r].customized) }, caps));
+      }
       return json({ roles: out });
     }
     if (req.method === 'PATCH') {
@@ -892,25 +904,33 @@ async function route(req, env) {
       if (!ROLES[want]) return json({ error: '角色不存在' }, 400);
       if (want === 'owner') return json({ error: '所有者的权限不能改（所有权只有转让一条路）' }, 400);
       if (v.owner) return json({ error: '所有权不能在这里给 —— 走「转让」' }, 400);
+      // v251：PATCH 按「给的字段才改」算 —— 漏传的能力位沿用当前值，别被 v.read ? 1 : 0 一把清零
+      const cur = await roleCaps(env, bookId, want);
+      const pick = function (k, curVal) { return v[k] === undefined ? (curVal ? 1 : 0) : (v[k] ? 1 : 0); };
+      const nRead = pick('read', cur.read), nWrite = pick('write', cur.write);
+      const nAudit = pick('audit', cur.audit), nAdmin = pick('admin', cur.admin);
+      const nMods = v.mods === undefined ? cur.mods : normMods(v.mods, cur.mods);
+      const nReadMods = v.readMods === undefined ? cur.readMods : normMods(v.readMods, cur.readMods);
+      // customized 没给就沿用「现在是否自定义」—— 否则只改一个能力位会把整份模板删掉
+      const row0 = await qFirst(env, 'SELECT customized FROM book_roles WHERE book_id=? AND role=?', bookId, want);
+      const isCustom = v.customized === undefined ? !!(row0 && row0.customized) : !!v.customized;
       // 别把自己锁在外面：改的是模板，影响所有担任这个角色的人，包括自己
-      if (want === role && (v.read === 0 || v.write === 0)) {
+      if (isCustom && want === role && (!nRead || !nWrite)) {
         return json({ error: '不能把自己的读/写权限关掉，否则立即上不去这本账' }, 400);
       }
-      if (v.customized) {
+      if (isCustom) {
         await qRun(env,
           'INSERT INTO book_roles (book_id,role,customized,read,write,mods,audit,admin,owner,readMods) ' +
           'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(book_id,role) DO UPDATE SET ' +
           'customized=excluded.customized,read=excluded.read,write=excluded.write,mods=excluded.mods,' +
           'audit=excluded.audit,admin=excluded.admin,owner=0,readMods=excluded.readMods',
-          bookId, want, 1, v.read ? 1 : 0, v.write ? 1 : 0,
-          JSON.stringify(normMods(v.mods, ROLES[want].mods)),
-          v.audit ? 1 : 0, v.admin ? 1 : 0, 0,
-          JSON.stringify(normMods(v.readMods, ROLES[want].readMods)));
+          bookId, want, 1, nRead, nWrite, JSON.stringify(nMods), nAudit, nAdmin, 0, JSON.stringify(nReadMods));
       } else {
         await qRun(env, 'DELETE FROM book_roles WHERE book_id=? AND role=?', bookId, want);
       }
       await audit(env, bookId, me.uid, 'role.template', null, null, null, { role: want, caps: v }, meta);
-      return json({ ok: true, role: want, caps: await roleCaps(env, bookId, want) });
+      return json({ ok: true, role: want, customized: isCustom,
+        caps: Object.assign({ role: want }, await roleCaps(env, bookId, want)) });
     }
   }
 

@@ -480,6 +480,8 @@
     muMembers: muMembers, muAddMember: muAddMember, muDelMember: muDelMember,
     muSetMemberRole: muSetMemberRole, muTransferOwner: muTransferOwner, muLogoutAll: muLogoutAll, muAudit: muAudit,
     muRoles: muRoles, muSetRole: muSetRole,
+    // v251：能力指纹（判断自定义角色模板是否变了，变了要清游标重拉）
+    muCfgKey: muCfgKey,
     muHash: muHash, muDiff: muDiff, muApplySnap: muApplySnap, muPush: muPush, muPull: muPull, muSync: muSync,
     muSnapshots: muSnapshots, muRestoreSnapshot: muRestoreSnapshot, muSaveSnapshot: muSaveSnapshot,
     // v241：本机大容量库（IndexedDB）扩容 + 兜底（含单测用的裸函数）
