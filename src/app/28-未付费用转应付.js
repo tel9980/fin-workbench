@@ -15,12 +15,15 @@
     }).join('');
     var body = (names.length ? ('<div class="preview-table"><table class="rpt"><thead><tr><th>客户</th><th>账期（天）</th><th>怎么用</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
         '<div class="adv-note">现在没有未收的应收单，也没设过客户账期。等有应收了再回来设。</div>') +
-      '<div class="rpt-note-s">账期只用来<b>算到期日</b>：导入月度对账单时，应收的到期日 = 对账期末日 + 账期天数（对账单里填了「账期天数」就以它为准，并记到这里）。留空 = 不设账期，这笔按开单日算账龄，逾期天数是估的。</div>';
+      '<div class="rpt-note-s">账期只用来<b>算到期日</b>：导入月度对账单时，应收的到期日 = 对账期末日 + 账期天数（对账单里填了「账期天数」就以它为准，并记到这里）。留空 = 不设账期，这笔按开单日算账龄，逾期天数是估的。<br>' +
+      '嫌一家家填麻烦：点下面的<b>「全部填 30 天」</b>一次刷满，再挑几家改成别的天数，改完点「保存账期」。</div>';
     var mk = modal({
       eyebrow: '应收', title: '客户账期',
       sub: '给客户设账期，逾期天数才算得准',
       size: 'wide', body: body,
-      footer: '<button class="btn ghost" data-close>关闭</button><button class="btn primary" id="ctSave">保存账期</button>'
+      footer: '<button class="btn ghost" data-close>关闭</button>' +
+        (names.length ? '<button class="btn ghost" id="ctTerm30">全部填 30 天</button>' : '') +
+        '<button class="btn primary" id="ctSave">保存账期</button>'
     });
     Array.prototype.forEach.call(mk.querySelectorAll('.ct-term'), function (inp) {
       inp.addEventListener('input', function () {
@@ -29,6 +32,16 @@
         var v = String(inp.value || '').trim();
         td.textContent = v === '' ? '只按应收单上的到期日排' : ('到期日 = 对账期末 + ' + v + ' 天');
       });
+    });
+    var fillBtn = mk.querySelector('#ctTerm30');
+    if (fillBtn) fillBtn.addEventListener('click', function () {
+      var all = mk.querySelectorAll('.ct-term'), chg = 0;
+      Array.prototype.forEach.call(all, function (inp) {
+        if (String(inp.value || '').trim() !== '30') chg++;
+        inp.value = '30';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      toast(chg ? ('已把 ' + all.length + ' 家全部填成 30 天，可以再逐家改，改完点「保存账期」') : '全部已经是 30 天了，改完点「保存账期」', chg ? 'ok' : '');
     });
     var saveBtn = mk.querySelector('#ctSave');
     if (saveBtn) saveBtn.addEventListener('click', function () {
