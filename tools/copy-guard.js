@@ -126,6 +126,10 @@ const nE2eDoc = (readme.match(/浏览器端到端 (\d+) 项/) || [])[1];
 const nE2eReal = countJson('e2e-count.json');
 if (nE2eReal != null) {
   ok(+nE2eDoc === nE2eReal, 'README 写「浏览器端到端 ' + nE2eDoc + ' 项」，实际 ' + nE2eReal + '（build/e2e-count.json）');
+  /* v288：原来只守 README，使用说明 4451 那句 1582 漂了两年没人发现 —— 一并钉住 */
+  const mE2e2 = manual.match(/`node tools\/e2e\.js` (\d+) 项全过/);
+  ok(mE2e2 && +mE2e2[1] === nE2eReal,
+    '使用说明写「e2e ' + (mE2e2 ? mE2e2[1] : '?') + ' 项全过」，实际 ' + nE2eReal + ' 项');
 }
 
 const one = (re, label) => {
@@ -156,6 +160,44 @@ const mChap = one(/### 三、勾稽 (\d+) 项分三组/, '勾稽 N 项分三组'
 ok(mChap === items.length, '使用说明「勾稽 ' + mChap + ' 项分三组」，实际 ' + items.length + ' 项');
 const mTab = one(/\| 7 \| 勾稽全项通过 \| (\d+) 项是否全部对得上 \|/, '月结向导表第 7 步的勾稽项数');
 ok(mTab === items.length, '使用说明「' + mTab + ' 项是否全部对得上」，实际 ' + items.length + ' 项');
+
+/* ---------- 8) README 功能段与关账体检表的项数（v262 补：原来这两处没人盯，漂了 --）
+   README 是给用户看的第一段文字，「勾稽 24 项 / 体检 11 项」这种数字漂了好几个版本都没人发现，
+   因为 copy-guard 只盯教程章内的说法。这里把 README 功能段 + 54.2 表格行数也纳入。 */
+const mReadmeRec = (readme.match(/数据勾稽校验（(\d+) 项）/) || [])[1];
+ok(mReadmeRec != null, 'README 功能段找不到「数据勾稽校验（N 项）」那句');
+if (mReadmeRec != null) ok(+mReadmeRec === items.length, 'README 写「数据勾稽校验 ' + mReadmeRec + ' 项」，实际 ' + items.length + ' 项');
+
+/* 关账体检真实项数：真跑 closeCheck，拿它 add 出来的条数 */
+const cc = (() => { try { return FB.closeCheck(); } catch (e) { return null; } })();
+const ccN = cc ? (cc.items || cc.checks || []).length : 0;
+ok(ccN > 0, 'closeCheck 没有返回检查项');
+const mReadmeCc = (readme.match(/关账前一键体检（(\d+) 项自动检查/) || [])[1];
+ok(mReadmeCc != null, 'README 功能段找不到「关账前一键体检（N 项自动检查」那句');
+if (mReadmeCc != null) ok(+mReadmeCc === ccN, 'README 写「关账前一键体检 ' + mReadmeCc + ' 项」，实际 ' + ccN + ' 项');
+/* README 里「N 项一遍跑完」只出现在 v50 图注里 —— 那是现行体检的截图说明，也要对得上；
+   v50 的历史变更条目写的是当时的形态，用更严格的锚点避开它。 */
+const mShot = (readme.match(/v50 关账前体检：(\d+) 项一遍跑完/) || [])[1];
+if (mShot != null) ok(+mShot === ccN, 'README 图注写「' + mShot + ' 项一遍跑完」，实际 ' + ccN + ' 项');
+
+/* 54.2 表格行数必须等于 closeCheck 真实条数（多了少了都是说明书没跟上） */
+const m542 = manual.match(/### 54\.2 它查什么（(\d+) 项）([\s\S]*?)\n### /);
+if (m542) {
+  const rows = (m542[2].match(/^\|(?!\s*检查项)(?!\s*-)[^|\n]*\|/gm) || []).length;
+  ok(rows === ccN, '使用说明 54.2 表格有 ' + rows + ' 行，closeCheck 实际 ' + ccN + ' 项');
+  ok(+m542[1] === ccN, '使用说明 54.2 括号写 ' + m542[1] + ' 项，closeCheck 实际 ' + ccN + ' 项');
+}
+
+/* v288 起本地备份可设口令：教程第 9 章、使用说明 30.1、界面 #bkPass 三处要一起说，
+   免得界面加了加密而教程还只写「导出 JSON」 */
+const bkSrc = fs.readFileSync(path.join(ROOT, 'src/app/20-备份与恢复.js'), 'utf8');
+const hasPassUi = /id="bkPass"/.test(bkSrc);
+if (hasPassUi) {
+  ok(/可选口令/.test(guideSrc) && /PBKDF2/.test(guideSrc),
+    '备份弹窗有口令框，但应用内新手教程第 9 章没说明「可选口令 / PBKDF2」');
+  ok(/可选口令（v288 起）/.test(manual) && /PBKDF2/.test(manual),
+    '备份弹窗有口令框，但使用说明 30.1 没说明「可选口令 / PBKDF2」');
+}
 
 if (fails.length) {
   console.log('\n✗ 文案与代码对不上：');

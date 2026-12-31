@@ -224,6 +224,8 @@
       '<div class="bk-card"><div class="bk-title">完整备份</div>' + multiBar +
       '<p class="modal-text">把全部 15 个模块的录入数据、自定义字段、维度、标题设置导出成一个 JSON 文件，换电脑时用它恢复即可。附件（图片、PDF、Excel）另存，JSON 里带附件上限 24 MB；要连附件一起带走就用下面的 zip 备份包。</p>' +
       '<div class="bk-meta">当前共 ' + FB.MONTHS.length + ' 个月 · ' + totalRec + ' 条记录 · 更新于 ' + new Date(d.updatedAt).toLocaleString('zh-CN') + '</div>' +
+      '<div class="bk-pass"><input type="password" id="bkPass" autocomplete="new-password" placeholder="可选口令：至少 8 位，留空＝不加密">' +
+      '<span class="bk-pass-tip">账本里有客户名和每一笔金额。存网盘、发微信前先设个口令 —— 算法和云备份同一套，口令丢了文件就打不开了。</span></div>' +
       '<div class="bk-btn-row"><button class="btn primary" id="doExportJson">导出备份文件（JSON）</button>' +
       '<button class="btn ghost" id="doExportZip">导出备份包（含全部附件 · zip）</button></div></div>' +
       '<div class="bk-card"><div class="bk-title">从备份恢复</div>' +
@@ -420,11 +422,13 @@
       });
     });
 
-    mask.querySelector('#doExportJson').addEventListener('click', function () { backupJson(true); });
+    var bkPassEl = mask.querySelector('#bkPass');
+    function bkPassVal() { return bkPassEl ? bkPassEl.value : ''; }
+    mask.querySelector('#doExportJson').addEventListener('click', function () { backupJson(true, bkPassVal()); });
     var lsb = mask.querySelector('#doLocalSync');
     if (lsb) lsb.addEventListener('click', function () { openLocalSyncFromBackup(mask); });
     var zb = mask.querySelector('#doExportZip');
-    if (zb) zb.addEventListener('click', function () { backupZip(); });
+    if (zb) zb.addEventListener('click', function () { backupZip(bkPassVal()); });
     mask.querySelector('#doImportJson').addEventListener('click', function () {
       mask.querySelector('#jsonFile').click();
     });
@@ -444,9 +448,26 @@
       }
       var rd = new FileReader();
       rd.onload = function () {
+        var parsed;
+        try { parsed = JSON.parse(rd.result); }
+        catch (err) { toast('恢复失败：文件不是合法的备份 JSON', 'err'); return; }
+        // v288 P2-5：加密备份先要口令 —— 解不开就当没这个人，绝不悄悄按明文处理
+        if (isEncEnvelope(parsed)) {
+          var pw = window.prompt('这个备份是加密的，请输入导出时设的口令：');
+          if (!pw) { toast('已取消：没有口令打不开加密备份', 'warn'); return; }
+          FB.cloudDecrypt(pw, parsed.cipher).then(function (txt) {
+            var obj;
+            try { obj = JSON.parse(txt); } catch (e) { toast('恢复失败：解出来的不是合法 JSON', 'err'); return; }
+            doImport(obj);
+          }).catch(function (e) { toast(e && e.message ? e.message : '口令不对，解不开', 'err'); });
+          return;
+        }
+        doImport(parsed);
+      };
+      function doImport(parsedObj) {
         try {
           snapAdd('从备份文件恢复前');
-          var res = FB.importData(JSON.parse(rd.result));
+          var res = FB.importData(parsedObj);
           var imFiles = FB.takeImportFiles() || [];
           closeModal(mask);
           renderNav();
@@ -468,7 +489,7 @@
             toast('已从备份恢复全部数据');
           }
         } catch (err) { toast('恢复失败：' + err.message, 'err'); }
-      };
+      }
       rd.readAsText(file);
     });
     mask.querySelector('#doExportAll2').addEventListener('click', function () { exportAll(); });

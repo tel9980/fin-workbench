@@ -111,7 +111,7 @@
     var row = idbSnapshotRow();
     if (!row) return Promise.resolve(false);
     return idbPut(row).then(function () {
-      try { localStorage.setItem(idbOnlyKey(), JSON.stringify({ t: row.t, at: row.at, bytes: row.bytes, by: TAB_ID })); } catch (e) { }
+      try { localStorage.setItem(idbOnlyKey(), JSON.stringify({ t: row.t, at: row.at, bytes: row.bytes, by: TAB_ID })); } catch (e) { softFail('写「仅 IDB」标记', e); }
       idbStatsCache = null;
       return true;
     }).catch(function () { return false; });
@@ -140,7 +140,7 @@
       undoStack = Array.isArray(db.undoStack) ? db.undoStack.slice(-UNDO_KEEP) : [];
       try { if (typeof settleEnsure === 'function') settleEnsure(db); } catch (e) { softFail('核销记录补齐', e); }
       // 试着把这份写回 localStorage（可能还是满的，那就继续只存 IDB）
-      try { save(true); } catch (e) { }
+      try { save(true); } catch (e) { softFail('从 IDB 恢复后回写 localStorage', e); }
       try {
         if (window.FBApp && typeof window.FBApp.render === 'function') window.FBApp.render();
         if (window.FBApp && typeof window.FBApp.toast === 'function') {

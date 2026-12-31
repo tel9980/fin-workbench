@@ -312,10 +312,18 @@
       if (_curRec181) _curDate181 = _curRec181.date;
       updateRecordRaw(e.mod, e.rec.id, e.rec);
       /* v277：撤销「改收款单金额/日期」时走的是 updateRecordRaw，绕过 updateRecord 的
-         syncCollectFlow 钩子，自动资金流水会停留在改后金额；这里按还原后的单据同步回去。 */
-      if (e.mod === 'collect' && typeof syncCollectFlow === 'function') {
+         syncCollectFlow 钩子，自动资金流水会停留在改后金额；这里按还原后的单据同步回去。
+         v278：如果改前这张收款单根本没有自动流水（催收单 / 金额曾被清空），改金额时
+         新建的那条流水要在这里摘掉，并且**不能再走 syncCollectFlow** —— sync 只看
+         「金额 > 0」就重建，会把它又造回来。 */
+      if (e.mod === 'collect') {
         var _cRestored277 = recOf('collect', e.rec.id);
-        if (_cRestored277) {
+        if (e.hadCollectFlowBefore === false) {
+          if (typeof collectFlowOf === 'function' && typeof removeCollectFlow === 'function') {
+            try { if (collectFlowOf(e.rec.id).length) removeCollectFlow(e.rec.id); }
+            catch (x) { softFail('撤销修改收款单时摘除新建的资金流水', x); }
+          }
+        } else if (typeof syncCollectFlow === 'function' && _cRestored277) {
           try { syncCollectFlow(_cRestored277, { prevDate: _curDate181 }); }
           catch (x) { softFail('撤销修改收款单时同步资金流水', x); }
         }
@@ -1368,10 +1376,10 @@
     if (!db || !db.records) return out;
     var live = db;
     var clone = JSON.parse(JSON.stringify(db));
-    try { refreshOpenAmts(clone); } catch (e) { }
-    try { refreshClaims(clone); } catch (e) { }
-    try { refreshAppliedMirrors(clone); } catch (e) { }
-    try { refreshActualMirrors(clone); } catch (e) { }
+    try { refreshOpenAmts(clone); } catch (e) { softFail('派生差异比对：refreshOpenAmts', e); }
+    try { refreshClaims(clone); } catch (e) { softFail('派生差异比对：refreshClaims', e); }
+    try { refreshAppliedMirrors(clone); } catch (e) { softFail('派生差异比对：refreshAppliedMirrors', e); }
+    try { refreshActualMirrors(clone); } catch (e) { softFail('派生差异比对：refreshActualMirrors', e); }
     if (opt.collected !== false) {
       var ms = {};
       ['income', 'collect'].forEach(function (k) {

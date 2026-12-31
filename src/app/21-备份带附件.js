@@ -226,11 +226,41 @@
       return new Blob([u8], { type: type || 'application/octet-stream' });
     } catch (e) { return null; }
   }
-  function backupJson(withFiles) {
+  /* v288 P2-5：本地导出的备份一直是明文 JSON —— 里面是客户名、往来单位、每一笔金额。
+     存网盘、发微信、放共享盘，等于把账本摊开给人看。这里补一层口令加密，算法与云端备份
+     完全一致（PBKDF2-SHA256 / 15 万轮 → AES-GCM-256，前 12 字节随机 IV，整体 Base64），
+     所以口令规则、强度要求都不另立一套。留空口令 = 跟以前一样导明文，老备份照样能恢复。 */
+  var ENC_FMT = 'fin-wb-enc-v1';
+  function isEncEnvelope(obj) { return !!(obj && obj.fmt === ENC_FMT && obj.cipher); }
+  function encEnvelope(pass, plain) {
+    return FB.cloudEncrypt(pass, plain).then(function (cipher) {
+      return JSON.stringify({
+        fmt: ENC_FMT,
+        at: new Date().toISOString(),
+        cipher: cipher,
+        note: '本文件已加密（PBKDF2 → AES-GCM-256）。口令丢失则此备份无法恢复。'
+      }, null, 2);
+    });
+  }
+  /* 给 e2e 与自动化留两个出口（不在界面上暴露，恢复路径仍走 isEncEnvelope 判定） */
+  FB.encEnvelope = encEnvelope;
+  FB.isEncEnvelope = isEncEnvelope;
+
+  function backupJson(withFiles, pass) {
+    pass = pass == null ? '' : String(pass);
+    if (pass && !FB.cloudPassOk(pass)) { toast('备份口令至少 8 位（和云备份的规则一样）', 'err'); return; }
     if (!withFiles) {
-      var blob0 = new Blob([JSON.stringify(FB.exportData(), null, 2)], { type: 'application/json' });
-      download(blob0, '财务工作台备份_' + stamp() + '.json');
-      toast('备份已生成（未含附件）');
+      var plain0 = JSON.stringify(FB.exportData(), null, 2);
+      if (!pass) {
+        var blob0 = new Blob([plain0], { type: 'application/json' });
+        download(blob0, '财务工作台备份_' + stamp() + '.json');
+        toast('备份已生成（未含附件）');
+        return;
+      }
+      encEnvelope(pass, plain0).then(function (txt) {
+        download(new Blob([txt], { type: 'application/json' }), '财务工作台备份_加密_' + stamp() + '.json');
+        toast('已加密导出 —— 口令丢了这份备份就打不开了，请另存好', 'warn');
+      }).catch(function (e) { toast('加密失败：' + (e && e.message), 'err'); });
       return;
     }
     toast('正在打包附件…', 'warn');
@@ -239,14 +269,24 @@
         return blobToB64(f.blob).then(function (s) { f.b64 = s; return f; });
       })).then(function (withB64) {
         var payload = FB.exportData({ files: withB64 });
-        var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-        download(blob, '财务工作台备份_' + stamp() + '.json');
-        var msg = '备份已生成（含 ' + withB64.length + ' 个附件，' + fmtSize(r.bytes) + '）';
-        if (r.skipped) {
-          msg += '，' + r.skipped + ' 个附件过大未包含';
-          toast(msg, 'warn', { action: '改用 zip 全量备份', onAction: backupZip });
+        var plain = JSON.stringify(payload, null, 2);
+        var finish = function (text, enc) {
+          download(new Blob([text], { type: 'application/json' }),
+            '财务工作台备份' + (enc ? '_加密' : '') + '_' + stamp() + '.json');
+          var msg = '备份已生成' + (enc ? '（已加密）' : '') + '（含 ' + withB64.length + ' 个附件，' + fmtSize(r.bytes) + '）';
+          if (enc) { toast(msg, 'warn'); return; }
+          if (r.skipped) {
+            msg += '，' + r.skipped + ' 个附件过大未包含';
+            toast(msg, 'warn', { action: '改用 zip 全量备份', onAction: backupZip });
+          } else {
+            toast(msg, 'ok');
+          }
+        };
+        if (pass) {
+          encEnvelope(pass, plain).then(function (txt) { finish(txt, true); })
+            .catch(function (e) { toast('加密失败：' + (e && e.message), 'err'); });
         } else {
-          toast(msg, 'ok');
+          finish(plain, false);
         }
       });
     }).catch(function (e) { toast('打包附件失败：' + e.message, 'err'); });
@@ -270,4 +310,3 @@
       return Object.keys(map).length;
     });
   }
-

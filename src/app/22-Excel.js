@@ -63,12 +63,22 @@
     }
     return out;
   }
-  function backupZip() {
+  function backupZip(pass) {
     if (!zipAvail()) { toast('当前环境不支持打包，请改用 JSON 备份', 'err'); return; }
+    pass = pass == null ? '' : String(pass);
+    if (pass && !FB.cloudPassOk(pass)) { toast('备份口令至少 8 位（和云备份的规则一样）', 'err'); return; }
     toast('正在打包全部附件…', 'warn');
     collectAttachFiles(Infinity).then(function (r) {
       if (!r.files.length) {
-        var b0 = new Blob([JSON.stringify(FB.exportData(), null, 2)], { type: 'application/json' });
+        var plainNoFile = JSON.stringify(FB.exportData(), null, 2);
+        if (pass) {
+          encEnvelope(pass, plainNoFile).then(function (txt) {
+            download(new Blob([txt], { type: 'application/json' }), '财务工作台备份_加密_' + stamp() + '.json');
+            toast('已加密导出 —— 口令丢了这份备份就打不开了', 'warn');
+          }).catch(function (e) { toast('加密失败：' + (e && e.message), 'err'); });
+          return;
+        }
+        var b0 = new Blob([plainNoFile], { type: 'application/json' });
         download(b0, '财务工作台备份_' + stamp() + '.json');
         toast('没有附件，已导出普通 JSON 备份');
         return;
@@ -78,15 +88,23 @@
         var bl = f.b64 || f.blob;
         return blobToU8(bl).then(function (u8) { return { f: f, u8: u8 }; });
       })).then(function (items) {
-        var entries = [{ name: 'data.json', data: JSON.stringify(FB.exportData()) }];
-        items.forEach(function (it) {
-          // 名字里带上原 id，恢复时才能把清单里的附件对上号
-          entries.push({ name: 'files/' + it.f.id + '__' + safeName(it.f.name), data: it.u8 });
+        var dataJson = JSON.stringify(FB.exportData());
+        /* v288 P2-5：设了口令就把 data.json 换成加密信封 —— 以前的实现收了口令却照旧写明文，
+           用户以为加了密、其实网盘里躺着明文，这种「假安全」比不加密更糟。 */
+        var sealed = pass ? encEnvelope(pass, dataJson) : Promise.resolve(dataJson);
+        return sealed.then(function (payload) {
+          var entries = [{ name: 'data.json', data: payload }];
+          items.forEach(function (it) {
+            // 名字里带上原 id，恢复时才能把清单里的附件对上号
+            entries.push({ name: 'files/' + it.f.id + '__' + safeName(it.f.name), data: it.u8 });
+          });
+          var zip = PPTX._zip(entries);
+          download(new Blob([zip], { type: 'application/zip' }),
+            '财务工作台备份' + (pass ? '_加密' : '') + '_' + stamp() + '.zip');
+          toast('备份包已生成' + (pass ? '（data.json 已加密）' : '') +
+            '（含 ' + items.length + ' 个附件，' + fmtSize(r.bytes) + '）', pass ? 'warn' : 'ok');
         });
-        var zip = PPTX._zip(entries);
-        download(new Blob([zip], { type: 'application/zip' }), '财务工作台备份_' + stamp() + '.zip');
-        toast('备份包已生成（含 ' + items.length + ' 个附件，' + fmtSize(r.bytes) + '）');
-      });
+      }).catch(function (e) { toast('打包失败：' + e.message, 'err'); });
     }).catch(function (e) { toast('打包失败：' + e.message, 'err'); });
   }
   // 从 zip 恢复：data.json 覆盖数据，files/ 下的 blob 写回附件库并换成本账套前缀
@@ -102,10 +120,28 @@
       if (!dataEntry) throw new Error('备份包里没有 data.json');
       var dec = (typeof TextDecoder !== 'undefined') ? new TextDecoder('utf-8') : null;
       var json = dec ? dec.decode(dataEntry.data) : String.fromCharCode.apply(null, dataEntry.data);
+      // v288 P2-5：整包加密时 data.json 里放的是信封，先问口令解开再往下走
+      var ready;
+      try {
+        var maybe = JSON.parse(json);
+        if (isEncEnvelope(maybe)) {
+          var pw = window.prompt('这个备份包是加密的，请输入导出时设的口令：');
+          if (!pw) return Promise.reject(new Error('已取消：没有口令打不开加密备份'));
+          ready = FB.cloudDecrypt(pw, maybe.cipher).then(function (txt) {
+            try { return JSON.parse(txt); } catch (e) { throw new Error('解出来的不是合法 JSON'); }
+          });
+        } else {
+          ready = Promise.resolve(maybe);
+        }
+      } catch (e) {
+        return Promise.reject(new Error('备份包里的 data.json 解析失败'));
+      }
       // v95 P3-3：恢复前先给当前账套留一份快照，恢复错了还能退回来
-      return snapAdd('从备份包恢复前').then(function () {
-        FB.importData(JSON.parse(json));
-        return afterImport();
+      return ready.then(function (obj) {
+        return snapAdd('从备份包恢复前').then(function () {
+          FB.importData(obj);
+          return afterImport();
+        });
       });
       function afterImport() {
       var map = {}, jobs = [];

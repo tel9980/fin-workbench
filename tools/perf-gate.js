@@ -22,7 +22,10 @@ const ROOT = path.resolve(__dirname, '..');
 const BASELINE = path.join(__dirname, 'perf-baseline.json');
 const args = process.argv.slice(2);
 const REL = 3.0;        // 超过基线 3 倍 → 红
-const ABS_CEIL = 2000;  // 任何一项超过 2 秒 → 红（用户能感觉到）
+/* v262：绝对上限从 2000 降到 1200。原来 2 秒才红太松 —— 报表类冷算在 3000 单规模下
+   现在实测都在 100–320ms，2 秒等于给 6–20 倍的退化留了后门。1.2 秒仍是慢机器的
+   安全余量（约 4 倍），同时能抓住真正的退化。 */
+const ABS_CEIL = 1200;  // 任何一项超过 1.2 秒 → 红（用户能明显感觉到卡）
 const MIN_BASE = 5;     // 基线不到 5ms 的项不按倍数判（0ms 的 3 倍还是 0，会误报），只看绝对上限
 
 /* ---------- 载入 core.js（和 unit.js 一样的假浏览器） ---------- */
@@ -99,14 +102,26 @@ function measure(month) {
     for (let i = 0; i < runs; i++) xs.push(timeIt(fn));
     out[name] = { med: +median(xs).toFixed(1), min: +Math.min(...xs).toFixed(1), max: +Math.max(...xs).toFixed(1) };
   };
+  /* v262：报表类改测「首次冷算」。
+     原来这些项走 bench()（3 次取中位数），第 2/3 次吃 memo 缓存 —— 中位数正好把唯一一次
+     冷算丢掉，基线里 "利润表": 0 就是这个原因（报表不可能 0ms）。用户的真实路径是
+     「录完一笔 → dropIndex 让缓存失效 → 切到报表」，也就是冷算。
+     每轮先 dropIndex() 再计一次，3 轮取中位数，每轮都是真冷。 */
+  const benchCold = (name, fn) => {
+    const xs = [];
+    for (let i = 0; i < runs; i++) { FB.dropIndex(); xs.push(timeIt(fn)); }
+    out[name] = { med: +median(xs).toFixed(1), min: +Math.min(...xs).toFixed(1), max: +Math.max(...xs).toFixed(1) };
+  };
 
   bench('存盘 save（3000 单）', () => FB.save(true));
   // 写完第一次读：索引要重建，这是「录完一笔马上切模块」的真实路径
   bench('写后首读 total', () => { FB.dropIndex(); FB.total('income', month); });
-  bench('利润表', () => FB.incomeStatement(month));
-  bench('资产负债表', () => FB.balanceSheet(month));
-  bench('现金流量表', () => FB.cashFlow(month));
-  bench('16 个模块 KPI', () => {
+  benchCold('利润表（首次冷算）', () => FB.incomeStatement(month));
+  benchCold('资产负债表（首次冷算）', () => FB.balanceSheet(month));
+  benchCold('现金流量表（首次冷算）', () => FB.cashFlow(month));
+  // v262：勾稽校验以前没进闸门 —— 恰恰是最慢的一项（冷算曾达 2.4 秒）
+  benchCold('勾稽校验（首次冷算）', () => FB.reconcile(month));
+  benchCold('16 个模块 KPI（首次冷算）', () => {
     ['income', 'receivable', 'payable', 'collect', 'fund', 'forecast', 'budget', 'asset',
       'cost', 'verify', 'payroll', 'bankrec', 'invoice', 'tax', 'expense', 'overview']
       .forEach(k => FB.kpi(k, month));

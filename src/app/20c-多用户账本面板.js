@@ -570,11 +570,13 @@
     if (typeof FB.onSaved !== 'function' || FB.onSaved._muHooked) return;
     var orig = FB.onSaved;
     var wrapped = function () {
-      try { orig.apply(this, arguments); } catch (e) { }
+      try { orig.apply(this, arguments); } catch (e) { console.warn('[保存后钩子] 原处理器报错', e); }
       try {
         var c = FB.muCfg();
-        if (c.auto && c.token && c.bookId) FB.muSync().catch(function () { });
-      } catch (e) { }
+        if (c.auto && c.token && c.bookId) {
+          FB.muSync().catch(function (e2) { console.warn('[多用户同步] 保存后自动同步失败：' + ((e2 && e2.message) || e2)); });
+        }
+      } catch (e) { console.warn('[多用户同步] 保存后钩子装配失败', e); }
     };
     wrapped._muHooked = true;
     FB.onSaved = wrapped;

@@ -304,8 +304,15 @@
     if (typeof FB.onSaved === 'function' && !FB.onSaved._syncHooked) {
       var orig = FB.onSaved;
       var wrapped = function () {
-        try { orig.apply(this, arguments); } catch (e) { }
-        try { doAutoBackup(false); } catch (e) { }
+        try { orig.apply(this, arguments); } catch (e) { console.warn('[保存后钩子] 原处理器报错', e); }
+        try {
+          var _ab = doAutoBackup(false);
+          if (_ab && _ab.then) _ab.then(function (r) {
+            if (r && r.ok === false && r.why && r.why !== '未开启' && r.why !== '正在同步' && !/还没到/.test(r.why)) {
+              console.warn('[自动备份] 未成功：' + r.why);
+            }
+          });
+        } catch (e) { console.warn('[自动备份] 调用失败', e); }
       };
       wrapped._syncHooked = true;
       FB.onSaved = wrapped;
@@ -318,9 +325,9 @@
           if (!h || !h.queryPermission) return;
           h.queryPermission({ mode: 'readwrite' }).then(function (p) {
             if (p === 'granted') doAutoBackup(false);
-          }).catch(function () { });
-        });
-      } catch (e) { }
+          }).catch(function (e2) { console.warn('[自动备份] 启动时检查文件夹权限失败', e2); });
+        }).catch(function (e3) { console.warn('[自动备份] 启动时取文件夹句柄失败', e3); });
+      } catch (e) { console.warn('[自动备份] 启动钩子装配失败', e); }
     }, 3000);
   })();
 

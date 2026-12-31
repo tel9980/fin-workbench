@@ -390,11 +390,14 @@
     // P2-2：版本校验 —— 数据来自更高版本的构建时，先留档再降级读取，避免新版字段被静默丢弃
     var pv = +p.version || 1;
     if (pv > VERSION) {
+      var _rescued = false;
       try {
         localStorage.setItem(STORE_KEY + '_RESCUE_' + pv + '_' + Date.now(), JSON.stringify(p));
-      } catch (e) { }
+        _rescued = true;
+      } catch (e) { softFail('降级读取前留档原始数据', e); }
       if (window.console && console.warn) {
-        console.warn('[迁移] 检测到更高版本数据 v' + pv + '，当前程序为 v' + VERSION + '，已备份原始数据并尝试兼容读取');
+        console.warn('[迁移] 检测到更高版本数据 v' + pv + '，当前程序为 v' + VERSION +
+          (_rescued ? '，已备份原始数据并尝试兼容读取' : '，⚠ 原始数据留档失败（存储可能已满），请立即导出备份再继续'));
       }
       migratedFromNewer = pv;
     }

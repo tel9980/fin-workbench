@@ -115,9 +115,16 @@ function near(name, got, want, tol) {
     bad(name + '  got ' + JSON.stringify(got) + ' want ' + JSON.stringify(want) + '（差 ' + (isFinite(got) && isFinite(want) ? Math.round((got - want) * 100) / 100 : 'NaN') + '）');
   }
 }
+function _cut(v) {
+  /* v278：快照（整月报表签名，动辄上万字符）比对失败时不再把整串灌进日志 ——
+     以前一次失败就打 12KB，人眼看着全是数字，看不出差在哪。截到 400 字，
+     要完整值就设 SIM_DBG=1 走 applyUndo 里的字段级 diff。 */
+  if (typeof v === 'string' && v.length > 400) return v.slice(0, 400) + '…（共 ' + v.length + ' 字符）';
+  return v;
+}
 function eq(name, got, want) {
   checks++;
-  if (got !== want) bad(name + '  got ' + JSON.stringify(got) + ' want ' + JSON.stringify(want));
+  if (got !== want) bad(name + '  got ' + JSON.stringify(_cut(got)) + ' want ' + JSON.stringify(_cut(want)));
 }
 function ok(name, cond, extra) {
   checks++;
@@ -705,13 +712,30 @@ function applyUndo(R) {
   if (!hit) return null;
   const k = hit.k, rec = hit.r;
   const before = snapshot();
-  const depth0 = FB.canUndo ? FB.undoHistory ? FB.undoHistory().length : null : null;
   const ret = FB.updateRecord(k, rec.id, { amount: R.money() });
   if (!ret) return '改金额被拦（' + k + '）';
   const changed = snapshot() !== before;
   const u = FB.undo();
   ok('撤销一步：update 后有可撤的条目', !!u, 'undo() 返回 ' + JSON.stringify(u && u.type));
   const _after = snapshot();
+  if (process.env.SIM_DBG === '1' && _after !== before) {
+    /* v278 调试口：只在显式 SIM_DBG=1 时展开字段级差异，默认不打印（以前会把整份快照灌进日志） */
+    const _names = ['利润表', '资产负债表', '现金流量表'];
+    const _mb = before.split('\u00a7'), _ma = _after.split('\u00a7');
+    for (let _i = 0; _i < _mb.length; _i++) {
+      if (_mb[_i] === _ma[_i]) continue;
+      const _pb = _mb[_i].split('#'), _pa = _ma[_i].split('#');
+      for (let _j = 0; _j < 3; _j++) {
+        if (_pb[_j] === _pa[_j]) continue;
+        const _fb = (_pb[_j] || '').split('|'), _fa = (_pa[_j] || '').split('|');
+        const _d = [];
+        for (let _k = 0; _k < Math.max(_fb.length, _fa.length); _k++) {
+          if (_fb[_k] !== _fa[_k]) _d.push(_fb[_k] + ' → ' + _fa[_k]);
+        }
+        console.log('[DBG] ' + _names[_j] + ' 月份[' + _i + '] 差异: ' + _d.slice(0, 12).join(' ; '));
+      }
+    }
+  }
   eq('撤销一步：撤销后逐月报数回到改之前', _after, before);
   return '改金额 ' + k + ' → 撤销（' + (changed ? '数字变过' : '数字没变') + '）';
 }

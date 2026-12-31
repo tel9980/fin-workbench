@@ -474,7 +474,7 @@
     return chain.then(function () {
       if (muNeedRebuild) {
         muNeedRebuild = false;
-        try { rebuildMonths(); rebuildAllSeries(); save(true); } catch (e) { }
+        try { rebuildMonths(); rebuildAllSeries(); save(true); } catch (e) { softFail('同步推送后重建月份与序列', e); }
       }
       muSetCfg({ lastAt: new Date().toISOString(), lastErr: '' });
       return { ops: ops.length, applied: applied, conflicts: conflicts, seq: seq };
@@ -651,7 +651,7 @@
       var dirty = !!(total || cfgN || muNeedRebuild);
       muNeedRebuild = false;
       muSetCfg({ seq: lastSeq, snap: snap, lastAt: new Date().toISOString(), lastErr: '' });
-      if (dirty) { try { rebuildMonths(); rebuildAllSeries(); save(true); } catch (e) { } }
+      if (dirty) { try { rebuildMonths(); rebuildAllSeries(); save(true); } catch (e) { softFail('同步拉取后重建月份与序列', e); } }
       return { pulled: total, cfg: cfgN, seq: lastSeq };
     }).catch(function (e) {
       muSetCfg({ lastErr: String(e.message || e) });

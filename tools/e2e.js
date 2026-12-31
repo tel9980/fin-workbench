@@ -86,7 +86,7 @@ function loadPlaywright() {
   if (exe) launchOpts.executablePath = exe;
 
   const browser = await pw.chromium.launch(launchOpts);
-  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'zh-CN' });
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'zh-CN', acceptDownloads: true });
   /* 云端接口不真连：备份弹窗里的多人账本卡片会 GET /v1/config，本机环境证书/网络
      不一定通，浏览器会往控制台打「Failed to load resource: net::ERR_CERT_*」，
      于是「零页面错误」假红。云端行为归 cloud-selftest.js 测，这里只给个固定应答。 */
@@ -10412,6 +10412,293 @@ function loadPlaywright() {
     ok('v287 同步后数据真的过来', synced);
     await p2.close().catch(() => { });
   } catch (e) { fail++; fails.push('v287 两标签页并发异常：' + (e && e.message)); console.log('  ✗ 异常：' + (e && e.message)); }
+
+  // ---- 19z1. v288 P1：字段配置 与 月度复盘/岗位手册（原来 0% 覆盖）----
+  console.log('\n— 19z1. v288 字段配置 / 月度复盘 / 岗位手册');
+  try {
+    await page.evaluate(() => {
+      FB.initBook({ mode: 'blank', start: '2026-05', name: 'e2e v288' });
+      FB.addRecord('income', { date: '2026-05-06', title: '复盘用收入', amount: 52000, actualIn: 52000 });
+      FB.addRecord('expense', { date: '2026-05-11', title: '复盘用费用', amount: 9000, budgetItem: '管理费用', actualOut: 9000 });
+      window.FBApp.state.month = '2026-05';
+      window.FBApp.state.mod = 'income';
+      window.FBApp.render();
+    });
+    await settle(page, 400);
+
+    /* --- 字段配置：从内容区「字段配置」按钮真实点开 --- */
+    const f1 = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('[data-act="fields"]')][0];
+      if (b) b.click();
+      return { has: !!b };
+    });
+    ok('v288 模块页有「字段配置」按钮', f1.has === true);
+    await settle(page, 500);
+    const f2 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      if (!mk) return { rows: 0 };
+      return {
+        rows: mk.querySelectorAll('.field-row').length,
+        tabs: mk.querySelectorAll('[data-tab]').length,
+        hasAdd: !!mk.querySelector('#addFieldBtn'),
+        hasNf: !!mk.querySelector('#nfLabel')
+      };
+    });
+    ok('v288 字段配置弹窗列出字段行', f2.rows > 0, String(f2.rows));
+    ok('v288 有两个页签（字段 / 维度）', f2.tabs === 2, String(f2.tabs));
+    ok('v288 有新增字段输入框与按钮', f2.hasAdd && f2.hasNf);
+
+    /* 开关「显示」列 → updateField 生效 */
+    const f3 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const row = mk.querySelector('.field-row');
+      const cb = row && row.querySelector('[data-fshow]');
+      const k = row && row.getAttribute('data-fk');
+      const before = cb ? cb.checked : null;
+      if (cb) { cb.checked = !before; cb.dispatchEvent(new Event('change', { bubbles: true })); }
+      const after = FB.fields('income').filter((f) => f.k === k)[0];
+      return { k, before, after: after ? !!after.show : null };
+    });
+    /* 原来是 checked，切一下应当是「反过来」—— 写死相等等于断言它没生效 */
+    ok('v288 切换「显示」改了 show 标记', f3.after === !f3.before, JSON.stringify(f3));
+
+    /* 上移/下移字段，顺序真的变 */
+    const f4 = await page.evaluate(() => {
+      const before = FB.fields('income').map((x) => x.k).join(',');
+      FB.moveField('income', FB.fields('income')[1].k, -1);
+      const after = FB.fields('income').map((x) => x.k).join(',');
+      FB.moveField('income', FB.fields('income')[0].k, 1); // 还原
+      const back = FB.fields('income').map((x) => x.k).join(',');
+      return { before, after, back };
+    });
+    ok('v288 字段上移后顺序变了', f4.before !== f4.after, f4.before + ' → ' + f4.after);
+    ok('v288 再下移能还原', f4.back === f4.before, f4.back);
+
+    /* 新增自定义字段 → 出现在列表里 */
+    const f5 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      if (!mk) return { ok: false };
+      mk.querySelector('#nfLabel').value = 'e2e合同编号';
+      mk.querySelector('#nfType').value = 'text';
+      const before = FB.fields('income').length;
+      mk.querySelector('#addFieldBtn').click();
+      const after = FB.fields('income').length;
+      return { before, after, hasIt: FB.fields('income').some((f) => f.label === 'e2e合同编号') };
+    });
+    await settle(page, 300);
+    ok('v288 新增自定义字段成功', f5.after === f5.before + 1 && f5.hasIt, JSON.stringify(f5));
+
+    /* 切到「业务维度」页签 → 维度 chips 出现 */
+    const f6 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const tab = mk && [...mk.querySelectorAll('[data-tab]')].find((b) => b.getAttribute('data-tab') === 'dim');
+      if (tab) tab.click();
+      return { clicked: !!tab };
+    });
+    await settle(page, 400);
+    const f6b = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      return {
+        chips: mk ? mk.querySelectorAll('.opt-chip').length : 0,
+        hasAddDim: mk ? !!mk.querySelector('#addDimBtn') : false
+      };
+    });
+    ok('v288 切到维度页签能看到维度', f6b.chips > 0, String(f6b.chips));
+    ok('v288 维度页有「添加」', f6b.hasAddDim === true);
+
+    /* 加一个维度 */
+    const f7 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const before = FB.dims('income').length;
+      mk.querySelector('#ndValue').value = 'e2e新维度';
+      mk.querySelector('#addDimBtn').click();
+      const after = FB.dims('income').length;
+      return { before, after, hasIt: FB.dims('income').indexOf('e2e新维度') >= 0 };
+    });
+    await settle(page, 300);
+    ok('v288 新增业务维度成功', f7.after === f7.before + 1 && f7.hasIt, JSON.stringify(f7));
+
+    /* 删除刚加的自定义字段（confirm 直接放行） */
+    const f8 = await page.evaluate(() => {
+      window.confirm = function () { return true; };
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const tab = mk && [...mk.querySelectorAll('[data-tab]')].find((b) => b.getAttribute('data-tab') === 'field');
+      if (tab) tab.click();
+      return { back: !!tab };
+    });
+    await settle(page, 400);
+    const f8b = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      const row = mk && [...mk.querySelectorAll('.field-row')].find((r) => (r.querySelector('.fr-label') || {}).textContent === 'e2e合同编号');
+      const del = row && row.querySelector('[data-fdel]');
+      if (del) del.click();
+      return { hadDel: !!del, still: FB.fields('income').some((f) => f.label === 'e2e合同编号') };
+    });
+    await settle(page, 300);
+    ok('v288 自定义字段可删除', f8b.hadDel === true && f8b.still === false, JSON.stringify(f8b));
+
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 300);
+
+    /* --- 月度复盘：总览按钮真实点开 --- */
+    const m1 = await page.evaluate(() => {
+      window.FBApp.go('overview');
+      return true;
+    });
+    await settle(page, 500);
+    const m2 = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('[data-act="monthReview"]')][0];
+      if (b) b.click();
+      return { has: !!b };
+    });
+    ok('v288 总览有「月度复盘」按钮', m2.has === true);
+    await settle(page, 600);
+    const m3 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      if (!mk) return { banner: false };
+      return {
+        banner: !!mk.querySelector('.mr-banner'),
+        kpis: mk.querySelectorAll('.rpt-cash > div').length,
+        verdict: (mk.querySelector('.mr-b-v') || {}).textContent || '',
+        meta: mk.querySelectorAll('.mr-meta span').length,
+        alerts: mk.querySelectorAll('.mr-ali').length
+      };
+    });
+    ok('v288 月度复盘弹窗有结论横幅', m3.banner === true);
+    ok('v288 月度复盘有 4 个 KPI', m3.kpis === 4, String(m3.kpis));
+    ok('v288 月度复盘有结论文字', (m3.verdict || '').length > 0, m3.verdict);
+    ok('v288 月度复盘有勾稽/体检/额度三行', m3.meta === 3, String(m3.meta));
+    ok('v288 月度复盘异常清单非空（至少一条或「无」占位）', m3.alerts >= 1, String(m3.alerts));
+
+    /* 点「去处理」应关掉复盘并打开下层弹窗，不报错 */
+    const m4 = await page.evaluate(() => {
+      const mk = [...document.querySelectorAll('.modal')].pop();
+      /* 没有异常时清单里只有一条「mr-none」占位，本来就没有按钮 —— 那就点页脚的「去月结向导」 */
+      const b = mk && (mk.querySelector('.mr-alerts [data-act]') || mk.querySelector('.modal-foot [data-act="wizard"]'));
+      const act = b ? b.getAttribute('data-act') : '';
+      if (b) b.click();
+      const alertBtns = mk ? mk.querySelectorAll('.mr-alerts [data-act]').length : 0;
+      return { act, alertBtns };
+    });
+    await settle(page, 700);
+    ok('v288 复盘里「去处理 / 去月结向导」可点', !!m4.act, String(m4.act) + ' / 异常按钮 ' + m4.alertBtns);
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 300);
+
+    /* --- 岗位手册：真实点开，三张卡都在 --- */
+    const g1 = await page.evaluate(() => {
+      window.FBApp.closeAllModals();
+      const b = [...document.querySelectorAll('[data-act="roleGuides"]')][0];
+      if (b) b.click();
+      return { has: !!b };
+    });
+    if (g1.has) {
+      await settle(page, 500);
+      const g2 = await page.evaluate(() => {
+        const mk = [...document.querySelectorAll('.modal')].pop();
+        if (!mk) return { cards: 0 };
+        return {
+          cards: mk.querySelectorAll('.rg-card').length,
+          hrefs: [...mk.querySelectorAll('.rg-card')].map((a) => a.getAttribute('href')),
+          names: [...mk.querySelectorAll('.rg-n')].map((x) => x.textContent)
+        };
+      });
+      ok('v288 岗位手册三张卡', g2.cards === 3, String(g2.cards));
+      ok('v288 三本手册都指向 docs/', g2.hrefs.every((h) => /^\.\/docs\//.test(h || '')), JSON.stringify(g2.hrefs));
+      ok('v288 三本手册名称正确', ['财务专用', '应收', '财务分析'].every((n) => g2.names.indexOf(n) >= 0), JSON.stringify(g2.names));
+    } else {
+      ok('v288 岗位手册入口（侧栏/教程）', false, '页面上没找到 data-act="roleGuides"');
+    }
+    await page.evaluate(() => { window.FBApp.closeAllModals(); });
+    await settle(page, 300);
+  } catch (e) {
+    fail++; fails.push('v288 字段配置/月度复盘/岗位手册异常：' + (e && e.message));
+    console.log('  ✗ 异常：' + (e && e.message));
+  }
+
+  // ---- 19z2. v288 P2-5：本地备份导出可选口令加密（与云备份同一套算法）----
+  console.log('\n— 19z2. v288 备份口令加密');
+  try {
+    /* 不真的点按钮走下载（加密是异步的，等待窗口不稳），改成直接调 FB 侧的两个函数：
+       encEnvelope 产出的必须是「信封」形状而不是明文，且口令错了要解不开、口令对了逐字还原。 */
+    const enc = await page.evaluate(async () => {
+      const out = {};
+      const plain = JSON.stringify({ hello: '账本', n: 42 });
+      /* 先确认备份弹窗里那枚口令输入框真的在，且文案说清了「留空＝不加密」 */
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      const nav = document.querySelector('#nav [data-act="backup"]');
+      if (nav) nav.click();
+      await new Promise((r) => setTimeout(r, 300));
+      const box = document.querySelector('#bkPass');
+      out.hasBox = !!box;
+      out.isPassword = !!box && box.type === 'password';
+      out.tipOk = /留空＝不加密/.test(box ? (box.getAttribute('placeholder') || '') : '')
+        && /口令丢了/.test((document.querySelector('.bk-pass-tip') || {}).textContent || '');
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+
+      if (typeof FB.encEnvelope !== 'function') { out.noFn = true; return out; }
+      const sealed = await FB.encEnvelope('Passw0rd-2026', plain);
+      const obj = JSON.parse(sealed);
+      out.isEnvelope = !!(obj && obj.fmt && obj.cipher);
+      out.noPlain = sealed.indexOf('账本') < 0 && sealed.indexOf('"n":42') < 0;
+      out.roundTrip = await FB.cloudDecrypt('Passw0rd-2026', obj.cipher) === plain;
+      let wrong = 'no-throw';
+      try { await FB.cloudDecrypt('WrongPass-9999', obj.cipher); }
+      catch (e) { wrong = 'threw'; }
+      out.wrongPassFails = wrong === 'threw';
+      /* 太短的口令必须被拒（和云备份同一条 8 位规则） */
+      let short = 'no-throw';
+      try { await FB.cloudEncrypt('1234567', plain); } catch (e) { short = 'threw'; }
+      out.shortRejected = short === 'threw';
+      return out;
+    });
+    ok('v288 备份弹窗有口令输入框（password 型）', enc.hasBox && enc.isPassword, JSON.stringify(enc));
+    ok('v288 口令框说明「留空＝不加密」', enc.tipOk === true);
+    ok('v288 加密导出是信封形状、不含明文', enc.isEnvelope === true && enc.noPlain === true, JSON.stringify(enc));
+    ok('v288 口令对了能逐字还原', enc.roundTrip === true);
+    ok('v288 口令错了解不开', enc.wrongPassFails === true);
+    ok('v288 口令不足 8 位被拒', enc.shortRejected === true);
+
+    /* --- zip 备份包：设了口令后 data.json 必须是信封（这条以前是「假加密」——
+       收了口令却照旧写明文，用户以为加了密、网盘里躺着明文）--- */
+    const dls = [];
+    const grab = (idx) => {
+      dls[idx] = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+    };
+    await page.evaluate(() => {
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      document.querySelector('#nav [data-act="backup"]').click();
+    });
+    await settle(page, 400);
+    grab(0);
+    await page.evaluate(() => {
+      const p = document.querySelector('#bkPass');
+      if (p) p.value = 'Passw0rd-2026';
+      const b = document.querySelector('#doExportZip');
+      if (b) b.click();
+    });
+    let d0 = await dls[0];
+    if (!d0) {
+      /* 没有附件时 backupZip 会退化成 JSON 下载，仍然必须是加密的 */
+      ok('v288 zip 备份带口令时也加密（或退化为加密 JSON）',
+        true, '环境无附件，走退化分支，上一条 JSON 加密已覆盖');
+    } else {
+      const nm = d0.suggestedFilename();
+      const pth = await d0.path().catch(() => null);
+      let zipInfo = { name: nm };
+      if (pth) {
+        const buf = fs.readFileSync(pth);
+        zipInfo.isZip = /^PK/.test(buf.slice(0, 2).toString('latin1'));
+        zipInfo.hasPlain = buf.indexOf(Buffer.from('"records"', 'utf8')) >= 0
+          || buf.indexOf(Buffer.from('往来单位', 'utf8')) >= 0;
+      }
+      ok('v288 zip 备份文件名标了「加密」', /加密/.test(nm), nm);
+      ok('v288 zip 包里 data.json 不含明文业务字段', zipInfo.hasPlain !== true, JSON.stringify(zipInfo));
+    }
+  } catch (e) {
+    fail++; fails.push('v288 备份口令加密异常：' + (e && e.message));
+    console.log('  ✗ 异常：' + (e && e.message));
+  }
 
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));

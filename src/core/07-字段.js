@@ -577,7 +577,7 @@
       /* v188：撤销栈只存事实 —— 冲销事实（applied）单独记，记录本身由 pushUndo 剥镜像 */
       var _ce188 = { type: 'create', mod: k, rec: Object.assign({}, rec), label: '新增「' + (rec.title || rec.id) + '」' };
       if ((k === 'collect' || k === 'payable') && rec.applied && rec.applied.length) {
-        try { _ce188.appliedFact = JSON.parse(JSON.stringify(rec.applied)); } catch (e) { }
+        try { _ce188.appliedFact = JSON.parse(JSON.stringify(rec.applied)); } catch (e) { softFail('撤销栈记录冲销事实（新建）', e); }
       }
       pushUndo(_ce188);
     }
@@ -600,6 +600,15 @@
         var _ap188u = ((k === 'collect' || k === 'payable') && arr[i].applied && arr[i].applied.length)
           ? JSON.parse(JSON.stringify(arr[i].applied)) : null;
         var _actPrev188 = k === 'income' ? arr[i].actualIn : (k === 'expense' ? arr[i].actualOut : undefined);
+        /* v278：记下改前这张收款单有没有自动资金流水。
+           收款单如果本来是「催收单」（recovered=0，无流水）或金额被清空过，改金额时
+           syncCollectFlow 会新建一条 source='collect' 的流水；撤销时只 syncCollectFlow
+           不会把它摘掉 → 现金与应付款凭空多一笔（模拟体检 seed 36942316 第 26 步：
+           改金额撤销后 cash 多 51841.73、现金流量表 opIn 多 51841.73）。 */
+        var _hadFlowBefore278 = null;
+        if (k === 'collect' && typeof collectFlowOf === 'function') {
+          try { _hadFlowBefore278 = collectFlowOf(arr[i].id).length > 0; } catch (e) { _hadFlowBefore278 = null; }
+        }
         /* v179：资金流水被作废 / 从作废恢复 —— 它身上挂的认领与单据实收必须一起动 */
         var _fundVoidTo = (k === 'fund' && patch && patch.status != null &&
           String(patch.status || '') === '已作废' && String(arr[i].status || '') !== '已作废');
@@ -772,6 +781,7 @@
         if (_srcPrev179) _updEntry179.srcPrev = _srcPrev179;
         if (_trimBk181) _updEntry179.trimBackup = _trimBk181;
         if (_trimFundBk274) _updEntry179.trimFundBackup = _trimFundBk274;
+        if (_hadFlowBefore278 !== null) _updEntry179.hadCollectFlowBefore = _hadFlowBefore278;
         pushUndo(_updEntry179);
         logAudit('update', k, arr[i], { before: before });
         rebuildMonths();
@@ -840,7 +850,7 @@
     var _delAp188 = {}, _delAct188 = {};
     removed.forEach(function (r) {
       if ((k === 'collect' || k === 'payable') && r.applied && r.applied.length) {
-        try { _delAp188[r.id] = JSON.parse(JSON.stringify(r.applied)); } catch (e) { }
+        try { _delAp188[r.id] = JSON.parse(JSON.stringify(r.applied)); } catch (e) { softFail('撤销栈记录冲销事实（删除）', e); }
       }
       if (k === 'income') _delAct188[r.id] = r.actualIn;
       if (k === 'expense') _delAct188[r.id] = r.actualOut;
