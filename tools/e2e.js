@@ -3179,31 +3179,38 @@ function loadPlaywright() {
   const v55f = await page.evaluate(() => ({ modal: document.querySelectorAll('.modal').length }));
  ok('v55 弹窗都关掉了', v55f.modal === 0, String(v55f.modal));
 
-  // ---- 19s2. v289 账期「全部填 30 天」批量按钮（供应商侧）----
-  console.log('\n— 19s2. v289 供应商账期批量填 30');
+  // ---- 19s2. v289/v290 账期批量填（供应商侧）：天数可自定，且记住上次 ----
+  console.log('\n— 19s2. v290 供应商账期批量填（自定义天数 + 记住）');
+  await page.evaluate(() => { try { localStorage.removeItem('FIN_WORKBENCH_TERM_FILL'); } catch (e) { } });
   await page.evaluate(() => { window.FBApp.go('payable'); });
   await settle(page, 400);
   await page.evaluate(() => { const b = document.querySelector('[data-act="payplan"]'); if (b) b.click(); });
   await settle(page, 800);
   await page.evaluate(() => { const b = document.querySelector('#ppTerms'); if (b) b.click(); });
   await settle(page, 800);
-  const v289a = await page.evaluate(() => {
+  const v290a = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
-    const b = mk.querySelector('#ppTerm30');
-    return { hasBtn: !!b, btnTxt: b ? b.textContent.trim() : '' };
+    const b = mk.querySelector('#ppTermFill'), n = mk.querySelector('#ppTermFillN');
+    return { hasN: !!n, hasBtn: !!b, defN: n ? n.value : '', btnTxt: b ? b.textContent.trim() : '',
+      label: mk.querySelector('.term-fill') ? mk.querySelector('.term-fill').textContent.replace(/\s+/g, '') : '' };
   });
-  ok('v289 供应商账期有「全部填 30 天」按钮', v289a.hasBtn === true && /全部填 30 天/.test(v289a.btnTxt), v289a.btnTxt);
-  const v289b = await page.evaluate(() => {
+  ok('v290 供应商账期有批量天数额', v290a.hasN === true && v290a.defN === '30', v290a.defN);
+  ok('v290 没记过时默认 30', /^按天$/.test(v290a.label) && v290a.defN === '30', v290a.label + '|' + v290a.defN);
+  ok('v290 有「全部填」按钮', v290a.hasBtn === true && /全部填/.test(v290a.btnTxt), v290a.btnTxt);
+  const v290b = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
-    mk.querySelector('#ppTerm30').click();
+    mk.querySelector('#ppTermFillN').value = '45';
+    mk.querySelector('#ppTermFill').click();
     const inps = [...mk.querySelectorAll('input.pp-term')];
     const hints = [...mk.querySelectorAll('.pp-hint')].map((x) => x.textContent.trim());
-    return { vals: inps.map((x) => x.value), all30: inps.every((x) => x.value === '30'),
-      hintOk: hints.every((t) => t.indexOf('30') >= 0), n: inps.length };
+    return { vals: inps.map((x) => x.value), all45: inps.every((x) => x.value === '45'),
+      hintOk: hints.every((t) => t.indexOf('45') >= 0), n: inps.length,
+      memo: (function () { try { return localStorage.getItem('FIN_WORKBENCH_TERM_FILL'); } catch (e) { return null; } })() };
   });
-  ok('v289 一键把所有行刷成 30', v289b.all30 === true && v289b.n >= 2, JSON.stringify(v289b.vals));
-  ok('v289 刷完「怎么用」提示同步成 30 天', v289b.hintOk === true);
-  const v289c = await page.evaluate(() => {
+  ok('v290 按自定天数 45 全刷', v290b.all45 === true && v290b.n >= 2, JSON.stringify(v290b.vals));
+  ok('v290 刷完「怎么用」提示同步成 45 天', v290b.hintOk === true);
+  ok('v290 用过的天数被记住', v290b.memo === '45', String(v290b.memo));
+  const v290c = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
     let inp = null;
     Array.prototype.forEach.call(mk.querySelectorAll('input.pp-term'), function (x) {
@@ -3212,10 +3219,30 @@ function loadPlaywright() {
     if (inp) { inp.value = '18'; inp.dispatchEvent(new Event('input', { bubbles: true })); }
     return { editable: !!inp && inp.value === '18' };
   });
-  ok('v289 批量填完仍可逐家手改', v289c.editable === true);
+  ok('v290 批量填完仍可逐家手改', v290c.editable === true);
+  const v290d = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    mk.querySelector('#ppTermFillN').value = '999';
+    mk.querySelector('#ppTermFill').click();
+    const inps = [...mk.querySelectorAll('input.pp-term')];
+    return { stillOk: inps.every((x) => x.value === '45' || x.value === '18'), modalStays: !!document.querySelector('.modal') };
+  });
+  ok('v290 天数超过 365 被拦下、不乱填', v290d.stillOk === true && v290d.modalStays === true);
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
   await settle(page, 400);
-
+  // 重开弹窗：批量天数默认带出上次用过的 45
+  await page.evaluate(() => { const b = document.querySelector('[data-act="payplan"]'); if (b) b.click(); });
+  await settle(page, 700);
+  await page.evaluate(() => { const b = document.querySelector('#ppTerms'); if (b) b.click(); });
+  await settle(page, 700);
+  const v290e = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const n = mk.querySelector('#ppTermFillN');
+    return { defN: n ? n.value : '' };
+  });
+  ok('v290 重开弹窗默认带出上次的 45', v290e.defN === '45', v290e.defN);
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await settle(page, 400);
 
   // ---- 19t. v56 付款日历 ----
   console.log('\n— 19t. v56 付款日历');
@@ -3963,28 +3990,27 @@ function loadPlaywright() {
   ok('v68 客户账期弹窗打开', v68b.open === true);
   ok('v68 账期回显 45', v68b.val === '45', v68b.val);
  ok('v68 弹窗说明到期日怎么算', /到期日/.test(v68b.txt), v68b.txt.slice(0, 200));
-  // v289：客户账期也加「全部填 30 天」批量按钮，一键刷满后仍可逐家改
-  const v289d = await page.evaluate(() => {
+  // v289/v290：客户账期批量填 —— 天数可自定，且记住上次（与供应商侧同一套逻辑）
+  const v290f = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
-    const b = mk.querySelector('#ctTerm30');
-    return { hasBtn: !!b, btnTxt: b ? b.textContent.trim() : '', n: mk.querySelectorAll('input.ct-term').length };
+    const b = mk.querySelector('#ctTermFill'), n = mk.querySelector('#ctTermFillN');
+    return { hasN: !!n, hasBtn: !!b, defN: n ? n.value : '', n2: mk.querySelectorAll('input.ct-term').length };
   });
-  ok('v289 客户账期有「全部填 30 天」按钮', v289d.hasBtn === true && /全部填 30 天/.test(v289d.btnTxt), v289d.btnTxt);
-  const v289e = await page.evaluate(() => {
+  ok('v290 客户账期有批量天数额', v290f.hasN === true, v290f.defN);
+  ok('v290 客户账期有「全部填」按钮', v290f.hasBtn === true);
+  const v290g = await page.evaluate(() => {
     const mk = [...document.querySelectorAll('.modal')].pop();
-    mk.querySelector('#ctTerm30').click();
+    mk.querySelector('#ctTermFillN').value = '60';
+    mk.querySelector('#ctTermFill').click();
     const inps = [...mk.querySelectorAll('input.ct-term')];
     const hints = [...mk.querySelectorAll('.ct-hint')].map((x) => x.textContent.trim());
-    return { all30: inps.every((x) => x.value === '30'), n: inps.length,
-      hintOk: hints.every((t) => t.indexOf('30') >= 0), editable: inps.length > 0 };
+    return { all60: inps.every((x) => x.value === '60'), n: inps.length,
+      hintOk: hints.every((t) => t.indexOf('60') >= 0) };
   });
-  ok('v289 客户侧一键刷成 30', v289e.all30 === true && v289e.n >= 1, String(v289e.n));
-  ok('v289 客户侧提示同步成 30 天', v289e.hintOk === true);
-  ok('v289 客户侧填完仍可逐家改', v289e.editable === true);
+  ok('v290 客户侧按 60 天全刷', v290g.all60 === true && v290g.n >= 1, String(v290g.n));
+  ok('v290 客户侧提示同步成 60 天', v290g.hintOk === true);
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
   await settle(page, 300);
-  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
-  await settle(page, 400);
 
   // 未付费用转应付
   await page.evaluate(() => { window.FBApp.go('expense'); });

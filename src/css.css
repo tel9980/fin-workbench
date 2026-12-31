@@ -1083,6 +1083,10 @@ html[data-theme="night"] .settle-hint .sh-warn{color:#f0b26a}
 .modal-foot .bc-chk{display:flex;align-items:center;gap:6px;margin-right:auto;font-size:12.5px;color:var(--ink-2);cursor:pointer}
 .modal-foot .bc-chk input{width:15px;height:15px;accent-color:var(--accent)}
 @media (max-width:760px){.modal-foot .bc-chk{width:100%;margin:0 0 6px;justify-content:flex-start}}
+/* v290：账期弹窗的「全部填 N 天」—— 天数框在弹窗底部左侧，后面跟着「全部填」按钮 */
+.modal-foot .term-fill{display:flex;align-items:center;gap:5px;margin-right:auto;font-size:12.5px;color:var(--ink-2);white-space:nowrap}
+.modal-foot .term-fill .inp{width:64px;min-width:0;padding:0 8px;text-align:center}
+@media (max-width:760px){.modal-foot .term-fill{width:100%;margin:0 0 6px;justify-content:flex-start}}
 
 .bc-list{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;padding-right:2px}
 .bc-row{display:grid;grid-template-columns:1fr 200px auto;gap:10px;align-items:center;

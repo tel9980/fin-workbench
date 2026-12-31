@@ -311,3 +311,19 @@
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
 
+  /* ---------------- v290：账期弹窗的「批量填」 ----------------
+   * 客户账期 / 供应商账期都是「一家一行」，客户一多就得一行行敲。
+   * 这里只记住「上次批量填过的天数」，存本机（不进账套、不上云）：
+   *   - 下次打开弹窗，天数框默认就是这个数，省得每次重填 30；
+   *   - 批量填本身只改输入框的值，落库仍走原来的「保存账期」，手改随时覆盖。 */
+  var TERM_FILL_KEY = 'FIN_WORKBENCH_TERM_FILL';
+  function termFillDefault() {
+    var v = ''; try { v = localStorage.getItem(TERM_FILL_KEY) || ''; } catch (e) { /* 隐私模式 */ }
+    var n = +v;
+    return (v !== '' && !isNaN(n) && n >= 0 && n <= 365) ? Math.round(n) : 30;
+  }
+  function termFillSave(n) {
+    var d = Math.round(+n);
+    if (isNaN(d) || d < 0 || d > 365) return;
+    try { localStorage.setItem(TERM_FILL_KEY, String(d)); } catch (e) { /* 存不下不影响本次 */ }
+  }

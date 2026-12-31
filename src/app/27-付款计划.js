@@ -235,13 +235,16 @@
     var body = (names.length ? ('<div class="preview-table"><table class="rpt"><thead><tr><th>供应商</th><th>账期（天）</th><th>怎么用</th></tr></thead><tbody>' + rows + '</tbody></table></div>') :
         '<div class="adv-note">现在没有未付的应付单，也没有设过账期。等有应付了再回来设。</div>') +
       '<div class="rpt-note-s">账期只用来<b>推算到期日</b>（应付单没填到期日时：开单日 + 账期天数），不会改动应付单本身。留空 = 不设账期，这笔就排在「没定到期日」里。<br>' +
-      '嫌一家家填麻烦：点下面的<b>「全部填 30 天」</b>一次刷满，再挑几家改成别的天数，改完点「保存账期」。</div>';
+      '嫌一家家填麻烦：在下面填个天数，点<b>「全部填」</b>一次刷满（这个天数会记住，下次打开就是它），再挑几家改成别的，改完点「保存账期」。</div>';
     var mk = modal({
       eyebrow: '应付', title: '供应商账期',
       sub: '给供应商设账期，没写到期日的应付也能排进付款计划',
       size: 'wide', body: body,
-      footer: '<button class="btn ghost" data-close>关闭</button>' +
-        (names.length ? '<button class="btn ghost" id="ppTerm30">全部填 30 天</button>' : '') +
+      footer: '<label class="term-fill" title="批量填用几天，会记住">按 ' +
+          '<input class="inp sm" id="ppTermFillN" type="number" min="0" max="365" step="1" value="' + termFillDefault() + '" style="width:64px"> 天' +
+        '</label>' +
+        (names.length ? '<button class="btn ghost" id="ppTermFill">全部填</button>' : '') +
+        '<button class="btn ghost" data-close>关闭</button>' +
         '<button class="btn primary" id="ppTermSave">保存账期</button>'
     });
     Array.prototype.forEach.call(mk.querySelectorAll('.pp-term'), function (inp) {
@@ -252,15 +255,25 @@
         td.textContent = v === '' ? '只按应付单上的到期日排' : ('没填到期日的，按 开单日 + ' + v + ' 天 推');
       });
     });
-    var fillBtn = mk.querySelector('#ppTerm30');
+    var fillBtn = mk.querySelector('#ppTermFill');
+    var fillN = mk.querySelector('#ppTermFillN');
     if (fillBtn) fillBtn.addEventListener('click', function () {
+      var raw = String((fillN && fillN.value) || '').trim();
+      var d = raw === '' ? NaN : Math.round(+raw);
+      if (isNaN(d) || d < 0 || d > 365) {
+        toast('批量填的天数要写 0–365 的整数', 'err');
+        if (fillN) { try { fillN.focus(); } catch (e) { } }
+        return;
+      }
       var all = mk.querySelectorAll('.pp-term'), chg = 0;
       Array.prototype.forEach.call(all, function (inp) {
-        if (String(inp.value || '').trim() !== '30') chg++;
-        inp.value = '30';
+        if (String(inp.value || '').trim() !== String(d)) chg++;
+        inp.value = String(d);
         inp.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      toast(chg ? ('已把 ' + all.length + ' 家全部填成 30 天，可以再逐家改，改完点「保存账期」') : '全部已经是 30 天了，改完点「保存账期」', chg ? 'ok' : '');
+      termFillSave(d);
+      toast(chg ? ('已把 ' + all.length + ' 家全部填成 ' + d + ' 天，可以再逐家改，改完点「保存账期」')
+        : ('全部已经是 ' + d + ' 天了，改完点「保存账期」'), chg ? 'ok' : '');
     });
     var saveBtn = mk.querySelector('#ppTermSave');
     if (saveBtn) saveBtn.addEventListener('click', function () {
