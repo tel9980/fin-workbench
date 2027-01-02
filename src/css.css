@@ -3117,3 +3117,23 @@ html.night .d5-badge{background:#1b2c40;color:#8fc1f2}
 .suite-ops{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .suite-msg{margin-top:8px}
 .ok-t{color:#2d6a4f}
+/* ===== v293：账套权限管理 + 基础资料设置 ===== */
+.am-kv{display:flex;flex-direction:column;gap:6px;font-size:12.5px;line-height:1.6;color:var(--ink-2,#444)}
+.am-list{display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:1.6;color:var(--ink-2,#444)}
+.am-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
+.am-row .hc-badge{margin-left:auto}
+.am-row .suite-tip{flex-basis:100%}
+.md-tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+@media (max-width:860px){.md-tiles{grid-template-columns:repeat(2,1fr)}}
+.md-tile{border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:10px 8px;text-align:center;display:flex;flex-direction:column;gap:3px}
+.md-tile b{font-size:18px;line-height:1.2}
+.md-tile span{font-size:11.5px;color:var(--ink-3,#6b7280)}
+.md-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+@media (max-width:860px){.md-grid{grid-template-columns:1fr}}
+.md-card{display:flex;align-items:center;gap:9px;text-align:left;border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:9px 10px;cursor:pointer;color:inherit;font:inherit;min-width:0}
+.md-card:hover{border-color:#1f5fa8;background:#eaf3fd}
+.md-badge{flex:0 0 28px;width:28px;height:28px;border-radius:7px;background:#eaf3fd;color:#1f5fa8;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700}
+.md-body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.md-body b{font-size:12.5px}
+.md-body small{font-size:11px;color:var(--ink-3,#6b7280);line-height:1.4}
+.md-count{font-size:11px;color:var(--ink-3,#6b7280);white-space:nowrap}

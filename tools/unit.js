@@ -1776,15 +1776,25 @@ eq('工具分成 3 组', tg.length, 3);
 eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
 eq('填报与核对 19 项（v225 加调整凭证；v265 加科目表/辅助核算/增值税申报表；v286 加月度复盘；v291 加会计合规；v292 加档案健康检查/维度档案/关账封存/固定分录/合并报表）', tg[0].items.length, 19);
 eq('查找与往来 8 项（v286 加客户信用额度、岗位手册；v292 加闲置分析、审计轨迹）', tg[1].items.length, 8);
-eq('账套与设置 10 项（v292 加基础资料批量导入）', tg[2].items.length, 10);
+eq('账套与设置 12 项（v292 加基础资料批量导入；v293 加账套权限管理、基础资料设置）', tg[2].items.length, 12);
 var tgKeys = [];
 var tgBadges = '';
 tg.forEach(function (g) {
   g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
 });
-eq('37 个工具都在（v225 加调整凭证；v265 加 3 个；v286 加 3 个；v291 加会计合规；v292 加 8 项）', tgKeys.length, 37);
-eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 37);
-eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 37);
+eq('39 个工具都在（v225 加调整凭证；v265 加 3 个；v286 加 3 个；v291 加会计合规；v292 加 8 项；v293 加权限与基础资料 2 项）', tgKeys.length, 39);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 39);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 39);
+eq('v293 新增 2 个入口都在设置组', ['accessMgr', 'masterData'].every(function (k) {
+  return tg[2].items.some(function (it) { return it.k === k; });
+}), true);
+eq('v293 两个新徽标不与旧徽标重复', new Set(tgBadges.split('')).size, 39);
+FB.setMode('basic');
+var bt = FB.toolGroups('2026-08');
+eq('基本模式也有账套权限管理与基础资料设置', ['accessMgr', 'masterData'].every(function (k) {
+  return bt.some(function (g) { return g.items.some(function (it) { return it.k === k; }); });
+}), true);
+FB.setMode('full');
 eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
 
 var nc = FB.navCounts('2026-08', { fresh: true });

@@ -82,7 +82,7 @@
       name: '基本模式',
       sub: '一个人做账：五个日常入口 + 票税报表，够用就好',
       mods: ['income', 'receivable', 'collect', 'payable', 'expense', 'fund', 'tax', 'invoice', 'asset', 'payroll'],
-      tools: ['stmtIn', 'n:expense', 'n:payroll', 'n:tax', 'n:fund', 'todo', 'reports', 'digest', 'reconcile', 'monthReview', 'wizard', 'monthEnd', 'closing', 'adjust', 'coa', 'aux', 'vatreturn', 'cashfc', 'search', 'parties', 'partyCredit', 'roleGuides', 'batchImport', 'audit', 'books', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
+      tools: ['stmtIn', 'n:expense', 'n:payroll', 'n:tax', 'n:fund', 'todo', 'reports', 'digest', 'reconcile', 'monthReview', 'wizard', 'monthEnd', 'closing', 'adjust', 'coa', 'aux', 'vatreturn', 'cashfc', 'search', 'parties', 'partyCredit', 'roleGuides', 'batchImport', 'audit', 'books', 'accessMgr', 'masterData', 'initBook', 'modules', 'budgetSet', 'theme', 'backup', 'guide'],
       btns: ['netpos', 'shareholder']
     },
     full: {
@@ -249,6 +249,9 @@
     { k: 'idleArchive', label: '档案闲置分析', badge: '闲', group: 'find' },
     { k: 'auditTrail', label: '审计轨迹分析', badge: '迹', group: 'find' },
     { k: 'books', label: '账套管理', badge: '套', group: 'set' },
+    /* v293：权限与基础资料原本藏在「数据备份与恢复」和各个弹窗里，收成两个总控入口 */
+    { k: 'accessMgr', label: '账套权限管理', badge: '权', group: 'set' },
+    { k: 'masterData', label: '基础资料设置', badge: '设', group: 'set' },
     { k: 'unifiedImport', label: '基础资料批量导入', badge: '入', group: 'set' },
     { k: 'initBook', label: '初始化账套', badge: '建', group: 'set' },
     { k: 'modules', label: '模块开关', badge: '开', group: 'set' },

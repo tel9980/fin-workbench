@@ -920,6 +920,18 @@ console.log('\n— v292 · 档案优化 8 个入口走 FB 导出（app/30、31 �
     (html.match(new RegExp("case '" + k + "': FB\\." + fn + "\\(\\); break;", 'g')) || []).length >= 2 &&
     html.indexOf('FB.' + fn + ' = ' + fn) >= 0);
 });
+console.log('\n— v293 · 权限管理与基础资料设置两个总控入口');
+const navSrc293 = fs.readFileSync(path.join(ROOT, 'src/core/08-维度选项.js'), 'utf8');
+['accessMgr', 'masterData'].forEach(function (k) {
+  var fn = 'open' + k[0].toUpperCase() + k.slice(1);
+  ok('v293 ' + k + ' 注册在 NAV_TOOLS 设置组',
+    new RegExp("\\{ k: '" + k + "', [^}]+group: 'set' \\}").test(navSrc293));
+  ok('v293 ' + k + ' 两处派发都走 FB.' + fn,
+    (html.match(new RegExp("case '" + k + "': FB\\." + fn + "\\(\\); break;", 'g')) || []).length >= 2 &&
+    html.indexOf('FB.' + fn + ' = ' + fn) >= 0);
+});
+ok('v293 基本模式白名单含两个新入口',
+  navSrc293.indexOf("'books', 'accessMgr', 'masterData', 'initBook'") >= 0);
 
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');

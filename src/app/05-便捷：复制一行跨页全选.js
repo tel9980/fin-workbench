@@ -273,6 +273,8 @@
       case 'audit': openAudit(); break;
       case 'search': openSearch(); break;
       case 'books': openBooks(); break;
+      case 'accessMgr': FB.openAccessMgr(); break;
+      case 'masterData': FB.openMasterData(); break;
       case 'parties': openParties(); break;
       case 'trace': openTrace(ST.mod, btn.getAttribute('data-id')); break;
       case 'reconcile': openReconcile(); break;
