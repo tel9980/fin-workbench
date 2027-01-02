@@ -1774,17 +1774,17 @@ eq('每组带 open 标记', ng.every(function (g) { return typeof g.open === 'bo
 var tg = FB.toolGroups('2026-08');
 eq('工具分成 3 组', tg.length, 3);
 eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
-eq('填报与核对 14 项（v225 加调整凭证；v265 加科目表/辅助核算/增值税申报表；v286 加月度复盘；v291 加会计合规）', tg[0].items.length, 14);
-eq('查找与往来 6 项（v286 加客户信用额度、岗位手册）', tg[1].items.length, 6);
-eq('账套与设置 9 项', tg[2].items.length, 9);
+eq('填报与核对 19 项（v225 加调整凭证；v265 加科目表/辅助核算/增值税申报表；v286 加月度复盘；v291 加会计合规；v292 加档案健康检查/维度档案/关账封存/固定分录/合并报表）', tg[0].items.length, 19);
+eq('查找与往来 8 项（v286 加客户信用额度、岗位手册；v292 加闲置分析、审计轨迹）', tg[1].items.length, 8);
+eq('账套与设置 10 项（v292 加基础资料批量导入）', tg[2].items.length, 10);
 var tgKeys = [];
 var tgBadges = '';
 tg.forEach(function (g) {
   g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
 });
-eq('29 个工具都在（v225 加调整凭证；v265 加 3 个；v286 加 3 个；v291 加会计合规）', tgKeys.length, 29);
-eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 29);
-eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 29);
+eq('37 个工具都在（v225 加调整凭证；v265 加 3 个；v286 加 3 个；v291 加会计合规；v292 加 8 项）', tgKeys.length, 37);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 37);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 37);
 eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
 
 var nc = FB.navCounts('2026-08', { fresh: true });
@@ -13321,6 +13321,108 @@ if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1;
   ok('v291 纯文本附注含「编制基础」', ntxt.indexOf('编制基础') >= 0);
   ok('v291 纯文本附注含「会计政策」', ntxt.indexOf('会计政策') >= 0);
   ok('v291 纯文本附注含实收资本', ntxt.indexOf('实收资本') >= 0);
+
+  /* v292 · 档案优化套件（8 项） */
+  FB.newBook('v292 档案套件');
+  FB.initBook({ name: 'v292 档案套件', start: '2026-01', mode: 'blank',
+    opening: { cash: 500000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 500000 });
+  FB.addRecord('expense', { date: '2026-03-05', title: '差旅', party: '甲单位', dim: '差旅费', amount: 1200, status: '处理中' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+
+  /* ① 健康检查 */
+  var hc = FB.healthCheck();
+  eq('v292 健康检查 5 类', Object.keys(hc).length, 5);
+  ok('v292 每类都有 summary', Object.keys(hc).every(function (k) { return hc[k].summary && typeof hc[k].summary.total === 'number'; }));
+  ok('v292 演示账套维度不误报未挂字段', !hc.dim.items.some(function (i) { return /没有任何模块的字段挂它/.test(i.msg); }));
+  eq('v292 严重级别文案', FB.sevLabel('err'), '差');
+
+  /* ② 维度档案 */
+  var dims = FB.dimArchive();
+  ok('v292 维度档案非空', dims.length > 0, JSON.stringify(dims.map(function (d) { return d.key; })));
+  var exDim = dims.filter(function (d) { return d.key === 'expense'; })[0];
+  ok('v292 差旅费已被单据引用', exDim.values.some(function (v) { return v.name === '差旅费' && v.count === 1; }));
+  var rn = FB.renameDimValue('expense', '差旅费', '出差费', true);
+  eq('v292 改名试算影响 1 条', rn.count, 1);
+  eq('v292 试算不真改', FB.dimArchive().filter(function (d) { return d.key === 'expense'; })[0].values.some(function (v) { return v.name === '差旅费'; }), true);
+  FB.setDimValues('expense', ['差旅费', '招待费', '交通费']);
+  var mg = FB.mergeDimValues('expense', '交通费', '差旅费');
+  eq('v292 合并影响 0 条', mg.count, 0);
+  ok('v292 合并后旧值消失', !FB.db.dims.expense.some(function (v) { return v === '交通费'; }));
+  var rn2 = FB.renameDimValue('expense', '差旅费', '出差费', false);
+  eq('v292 真改名影响 1 条', rn2.count, 1);
+  eq('v292 单据上的维度值同步改', FB.db.records.expense[0].dim, '出差费');
+  ok('v292 重名改名被拒', FB.renameDimValue('expense', '出差费', '招待费', false).ok === false);
+
+  /* ③ 闲置档案 */
+  var idle = FB.idleArchive();
+  eq('v292 闲置分析 5 组', idle.groups.length, 5);
+  ok('v292 闲置 CSV 带表头', FB.idleArchiveCSV().indexOf('类别') >= 0);
+  ok('v292 新增维度值算闲置', idle.groups.filter(function (g) { return g.key === 'dim'; })[0].items.some(function (x) { return x.name === 'expense · 招待费'; }));
+
+  /* ④ 批量导入 */
+  var tpl = FB.importTemplate('coa');
+  ok('v292 科目模板带表头', tpl.indexOf('编码,名称,归类到标准科目') >= 0);
+  var im = FB.unifiedImport('coa', '编码,名称,归类到标准科目\n6605,销售费用-明细,6601\n6605.01,推广服务费,6602\n6605.02,展会费,6602\nBAD,错码,6602');
+  eq('v292 科目导入成功 3 条', im.added, 3);
+  eq('v292 科目导入报错 1 行', im.errors.length, 1);
+  ok('v292 新科目落库', !!FB.vlAcctOf('6605.01'));
+  var im2 = FB.unifiedImport('ownerHead', '销售部,张三');
+  eq('v292 部门负责人导入成功', im2.added, 1);
+  eq('v292 部门负责人落库', FB.ownerHeads()['销售部'], '张三');
+  var im3 = FB.unifiedImport('dim', 'expense,费用类型,办公费\nexpense,费用类型,通讯费');
+  eq('v292 维度值导入 2 条', im3.added, 2);
+  ok('v292 维度值落库', FB.db.dims.expense.indexOf('办公费') >= 0);
+
+  /* ⑤ 关账与封存中心 */
+  var cc = FB.closeCenter();
+  eq('v292 关账中心覆盖全部月份', cc.rows.length, FB.MONTHS.length);
+  eq('v292 初始未关账', cc.closedCount, 0);
+  var cl = FB.closeWithReason('2026-01', '首月关账');
+  eq('v292 关账成功', cl.ok, true);
+  ok('v292 封存戳生成', !!cl.seal && !!cl.seal.hash);
+  eq('v292 封存校验通过', FB.verifySeal('2026-01').ok, true);
+  eq('v292 空理由反关账被拒', FB.reopenWithReason('2026-01', '').ok, false);
+  eq('v292 带理由反关账成功', FB.reopenWithReason('2026-01', '补录凭证').ok, true);
+  eq('v292 反关账后未关账', FB.closeCenter().closedCount, 0);
+
+  /* ⑥ 固定分录模板 */
+  eq('v292 初始无模板', FB.recurringList().length, 0);
+  var tplBad = FB.recurringSave({ memo: '不平分录', day: 28, lines: [
+    { acct: '6602', dr: 100, cr: 0 }, { acct: '1602', dr: 0, cr: 90 }] });
+  eq('v292 借贷不平被拒', tplBad.ok, false);
+  var tplOk = FB.recurringSave({ memo: '计提折旧', day: 28, start: '2026-01', lines: [
+    { acct: '6602', dr: 500, cr: 0 }, { acct: '1602', dr: 0, cr: 500 }] });
+  eq('v292 保存模板成功', tplOk.ok, true);
+  eq('v292 模板数 1', FB.recurringList().length, 1);
+  var adj0 = FB.db.adjust.length;
+  var gen = FB.recurringGenerate('2026-03');
+  eq('v292 生成草稿 1 张', gen.made.length, 1);
+  eq('v292 调整凭证 +1', FB.db.adjust.length, adj0 + 1);
+  eq('v292 草稿未提交', FB.adjustStatusLabel(FB.db.adjust[FB.db.adjust.length - 1]), '草稿');
+  var gen2 = FB.recurringGenerate('2026-03');
+  eq('v292 同月不重复生成', gen2.made.length, 0);
+  eq('v292 删除模板成功', FB.recurringDel(tplOk.row.id), true);
+
+  /* ⑦ 审计轨迹分析 */
+  var at = FB.auditTrail();
+  ok('v292 审计轨迹有日志', at.total > 0, JSON.stringify(at.total));
+  ok('v292 关账类操作计数', at.closeOps >= 2, JSON.stringify(at.closeOps));
+  ok('v292 按操作人聚合', at.byActor.length > 0);
+  ok('v292 审计轨迹 CSV 带维度', FB.auditTrailCSV().indexOf('byAct') >= 0);
+
+  /* ⑧ 多账套合并 + 抵消分录 */
+  var el = FB.eliminationSave({ month: '2026-03', memo: '内部往来抵消', drAcct: '2202', crAcct: '1122', amount: 300 });
+  eq('v292 抵消分录保存成功', el.ok, true);
+  FB.addRecord('payable', { date: '2026-03-06', title: '应付', party: '乙单位', dim: '采购货款', amount: 3000, status: '处理中', openAmt: 3000 }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+  var curId = FB.books().filter(function (b) { return b.current; })[0].id;
+  var co = FB.consolidation('2026-03', [curId]);
+  eq('v292 合并 1 套账', co.books.length, 1);
+  eq('v292 抵消分录 1 条', co.eliminations.length, 1);
+  ok('v292 合并科目行非空', co.lines.length > 0);
+  eq('v292 合并后 2202 余额含抵消', (co.lines.filter(function (r) { return r.code === '2202'; })[0] || {}).balance, 2700);
+  eq('v292 删除抵消分录', FB.eliminationDel(el.row.id), true);
+  eq('v292 抵消分录归零', FB.eliminations().length, 0);
 
   FB.switchBook(savedBook);
 })();

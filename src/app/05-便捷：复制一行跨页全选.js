@@ -359,6 +359,14 @@
       case 'exppay': openExpToPay(); break;
       case 'dupcheck': openDupCheck(); break;
       case 'gensur': openGenSurtax(); break;
+      case 'healthCheck': openHealthCheck(); break;
+      case 'dimArchive': openDimArchive(); break;
+      case 'idleArchive': openIdleArchive(); break;
+      case 'unifiedImport': openUnifiedImport(); break;
+      case 'closeCenter': openCloseCenter(); break;
+      case 'recurring': openRecurring(); break;
+      case 'auditTrail': openAuditTrail(); break;
+      case 'consolidation': openConsolidation(); break;
       case 'genvat': openGenVat(); break;
       case 'vatdetail': openVatDetail(); break;
       case 'certify': openCertify(); break;

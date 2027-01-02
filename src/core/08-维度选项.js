@@ -227,6 +227,13 @@
     { k: 'vatreturn', label: '增值税申报表', badge: '申', group: 'rpt' },
     /* v291：准则适用性 / 纳税调整 / 报表附注 / 前期差错 / 附加税费 */
     { k: 'accounting', label: '会计合规', badge: '合', group: 'rpt' },
+    /* v292：5 类档案的健康状况一个入口看完（科目表/往来单位/部门/账户/维度） */
+    { k: 'healthCheck', label: '档案健康检查', badge: '健', group: 'rpt' },
+    /* v292 档案优化套件：维度档案 / 关账封存 / 固定分录模板 / 多账套合并 */
+    { k: 'dimArchive', label: '维度档案', badge: '值', group: 'rpt' },
+    { k: 'closeCenter', label: '关账与封存中心', badge: '封', group: 'rpt' },
+    { k: 'recurring', label: '固定分录模板', badge: '摊', group: 'rpt' },
+    { k: 'consolidation', label: '多账套合并报表', badge: '并', group: 'rpt' },
     // v68：现金预测原来是隐藏模块，基本模式里根本点不进去 —— 而「这个月钱够不够花」
     // 恰恰是一人做账最想知道的一句话。改成工具入口，不占模块位。
     { k: 'cashfc', label: '现金预测', badge: '预', group: 'rpt' },
@@ -238,7 +245,11 @@
     { k: 'roleGuides', label: '岗位手册', badge: '岗', group: 'find' },
     { k: 'batchImport', label: '收付款批量导入', badge: '批', group: 'find' },
     { k: 'audit', label: '操作日志与撤销', badge: '审', group: 'find' },
+    /* v292 档案优化套件：闲置档案 / 审计轨迹分析 */
+    { k: 'idleArchive', label: '档案闲置分析', badge: '闲', group: 'find' },
+    { k: 'auditTrail', label: '审计轨迹分析', badge: '迹', group: 'find' },
     { k: 'books', label: '账套管理', badge: '套', group: 'set' },
+    { k: 'unifiedImport', label: '基础资料批量导入', badge: '入', group: 'set' },
     { k: 'initBook', label: '初始化账套', badge: '建', group: 'set' },
     { k: 'modules', label: '模块开关', badge: '开', group: 'set' },
     { k: 'budgetSet', label: '预算与目标', badge: '标', group: 'set' },

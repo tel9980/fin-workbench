@@ -291,6 +291,14 @@
       case 'aux': openAuxLedger(); break;
       case 'vatreturn': openVatReturn(); break;
       case 'accounting': openAccounting(); break;
+      case 'healthCheck': openHealthCheck(); break;
+      case 'dimArchive': openDimArchive(); break;
+      case 'idleArchive': openIdleArchive(); break;
+      case 'unifiedImport': openUnifiedImport(); break;
+      case 'closeCenter': openCloseCenter(); break;
+      case 'recurring': openRecurring(); break;
+      case 'auditTrail': openAuditTrail(); break;
+      case 'consolidation': openConsolidation(); break;
       case 'modules': openModules(); break;
         case 'theme': openTheme(); break;
       case 'nav': document.body.classList.contains('nav-open') ? closeNav() : openNav(); break;

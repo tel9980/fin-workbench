@@ -211,7 +211,7 @@
     storageUsage: storageUsage, storageLimit: storageLimit, setStorageQuota: setStorageQuota, yearSlice: yearSlice, yearCount: yearCount,
     dataFingerprint: dataFingerprint, yearFacts: yearFacts, archiveList: archiveList, archiveOfYear: archiveOfYear, archiveAdd: archiveAdd, archiveLog: archiveLog, archiveGaps: archiveGaps, archiveVerify: archiveVerify, multiYearSlice: multiYearSlice, attachCountOfYear: attachCountOfYear, purgeYear: purgeYear, lastPurgeInfo: lastPurgeInfo, dropIndex: dropIndex, derivedDiffs: derivedDiffs, assertDerived: assertDerived,
     books: books, bookId: bookId, bookKey: bookKey, switchBook: switchBook, newBook: newBook, renameBook: renameBook, deleteBook: deleteBook, copyBook: copyBook,
-    exportAllBooks: exportAllBooks, bookHasData: bookHasData, readBookRaw: readBookRaw, writeBookData: writeBookData,
+    exportAllBooks: exportAllBooks, bookHasData: bookHasData, readBookRaw: readBookRaw, writeBookData: writeBookData, withBookData: withBookData,
     saveInterrupted: function () { return saveInterrupted; },
     // 只给测试用：分片编解码器。reload() 会先 save(true) 把内存写回盘上，
     // 所以「老格式 / 坏分片 / 空分片」这三类读路径没法靠改 localStorage 再 reload 来测，
@@ -240,7 +240,8 @@
       var slow = computeRecvPaySeriesSlow(d || db);
       return { fast: fast, slow: slow };
     },
-    auditLog: auditLog, takeAuditOverflow: takeAuditOverflow, auditKeepInfo: auditKeepInfo, setAuditKeep: setAuditKeep, undo: undo, canUndo: canUndo, undoLabel: undoLabel,
+    auditLog: auditLog, logAudit: logAudit, MODULES: MODULES, MODMAP: MODMAP, VL_ACCT: VL_ACCT,
+    takeAuditOverflow: takeAuditOverflow, auditKeepInfo: auditKeepInfo, setAuditKeep: setAuditKeep, undo: undo, canUndo: canUndo, undoLabel: undoLabel,
     undoHistory: undoHistory, clearUndo: function () { undoStack.length = 0; },
     incomeStatement: incomeStatement, balanceSheet: balanceSheet, cashFlow: cashFlow,
     incomeStatementRange: incomeStatementRange,
@@ -333,6 +334,7 @@
       return (typeof ADJ_STATUS_LABEL !== 'undefined' && ADJ_STATUS_LABEL[s]) || s;
     },
     coaList: typeof coaList === 'function' ? coaList : null,
+    vlAcctOf: typeof vlAcctOf === 'function' ? vlAcctOf : null,
     coaAdd: typeof coaAdd === 'function' ? coaAdd : null,
     coaDel: typeof coaDel === 'function' ? coaDel : null,
     coaEdit: typeof coaEdit === 'function' ? coaEdit : null,

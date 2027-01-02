@@ -232,6 +232,30 @@
     return meta;
   }
 
+  /* v292：只读地借另一个账套的内存上下文跑一段查询（如多账套合并报表）。
+     不切当前账套、不落盘：db 暂换成目标账套的 migrate 后对象，用完立刻还原，
+     同时清掉总账缓存的环境键，免得跨账套命中同一个 dataRev 的缓存。 */
+  function withBookData(id, fn) {
+    var saved = db;
+    var d = saved;
+    if (id !== curBook) {
+      var raw = readBookRaw(id);
+      if (!raw) return null;
+      d = (typeof migrate === 'function') ? migrate(raw) : raw;
+    }
+    var lc = null, gc = null;
+    try {
+      if (typeof _vlLedC !== 'undefined') { lc = _vlLedC.env; _vlLedC.env = ''; }
+      if (typeof _vlGateC !== 'undefined') { gc = _vlGateC.env; _vlGateC.env = ''; }
+      db = d;
+      return fn(d);
+    } finally {
+      db = saved;
+      if (typeof _vlLedC !== 'undefined') _vlLedC.env = lc || '';
+      if (typeof _vlGateC !== 'undefined') _vlGateC.env = gc || '';
+    }
+  }
+
   /* v97 P0-1：把一个账套的数据整本写到盘上（覆盖，不与旧数据合并）。
      给「恢复多账套备份」用：不切当前账套，别的账套也能被写回去。
      当前账套走 importData 自己的 db = … 分支，不走这里。 */
