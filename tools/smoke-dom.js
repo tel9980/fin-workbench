@@ -913,6 +913,14 @@ ok('点击派发接到三个入口', /case 'coa': openCoaManage\(\)/.test(html) 
 ok('辅助核算弹窗读 FB.auxLedger', /function openAuxLedger/.test(html) && /FB\.auxLedger\(m\)/.test(html));
 ok('申报表弹窗读 FB.vatReturn', /function openVatReturn/.test(html) && /FB\.vatReturn\(m\)/.test(html));
 
+console.log('\n— v292 · 档案优化 8 个入口走 FB 导出（app/30、31 包在 IIFE 里）');
+['healthCheck', 'dimArchive', 'idleArchive', 'unifiedImport', 'closeCenter', 'recurring', 'auditTrail', 'consolidation'].forEach(function (k) {
+  var fn = 'open' + k[0].toUpperCase() + k.slice(1);
+  ok('v292 ' + k + ' 两处派发都走 FB.' + fn,
+    (html.match(new RegExp("case '" + k + "': FB\\." + fn + "\\(\\); break;", 'g')) || []).length >= 2 &&
+    html.indexOf('FB.' + fn + ' = ' + fn) >= 0);
+});
+
 console.log('\n' + '='.repeat(46));
 console.log(fail ? '✗ 失败 ' + fail + ' 项 / 通过 ' + pass + ' 项' : '✓ 全部通过（' + pass + ' 项）');
 if (fail) { fails.forEach((f) => console.log('  ✗ ' + f)); process.exitCode = 1; }
