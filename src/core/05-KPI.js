@@ -420,7 +420,7 @@
           // v68：附加税费（增值税 × 12%）以前完全不算，老板以为交完增值税就完了
           var osur = kv('附加税费参考', money(vs0.surtax), '附', 'amber');
           osur.subs = [
-            { text: '按应交增值税 × ' + Math.round(vs0.surtaxRate * 100) + '%（城建税 7% + 教育费附加 3% + 地方教育附加 2%）', tone: 'flat' },
+            { text: '按应交增值税 × ' + Math.round(vs0.surtaxRate * 100) + '%（城建税 ' + (Math.round(cityTaxRate() * 1000) / 10) + '% + 教育费附加 3% + 地方教育附加 2%' + (surtaxHalfOn() ? '，已按六税两费减半' : '') + '）', tone: 'flat' },
             { text: vs0.payable > 0.005 ? '跟着增值税一起申报，别只交增值税' : '本月无应交增值税，通常也不用交附加', tone: 'flat' }
           ];
           out.push(osur);

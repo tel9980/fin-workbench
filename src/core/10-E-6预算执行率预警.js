@@ -670,7 +670,8 @@
     var orig = round2(+a.original || 0);
     var life = +a.life || 0;
     if (orig <= 0 || life <= 0) return null;
-    var monthlyAmt = round2(orig / (life * 12));
+    /* v291：预计净残值率（默认 0，与历史口径一致）。年折旧额 = 原值 × (1 − 残值率) ÷ 使用年限 */
+    var monthlyAmt = round2(orig * (1 - residualRate()) / (life * 12));
     if (monthlyAmt <= 0) return null;
     // 已提累计 = 本引擎生成、且指向同一台母资产的全部计提记录之和。
     // 注意：不读母资产的 dep 字段 —— 本系统 asset 模块是「每条记录独立计原值/折旧」，
@@ -913,7 +914,7 @@
       var life = +a.life || 0;
       var acc = assetAccum(a.id, month);
       var p = depreciationPlan(a.id, month);
-      var monthly = p ? p.monthly : (life > 0 ? round2(orig / (life * 12)) : 0);
+      var monthly = p ? p.monthly : (life > 0 ? round2(orig * (1 - residualRate()) / (life * 12)) : 0);
       var net = round2(Math.max(0, orig - acc));
       var disp = disposalOf(a.id);
       out.push({

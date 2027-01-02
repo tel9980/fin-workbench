@@ -290,6 +290,7 @@
       case 'coa': openCoaManage(); break;
       case 'aux': openAuxLedger(); break;
       case 'vatreturn': openVatReturn(); break;
+      case 'accounting': openAccounting(); break;
       case 'modules': openModules(); break;
         case 'theme': openTheme(); break;
       case 'nav': document.body.classList.contains('nav-open') ? closeNav() : openNav(); break;

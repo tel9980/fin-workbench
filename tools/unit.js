@@ -1774,7 +1774,7 @@ eq('每组带 open 标记', ng.every(function (g) { return typeof g.open === 'bo
 var tg = FB.toolGroups('2026-08');
 eq('工具分成 3 组', tg.length, 3);
 eq('工具分组顺序', tg.map(function (g) { return g.k; }).join(','), 'rpt,find,set');
-eq('填报与核对 13 项（v225 加调整凭证；v265 加科目表/辅助核算/增值税申报表；v286 加月度复盘）', tg[0].items.length, 13);
+eq('填报与核对 14 项（v225 加调整凭证；v265 加科目表/辅助核算/增值税申报表；v286 加月度复盘；v291 加会计合规）', tg[0].items.length, 14);
 eq('查找与往来 6 项（v286 加客户信用额度、岗位手册）', tg[1].items.length, 6);
 eq('账套与设置 9 项', tg[2].items.length, 9);
 var tgKeys = [];
@@ -1782,9 +1782,9 @@ var tgBadges = '';
 tg.forEach(function (g) {
   g.items.forEach(function (it) { tgKeys.push(it.k); tgBadges += it.badge; });
 });
-eq('28 个工具都在（v225 加调整凭证；v265 加 3 个；v286 加 3 个）', tgKeys.length, 28);
-eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 28);
-eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 28);
+eq('29 个工具都在（v225 加调整凭证；v265 加 3 个；v286 加 3 个；v291 加会计合规）', tgKeys.length, 29);
+eq('工具不重复', tgKeys.filter(function (k, i) { return tgKeys.indexOf(k) === i; }).length, 29);
+eq('工具徽标互不重复', new Set(tgBadges.split('')).size, 29);
 eq('工具都带 label', tg.every(function (g) { return g.items.every(function (it) { return !!it.label; }); }), true);
 
 var nc = FB.navCounts('2026-08', { fresh: true });
@@ -3544,7 +3544,8 @@ eq('摊销计划三期', plan43.length, 3);
 eq('摊销尾差不丢（合计 = 原额）', Math.round((plan43[0] + plan43[1] + plan43[2]) * 100) / 100, 10000);
 eq('最后一期吃掉尾差', plan43[2], 3333.34);
 // 押金 + 待摊都在总资产里（不靠「平衡差额」兜）
-var bsCash43 = bsApr.assets[0].value, bsRecv43 = bsApr.assets[1].value;
+var bsCash43 = bsApr.assets.filter(function (x) { return x.label === '货币资金'; })[0].value;
+var bsRecv43 = bsApr.assets.filter(function (x) { return x.label === '应收账款'; })[0].value;
 var bsTotal43 = bsApr.assets[bsApr.assets.length - 1].value;
 var bsLoan43 = bsApr.assets.filter(function (x) { return x.label === '其他应收款（借支）'; })[0].value;
 /* v250：资产行多了「存货」，按行号取固定资产会取到累计折旧 —— 改成按标签取 */
@@ -12769,6 +12770,16 @@ group('v261 · 回看单据把月份表往回扩时，勾稽第 3 项不再报�
   eq('v275 收多+税点·凭证应交税费 = 1300', vc5.gl.tax, 1300);
   ok('v275 收多+税点·资产负债表无差异', vc5.diffCount === 0, vc5.diffCount);
 
+  /* ⑧ 期初新增科目要进凭证口径报表（否则填了等于没填） */
+  var bs0 = FB.balanceSheet('2026-03');
+  FB.setOpening({ shortInvest: 5000, intangible: 3000, longLoan: 2000 });
+  var bs1 = FB.balanceSheet('2026-03');
+  near('v291 期初短期投资+无形资产进资产合计（+8000）', bs1.totalAssets - bs0.totalAssets, 8000);
+  near('v291 期初长期借款进负债合计（+2000）', bs1.totalLiab - bs0.totalLiab, 2000);
+  near('v291 加了新科目后报表仍平', bs1.totalAssets - (bs1.totalLiab + bs1.totalEquity), 0);
+  eq('v291 短期投资行有数', bs1.assets.filter(function (x) { return x.label === '短期投资'; })[0].value, 5000);
+  eq('v291 长期借款行有数', bs1.liabs.filter(function (x) { return x.label === '长期借款'; })[0].value, 2000);
+
   FB.switchBook(savedBook);
 })();
 
@@ -13205,3 +13216,111 @@ try {
 } catch (e) { /* 写不了不影响单测结论 */ }
 if (fail) { fails.forEach(f => console.log('  ✗ ' + f)); process.exitCode = 1; }
 }
+
+/* ================= v291 · 会计合规（准则适用性 / 纳税调整 / 附注 / 前期差错 / 附加税费） ================= */
+(function () {
+  console.log('\n— v291 · 会计合规');
+  var savedBook = FB.bookId();
+
+  /* ① 准则 */
+  eq('v291 默认执行小企业会计准则', FB.standardKey(), 'ASSE');
+  eq('v291 准则名称', FB.standardInfo().name, '小企业会计准则');
+  ok('v291 准则文号是财会〔2011〕17号', /2011/.test(FB.standardInfo().code), FB.standardInfo().code);
+  FB.setStandard('CAS');
+  eq('v291 可切到企业会计准则', FB.standardKey(), 'CAS');
+  FB.setStandard('ASSE');
+  eq('v291 切回小企业会计准则', FB.standardKey(), 'ASSE');
+
+  /* ② 划型与适用性判定 */
+  eq('v291 划型行业 16 个', FB.standardIndustries().length, 16);
+  var rSmall = FB.standardCheck({ industry: '零售业', employees: 5, revenueWan: 200, assetsWan: 500 });
+  ok('v291 小型零售可执行小企业会计准则', rSmall.canASSE === true, JSON.stringify(rSmall));
+  eq('v291 小型零售建议 ASSE', rSmall.advise, 'ASSE');
+  ok('v291 判定带理由', (rSmall.reasons || []).length > 0);
+  var rBig = FB.standardCheck({ industry: '零售业', employees: 800, revenueWan: 50000, assetsWan: 90000 });
+  ok('v291 大型零售不可执行小企业会计准则', rBig.canASSE === false, JSON.stringify(rBig));
+  eq('v291 大型零售建议 CAS', rBig.advise, 'CAS');
+  ok('v291 公开交易被排除', FB.standardCheck({ industry: '零售业', employees: 5, revenueWan: 100, assetsWan: 100, listed: true }).canASSE === false);
+  ok('v291 金融机构被排除', FB.standardCheck({ industry: '零售业', employees: 5, revenueWan: 100, assetsWan: 100, financial: true }).canASSE === false);
+  ok('v291 集团母子公司被排除', FB.standardCheck({ industry: '零售业', employees: 5, revenueWan: 100, assetsWan: 100, group: true }).canASSE === false);
+
+  /* ③ 附加税费 */
+  ok('v291 六税两费默认未减半', FB.surtaxHalfOn() === false);
+  near('v291 默认附加税费率 12%', FB.effectiveSurtaxRate(), 0.12);
+  FB.setSettings({ sixTaxHalf: true });
+  ok('v291 打开六税两费减半', FB.surtaxHalfOn() === true);
+  near('v291 减半后附加税费率 6%', FB.effectiveSurtaxRate(), 0.06);
+  FB.setSettings({ sixTaxHalf: false });
+  near('v291 默认城建税率 7%', FB.cityTaxRate(), 0.07);
+  var sd = FB.surtaxDetail(10000);
+  near('v291 城建税 700', sd.city, 700);
+  near('v291 教育费附加 300', sd.edu, 300);
+  near('v291 地方教育附加 200', sd.ledu, 200);
+  near('v291 附加税费合计 1200', sd.total, 1200);
+  FB.setSettings({ sixTaxHalf: true });
+  var sdh = FB.surtaxDetail(10000);
+  near('v291 减半后合计 600', sdh.total, 600);
+  FB.setSettings({ sixTaxHalf: false });
+
+  /* ④ 会计政策变更 / 前期差错 */
+  var pc0 = FB.priorChanges().length;
+  var pr = FB.addPriorChange({ year: '2026', kind: 'policy', desc: '折旧年限由 5 年改为 8 年', amount: 1200 });
+  ok('v291 登记前期差错成功', pr.ok === true, JSON.stringify(pr));
+  eq('v291 前期差错条数 +1', FB.priorChanges().length, pc0 + 1);
+  eq('v291 一律未来适用法', pr.rec.method, '未来适用法');
+  ok('v291 空内容被拒', FB.addPriorChange({ year: '2026', kind: 'policy', desc: '' }).ok === false);
+  ok('v291 删除前期差错', FB.delPriorChange(pr.rec.id) === true);
+  eq('v291 删除后条数回落', FB.priorChanges().length, pc0);
+
+  /* ⑤ 纳税调整：手工项 + 自动限额 */
+  FB.newBook('v291 纳税调整');
+  FB.initBook({ name: 'v291 纳税调整', start: '2026-01', mode: 'blank',
+    opening: { cash: 1000000, receivable: 0, payable: 0, assetOrig: 0, assetDep: 0 }, equity: 1000000 });
+  FB.addRecord('income', { date: '2026-03-05', title: '货款', party: '甲', dim: '销售', amount: 1000000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('expense', { date: '2026-03-06', title: '请客', party: '甲', dim: '业务招待费', amount: 10000, status: '处理中' }, { silent: true, batch: true });
+  FB.addRecord('expense', { date: '2026-03-07', title: '罚款', party: '甲', dim: '罚款', amount: 2000, status: '处理中' }, { silent: true, batch: true });
+  FB.afterBatch({ noSave: true });
+
+  var ta = FB.taxAdjust('2026');
+  var ent = ta.items.filter(function (x) { return x.key === 'entertain'; })[0];
+  ok('v291 招待费发生额取到 10000', ent.actual === 10000, JSON.stringify(ent));
+  ok('v291 招待费限额 = min(60%, 收入 5‰)', Math.abs(ent.limit - Math.min(6000, ta.rev * 0.005)) < 0.01, JSON.stringify({ limit: ent.limit, rev: ta.rev }));
+  ok('v291 招待费调增 = 发生额 − 限额', Math.abs(ent.add - (10000 - ent.limit)) < 0.01);
+  var fine = ta.items.filter(function (x) { return x.key === 'fine'; })[0];
+  eq('v291 罚款全额调增 2000', fine.add, 2000);
+  eq('v291 罚款不得扣除', fine.limit, 0);
+
+  ok('v291 手工调整项金额为 0 被拒', FB.addTaxManual({ year: '2026', name: '跨期费用', kind: 'add', amount: 0 }).ok === false);
+  var tm = FB.addTaxManual({ year: '2026', name: '跨期费用', kind: 'add', amount: 3000, note: '上年费用本年列支' });
+  ok('v291 手工调增成功', tm.ok === true, JSON.stringify(tm));
+  var ta2 = FB.taxAdjust('2026');
+  eq('v291 手工调增进调增合计', ta2.addTotal, Math.round((ta.addTotal + 3000) * 100) / 100);
+  eq('v291 应纳税所得额 = 利润总额 + 调增 − 调减', ta2.taxable, Math.round(Math.max(0, ta2.profitTotal + ta2.addTotal - ta2.subTotal) * 100) / 100);
+  ok('v291 应纳税额 = 应纳税所得额 × 税率', Math.abs(ta2.tax - Math.round(ta2.taxable * ta2.rate * 100) / 100) < 0.01);
+  ok('v291 删除手工调整项', FB.delTaxManual(tm.rec.id) === true);
+  eq('v291 删除后手工项为空', FB.taxAdjust('2026').manual.length, 0);
+
+  /* ⑥ 会计政策（存货计价 / 残值率） */
+  eq('v291 默认存货计价 = 加权平均法', FB.invMethodName(), '加权平均法');
+  FB.setSettings({ invMethod: 'fifo' });
+  eq('v291 改成先进先出法', FB.invMethodName(), '先进先出法');
+  FB.setSettings({ invMethod: 'specific' });
+  eq('v291 改成个别计价法', FB.invMethodName(), '个别计价法');
+  FB.setSettings({ invMethod: 'weighted' });
+  eq('v291 默认残值率 0', FB.residualRate(), 0);
+  FB.setSettings({ residualRate: 0.05 });
+  near('v291 残值率可设 5%', FB.residualRate(), 0.05);
+  FB.setSettings({ residualRate: 0 });
+
+  /* ⑦ 报表附注 */
+  var notes = FB.reportNotes('2026-03');
+  eq('v291 附注六节', notes.sections.length, 6);
+  ok('v291 附注第一节是编制基础', notes.sections[0].title.indexOf('编制基础') >= 0, notes.sections[0].title);
+  eq('v291 附注写的是小企业会计准则', notes.standard.name, '小企业会计准则');
+  var ntxt = FB.reportNotesText('2026-03');
+  ok('v291 纯文本附注含「编制基础」', ntxt.indexOf('编制基础') >= 0);
+  ok('v291 纯文本附注含「会计政策」', ntxt.indexOf('会计政策') >= 0);
+  ok('v291 纯文本附注含实收资本', ntxt.indexOf('实收资本') >= 0);
+
+  FB.switchBook(savedBook);
+})();

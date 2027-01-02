@@ -3244,6 +3244,107 @@ function loadPlaywright() {
   await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
   await settle(page, 400);
 
+  // ---- 19s3. v291 会计合规（准则适用性 / 纳税调整 / 报表附注 / 前期差错 / 附加税费）----
+  console.log('\n— 19s3. v291 会计合规');
+  await page.evaluate(() => { const b = document.querySelector('[data-act="accounting"]'); if (b) b.click(); });
+  await settle(page, 700);
+  const v291a = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    if (!mk) return { open: false };
+    return {
+      open: true,
+      tabs: [...mk.querySelectorAll('[data-ac-tab]')].map((x) => x.getAttribute('data-ac-tab')),
+      hasInd: !!mk.querySelector('#acInd'),
+      inds: mk.querySelectorAll('#acInd option').length,
+      hasOut: !!mk.querySelector('#acStdOut')
+    };
+  });
+  ok('v291 会计合规弹窗打开', v291a.open === true);
+  ok('v291 五个 tab 都在', (v291a.tabs || []).join(',') === 'std,tax,notes,prior,surtax', JSON.stringify(v291a.tabs));
+  ok('v291 准则适用性有行业下拉 16 个', v291a.hasInd === true && v291a.inds === 16, String(v291a.inds));
+  ok('v291 判定结果区存在', v291a.hasOut === true);
+  const v291b = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    mk.querySelector('#acInd').value = '零售业';
+    mk.querySelector('#acEmp').value = '5';
+    mk.querySelector('#acRev').value = '200';
+    mk.querySelector('#acAst').value = '500';
+    mk.querySelector('#acRev').dispatchEvent(new Event('input', { bubbles: true }));
+    return { txt: mk.querySelector('#acStdOut').textContent };
+  });
+  ok('v291 小型零售判定为可执行小企业会计准则', /可执行《小企业会计准则》/.test(v291b.txt), v291b.txt.slice(0, 80));
+  const v291c = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    mk.querySelector('#acListed').checked = true;
+    mk.querySelector('#acListed').dispatchEvent(new Event('change', { bubbles: true }));
+    return { txt: mk.querySelector('#acStdOut').textContent };
+  });
+  ok('v291 勾选公开交易后被排除', /应执行《企业会计准则》/.test(v291c.txt), v291c.txt.slice(0, 80));
+  await page.evaluate(() => { const mk = [...document.querySelectorAll('.modal')].pop(); mk.querySelector('#acStdApply').click(); });
+  await settle(page, 400);
+  const v291d = await page.evaluate(() => ({ std: FB.standardKey() }));
+  ok('v291 一键设为执行准则生效', v291d.std === 'CAS', v291d.std);
+  await page.evaluate(() => { FB.setStandard('ASSE'); });
+  await page.evaluate(() => { const mk = [...document.querySelectorAll('.modal')].pop(); mk.querySelector('[data-ac-tab="tax"]').click(); });
+  await settle(page, 400);
+  const v291e = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk.querySelector('#acPane').textContent;
+    return { txt: txt, hasEnt: txt.indexOf('业务招待费') >= 0, hasTaxable: txt.indexOf('应纳税所得额') >= 0, hasAdd: !!mk.querySelector('#acManAdd') };
+  });
+  ok('v291 纳税调整列出业务招待费', v291e.hasEnt === true);
+  ok('v291 纳税调整给出应纳税所得额', v291e.hasTaxable === true);
+  ok('v291 纳税调整有手工调整入口', v291e.hasAdd === true);
+  const v291f = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    mk.querySelector('#acManName').value = '跨期费用';
+    mk.querySelector('#acManAmt').value = '3000';
+    mk.querySelector('#acManAdd').click();
+    return { txt: mk.querySelector('#acPane').textContent };
+  });
+  ok('v291 手工调整项添加后出现在表里', v291f.txt.indexOf('跨期费用') >= 0);
+  await page.evaluate(() => { const mk = [...document.querySelectorAll('.modal')].pop(); const b = mk.querySelector('[data-ac-del-manual]'); if (b) b.click(); });
+  await settle(page, 300);
+  const v291g = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    return { txt: mk.querySelector('#acPane').textContent };
+  });
+  ok('v291 手工调整项可删除', v291g.txt.indexOf('跨期费用') < 0);
+  await page.evaluate(() => { const mk = [...document.querySelectorAll('.modal')].pop(); mk.querySelector('[data-ac-tab="notes"]').click(); });
+  await settle(page, 500);
+  const v291h = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    const txt = mk.querySelector('#acPane').textContent;
+    return { notes: mk.querySelectorAll('.ac-note').length, txt: txt, hasBase: txt.indexOf('编制基础') >= 0 };
+  });
+  ok('v291 附注六节都生成', v291h.notes === 6, String(v291h.notes));
+  ok('v291 附注含编制基础', v291h.hasBase === true);
+  await page.evaluate(() => { const mk = [...document.querySelectorAll('.modal')].pop(); mk.querySelector('[data-ac-tab="prior"]').click(); });
+  await settle(page, 400);
+  const v291i = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    mk.querySelector('#acPrDesc').value = '折旧年限由 5 年改为 8 年';
+    mk.querySelector('#acPrAmt').value = '1200';
+    mk.querySelector('#acPrAdd').click();
+    return { txt: mk.querySelector('#acPane').textContent, n: FB.priorChanges().length };
+  });
+  ok('v291 前期差错可登记', v291i.txt.indexOf('折旧年限由 5 年改为 8 年') >= 0 && v291i.n >= 1, String(v291i.n));
+  await page.evaluate(() => { const mk = [...document.querySelectorAll('.modal')].pop(); const b = mk.querySelector('[data-ac-del-prior]'); if (b) b.click(); });
+  await settle(page, 300);
+  await page.evaluate(() => { const mk = [...document.querySelectorAll('.modal')].pop(); mk.querySelector('[data-ac-tab="surtax"]').click(); });
+  await settle(page, 400);
+  const v291j = await page.evaluate(() => {
+    const mk = [...document.querySelectorAll('.modal')].pop();
+    mk.querySelector('#acVat').value = '10000';
+    mk.querySelector('#acVat').dispatchEvent(new Event('input', { bubbles: true }));
+    const t = mk.querySelector('#acSurtaxOut').textContent;
+    return { t: t, city: t.indexOf('700') >= 0, total: /1,?200/.test(t) };
+  });
+  ok('v291 附加税费拆出城建税 700', v291j.city === true, v291j.t.slice(0, 120));
+  ok('v291 附加税费合计 1200', v291j.total === true, v291j.t.slice(0, 120));
+  await page.evaluate(() => { if (window.FBApp.closeAllModals) window.FBApp.closeAllModals(); });
+  await settle(page, 400);
+
   // ---- 19t. v56 付款日历 ----
   console.log('\n— 19t. v56 付款日历');
   await page.evaluate(() => {

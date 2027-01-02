@@ -101,6 +101,22 @@
       fieldRow('opWage', '期初应付职工薪酬', op.payrollPayable) +
       fieldRow('opOtherPay', '期初其他应付款', op.otherPayable) +
       fieldRow('opShortLoan', '期初短期借款', op.shortLoan) +
+      /* v291：《小企业会计准则》第八十条要求列示、以前没地方填的项目（期初表里有就填，没有留空按 0） */
+      fieldRow('opShortInvest', '期初短期投资', op.shortInvest) +
+      fieldRow('opNotesRecv', '期初应收票据', op.notesRecv) +
+      fieldRow('opDivRecv', '期初应收股利', op.divRecv) +
+      fieldRow('opIntRecv', '期初应收利息', op.intRecv) +
+      fieldRow('opLongBond', '期初长期债券投资', op.longBond) +
+      fieldRow('opLongEquity', '期初长期股权投资', op.longEquity) +
+      fieldRow('opConstInProg', '期初在建工程', op.constInProg) +
+      fieldRow('opIntangible', '期初无形资产', op.intangible) +
+      fieldRow('opOtherNca', '期初其他非流动资产', op.otherNca) +
+      fieldRow('opNotesPay', '期初应付票据', op.notesPay) +
+      fieldRow('opIntPay', '期初应付利息', op.intPay) +
+      fieldRow('opProfitPay', '期初应付利润', op.profitPay) +
+      fieldRow('opLongLoan', '期初长期借款', op.longLoan) +
+      fieldRow('opLongPayable', '期初长期应付款', op.longPayable) +
+      fieldRow('opDefIncome', '期初递延收益', op.defIncome) +
       fieldRow('opEquity', '实收资本', (FB.db.reports && FB.db.reports.equity) || 0) +
       fieldRow('opTax', '所得税率(%)', Math.round(((FB.db.reports && FB.db.reports.taxRate) || 0.25) * 100)) +
       '</div>' +
@@ -249,7 +265,12 @@
         assetOrig: g('opOrig'), assetDep: g('opDep'),
         taxPayable: g('opTaxPay'), advance: g('opAdv'), prepaid: g('opPre'),
         deposit: g('opDeposit'), advLoan: g('opLoan'), payrollPayable: g('opWage'),
-        otherPayable: g('opOtherPay'), shortLoan: g('opShortLoan')
+        otherPayable: g('opOtherPay'), shortLoan: g('opShortLoan'),
+        shortInvest: g('opShortInvest'), notesRecv: g('opNotesRecv'), divRecv: g('opDivRecv'),
+        intRecv: g('opIntRecv'), longBond: g('opLongBond'), longEquity: g('opLongEquity'),
+        constInProg: g('opConstInProg'), intangible: g('opIntangible'), otherNca: g('opOtherNca'),
+        notesPay: g('opNotesPay'), intPay: g('opIntPay'), profitPay: g('opProfitPay'),
+        longLoan: g('opLongLoan'), longPayable: g('opLongPayable'), defIncome: g('opDefIncome')
       });
       FB.db.reports = FB.db.reports || {};
       FB.db.reports.equity = g('opEquity');

@@ -189,7 +189,7 @@
       });
     });
     var rate = (db.reports && +db.reports.taxRate) || 0.25;
-    var surRate = (db.settings && +db.settings.surtaxRate); if (!isFinite(surRate) || surRate <= 0) surRate = 0.12;
+    var surRate = effectiveSurtaxRate();
     return {
       from: lo, to: hi, months: list,
       base: sumBase, tax: sumTax, pendingBase: sumPending,
@@ -384,8 +384,7 @@
     });
     // v68：附加税费（城建税+教育费附加+地方教育附加，合计 12%）按应交增值税计提，
     // 以前完全不算 —— 老板以为交完增值税就完了。税率可在设置里改，默认 0.12。
-    var surRate = (db.settings && +db.settings.surtaxRate);
-    if (!isFinite(surRate) || surRate < 0 || surRate > 1) surRate = 0.12;
+    var surRate = effectiveSurtaxRate();
     var surtax = r2(Math.max(0, pay) * surRate);
     /* v71：算出来的税 vs 记进去的税
        vatSummary 回答「这个月按票算应该交多少」，资产负债表回答「账上记了欠多少」。

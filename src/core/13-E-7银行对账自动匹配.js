@@ -160,8 +160,8 @@
     if (!isFinite(deemed) || deemed <= 0 || deemed > 1) deemed = 0.1;
     var cit = +st.citRate;
     if (!isFinite(cit) || cit <= 0 || cit > 1) cit = 0.05;
-    var sur = +st.surtaxRate;
-    if (!isFinite(sur) || sur < 0 || sur > 1) sur = 0.12;
+    /* v291：附加税率走 effectiveSurtaxRate()，开了「六税两费减半」就自动折半 */
+    var sur = effectiveSurtaxRate();
     var fq = +st.vatFreeQuarterly;
     if (!isFinite(fq) || fq <= 0) fq = 300000;
     return {

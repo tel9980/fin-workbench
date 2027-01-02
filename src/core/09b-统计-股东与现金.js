@@ -414,6 +414,26 @@
     var opPayroll = r2(op.payrollPayable || 0);
     var opOtherPay = r2(op.otherPayable || 0);
     var opShortLoan = r2(op.shortLoan || 0);
+    /* v291：《小企业会计准则》第八十条要求列示、以前没地方填的资产负债项目。
+       都是建账日（期初）余额 —— 期初表里有什么就填什么，没填的按 0 走，原有口径不变。 */
+    var opShortInvest = r2(op.shortInvest || 0);      // 短期投资
+    var opNotesRecv = r2(op.notesRecv || 0);          // 应收票据
+    var opDivRecv = r2(op.divRecv || 0);              // 应收股利
+    var opIntRecv = r2(op.intRecv || 0);              // 应收利息
+    var opLongBond = r2(op.longBond || 0);            // 长期债券投资
+    var opLongEquity = r2(op.longEquity || 0);        // 长期股权投资
+    var opConstInProg = r2(op.constInProg || 0);      // 在建工程
+    var opIntangible = r2(op.intangible || 0);        // 无形资产
+    var opOtherNca = r2(op.otherNca || 0);            // 其他非流动资产
+    var opNotesPay = r2(op.notesPay || 0);            // 应付票据
+    var opIntPay = r2(op.intPay || 0);                // 应付利息
+    var opProfitPay = r2(op.profitPay || 0);          // 应付利润
+    var opLongLoan = r2(op.longLoan || 0);            // 长期借款
+    var opLongPayable = r2(op.longPayable || 0);      // 长期应付款
+    var opDefIncome = r2(op.defIncome || 0);          // 递延收益
+    var opExtraAsset = r2(opShortInvest + opNotesRecv + opDivRecv + opIntRecv +
+      opLongBond + opLongEquity + opConstInProg + opIntangible + opOtherNca);
+    var opExtraLiab = r2(opNotesPay + opIntPay + opProfitPay + opLongLoan + opLongPayable + opDefIncome);
     var assetOrig = r2((op.assetOrig || 0) + addOrig);
     var assetDep = r2((op.assetDep || 0) + addDep);
     var assetNet = r2(assetOrig - assetDep);
@@ -436,7 +456,7 @@
     var inventory = 0;
     try { inventory = r2(vlSumUp(vlLedgerCached(), month).balance('1405')); } catch (e) { inventory = 0; }
     var totalAssets = r2(cash + recv + inventory + assetNet + prepaid.total + ppBook.pfd + advLoan +
-      opDeposit + opLoan + opPrepaid + taxDebit);
+      opDeposit + opLoan + opPrepaid + taxDebit + opExtraAsset);
     var payable = balanceOf('payable', month);
     // 应交税费：截至本月「税额 − 已缴」的累计未缴额（增值税、企业所得税、个税都算在内）。
     // 《小企业会计准则》第八十条要求负债类单列「应交税费」，以前只有应付账款一项，
@@ -449,7 +469,7 @@
     var payrollPay = 0;
     try { payrollPay = r2(payrollPayable(month)); } catch (e) { payrollPay = 0; }
     var totalLiab = r2(payable + taxPayable + ppBook.adv + payrollPay +
-      opAdv + opPayroll + opOtherPay + opShortLoan);
+      opAdv + opPayroll + opOtherPay + opShortLoan + opExtraLiab);
     var equity = r2(totalAssets - totalLiab);
     /* v71：已开票但还没入账的增值税。
        不动合计（单边记负债会让权益凭空变负），只作为「应交税费」下面的一行小字露出来 ——
@@ -471,7 +491,7 @@
        （本工作台不是复式记账，这是管理口径的正常现象，所以差额单列一行、明示金额）。 */
     var openingEquity = r2((op.cash || 0) + (op.receivable || 0) - (op.payable || 0) +
       ((op.assetOrig || 0) - (op.assetDep || 0)) + opDeposit + opLoan + opPrepaid -
-      opTax - opAdv - opPayroll - opOtherPay - opShortLoan);
+      opTax - opAdv - opPayroll - opOtherPay - opShortLoan + opExtraAsset - opExtraLiab);
     /* v249：已结转的年份只有「12 月」这一期把本年利润转成未分配利润；
        回看 1~11 月时必须按当时实际累计利润列报，否则权益多出 7~12 月的利润 → 不平。 */
     var yClosed = yearClosed(y);
@@ -492,25 +512,40 @@
       month: month,
       assets: [
         { label: '货币资金', value: r2(cash), drill: 'cash' },
+        { label: '短期投资', value: opShortInvest },
+        { label: '应收票据', value: opNotesRecv },
         { label: '应收账款', value: r2(recv), drill: 'ar' },
+        { label: '应收股利', value: opDivRecv },
+        { label: '应收利息', value: opIntRecv },
         { label: '存货', value: r2(inventory), drill: 'inv' },
         { label: '固定资产原值', value: assetOrig },
         { label: '减：累计折旧', value: -r2(assetDep) },
         { label: '固定资产净值', value: assetNet, strong: true },
+        { label: '在建工程', value: opConstInProg },
+        { label: '无形资产', value: opIntangible },
+        { label: '长期债券投资', value: opLongBond },
+        { label: '长期股权投资', value: opLongEquity },
         { label: '其他应收款（押金）', value: r2(prepaid.deposit + opDeposit) },
         { label: '其他应收款（借支）', value: r2(advLoan + opLoan) },
         { label: '预付账款', value: r2(ppBook.pfd + opPrepaid) },
         { label: '其他流动资产（留抵/预付）', value: taxDebit },
         { label: '长期待摊费用', value: prepaid.amort },
+        { label: '其他非流动资产', value: opOtherNca },
         { label: '资产合计', value: totalAssets, strong: true, total: true }
       ],
       liabs: [
         { label: '应付账款', value: r2(payable), drill: 'ap' },
+        { label: '应付票据', value: opNotesPay },
         { label: '预收款项', value: r2(ppBook.adv + opAdv) },
         { label: '应付职工薪酬', value: r2(payrollPay + opPayroll) },
         { label: '应交税费', value: r2(taxPayable) },
+        { label: '应付利息', value: opIntPay },
+        { label: '应付利润', value: opProfitPay },
         { label: '其他应付款', value: opOtherPay },
         { label: '短期借款', value: opShortLoan },
+        { label: '长期借款', value: opLongLoan },
+        { label: '长期应付款', value: opLongPayable },
+        { label: '递延收益', value: opDefIncome },
         { label: '其中：已开票未入账', value: taxUnbooked, aux: true },
         { label: '负债合计', value: totalLiab, strong: true, total: true }
       ],

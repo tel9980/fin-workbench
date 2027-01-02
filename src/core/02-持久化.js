@@ -424,7 +424,7 @@
           });
         }
         if (monthAbs(month) > monthAbs(as.month)) {
-          var depAmt = round2(as.orig / (as.life * 12));
+          var depAmt = round2(as.orig * (1 - residualRate()) / (as.life * 12));
           if (depAmt > 0.005) {
             depTotal = round2(depTotal + depAmt);
             put('asset', {

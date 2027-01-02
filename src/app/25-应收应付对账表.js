@@ -123,6 +123,15 @@
   function rateSecHTML() {
     var r = FB.rateSettings ? FB.rateSettings() : { priceBasis: 'gross', defaultTaxRate: 13, surtaxRate: 12, citRate: 5 };
     var opt = function (v, t, cur) { return '<option value="' + v + '"' + (cur === v ? ' selected' : '') + '>' + t + '</option>'; };
+    /* v291：会计准则与折旧/附加税细则 */
+    var stg = (FB.db && FB.db.settings) || {};
+    var st = {
+      standard: FB.standardKey ? FB.standardKey() : 'ASSE',
+      invMethod: stg.invMethod || 'weighted',
+      residualPct: Math.round(((+stg.residualRate) || 0) * 10000) / 100,
+      cityPct: Math.round(((stg.cityTaxRate == null ? 0.07 : +stg.cityTaxRate)) * 10000) / 100,
+      half: !!stg.sixTaxHalf
+    };
     return '<div class="bs-sec"><div class="bs-h">税率与口径</div>' +
       '<div class="init-grid">' +
       '<div class="field"><label for="bs_basis">对账单金额口径</label>' +
@@ -139,7 +148,28 @@
       '<input class="inp num" id="bs_surtax" type="number" step="0.01" value="' + esc(r.surtaxRate) + '"><span class="fhint">城建税 + 教育费附加 + 地方附加，合计一般是应交增值税的 12%（%），小微可减半</span></div>' +
       '<div class="field"><label for="bs_cit">企业所得税率</label>' +
       '<input class="inp num" id="bs_cit" type="number" step="0.01" value="' + esc(r.citRate) + '"><span class="fhint">小微 5%（%），一般 25%；只影响「本季所得税参考」</span></div>' +
-      '</div></div>';
+      '</div>' +
+      /* v291：会计准则与折旧/附加税细则 —— 这些直接影响报表口径，以前全写死在代码里 */
+      '<div class="bs-h" style="margin-top:12px">会计准则与口径</div>' +
+      '<div class="init-grid">' +
+      '<div class="field"><label for="bs_std">执行准则</label>' +
+      '<select class="inp" id="bs_std">' + opt('ASSE', '小企业会计准则（财会〔2011〕17号）', st.standard) + opt('CAS', '企业会计准则', st.standard) + '</select>' +
+      '<span class="fhint">决定报表附注怎么写、以及是否提示计提减值 / 递延所得税</span></div>' +
+      '<div class="field"><label for="bs_inv">存货计价方法</label>' +
+      '<select class="inp" id="bs_inv">' + opt('weighted', '加权平均法', st.invMethod) + opt('fifo', '先进先出法', st.invMethod) + opt('specific', '个别计价法', st.invMethod) + '</select>' +
+      '<span class="fhint">写进报表附注的会计政策；本系统不跟踪存货数量台账</span></div>' +
+      '</div>' +
+      '<div class="init-grid">' +
+      '<div class="field"><label for="bs_resid">预计净残值率(%)</label>' +
+      '<input class="inp num" id="bs_resid" type="number" step="0.1" value="' + esc(st.residualPct) + '">' +
+      '<span class="fhint">月折旧 = 原值 × (1 − 残值率) ÷ 使用年限 ÷ 12；默认 0（与历史口径一致）</span></div>' +
+      '<div class="field"><label for="bs_city">城建税率(%)</label>' +
+      '<input class="inp num" id="bs_city" type="number" step="0.1" value="' + esc(st.cityPct) + '">' +
+      '<span class="fhint">市区 7、县城/镇 5、其他 1；教育费附加 3%、地方教育附加 2% 固定</span></div>' +
+      '</div>' +
+      '<label class="chk"><input type="checkbox" id="bs_half"' + (st.half ? ' checked' : '') + '> 六税两费减半征收</label>' +
+      '<span class="fhint">城建税、教育费附加、地方教育附加减半（财政部 税务总局公告 2023 年第 12 号，至 2027-12-31）。打开后附加税费率自动折半</span>' +
+      '</div>';
   }
 
   /* v79：差额口径 + 账户档案。抹零/取整/现金折扣、有票账户与现金零钱箱都在这一节。 */
@@ -293,6 +323,25 @@
       }
       var rtEl = mask.querySelector('#bs_rates');
       if (rtEl && FB.setRateOptions) FB.setRateOptions(rtEl.value);
+      /* v291：会计准则 / 存货计价 / 残值率 / 六税两费减半 / 城建税率 */
+      (function () {
+        var sp = {};
+        var stdEl = mask.querySelector('#bs_std');
+        if (stdEl && (stdEl.value === 'ASSE' || stdEl.value === 'CAS')) sp.standard = stdEl.value;
+        var invEl = mask.querySelector('#bs_inv');
+        if (invEl && /^(weighted|fifo|specific)$/.test(invEl.value)) sp.invMethod = invEl.value;
+        var residEl = mask.querySelector('#bs_resid');
+        if (residEl && String(residEl.value).trim() !== '' && isFinite(+residEl.value)) {
+          sp.residualRate = Math.max(0, Math.min(50, +residEl.value)) / 100;
+        }
+        var halfEl = mask.querySelector('#bs_half');
+        if (halfEl) sp.sixTaxHalf = !!halfEl.checked;
+        var cityEl = mask.querySelector('#bs_city');
+        if (cityEl && String(cityEl.value).trim() !== '' && isFinite(+cityEl.value)) {
+          sp.cityTaxRate = Math.max(0, Math.min(15, +cityEl.value)) / 100;
+        }
+        if (Object.keys(sp).length && FB.setSettings) FB.setSettings(sp);
+      })();
       // v79：差额口径与账户档案一起存
       var dpol = mask.querySelector('#bs_diffpol'), dcap = mask.querySelector('#bs_diffcap');
       var crossEl = mask.querySelector('#bs_cross');

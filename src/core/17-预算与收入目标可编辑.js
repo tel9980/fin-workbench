@@ -488,6 +488,17 @@
     idbOK: idbOK, idbRecover: idbRecover, idbShadowSave: idbShadowSave, idbShadowNow: idbShadowNow,
     idbOnlySave: idbOnlySave, idbDelBook: idbDelBook, storageTier: storageTier,
     _idb: { open: idbOpenData, put: idbPut, get: idbGet, del: idbDel, all: idbAll, snapshot: idbSnapshotRow, onlyKey: idbOnlyKey },
+    /* v291：会计严谨性 —— 准则适用性 / 纳税调整 / 报表附注 / 前期差错 / 附加税费明细 */
+    standardKey: standardKey, standardInfo: standardInfo, setStandard: setStandard,
+    standardIndustries: standardIndustries, stdClassify: stdClassify, standardCheck: standardCheck,
+    STD_INFO: STD_INFO,
+    surtaxHalfOn: surtaxHalfOn, effectiveSurtaxRate: effectiveSurtaxRate, cityTaxRate: cityTaxRate,
+    surtaxDetail: surtaxDetail,
+    priorChanges: priorChanges, addPriorChange: addPriorChange, delPriorChange: delPriorChange,
+    taxAdjust: taxAdjust, taxManualList: taxManualList, addTaxManual: addTaxManual, delTaxManual: delTaxManual,
+    TAX_ADJ_KIND: TAX_ADJ_KIND,
+    reportNotes: reportNotes, reportNotesText: reportNotesText,
+    invMethodName: invMethodName, residualRate: residualRate,
     _internal: { generateMonth: generateMonth, freshDB: freshDB, seedInto: seedInto }
   };
 })();

@@ -12,6 +12,23 @@
     '1601': { name: '固定资产', type: 'asset', normal: 'D' },
     '1602': { name: '累计折旧', type: 'asset', normal: 'C' },
     '1801': { name: '长期待摊费用', type: 'asset', normal: 'D' },
+    /* v291：《小企业会计准则》第八十条要求列示、以前科目表里没有的项目。
+       （2501 在本系统一直是「短期借款」，长期借款另给 2502，避免改动历史凭证的科目含义。） */
+    '1101': { name: '短期投资', type: 'asset', normal: 'D' },
+    '1121': { name: '应收票据', type: 'asset', normal: 'D' },
+    '1131': { name: '应收股利', type: 'asset', normal: 'D' },
+    '1132': { name: '应收利息', type: 'asset', normal: 'D' },
+    '1501': { name: '长期债券投资', type: 'asset', normal: 'D' },
+    '1511': { name: '长期股权投资', type: 'asset', normal: 'D' },
+    '1603': { name: '在建工程', type: 'asset', normal: 'D' },
+    '1701': { name: '无形资产', type: 'asset', normal: 'D' },
+    '1901': { name: '其他非流动资产', type: 'asset', normal: 'D' },
+    '2201': { name: '应付票据', type: 'liability', normal: 'C' },
+    '2231': { name: '应付利息', type: 'liability', normal: 'C' },
+    '2232': { name: '应付利润', type: 'liability', normal: 'C' },
+    '2401': { name: '递延收益', type: 'liability', normal: 'C' },
+    '2502': { name: '长期借款', type: 'liability', normal: 'C' },
+    '2701': { name: '长期应付款', type: 'liability', normal: 'C' },
     '2202': { name: '应付账款', type: 'liability', normal: 'C' },
     '2203': { name: '预收账款', type: 'liability', normal: 'C' },
     '2211': { name: '应付职工薪酬', type: 'liability', normal: 'C' },
@@ -262,6 +279,21 @@
     '1601': { st: '资产负债表', line: '固定资产原值' },
     '1602': { st: '资产负债表', line: '减：累计折旧' },
     '1801': { st: '资产负债表', line: '长期待摊费用' },
+    '1101': { st: '资产负债表', line: '短期投资' },
+    '1121': { st: '资产负债表', line: '应收票据' },
+    '1131': { st: '资产负债表', line: '应收股利' },
+    '1132': { st: '资产负债表', line: '应收利息' },
+    '1501': { st: '资产负债表', line: '长期债券投资' },
+    '1511': { st: '资产负债表', line: '长期股权投资' },
+    '1603': { st: '资产负债表', line: '在建工程' },
+    '1701': { st: '资产负债表', line: '无形资产' },
+    '1901': { st: '资产负债表', line: '其他非流动资产' },
+    '2201': { st: '资产负债表', line: '应付票据' },
+    '2231': { st: '资产负债表', line: '应付利息' },
+    '2232': { st: '资产负债表', line: '应付利润' },
+    '2401': { st: '资产负债表', line: '递延收益' },
+    '2502': { st: '资产负债表', line: '长期借款' },
+    '2701': { st: '资产负债表', line: '长期应付款' },
     '2202': { st: '资产负债表', line: '应付账款' },
     '2203': { st: '资产负债表', line: '预收款项' },
     '2211': { st: '资产负债表', line: '应付职工薪酬' },
@@ -592,8 +624,19 @@
     var openPayroll = r2(op.payrollPayable || 0);
     var openOtherPay = r2(op.otherPayable || 0);
     var openShortLoan = r2(op.shortLoan || 0);
+    /* v291：资产负债表补齐的最低列示项（小企业会计准则第八十条）也要进期初凭证，
+       否则「期初余额」里填了短期投资 / 无形资产 / 长期借款，凭证口径报表一分不动。 */
+    var openSI = r2(op.shortInvest || 0), openNR = r2(op.notesRecv || 0);
+    var openDR = r2(op.divRecv || 0), openIR = r2(op.intRecv || 0);
+    var openLB = r2(op.longBond || 0), openLE = r2(op.longEquity || 0);
+    var openCIP = r2(op.constInProg || 0), openIA = r2(op.intangible || 0);
+    var openONCA = r2(op.otherNca || 0);
+    var openNP = r2(op.notesPay || 0), openIP = r2(op.intPay || 0), openPP = r2(op.profitPay || 0);
+    var openLL = r2(op.longLoan || 0), openLP = r2(op.longPayable || 0), openDI = r2(op.defIncome || 0);
+    var openExtraA = r2(openSI + openNR + openDR + openIR + openLB + openLE + openCIP + openIA + openONCA);
+    var openExtraL = r2(openNP + openIP + openPP + openLL + openLP + openDI);
     var openRetain = r2(openCash + openRecv + openOrig - openDep - openPay + openDeposit + openLoan +
-      openPrepaid - openTax - openAdv - openPayroll - openOtherPay - openShortLoan - paidIn);
+      openPrepaid - openTax - openAdv - openPayroll - openOtherPay - openShortLoan + openExtraA - openExtraL - paidIn);
     var bookStart = String((db.meta && db.meta.bookStart) || '').slice(0, 7);
     var mons = [];
     Object.keys(db.records || {}).forEach(function (k) {
@@ -606,13 +649,19 @@
        只认 bookStart 会让回看这些月份时期初余额整块消失。 */
     var openMonth = (mons[0] && mons[0] < bookStart) ? mons[0] : bookStart;
     if (openCash || openRecv || openPay || openOrig || openDep || paidIn || openTax || openAdv ||
-      openPrepaid || openDeposit || openLoan || openPayroll || openOtherPay || openShortLoan) {
+      openPrepaid || openDeposit || openLoan || openPayroll || openOtherPay || openShortLoan ||
+      openExtraA || openExtraL) {
       post(openMonth + '-01', '建账日余额（期初）', 'opening', 'opening', [
         ['1001', openCash, 0], ['1122', openRecv, 0], ['1221', openDeposit + openLoan, 0],
         ['1123', openPrepaid, 0], ['1601', openOrig, 0],
         ['1602', 0, openDep], ['2202', 0, openPay], ['2203', 0, openAdv],
         ['2211', 0, openPayroll], ['2221', 0, openTax], ['2241', 0, openOtherPay],
         ['2501', 0, openShortLoan], ['4001', 0, paidIn],
+        /* v291：新增的最低列示项 */
+        ['1101', openSI, 0], ['1121', openNR, 0], ['1131', openDR, 0], ['1132', openIR, 0],
+        ['1501', openLB, 0], ['1511', openLE, 0], ['1603', openCIP, 0], ['1701', openIA, 0],
+        ['1901', openONCA, 0], ['2201', 0, openNP], ['2231', 0, openIP], ['2232', 0, openPP],
+        ['2502', 0, openLL], ['2701', 0, openLP], ['2401', 0, openDI],
         openRetain >= 0 ? ['4104', 0, openRetain] : ['4104', -openRetain, 0]
       ]);
     }
@@ -1755,6 +1804,16 @@
     var cash = r2(s.balance('1001'));
     var recv = r2(s.balance('1122'));
     var inv = r2(s.balance('1405'));
+    /* v291：第八十条新增列示项的凭证余额 */
+    var shortInvest = r2(s.balance('1101'));
+    var notesRecv = r2(s.balance('1121'));
+    var divRecv = r2(s.balance('1131'));
+    var intRecv = r2(s.balance('1132'));
+    var longBond = r2(s.balance('1501'));
+    var longEquity = r2(s.balance('1511'));
+    var constInProg = r2(s.balance('1603'));
+    var intangible = r2(s.balance('1701'));
+    var otherNca = r2(s.balance('1901'));
     var assetOrig = r2(s.balance('1601'));
     var assetDep = r2(-s.balance('1602'));
     var assetNet = r2(assetOrig - assetDep);
@@ -1773,14 +1832,24 @@
     var wage = r2(-s.balance('2211'));
     var ol = r2(-s.balance('2241'));
     var loan = r2(-s.balance('2501'));
+    var notesPay = r2(-s.balance('2201'));
+    var intPay = r2(-s.balance('2231'));
+    var profitPay = r2(-s.balance('2232'));
+    var longLoan = r2(-s.balance('2502'));
+    var longPayable = r2(-s.balance('2701'));
+    var defIncome = r2(-s.balance('2401'));
     /* v250：负债科目出现借方余额（进项留抵、预付供应商、退预收）不能挂成负数负债 ——
        挪到资产侧「其他流动资产」，负债合计才不会变负、欠款清单才对得上。 */
     var debitLiab = 0;
     var clampL = function (v) { if (v < 0) { debitLiab = r2(debitLiab - v); return 0; } return v; };
     payable = clampL(payable); adv = clampL(adv); taxPayable = clampL(taxPayable);
     wage = clampL(wage); ol = clampL(ol); loan = clampL(loan);
-    var totalAssets = r2(cash + recv + inv + assetNet + deposit + advLoan + pfd + amort + debitLiab);
-    var totalLiab = r2(payable + adv + taxPayable + wage + ol + loan);
+    notesPay = clampL(notesPay); intPay = clampL(intPay); profitPay = clampL(profitPay);
+    longLoan = clampL(longLoan); longPayable = clampL(longPayable); defIncome = clampL(defIncome);
+    var totalAssets = r2(cash + recv + inv + assetNet + deposit + advLoan + pfd + amort + debitLiab +
+      shortInvest + notesRecv + divRecv + intRecv + longBond + longEquity + constInProg + intangible + otherNca);
+    var totalLiab = r2(payable + adv + taxPayable + wage + ol + loan +
+      notesPay + intPay + profitPay + longLoan + longPayable + defIncome);
     var equity = r2(totalAssets - totalLiab);
     var paidIn = r2(-s.balance('4001'));
     var capReserve = r2((db.reports && db.reports.capitalReserve) || 0);
@@ -1804,7 +1873,11 @@
     var openingEquity = r2((op.cash || 0) + (op.receivable || 0) - (op.payable || 0) +
       ((op.assetOrig || 0) - (op.assetDep || 0)) + (op.deposit || 0) + (op.advLoan || 0) +
       (op.prepaid || 0) - (op.taxPayable || 0) - (op.advance || 0) - (op.payrollPayable || 0) -
-      (op.otherPayable || 0) - (op.shortLoan || 0));
+      (op.otherPayable || 0) - (op.shortLoan || 0) +
+      (op.shortInvest || 0) + (op.notesRecv || 0) + (op.divRecv || 0) + (op.intRecv || 0) +
+      (op.longBond || 0) + (op.longEquity || 0) + (op.constInProg || 0) + (op.intangible || 0) +
+      (op.otherNca || 0) - (op.notesPay || 0) - (op.intPay || 0) - (op.profitPay || 0) -
+      (op.longLoan || 0) - (op.longPayable || 0) - (op.defIncome || 0));
     var taxUnbooked = 0;
     try { taxUnbooked = r2(vatSummary(month).unbooked || 0); } catch (e) { taxUnbooked = 0; }
     var retained = r2(equity - paidIn);
@@ -1812,25 +1885,40 @@
       month: month,
       assets: [
         { label: '货币资金', value: r2(cash), drill: 'cash' },
+        { label: '短期投资', value: shortInvest },
+        { label: '应收票据', value: notesRecv },
         { label: '应收账款', value: r2(recv), drill: 'ar' },
+        { label: '应收股利', value: divRecv },
+        { label: '应收利息', value: intRecv },
         { label: '存货', value: inv, drill: 'inv' },
         { label: '固定资产原值', value: assetOrig },
         { label: '减：累计折旧', value: -r2(assetDep) },
         { label: '固定资产净值', value: assetNet, strong: true },
+        { label: '在建工程', value: constInProg },
+        { label: '无形资产', value: intangible },
+        { label: '长期债券投资', value: longBond },
+        { label: '长期股权投资', value: longEquity },
         { label: '其他应收款（押金）', value: deposit },
         { label: '其他应收款（借支）', value: advLoan },
         { label: '预付账款', value: pfd },
         { label: '其他流动资产（留抵/预付）', value: debitLiab },
         { label: '长期待摊费用', value: amort },
+        { label: '其他非流动资产', value: otherNca },
         { label: '资产合计', value: totalAssets, strong: true, total: true }
       ],
       liabs: [
         { label: '应付账款', value: r2(payable), drill: 'ap' },
+        { label: '应付票据', value: notesPay },
         { label: '预收款项', value: adv },
         { label: '应付职工薪酬', value: wage },
         { label: '应交税费', value: taxPayable },
+        { label: '应付利息', value: intPay },
+        { label: '应付利润', value: profitPay },
         { label: '其他应付款', value: ol },
         { label: '短期借款', value: loan },
+        { label: '长期借款', value: longLoan },
+        { label: '长期应付款', value: longPayable },
+        { label: '递延收益', value: defIncome },
         { label: '其中：已开票未入账', value: taxUnbooked, aux: true },
         { label: '负债合计', value: totalLiab, strong: true, total: true }
       ],

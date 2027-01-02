@@ -3069,3 +3069,13 @@ html.night .d5-badge{background:#1b2c40;color:#8fc1f2}
 .rg-go{margin-top:4px;font-size:12px;color:#2ea974}
 .rpt-table-wrap{overflow-x:auto;margin:8px 0}
 .bizline-tbl{min-width:900px}
+/* v291 会计合规面板 */
+.ac-res{margin:10px 0;padding:10px 12px;border-radius:8px;background:rgba(46,169,116,.08);border:1px solid rgba(46,169,116,.25)}
+.ac-res.warn{background:rgba(201,162,39,.10);border-color:rgba(201,162,39,.35)}
+.ac-res-h{font-weight:600;font-size:13px;margin-bottom:4px}
+.ac-res-b{font-size:12.5px;line-height:1.7;color:var(--ink-2,#444)}
+.ac-note-wrap{margin:8px 0;max-height:320px;overflow:auto}
+.ac-note{margin-bottom:10px}
+.ac-note-h{font-weight:600;font-size:13px;margin-bottom:4px}
+.ac-note p{margin:2px 0;font-size:12.5px;line-height:1.7;color:var(--ink-2,#444)}
+.ac-note table.rpt{width:100%}

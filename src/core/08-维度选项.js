@@ -225,6 +225,8 @@
     { k: 'coa', label: '科目表', badge: '科', group: 'rpt' },
     { k: 'aux', label: '辅助核算', badge: '辅', group: 'rpt' },
     { k: 'vatreturn', label: '增值税申报表', badge: '申', group: 'rpt' },
+    /* v291：准则适用性 / 纳税调整 / 报表附注 / 前期差错 / 附加税费 */
+    { k: 'accounting', label: '会计合规', badge: '合', group: 'rpt' },
     // v68：现金预测原来是隐藏模块，基本模式里根本点不进去 —— 而「这个月钱够不够花」
     // 恰恰是一人做账最想知道的一句话。改成工具入口，不占模块位。
     { k: 'cashfc', label: '现金预测', badge: '预', group: 'rpt' },
