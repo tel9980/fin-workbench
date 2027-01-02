@@ -6809,6 +6809,18 @@ console.log('\n' + '='.repeat(46));
   ok('3.5% 加进去了', ro1.indexOf('3.5%') >= 0);
   var ro2 = FB.setRateOptions('13% 13.0% 9%');
   eq('13% 与 13.0% 视为同一档', ro2.length, 2);
+  /* v294：内置档位要能拿回来（界面「恢复默认」用），且不被自定义值污染 */
+  var roDef = FB.rateDefaults ? FB.rateDefaults() : null;
+  ok('v294 rateDefaults 可用', Array.isArray(roDef), JSON.stringify(roDef));
+  eq('v294 默认档位 9 档', (roDef || []).length, 9);
+  ok('v294 默认档位含 13% 与 不征', (roDef || []).indexOf('13%') >= 0 && (roDef || []).indexOf('不征') >= 0);
+  var roBack = FB.setRateOptions(FB.rateDefaults());
+  eq('v294 恢复默认后 9 档', roBack.length, 9);
+  ok('v294 恢复默认后不含自定义档', roBack.indexOf('3.5%') < 0);
+  ok('v294 rateDefaults 返回副本，改它不影响内置', (function () {
+    var d = FB.rateDefaults(); d.push('X%');
+    return FB.rateDefaults().indexOf('X%') < 0;
+  })());
 
   /* 默认税率不写死：没设就是 0，不替人猜 */
   FB.setRateSettings({ defaultTaxRate: 0 });

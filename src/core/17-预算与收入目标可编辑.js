@@ -451,7 +451,7 @@
     diffSettings: diffSettings, setDiffSettings: setDiffSettings, undoDiff: undoDiff,
     settleTargets: settleTargets, flowBatch: flowBatch, smartMatch: smartMatch,
     statementBatches: statementBatches, undoStatementBatch: undoStatementBatch,
-    rateOptions: rateOptions, setRateOptions: setRateOptions, contraSettle: contraSettle, contraCandidates: contraCandidates,
+    rateOptions: rateOptions, rateDefaults: rateDefaults, setRateOptions: setRateOptions, contraSettle: contraSettle, contraCandidates: contraCandidates,
     netting: netting, nettingPreview: nettingPreview, nettingPool: nettingPool, nettingLog: nettingLog, unNetting: unNetting,
     accountList: accountList, accountNames: accountNames, accountKindOf: accountKindOf,
     setAccount: setAccount, delAccount: delAccount, accountBalanceByKind: accountBalanceByKind,

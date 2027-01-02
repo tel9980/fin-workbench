@@ -10942,7 +10942,93 @@ function loadPlaywright() {
         cards: (m || '').querySelectorAll('.md-card').length,
         rates: !!m && !!m.querySelector('#mdRates') };
     });
-    ok('v293 基础资料总览/快捷卡/税率档位齐全', md.tiles === 5 && md.cards === 9 && md.rates, JSON.stringify(md));
+    ok('v293 基础资料总览/快捷卡/税率档位齐全', md.tiles === 8 && md.cards === 10 && md.rates, JSON.stringify(md));
+    /* v294：权限页能就地改（未登录时给出明确提示）、基础资料能改税率并恢复默认、部门档案能直达 */
+    const am2 = await page.evaluate(() => {
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      document.querySelector('#nav [data-act="accessMgr"]').click();
+      const m = [...document.querySelectorAll('.modal')].pop();
+      return { addBox: !!m.querySelector('#amAddBox'), rolesBox: !!m.querySelector('#amRoles'),
+        self: m.querySelector('#amSelf').textContent, addTip: (m.querySelector('#amAddBox') || {}).textContent || '' };
+    });
+    ok('v294 权限管理有成员/角色编辑区', am2.addBox && am2.rolesBox, JSON.stringify(am2));
+    ok('v294 未登录时说明本机不区分角色', /本机/.test(am2.self) && /登录/.test(am2.addTip), JSON.stringify(am2));
+    const md2 = await page.evaluate(() => {
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      document.querySelector('#nav [data-act="masterData"]').click();
+      const m = [...document.querySelectorAll('.modal')].pop();
+      const inp = m.querySelector('#mdRates');
+      inp.value = '13%，6%，3%，13%';
+      m.querySelector('[data-md="saveRates"]').click();
+      const saved = inp.value;
+      const tile = m.querySelectorAll('.md-tile')[5] ? m.querySelectorAll('.md-tile')[5].querySelector('b').textContent : '';
+      m.querySelector('[data-md="resetRates"]').click();
+      return { saved, tile, restored: inp.value, hasReset: !!m.querySelector('[data-md="resetRates"]'),
+        owners: !!m.querySelector('.md-card[data-md="owners"]') };
+    });
+    ok('v294 税率档位保存回填并去重', md2.saved === '13%，6%，3%', JSON.stringify(md2));
+    ok('v294 税率档位计数跟着变', md2.tile === '3', JSON.stringify(md2));
+    ok('v294 税率档位能恢复默认', md2.restored === '13%，9%，6%，5%，3%，1%，0%，免税，不征', JSON.stringify(md2));
+    ok('v294 基础资料有部门档案直达卡', md2.owners === true, JSON.stringify(md2));
+    const md3 = await page.evaluate(() => {
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      document.querySelector('#nav [data-act="masterData"]').click();
+      const m = [...document.querySelectorAll('.modal')].pop();
+      m.querySelector('.md-card[data-md="owners"]').click();
+      const top = [...document.querySelectorAll('.modal')].pop();
+      return { title: top && top.querySelector('h3') && top.querySelector('h3').textContent };
+    });
+    ok('v294 部门档案卡直达部门档案弹窗', /部门档案/.test(md3.title || ''), JSON.stringify(md3));
+    const md4 = await page.evaluate(() => {
+      const out = [];
+      const openMaster = () => {
+        document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+        document.querySelector('#nav [data-act="masterData"]').click();
+        return [...document.querySelectorAll('.modal')].pop();
+      };
+      const titleOfTop = () => {
+        const top = [...document.querySelectorAll('.modal')].pop();
+        return (top && top.querySelector('h3') && top.querySelector('h3').textContent) || '';
+      };
+      const tryCard = (act) => {
+        const m = openMaster();
+        const card = m && m.querySelector('.md-card[data-md="' + act + '"]');
+        if (!card) { out.push({ act, title: '' }); return; }
+        card.click();
+        out.push({ act, title: titleOfTop() });
+      };
+      ['coa', 'aux', 'dimArchive', 'parties', 'owners', 'unifiedImport',
+        'healthCheck', 'idleArchive', 'closeCenter', 'recurring'].forEach(tryCard);
+      const btns = {};
+      ['initBook', 'books', 'modules', 'editBrand', 'accessMgr'].forEach((act) => {
+        const m = openMaster();
+        const b = m && m.querySelector('[data-md="' + act + '"]');
+        if (!b) { btns[act] = ''; return; }
+        b.click();
+        btns[act] = titleOfTop();
+      });
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      return { cards: out, btns };
+    });
+    const mdTitles = md4.cards.map((x) => x.title).join('|');
+    ok('v294 基础资料 10 张卡逐张能开对应设置', md4.cards.length === 10 && md4.cards.every((x) => x.title && x.title.length > 1), JSON.stringify(md4.cards));
+    ok('v294 科目/辅助/客户/维度四张卡标题正确',
+      /会计科目表/.test(mdTitles) && /辅助核算汇总/.test(mdTitles) && /客户与供应商/.test(mdTitles) && /维度档案/.test(mdTitles), mdTitles);
+    ok('v294 账套与导航区 5 个按钮都能开对应弹窗',
+      /初始化账套/.test(md4.btns.initBook || '') && /账套管理/.test(md4.btns.books || '') &&
+      /模块开关/.test(md4.btns.modules || '') && /编辑导航/.test(md4.btns.editBrand || '') &&
+      /账套权限管理/.test(md4.btns.accessMgr || ''), JSON.stringify(md4.btns));
+    const am3 = await page.evaluate(() => {
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      document.querySelector('#nav [data-act="accessMgr"]').click();
+      const m = [...document.querySelectorAll('.modal')].pop();
+      const b = m && m.querySelector('[data-am="openBackup"]');
+      if (!b) return { title: '' };
+      b.click();
+      const top = [...document.querySelectorAll('.modal')].pop();
+      return { title: (top && top.querySelector('h3') && top.querySelector('h3').textContent) || '' };
+    });
+    ok('v294 权限页「云端账本面板」能打开备份弹窗', /备份/.test(am3.title || ''), JSON.stringify(am3));
     await page.evaluate(() => { document.querySelectorAll('.mask.on').forEach((m) => m.remove()); });
     await settle(page, 300);
   } catch (e) {

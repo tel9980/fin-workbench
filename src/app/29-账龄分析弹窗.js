@@ -422,3 +422,35 @@
   window.addEventListener('beforeprint', function () {
     try { if (ST._chunk) drainChunksSync(5000); } catch (e) { }
   });
+
+  /* v294：31/32 号独立 IIFE 里的总控页要「点一下就进对应设置」，
+     这些 open* 都是大 IIFE 的局部函数，外面拿不到 —— 统一从这里出一张快捷表。 */
+  FB.openShortcut = function (k) {
+    switch (k) {
+      case 'backup': openBackup(); return true;
+      case 'audit': openAudit(); return true;
+      case 'books': openBooks(); return true;
+      case 'coa': openCoaManage(); return true;
+      case 'aux': openAuxLedger(); return true;
+      case 'parties': openParties(); return true;
+      case 'initBook': openInit(); return true;
+      case 'modules': openModules(); return true;
+      case 'editBrand': openBrand(); return true;
+      case 'budgetSet': openBudgetSet(); return true;
+      case 'batchImport': openBatchImport(); return true;
+      case 'guide': openGuide(0); return true;
+      case 'accessMgr': if (FB.openAccessMgr) { FB.openAccessMgr(); return true; } return false;
+      case 'masterData': if (FB.openMasterData) { FB.openMasterData(); return true; } return false;
+      case 'healthCheck': if (FB.openHealthCheck) { FB.openHealthCheck(); return true; } return false;
+      case 'dimArchive': if (FB.openDimArchive) { FB.openDimArchive(); return true; } return false;
+      case 'idleArchive': if (FB.openIdleArchive) { FB.openIdleArchive(); return true; } return false;
+      case 'unifiedImport': if (FB.openUnifiedImport) { FB.openUnifiedImport(); return true; } return false;
+      case 'closeCenter': if (FB.openCloseCenter) { FB.openCloseCenter(); return true; } return false;
+      case 'recurring': if (FB.openRecurring) { FB.openRecurring(); return true; } return false;
+      case 'auditTrail': if (FB.openAuditTrail) { FB.openAuditTrail(); return true; } return false;
+      case 'consolidation': if (FB.openConsolidation) { FB.openConsolidation(); return true; } return false;
+    }
+    return false;
+  };
+  /* v294：税率档位改完要让下拉重新长出来 */
+  FB.rerender = function () { try { render(); } catch (x) { } };

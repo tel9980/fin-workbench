@@ -238,6 +238,8 @@
   FB.closeModal = closeModal;
   FB.toast = toast;
   FB.esc = esc;
+  /* v294：部门档案弹窗（基础资料设置里要能直达；31/32 是独立 IIFE，拿不到这里的局部函数） */
+  FB.openOwners = openOwners;
 
   window.FBApp = {
     openPeekRecs: openPeekRecs,

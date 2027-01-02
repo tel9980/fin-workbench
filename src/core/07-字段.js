@@ -82,6 +82,8 @@
   }
   /* v80：常用税率档位自定义。默认给常见的几档，用户可以自己加 3.5%、1.5% 这种。 */
   var RATE_DEFAULTS = ['13%', '9%', '6%', '5%', '3%', '1%', '0%', '免税', '不征'];
+  /* v294：把内置档位给界面层用（「恢复默认」要能拿到原始清单） */
+  function rateDefaults() { return RATE_DEFAULTS.slice(); }
   function rateOptions() {
     var arr = db.settings && db.settings.rateOptions;
     if (!Array.isArray(arr) || !arr.length) return RATE_DEFAULTS.slice();

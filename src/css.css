@@ -3123,7 +3123,18 @@ html.night .d5-badge{background:#1b2c40;color:#8fc1f2}
 .am-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
 .am-row .hc-badge{margin-left:auto}
 .am-row .suite-tip{flex-basis:100%}
-.md-tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.am-add{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.am-add .suite-tip{flex-basis:100%}
+.am-sel{min-width:104px}
+.am-role{border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.am-role-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.am-role-h .suite-tip{flex-basis:100%}
+.am-rw{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.am-mods{display:flex;gap:10px;flex-wrap:wrap}
+.am-mods label{display:flex;flex-direction:column;gap:3px;font-size:12px;flex:1 1 180px}
+.am-mods small{color:var(--ink-3,#6b7280);font-weight:400}
+.am-ms{min-width:160px;height:auto;padding:3px}
+.md-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 @media (max-width:860px){.md-tiles{grid-template-columns:repeat(2,1fr)}}
 .md-tile{border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:10px 8px;text-align:center;display:flex;flex-direction:column;gap:3px}
 .md-tile b{font-size:18px;line-height:1.2}
