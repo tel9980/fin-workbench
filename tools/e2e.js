@@ -10885,6 +10885,71 @@ function loadPlaywright() {
     console.log('  ✗ 异常：' + (e && e.message));
   }
 
+  // ---- 19z3. v292.1/v293：档案套件与两个总控入口真点开，抓 IIFE 作用域漏挂（线上曾报 modal is not defined）----
+  console.log('\n— 19z3. v292/v293 档案与权限入口真点');
+  try {
+    /* 前一大段用例停在基本模式，先切回完整模式（新档案入口只在完整模式的工具组里） */
+    await page.evaluate(() => { FB.setMode('full'); window.FBApp.renderNav(); });
+    await settle(page, 300);
+    const keys = ['healthCheck', 'dimArchive', 'idleArchive', 'unifiedImport', 'closeCenter',
+      'recurring', 'auditTrail', 'consolidation', 'accessMgr', 'masterData'];
+    const titles = {
+      healthCheck: '档案健康检查', dimArchive: '维度档案', idleArchive: '档案闲置分析',
+      unifiedImport: '基础资料批量导入', closeCenter: '关账与封存中心', recurring: '固定分录模板',
+      auditTrail: '审计轨迹分析', consolidation: '多账套合并报表',
+      accessMgr: '账套权限管理', masterData: '基础资料设置'
+    };
+    for (const k of keys) {
+      await page.evaluate(() => { window.FBApp.closeAllModals(); });
+      await settle(page, 300);
+      /* 长流程后侧栏组可能被折叠，先按真实用户操作展开全部组 */
+      for (let i = 0; i < 8; i++) {
+        const closedG = await page.$('[data-navgroup][aria-expanded="false"]');
+        if (!closedG) break;
+        await closedG.click();
+        await settle(page, 100);
+      }
+      const res = await page.evaluate((act) => {
+        const btn = document.querySelector('#nav [data-act="' + act + '"]');
+        if (!btn) return { found: false };
+        btn.click();
+        const mods = [...document.querySelectorAll('.modal')];
+        const top = mods[mods.length - 1];
+        return { found: true, count: mods.length, title: top && top.querySelector('h3') && top.querySelector('h3').textContent };
+      }, k);
+      ok('v292/v293 入口 ' + k + ' 有侧栏按钮', res.found === true);
+      ok('v292/v293 入口 ' + k + ' 点开弹窗', res.count >= 1 && res.title === titles[k], JSON.stringify(res));
+    }
+    /* 两个总控弹窗里的快捷入口 / 自查模块也要有内容，防止空壳 */
+    const am = await page.evaluate(() => {
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      for (let i = 0; i < 8; i++) {
+        const closedG = document.querySelector('[data-navgroup][aria-expanded="false"]');
+        if (!closedG) break;
+        closedG.click();
+      }
+      document.querySelector('#nav [data-act="accessMgr"]').click();
+      const m = [...document.querySelectorAll('.modal')].pop();
+      return { self: !!m && !!m.querySelector('#amSelf'), check: !!m && !!m.querySelector('#amCheck'),
+        roles: (m || '').querySelectorAll('table tbody tr').length };
+    });
+    ok('v293 权限管理有身份/自查/五档角色表', am.self && am.check && am.roles === 5, JSON.stringify(am));
+    const md = await page.evaluate(() => {
+      document.querySelectorAll('.mask.on').forEach((m) => m.remove());
+      document.querySelector('#nav [data-act="masterData"]').click();
+      const m = [...document.querySelectorAll('.modal')].pop();
+      return { tiles: (m || '').querySelectorAll('.md-tile').length,
+        cards: (m || '').querySelectorAll('.md-card').length,
+        rates: !!m && !!m.querySelector('#mdRates') };
+    });
+    ok('v293 基础资料总览/快捷卡/税率档位齐全', md.tiles === 5 && md.cards === 9 && md.rates, JSON.stringify(md));
+    await page.evaluate(() => { document.querySelectorAll('.mask.on').forEach((m) => m.remove()); });
+    await settle(page, 300);
+  } catch (e) {
+    fail++; fails.push('v292/v293 入口异常：' + (e && e.message));
+    console.log('  ✗ 异常：' + (e && e.message));
+  }
+
   console.log('\n— 20. 运行期无 JS 报错');
     ok('零页面错误', errors.length === 0, errors.slice(0, 3).join(' | '));
   } catch (e) {

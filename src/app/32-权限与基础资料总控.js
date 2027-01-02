@@ -5,8 +5,10 @@
    - openMasterData()：基础资料设置 —— 档案概览 / 税率档位 / 常用预设 /
      8 个基础资料维护入口直达。
    ============================================================ */
-var FB = FB || {};
+var FB = window.FB || {};
 (function () {
+  var modal = FB.modal, closeModal = FB.closeModal, toast = FB.toast;
+  var esc = FB.esc || function (x) { return String(x == null ? '' : x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); };
   function e(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');

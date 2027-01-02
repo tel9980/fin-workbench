@@ -2,8 +2,10 @@
    7 个弹窗入口：维度档案 / 档案闲置分析 / 基础资料批量导入 /
    关账与封存中心 / 固定分录模板 / 审计轨迹分析 / 多账套合并报表。
    ============================================================ */
-var FB = FB || {};
+var FB = window.FB || {};
 (function () {
+  var modal = FB.modal, closeModal = FB.closeModal, toast = FB.toast;
+  var esc = FB.esc || function (x) { return String(x == null ? '' : x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); };
   function e(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');

@@ -232,6 +232,13 @@
     }
   } catch (e) { }
 
+  /* v293：app 大闭包里的通用 UI 助手挂到 FB，供 v292/v293 等独立章节模块调用
+     （这些模块在文件拼接次序上排在大闭包之后，不能裸调 modal / closeModal / toast / esc） */
+  FB.modal = modal;
+  FB.closeModal = closeModal;
+  FB.toast = toast;
+  FB.esc = esc;
+
   window.FBApp = {
     openPeekRecs: openPeekRecs,
   openPromise, openChase, openPayWait, openPayCal, openMode, renderNav, go: go, state: ST, render: render, toast: toast, openMonthPicker: openMonthPicker, openWizard: openWizard, openCloseCheck: openCloseCheck, openClaims: openClaims, openDunning: openDunning,
